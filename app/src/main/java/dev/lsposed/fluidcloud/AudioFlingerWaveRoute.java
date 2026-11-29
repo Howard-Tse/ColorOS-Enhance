@@ -6,8 +6,12 @@ import java.util.regex.Pattern;
 
 /** Positive allow-list of a live ordinary mixer track, never a capability guess. */
 final class AudioFlingerWaveRoute {
-    record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz) {
+    record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output) {
         Assessment(MediaWaveCapture.Route route,String reason){this(route,reason,0);}
+        Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz){this(route,reason,samplingRateHz,"");}
+        Assessment result(MediaWaveCapture.Route next,String reason){
+            return new Assessment(next,reason,samplingRateHz,output);
+        }
     }
     private static final Pattern RATE=Pattern.compile("^Sample rate: (\\d+) Hz$");
     private static final Pattern OUTPUT=Pattern.compile("^Output thread .*type \\d+ \\(([A-Z_]+)\\):\\s*$");
@@ -43,6 +47,9 @@ final class AudioFlingerWaveRoute {
         return assess(dump,uid,session,false);
     }
     static Assessment assess(String dump,int uid,int session,boolean allowOutputMix){
+        return assess(dump,uid,session,allowOutputMix,false);
+    }
+    static Assessment assess(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate){
         if(dump==null || uid<0 || session<=0 || dump.length()>262144)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
         Output current=null;boolean tracks=false;var candidates=new ArrayList<Candidate>();
         String[] lines=dump.split("\n");
@@ -102,33 +109,45 @@ final class AudioFlingerWaveRoute {
         Assessment waiting=null,safe=null;
         for(Candidate candidate:candidates){
             Assessment result=assess(candidate);
+            Output thread=candidate.output();
+            String output=" playback-thread="+thread.type+" flags="+(thread.streams==1 && !thread.invalid
+                    ? "0x"+Long.toHexString(thread.flags) : "unknown")
+                    +" mixer-rate="+(thread.rateFields==1 ? thread.rate : 0);
+            result=new Assessment(result.route(),result.reason(),result.samplingRateHz(),output);
             if(result.route()==MediaWaveCapture.Route.UNSAFE)return result;
             if(result.route()==MediaWaveCapture.Route.WAIT){if(waiting==null)waiting=result;}
             else safe=result;
         }
         if(waiting!=null)return waiting;
         if(candidates.size()!=1)return new Assessment(MediaWaveCapture.Route.WAIT,candidates.isEmpty()?"live track not ready":"ambiguous live tracks");
+        // The pre-compatibility path still requires a positively identified ordinary PCM track.
+        if(legacyPrivate)return safe;
         Output selected=candidates.getFirst().output();
         var effects=AudioFlingerWaveEffects.inspect(lines,selected.effectsStart,selected.effectsEnd,session);
-        if(effects!=AudioFlingerWaveEffects.Result.CLEAR && effects!=AudioFlingerWaveEffects.Result.UNKNOWN
-                && allowOutputMix && !unknownOutput && outputMixAvailable(lines,outputs,orphanStart,orphanEnd)){
-            return new Assessment(MediaWaveCapture.Route.SAFE_OUTPUT_MIX,"audio effect compatibility: output mix");
+        if(effects!=AudioFlingerWaveEffects.Result.CLEAR && effects!=AudioFlingerWaveEffects.Result.UNKNOWN && allowOutputMix){
+            var mix=unknownOutput ? AudioFlingerWaveEffects.Result.UNKNOWN
+                    : outputMixStatus(lines,outputs,orphanStart,orphanEnd);
+            if(mix==AudioFlingerWaveEffects.Result.CLEAR)
+                return safe.result(MediaWaveCapture.Route.SAFE_OUTPUT_MIX,"audio effect compatibility: output mix ("+effects.name()+")");
+            safe=new Assessment(safe.route(),safe.reason(),safe.samplingRateHz(),safe.output()+" mix-check="+mix);
         }
         return switch(effects){
             case CLEAR -> safe;
-            case UNKNOWN -> new Assessment(MediaWaveCapture.Route.WAIT,"audio effect state not ready");
-            case GLOBAL -> new Assessment(MediaWaveCapture.Route.EFFECT_CONFLICT,"global audio effect active");
-            case SESSION -> new Assessment(MediaWaveCapture.Route.EFFECT_CONFLICT,"playback session audio effect active");
-            case VISUALIZER_IN_USE -> new Assessment(MediaWaveCapture.Route.EFFECT_CONFLICT,"playback session visualizer in use");
+            case UNKNOWN -> safe.result(MediaWaveCapture.Route.WAIT,"audio effect state not ready");
+            case GLOBAL -> safe.result(MediaWaveCapture.Route.EFFECT_CONFLICT,"global audio effect active");
+            case SESSION -> safe.result(MediaWaveCapture.Route.EFFECT_CONFLICT,"playback session audio effect active");
+            case VISUALIZER_IN_USE -> safe.result(MediaWaveCapture.Route.EFFECT_BUSY,"playback session visualizer in use");
+            case STOCK_AUDIO_X_SUSPENDED -> safe.result(MediaWaveCapture.Route.EFFECT_BUSY,"stock audio effect suspended");
         };
     }
-    private static boolean outputMixAvailable(String[] lines,ArrayList<Output> outputs,int orphanStart,int orphanEnd){
+    private static AudioFlingerWaveEffects.Result outputMixStatus(String[] lines,ArrayList<Output> outputs,int orphanStart,int orphanEnd){
         // AudioPolicy chooses the mix output and can move the global chain between threads.
-        for(Output output:outputs)
-            if(AudioFlingerWaveEffects.inspectOutputMix(lines,output.effectsStart,output.effectsEnd)
-                    !=AudioFlingerWaveEffects.Result.CLEAR)return false;
-        return orphanStart<0 || AudioFlingerWaveEffects.inspectOutputMix(lines,orphanStart,orphanEnd)
-                ==AudioFlingerWaveEffects.Result.CLEAR;
+        for(Output output:outputs){
+            var result=AudioFlingerWaveEffects.inspectOutputMix(lines,output.effectsStart,output.effectsEnd);
+            if(result!=AudioFlingerWaveEffects.Result.CLEAR)return result;
+        }
+        return orphanStart<0 ? AudioFlingerWaveEffects.Result.CLEAR
+                : AudioFlingerWaveEffects.inspectOutputMix(lines,orphanStart,orphanEnd);
     }
     private static Assessment assess(Candidate track){
         Output output=track.output();

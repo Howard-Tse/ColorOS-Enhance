@@ -15,7 +15,9 @@ final class DiagnosticStore extends SQLiteOpenHelper {
     static final long RETENTION_MS = 86_400_000;
     static final int LIMIT = 512;
     private static DiagnosticStore instance;
-    record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long time) { }
+    record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long time, String detail) {
+        Signal(DiagnosticPoint point, DiagnosticPoint.State state, long time) { this(point, state, time, ""); }
+    }
     record Latest(Signal signal, int boot, long update) { }
     private final long updated;
 
@@ -36,11 +38,22 @@ final class DiagnosticStore extends SQLiteOpenHelper {
     long appUpdated() { return updated; }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE events (_id INTEGER PRIMARY KEY, point TEXT NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE events (_id INTEGER PRIMARY KEY, point TEXT NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '')");
         db.execSQL("CREATE TABLE latest (point TEXT PRIMARY KEY, state TEXT NOT NULL, time INTEGER NOT NULL, boot INTEGER NOT NULL, app_update INTEGER NOT NULL)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) { }
+
+    @Override public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        // This optional column is additive. Older APKs use explicit column lists
+        // and can still read the database when a test build is rolled back.
+        try (Cursor columns = db.rawQuery("PRAGMA table_info(events)", null)) {
+            int name = columns.getColumnIndexOrThrow("name");
+            while (columns.moveToNext()) if ("detail".equals(columns.getString(name))) return;
+        }
+        db.execSQL("ALTER TABLE events ADD COLUMN detail TEXT NOT NULL DEFAULT ''");
+    }
 
     void record(List<Signal> signals, int boot, long now) {
         SQLiteDatabase db = getWritableDatabase();
@@ -49,7 +62,12 @@ final class DiagnosticStore extends SQLiteOpenHelper {
             for (Signal signal : signals) {
                 ContentValues values = new ContentValues();
                 values.put("point", signal.point.name()); values.put("state", signal.state.name()); values.put("time", signal.time);
-                if (signal.time >= now - RETENTION_MS) db.insertOrThrow("events", null, values);
+                if (signal.time >= now - RETENTION_MS) {
+                    values.put("detail", signal.detail);
+                    db.insertOrThrow("events", null, values);
+                    values.remove("detail");
+                }
+                if (!signal.detail.isEmpty()) continue;
                 values.put("boot", boot); values.put("app_update", updated);
                 db.replaceOrThrow("latest", null, values);
             }
@@ -67,9 +85,10 @@ final class DiagnosticStore extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         trim(db, now);
         List<Signal> result = new ArrayList<>();
-        try (Cursor cursor = db.query("events", new String[]{"point", "state", "time"}, "time >= ? AND time <= ?",
+        try (Cursor cursor = db.query("events", new String[]{"point", "state", "time", "detail"}, "time >= ? AND time <= ?",
                 new String[]{Long.toString(now - Math.min(duration, RETENTION_MS)), Long.toString(now)}, null, null, "time ASC, _id ASC")) {
-            while (cursor.moveToNext()) result.add(signal(cursor));
+            while (cursor.moveToNext()) result.add(new Signal(DiagnosticPoint.valueOf(cursor.getString(0)),
+                    DiagnosticPoint.State.valueOf(cursor.getString(1)), cursor.getLong(2), cursor.getString(3)));
         }
         return result;
     }

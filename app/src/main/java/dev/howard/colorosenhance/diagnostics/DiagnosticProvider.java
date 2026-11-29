@@ -35,16 +35,21 @@ public final class DiagnosticProvider extends ContentProvider {
             DiagnosticPoint.Scope scope = DiagnosticPoint.Scope.valueOf(arg);
             if (!isHost(context, scope, uid)) throw new SecurityException("Diagnostic host denied");
             String[] points = extras.getStringArray("points"), states = extras.getStringArray("states");
+            String[] details = extras.getStringArray("details");
             long[] times = extras.getLongArray("times");
             IBinder process = extras.getBinder("process");
             if (process == null || !process.isBinderAlive() || points == null || states == null || times == null
-                    || points.length == 0 || points.length > 96 || states.length != points.length || times.length != points.length) return null;
+                    || points.length == 0 || points.length > 96 || states.length != points.length
+                    || times.length != points.length || details != null && details.length != points.length) return null;
             long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
             ArrayList<DiagnosticStore.Signal> signals = new ArrayList<>();
             for (int i = 0; i < points.length; i++) {
                 DiagnosticPoint point = DiagnosticPoint.valueOf(points[i]);
-                if (scope != point.scope || times[i] < 0 || times[i] > elapsed) return null;
-                signals.add(new DiagnosticStore.Signal(point, DiagnosticPoint.State.valueOf(states[i]), now - (elapsed - times[i])));
+                String detail = details == null ? "" : details[i];
+                if (scope != point.scope || times[i] < 0 || times[i] > elapsed
+                        || !DiagnosticReporter.validDetail(detail)) return null;
+                signals.add(new DiagnosticStore.Signal(point, DiagnosticPoint.State.valueOf(states[i]),
+                        now - (elapsed - times[i]), detail));
             }
             DiagnosticStore.get(context).record(signals, DiagnosticStore.boot(context), now);
             synchronized (processes) {
@@ -52,7 +57,7 @@ public final class DiagnosticProvider extends ContentProvider {
                     if (!processes.containsValue(process)) process.linkToDeath(() -> {
                         synchronized (processes) { processes.values().removeIf(process::equals); }
                     }, 0);
-                    for (var signal : signals) processes.put(signal.point(), process);
+                    for (var signal : signals) if (signal.detail().isEmpty()) processes.put(signal.point(), process);
                 } catch (RemoteException exited) { /* Keep its history without marking it live. */ }
             }
             return Bundle.EMPTY;

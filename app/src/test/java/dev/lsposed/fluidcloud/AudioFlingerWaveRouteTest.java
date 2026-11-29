@@ -69,9 +69,12 @@ public class AudioFlingerWaveRouteTest {
         String head=HEADER+ROW+"  1 Effect Chains\n";
         for(String driver:new String[]{stock.replace("Oplus Holdings Corp.","Other vendor"),
                 stock.replace("- UUID: "+OPLUS_AUDIO_X,"- UUID: "+JDSP),
-                stock.replace("00000208","00000008"),stockAudioX(false,true)}){
+                stock.replace("00000208","00000008")}){
             assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,inspect(head+driver,10352,3673));
         }
+        assertEquals(MediaWaveCapture.Route.EFFECT_BUSY,inspect(head+stockAudioX(false,true),10352,3673));
+        assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,
+                inspect(head+stockAudioX(false,true).replace("Oplus Holdings Corp.","Other vendor"),10352,3673));
         String second=chain(0,JDSP,true,false,1).split("\n",2)[1].replace("Effect ID 35","Effect ID 80");
         String combined=stock.replace("1 effects for session 0","2 effects for session 0")+second;
         assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,inspect(head+combined,10352,3673));
@@ -88,8 +91,10 @@ public class AudioFlingerWaveRouteTest {
         assertTrue(safe(HEADER+ROW+"  1 Effect Chains\n"+chain(3674,JDSP,true,false,1),10352,3673));
     }
     @Test public void doNotTakeControlOfAnotherVisualizerEvenWhenItIsDisabled() {
-        assertEquals("playback session visualizer in use",
-                assess(HEADER+ROW+"  1 Effect Chains\n"+chain(3673,VISUALIZER,false,false,1),10352,3673).reason());
+        var busy=assess(HEADER+ROW+"  1 Effect Chains\n"+chain(3673,VISUALIZER,false,false,1),10352,3673);
+        assertEquals("playback session visualizer in use",busy.reason());
+        assertEquals(MediaWaveCapture.Route.EFFECT_BUSY,busy.route());
+        assertFalse(busy.route().canOpen());
         assertTrue(safe(HEADER+ROW+"  1 Effect Chains\n"+chain(3673,VISUALIZER,false,false,0),10352,3673));
     }
     @Test public void onlyOptedInConflictsUseTheOutputMix() {
@@ -102,6 +107,17 @@ public class AudioFlingerWaveRouteTest {
             assertEquals(MediaWaveCapture.Route.UNSAFE,
                     AudioFlingerWaveRoute.assess(effect.replace("MIXER","OFFLOAD"),10352,3673,true).route());
         }
+    }
+
+    @Test public void legacyStrategyUsesThePrivateMixerPathWithoutTheCompatibilityGate() {
+        String blocked=HEADER+ROW+"  1 Effect Chains\n"+chain(0,JDSP,true,false,1);
+        assertEquals(MediaWaveCapture.Route.SAFE,AudioFlingerWaveRoute.assess(blocked,10352,3673,false,true).route());
+        assertEquals(MediaWaveCapture.Route.WAIT,AudioFlingerWaveRoute.assess(HEADER+ROW,10352,3673,false).route());
+        assertEquals(MediaWaveCapture.Route.SAFE,AudioFlingerWaveRoute.assess(HEADER+ROW,10352,3673,false,true).route());
+        var rejected=AudioFlingerWaveRoute.assess(blocked.replace("MIXER","OFFLOAD"),10352,3673,false,true);
+        assertEquals(MediaWaveCapture.Route.UNSAFE,rejected.route());
+        assertTrue(rejected.output().contains("thread=OFFLOAD"));
+        assertTrue(rejected.output().contains("flags=0x8"));
     }
     @Test public void outputMixChecksOtherOutputsAndOrphanedEffectsForExistingVisualizerClients() {
         String conflict=HEADER+ROW+"  1 Effect Chains\n"+chain(3673,JDSP,true,false,1);

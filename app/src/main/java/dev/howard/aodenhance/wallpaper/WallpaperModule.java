@@ -105,6 +105,7 @@ public final class WallpaperModule extends XposedModule {
     private void warn(Throwable failure) {
         if(warned.compareAndSet(false,true)){
             DiagnosticReporter.report(DiagnosticPoint.WALLPAPER, DiagnosticPoint.State.FAILED);
+            DiagnosticReporter.failure(DiagnosticPoint.WALLPAPER, failure);
             log(Log.WARN,"AodWallpaper","背景节点合同未匹配或不可用；未完成的压暗保留系统处理",failure);
         }
     }

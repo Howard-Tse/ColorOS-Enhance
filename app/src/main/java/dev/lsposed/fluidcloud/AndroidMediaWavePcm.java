@@ -30,7 +30,8 @@ final class AndroidMediaWavePcm {
             // A newly advertised AudioTrack can precede its attachable private engine.
             // Use the same bounded readiness budget as the legacy Visualizer path.
             if (cause instanceof RuntimeException && cause.getMessage() != null
-                    && cause.getMessage().matches(".*Error: -(?:3|5|7)$")) throw new MediaWaveCapture.NotReady(cause);
+                    && cause.getMessage().matches(".*Error: -(?:3|5|7)$"))
+                throw new MediaWaveCapture.NotReady("private PCM initialization status="+cause.getMessage().substring(cause.getMessage().length()-2),cause);
             throw error;
         }
         boolean configured = false, transferred = false;
@@ -89,7 +90,7 @@ final class AndroidMediaWavePcm {
 
     private static void require(int status) throws MediaWaveCapture.NotReady {
         if (status == AudioEffect.ERROR_NO_INIT || status == AudioEffect.ERROR_INVALID_OPERATION
-                || status == AudioEffect.ERROR_DEAD_OBJECT) throw new MediaWaveCapture.NotReady("Private capture not ready");
+                || status == AudioEffect.ERROR_DEAD_OBJECT) throw new MediaWaveCapture.NotReady("private PCM command status="+status);
         if (status != AudioEffect.SUCCESS) throw new IllegalStateException("Private capture command refused");
     }
 }

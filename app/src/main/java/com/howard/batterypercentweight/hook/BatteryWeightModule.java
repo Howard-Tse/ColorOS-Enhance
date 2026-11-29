@@ -61,6 +61,7 @@ public final class BatteryWeightModule extends XposedModule
 
     private void safeLog(String message, Throwable error) {
         try {
+            DiagnosticReporter.failure(DiagnosticPoint.BATTERY, error);
             log(Log.ERROR, TAG, message, error);
         } catch (RuntimeException | LinkageError ignored) {
             // Logging must never destabilize SystemUI.

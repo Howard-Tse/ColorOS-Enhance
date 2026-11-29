@@ -11,7 +11,8 @@ import java.util.function.Supplier;
 public final class SettingsCoordinator {
     private static final Set<String> WAVE_PARAMETERS = Set.of(MediaWaveBands.KEY, "wave_interval_ms",
             "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
-            MediaWaveOptions.MIX_COMPATIBILITY_KEY);
+            MediaWaveOptions.MIX_COMPATIBILITY_KEY, MediaWaveOptions.LEGACY_PRIVATE_KEY,
+            MediaWaveOptions.BLUETOOTH_DELAY_KEY, MediaWaveOptions.WIRED_DELAY_KEY, MediaWaveOptions.SPEAKER_DELAY_KEY);
     public interface Source { Object identity(); PreferenceSession.Store open(String group); }
     public record State(long revision, Map<String,Object> values, boolean writable) {}
     public record Result(String status, State state) {}

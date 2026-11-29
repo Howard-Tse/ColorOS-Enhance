@@ -17,8 +17,11 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
     private final IBinder audio;
     private final java.util.function.Supplier<MediaWaveOptions> options;
     private final java.util.function.Consumer<String> diagnostic;
+    private final java.util.function.Consumer<String> acquisition;
+    private final java.util.function.Supplier<MediaWaveOutput> policyOutput;
     private MediaWaveCapture.Request diagnosticRequest;
     private ApprovedCapture approved;
+    private MediaWaveOutput presentationOutput=MediaWaveOutput.UNKNOWN;
     private int requestNumber,checkNumber;
     AndroidMediaWaveBackend()throws ReflectiveOperationException{
         this(()->MediaWaveOptions.DEFAULTS);
@@ -27,8 +30,15 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         this(options,message->{});
     }
     AndroidMediaWaveBackend(java.util.function.Supplier<MediaWaveOptions> options,java.util.function.Consumer<String> diagnostic)throws ReflectiveOperationException{
+        this(options,diagnostic,message->{},()->MediaWaveOutput.UNKNOWN);
+    }
+    AndroidMediaWaveBackend(java.util.function.Supplier<MediaWaveOptions> options,java.util.function.Consumer<String> diagnostic,
+                            java.util.function.Consumer<String> acquisition,
+                            java.util.function.Supplier<MediaWaveOutput> policyOutput)throws ReflectiveOperationException{
         this.options=options;
         this.diagnostic=diagnostic;
+        this.acquisition=acquisition;
+        this.policyOutput=policyOutput;
         Class<?> services=Class.forName("android.os.ServiceManager");
         audio=(IBinder)Reflect.call(Reflect.method(services,"getService",IBinder.class,String.class),null,"media.audio_flinger");
         if(audio==null)throw new IllegalStateException("Audio service unavailable");
@@ -36,6 +46,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
     @Override public boolean safe(MediaWaveCapture.Request request)throws Exception{
         return route(request).canOpen();
     }
+    MediaWaveOutput presentationOutput(){return presentationOutput;}
     @Override public MediaWaveCapture.Route route(MediaWaveCapture.Request request)throws Exception{
         // A bounded read-only native snapshot once per acquisition, not a per-frame dumpsys.
         // No effect is created until the actual track and output thread have passed this check.
@@ -43,14 +54,25 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         checkNumber++;
         approved=null;
         try{
-            var assessment=AudioFlingerWaveRoute.assess(snapshot(),request.uid(),request.session(),request.allowOutputMix());
+            var assessment=AudioFlingerWaveRoute.assess(snapshot(),request.uid(),request.session(),request.allowOutputMix(),request.legacyPrivate());
+            presentationOutput=request.output();
+            if(presentationOutput==MediaWaveOutput.UNKNOWN)presentationOutput=policyOutput.get();
             if(assessment.route().canOpen())approved=new ApprovedCapture(request,assessment);
             diagnostic.accept("Media wave route check: request="+requestNumber+" check="+checkNumber+" "+assessment.route()+" "+assessment.reason());
+            acquisition.accept("route="+assessment.route()+" reason="+assessment.reason()+assessment.output()
+                    +" mode="+(request.legacyPrivate()?"legacy-private": options.get().mixCompatibility()?"protected-with-mix":"protected-private")
+                    +" mix-eligible="+request.allowOutputMix()
+                    +" output="+presentationOutput
+                    +" output-source="+(request.output()==MediaWaveOutput.UNKNOWN?"media-policy":"track")
+                    +" display-delay-ms="+options.get().displayDelayMs(presentationOutput));
             return assessment.route();
         }
         catch(Exception error){
-            diagnostic.accept("Media wave route check: request="+requestNumber+" check="+checkNumber+" WAIT snapshot unavailable");
-            throw new MediaWaveCapture.NotReady(error);
+            var waiting=error instanceof MediaWaveCapture.NotReady retry ? retry
+                    : new MediaWaveCapture.NotReady("audio snapshot unavailable ("+error.getClass().getSimpleName()+")",error);
+            diagnostic.accept("Media wave route check: request="+requestNumber+" check="+checkNumber+" WAIT "+waiting.getMessage());
+            acquisition.accept("route=WAIT reason="+waiting.getMessage());
+            throw waiting;
         }
     }
     private String snapshot()throws Exception{
@@ -62,13 +84,13 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
             long deadline=SystemClock.uptimeMillis()+250;
             while(bytes.size()<=262144){
                 long remaining=deadline-SystemClock.uptimeMillis();
-                if(remaining<=0 || Os.poll(descriptors,(int)remaining)==0)throw new IllegalStateException("Audio route check timed out");
-                if((poll.revents&(OsConstants.POLLERR|OsConstants.POLLNVAL))!=0)throw new IllegalStateException("Audio route check failed");
+                if(remaining<=0 || Os.poll(descriptors,(int)remaining)==0)throw new MediaWaveCapture.NotReady("audio route snapshot timed out");
+                if((poll.revents&(OsConstants.POLLERR|OsConstants.POLLNVAL))!=0)throw new MediaWaveCapture.NotReady("audio route snapshot pipe failed");
                 int size=Os.read(read.getFileDescriptor(),buffer,0,buffer.length);
                 if(size==0)return bytes.toString(StandardCharsets.UTF_8);
                 bytes.write(buffer,0,size);
             }
-            throw new IllegalStateException("Audio route check too large");
+            throw new MediaWaveCapture.NotReady("audio route snapshot exceeds size limit");
         }
     }
     @Override public MediaWaveCapture.Source open(MediaWaveCapture.Request request)throws MediaWaveCapture.NotReady{
@@ -78,7 +100,9 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
             if(!request.allowOutputMix() || !options.get().mixCompatibility())
                 throw new MediaWaveCapture.NotReady("Output mix disabled");
             diagnostic.accept("Media wave capture: compatible output mix");
-            return platformVisualizer(0,null); // Android chooses the music output for session 0.
+            MediaWaveCapture.Source source=platformVisualizer(0,null); // Android chooses the music output for session 0.
+            acquisition.accept("capture=output-mix-visualizer");
+            return source;
         }
         // The allow-listed private PCM route has already been checked by the worker.
         // Newer AIDL engines expose their visual-only latency and can avoid their
@@ -87,14 +111,20 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
             int pcmRate=capture.assessment().samplingRateHz();
             MediaWaveCapture.Source fresh = pcmRate > 0
                     ? AndroidMediaWavePcm.open(request.session(), pcmRate, options, diagnostic) : null;
-            if (fresh != null) return fresh;
+            if (fresh != null) {
+                acquisition.accept("capture=private-pcm rate="+pcmRate);
+                return fresh;
+            }
         } catch (MediaWaveCapture.NotReady waiting) {
             throw waiting;
         } catch (Exception | LinkageError unavailable) {
             diagnostic.accept("Media wave capture: platform Visualizer API (fresh PCM capability unavailable: "
                     + unavailable.getClass().getSimpleName() + ")");
+            acquisition.accept("private-pcm unavailable exception="+unavailable.getClass().getSimpleName());
         }
-        return platformVisualizer(request.session(),diagnostic);
+        MediaWaveCapture.Source source=platformVisualizer(request.session(),diagnostic);
+        acquisition.accept("capture=private-platform-visualizer");
+        return source;
     }
     private MediaWaveCapture.Source platformVisualizer(int session,java.util.function.Consumer<String> trace)
             throws MediaWaveCapture.NotReady{
@@ -103,7 +133,8 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         catch(RuntimeException error){
             // Visualizer's Java wrapper exposes NO_INIT as a RuntimeException. A new
             // playback track can be advertised before its effect engine is attachable.
-            if(error.getMessage()!=null && error.getMessage().endsWith("error: -3"))throw new MediaWaveCapture.NotReady(error);
+            if(error.getMessage()!=null && error.getMessage().endsWith("error: -3"))
+                throw new MediaWaveCapture.NotReady("platform visualizer initialization status=-3",error);
             throw error;
         }
         return configure(visualizer, options, trace);
@@ -191,7 +222,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
     private static void require(int status,String operation)throws MediaWaveCapture.NotReady{
         if(status==Visualizer.SUCCESS)return;
         if(status==Visualizer.ERROR_NO_INIT || status==Visualizer.ERROR_INVALID_OPERATION || status==Visualizer.ERROR_DEAD_OBJECT)
-            throw new MediaWaveCapture.NotReady(operation+" not ready");
+            throw new MediaWaveCapture.NotReady("platform visualizer "+operation+" status="+status);
         throw new IllegalStateException("Visualizer refused "+operation);
     }
 }

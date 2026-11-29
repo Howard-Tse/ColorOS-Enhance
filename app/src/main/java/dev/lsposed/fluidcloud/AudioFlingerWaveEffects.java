@@ -19,7 +19,7 @@ final class AudioFlingerWaveEffects {
     private static final String STATUS_HEADER = "Session State Registered Internal Enabled Suspended:";
 
     enum Result {
-        CLEAR, UNKNOWN, GLOBAL, SESSION, VISUALIZER_IN_USE
+        CLEAR, UNKNOWN, GLOBAL, SESSION, VISUALIZER_IN_USE, STOCK_AUDIO_X_SUSPENDED
     }
 
     static Result inspect(String[] lines, int start, int end, int session) {
@@ -104,8 +104,9 @@ final class AudioFlingerWaveEffects {
             // AudioFlinger exempts auxiliary, visualization, volume and dynamics effects on session 0.
             boolean exempt = (flags & 7) == 1 || type.equals(VISUALIZER) || type.equals(VOLUME) || type.equals(DYNAMICS);
             // This stock ColorOS descriptor stays enabled alongside a private Visualizer.
-            boolean stockAudioX = !suspended && flags == 0x208 && type.equals(OPLUS_AUDIO_X)
+            boolean stockAudioX = flags == 0x208 && type.equals(OPLUS_AUDIO_X)
                     && OPLUS_AUDIO_X.equalsIgnoreCase(implementation) && "Oplus Holdings Corp.".equals(implementor);
+            if (stockAudioX && suspended) return Result.STOCK_AUDIO_X_SUSPENDED;
             return active && !exempt && !stockAudioX ? Result.GLOBAL : Result.CLEAR;
         }
         if (type.equals(VISUALIZER)) {

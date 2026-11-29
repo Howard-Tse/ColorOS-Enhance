@@ -302,5 +302,8 @@ public final class HookEntry extends XposedModule {
     void report(DiagnosticPoint point, DiagnosticPoint.State state) { DiagnosticReporter.report(point, state); }
 
     void info(String message) { log(Log.INFO, "FluidCloudUnbound", message); }
-    void error(String message, Throwable error) { log(Log.ERROR, "FluidCloudUnbound", message, error); }
+    void error(String message, Throwable error) {
+        DiagnosticReporter.failure(systemServer ? DiagnosticPoint.NOTIFICATION_ALERTS : DiagnosticPoint.CLOUD_EXTRAS, error);
+        log(Log.ERROR, "FluidCloudUnbound", message, error);
+    }
 }

@@ -382,6 +382,7 @@ public final class StatusIconsModule extends XposedModule {
     private void warn(String part, Throwable error) {
         synchronized (warned) { if (!warned.add(part)) return; }
         DiagnosticReporter.report(DiagnosticPoint.ICONS, DiagnosticPoint.State.PARTIAL);
+        DiagnosticReporter.failure(DiagnosticPoint.ICONS, error);
         log(Log.WARN, "StatusIcons", part + "不匹配，保留对应系统处理", error);
     }
 }

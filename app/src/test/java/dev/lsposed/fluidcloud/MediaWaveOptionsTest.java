@@ -21,6 +21,26 @@ public class MediaWaveOptionsTest {
         assertEquals(1000, opposite.attackMs());
         assertEquals(10, opposite.releaseMs());
     }
+    @Test public void explicitLegacyModeSuspendsMixedCaptureWithoutChangingTheDefault(){
+        assertFalse(MediaWaveOptions.DEFAULTS.legacyPrivate());
+        assertTrue(MediaWaveOptions.from(Map.of(MediaWaveOptions.MIX_COMPATIBILITY_KEY,true)).mixCompatibility());
+        var legacy=MediaWaveOptions.from(Map.of(MediaWaveOptions.MIX_COMPATIBILITY_KEY,true,
+                MediaWaveOptions.LEGACY_PRIVATE_KEY,true));
+        assertTrue(legacy.legacyPrivate());
+        assertFalse(legacy.mixCompatibility());
+    }
+
+    @Test public void extraDelayDefaultsToBluetoothOnlyAndCanBeConfiguredIndependently(){
+        assertEquals(60, MediaWaveOptions.DEFAULTS.displayDelayMs(MediaWaveOutput.BLUETOOTH));
+        assertEquals(0, MediaWaveOptions.DEFAULTS.displayDelayMs(MediaWaveOutput.WIRED));
+        assertEquals(0, MediaWaveOptions.DEFAULTS.displayDelayMs(MediaWaveOutput.SPEAKER));
+        var custom = MediaWaveOptions.from(Map.of(MediaWaveOptions.BLUETOOTH_DELAY_KEY, 0,
+                MediaWaveOptions.WIRED_DELAY_KEY, 183, MediaWaveOptions.SPEAKER_DELAY_KEY, 1800));
+        assertEquals(0, custom.displayDelayMs(MediaWaveOutput.BLUETOOTH));
+        assertEquals(185, custom.displayDelayMs(MediaWaveOutput.WIRED));
+        assertEquals(1000, custom.displayDelayMs(MediaWaveOutput.SPEAKER));
+        assertEquals(0, custom.displayDelayMs(MediaWaveOutput.UNKNOWN));
+    }
     @Test public void waveChoicesRemainSharedAcrossOrientationAndIndependentOfSceneUnbind(){
         var config = CloudConfig.from(Map.of("enabled", true, "realtime_media_wave", true, "wave_interval_ms", 120,
                 "wave_sensitivity", 150, "wave_hold_paused", true, MediaWaveBands.KEY, "40,200,315,800,2000,5000,16000"));

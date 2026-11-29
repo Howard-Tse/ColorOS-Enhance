@@ -125,5 +125,9 @@ public final class ControlCenterModule extends XposedModule {
         if(!previous.equals(config))log(Log.INFO,"ControlCenter","Configuration changed: "+config);
         main.post(()->{for(var session:sessions.values())session.settingsChanged();});}
     private void safe(Runnable action){try{action.run();}catch(RuntimeException|LinkageError error){warn(error);}}
-    private void warn(Throwable error){DiagnosticReporter.report(DiagnosticPoint.CONTROL_CENTER, DiagnosticPoint.State.FAILED);log(Log.ERROR,"ControlCenter","Control-center adapter unavailable; native behavior retained",error);}
+    private void warn(Throwable error) {
+        DiagnosticReporter.report(DiagnosticPoint.CONTROL_CENTER, DiagnosticPoint.State.FAILED);
+        DiagnosticReporter.failure(DiagnosticPoint.CONTROL_CENTER, error);
+        log(Log.ERROR, "ControlCenter", "Control-center adapter unavailable; native behavior retained", error);
+    }
 }

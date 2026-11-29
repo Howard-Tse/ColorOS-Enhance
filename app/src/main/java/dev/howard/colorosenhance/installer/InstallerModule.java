@@ -119,7 +119,10 @@ public final class InstallerModule extends XposedModule {
         } catch (RuntimeException failure) { configuration=new Configuration(false,false,""); warn("configuration",failure); }
     }
     private void warn(String operation,Throwable failure) {
-        if (warnings.add(operation)) log(Log.WARN,"ColorOSEnhance",
-                "Installer routing "+operation+" unavailable ("+failure.getClass().getSimpleName()+")");
+        if (warnings.add(operation)) {
+            DiagnosticReporter.failure(DiagnosticPoint.INSTALLER, failure);
+            log(Log.WARN,"ColorOSEnhance",
+                    "Installer routing "+operation+" unavailable ("+failure.getClass().getSimpleName()+")");
+        }
     }
 }

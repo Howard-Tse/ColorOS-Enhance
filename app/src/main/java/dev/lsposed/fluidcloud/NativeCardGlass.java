@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import io.github.libxposed.api.XposedInterface;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +33,7 @@ final class NativeCardGlass {
     private boolean closed;
     private NativeTemplateStroke sharedStroke;
     private NativeTemplateStroke.Contour sharedContour;
+    private NativeFlashlightBeam flashlight;
     private final Set<View> alignedStrokeHosts = Collections.newSetFromMap(new WeakHashMap<>());
     private record AnchorGravity(FrameLayout.LayoutParams params, int original, int applied) { }
 
@@ -52,10 +54,17 @@ final class NativeCardGlass {
         }
         Class<?> cardItem = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.o");
         Class<?> instantState = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.n");
+        Field serviceId = null;
+        try {
+            serviceId = Reflect.field(cardItem, "b", String.class);
+            flashlight = new NativeFlashlightBeam(module, cameraCards);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.info("Native flashlight card binding unavailable");
+        }
         watchContent(Reflect.method(card, "h", void.class, cardItem),
-                Reflect.method(card, "getContentView", View.class));
+                Reflect.method(card, "getContentView", View.class), serviceId);
         watchContent(Reflect.method(instant, "k", void.class, instantState, boolean.class, boolean.class),
-                Reflect.method(instant, "getInstantView", View.class));
+                Reflect.method(instant, "getInstantView", View.class), null);
     }
 
     private void installSharedTemplate(ClassLoader loader) throws ReflectiveOperationException {
@@ -174,12 +183,57 @@ final class NativeCardGlass {
         return new Shape(mode, values[10], values[6], values[7], values[8], values[9]);
     }
 
-    private void watchContent(Method bind, Method getter) {
+    private void watchContent(Method bind, Method getter, Field serviceId) {
         hooks.add(module.hook(bind).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
-            if (Reflect.call(getter, chain.getThisObject()) instanceof View view) captureTemplate(view);
+            View owner = (View) chain.getThisObject();
+            View view = (View) Reflect.call(getter, owner);
+            if (serviceId != null && flashlight != null) {
+                try {
+                    flashlight.bind(owner, view, (String) Reflect.get(serviceId, chain.getArg(0)));
+                } catch (RuntimeException | LinkageError failure) {
+                    disableFlashlight(failure);
+                }
+            }
+            if (view != null) captureTemplate(view);
             return result;
         }));
+    }
+
+    NativeFlashlightBeam.Frame prepareBeam(View owner, boolean fromCamera) {
+        if (flashlight == null || !flashlight.isBound(owner)) return null;
+        if (!cameraCards.containerType.isInstance(owner.getParent())) {
+            flashlight.reset(owner);
+            return null;
+        }
+        try {
+            return flashlight.prepare(owner, fromCamera && cameraCards.cameraContentInset(owner) > 0,
+                    currentStyle.get().enabled() ? this::isCentered : view -> false);
+        } catch (RuntimeException | LinkageError failure) {
+            disableFlashlight(failure);
+            return null;
+        }
+    }
+
+    void drawBeam(NativeFlashlightBeam.Frame frame, Canvas canvas) {
+        if (flashlight == null || frame == null) return;
+        try {
+            flashlight.draw(frame, canvas);
+        } catch (RuntimeException | LinkageError failure) {
+            disableFlashlight(failure);
+        }
+    }
+
+    private boolean isCentered(View view) {
+        AnchorGravity gravity = centered.get(view);
+        return gravity != null && view.getLayoutParams() == gravity.params()
+                && gravity.params().gravity == gravity.applied();
+    }
+
+    private void disableFlashlight(Throwable failure) {
+        flashlight.close();
+        flashlight = null;
+        module.error("Native flashlight beam unavailable", failure);
     }
 
     private void captureTemplate(View view) throws IllegalAccessException {
@@ -526,6 +580,10 @@ final class NativeCardGlass {
         closed = true;
         for (var hook : hooks) hook.unhook();
         hooks.clear();
+        if (flashlight != null) {
+            flashlight.close();
+            flashlight = null;
+        }
         for (Drawable drawable : new ArrayList<>(materials.shapes.keySet())) {
             if (drawable == null) continue;
             try { materials.restore(drawable); }

@@ -41,6 +41,9 @@ public final class SettingsModule extends XposedModule {
     }
     void warn(String operation,Throwable failure) {
         // Exception messages from remote UI input must never become diagnostics.
-        if(warned.add(operation)) log(Log.WARN,"ColorOSEnhance",operation+" ("+failure.getClass().getSimpleName()+")");
+        if(warned.add(operation)) {
+            DiagnosticReporter.failure(DiagnosticPoint.SETTINGS, failure);
+            log(Log.WARN,"ColorOSEnhance",operation+" ("+failure.getClass().getSimpleName()+")");
+        }
     }
 }

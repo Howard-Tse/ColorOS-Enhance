@@ -2,6 +2,7 @@ package dev.lsposed.fluidcloud;
 
 import android.app.KeyguardManager;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -20,6 +21,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
+import android.util.SparseIntArray;
 import android.view.View;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -39,6 +41,7 @@ final class MediaWaveFeature {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final MediaWaveSource source;
     private final Field devices;
+    private final SparseIntArray outputTypes=new SparseIntArray();
     private final Method token,packageName,clientUid,sessionId,playerState,playerInterface;
     private final ArrayList<NativeMediaWave> plugins=new ArrayList<>();
     private final Set<Object> cards=Collections.newSetFromMap(new WeakHashMap<>());
@@ -60,13 +63,22 @@ final class MediaWaveFeature {
     private MediaWaveCapture.Request request;
     private Run run;
     private String diagnostic;
+    private String playbackBlocker, lastCaptureWait;
     private MediaController.Callback mediaCallback;
     private final AudioManager.AudioPlaybackCallback playbackCallback=new AudioManager.AudioPlaybackCallback(){
         @Override public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configurations){playbacks=List.copyOf(configurations);changed();}
     };
     private final AudioDeviceCallback deviceCallback=new AudioDeviceCallback(){
-        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added){routeChanged();}
-        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed){routeChanged();}
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added){
+            if(!listening)return;
+            for(var device:added)if(device.isSink())outputTypes.put(device.getId(),device.getType());
+            routeChanged();
+        }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed){
+            if(!listening)return;
+            for(var device:removed)if(device.isSink())outputTypes.delete(device.getId());
+            routeChanged();
+        }
     };
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent intent){
@@ -134,7 +146,7 @@ final class MediaWaveFeature {
             if(!next){
                 // Cancel audio before touching optional native UI/receiver contracts.
                 Run previous=run;run=null;request=null;cancelTrackWait();
-                if(previous!=null){previous.loop.request(null);previous.thread.quitSafely();}
+                if(previous!=null){previous.bluetooth.close();previous.loop.request(null);previous.thread.quitSafely();}
                 try{stopListening();}finally{stopOutput();}
             }
             for(var plugin:plugins)try{plugin.enabled(next);}
@@ -179,6 +191,7 @@ final class MediaWaveFeature {
             try{context.unregisterReceiver(screen);}catch(IllegalArgumentException ignored){ }
         }
         playbacks=List.of();
+        outputTypes.clear();
         if(media!=null)try{media.unregisterCallback(mediaCallback);}catch(RuntimeException|LinkageError ignored){ }
         media=null;selected=null;playing=false;resting=false;uid=-1;continuity.clear();
     }
@@ -242,6 +255,12 @@ final class MediaWaveFeature {
                 if(visible)next=playback();
                 else waitingVisibility=true;
             }
+            String wait = !capsuleAvailable || !playing ? null : waitingVisibility ? "native waveform view unavailable"
+                    : visible && next == null ? playbackBlocker : null;
+            if (!java.util.Objects.equals(lastCaptureWait, wait)) {
+                lastCaptureWait = wait;
+                if (wait != null && run != null) run.detail(DiagnosticPoint.State.WAITING, "waiting="+wait);
+            }
             if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG)){
                 String state="Realtime media waveform readiness listening="+listening+" screen="+screenReady
                         +" playing="+playing+" source="+(uid>=0)+" visible="+visible+" route="+(next!=null)+" card="+!cards.isEmpty()+" custom="+continuity.custom()+" renderer="+rendering+" waitView="+waitingVisibility;
@@ -291,10 +310,12 @@ final class MediaWaveFeature {
             // A short handoff may have no track. Persistent ambiguity/capture restrictions
             // must still fall back instead of leaving a frozen imitation of live audio.
             module.report(DiagnosticPoint.MEDIA_WAVE_CAPTURE, DiagnosticPoint.State.NATIVE);
+            if (run != null) run.detail(DiagnosticPoint.State.NATIVE, "fallback="+playbackBlocker);
             continuity.fallback();stopOutput();
         }catch(RuntimeException|LinkageError error){unavailable("Media waveform track unavailable");}
     }
     private MediaWaveCapture.Request playback(){
+        playbackBlocker=null;
         AudioPlaybackConfiguration found=null;
         boolean allowOutputMix=options.mixCompatibility();
         for(var config:playbacks){
@@ -305,37 +326,54 @@ final class MediaWaveFeature {
             boolean capturable=attributes.getAllowedCapturePolicy()!=AudioAttributes.ALLOW_CAPTURE_BY_NONE;
             if(!capturable)allowOutputMix=false;
             if(client!=uid)continue;
-            if(attributes.getUsage()!=AudioAttributes.USAGE_MEDIA || !capturable)return null;
-            if(found!=null)return null;found=config; // ambiguous/cross-faded streams retain OEM
+            if(attributes.getUsage()!=AudioAttributes.USAGE_MEDIA)return blockedTrack("non-media track in selected session");
+            if(!capturable)return blockedTrack("track disallows capture");
+            if(found!=null)return blockedTrack("multiple active tracks for selected app");
+            found=config;
         }
-        if(found==null)return null;
-        int id=(int)Reflect.call(sessionId,found);if(id<=0)return null;
-        int route=31*(31*routeEpoch+continuity.epoch())+Arrays.hashCode((int[])Reflect.get(devices,found));
+        if(found==null)return blockedTrack("no active track for selected app");
+        int id=(int)Reflect.call(sessionId,found);if(id<=0)return blockedTrack("private audio session unavailable");
+        int[] ports=(int[])Reflect.get(devices,found);
+        int route=31*(31*routeEpoch+continuity.epoch())+Arrays.hashCode(ports);
         int player=playerInterface==null?0:(int)Reflect.call(playerInterface,found);
-        return new MediaWaveCapture.Request(uid,id,route,player,allowOutputMix);
+        return new MediaWaveCapture.Request(uid,id,route,player,allowOutputMix,options.legacyPrivate(),
+                MediaWaveOutput.resolve(ports,outputTypes::get));
     }
+    private MediaWaveCapture.Request blockedTrack(String reason) { playbackBlocker=reason;return null; }
     private void ensureRun()throws ReflectiveOperationException{
-        if(run==null)run=new Run(new AndroidMediaWaveBackend(()->module.config.extras().waveOptions(),message->{
-            if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))module.info(message);
-        }));
+        if(run==null)run=new Run();
     }
     private final class Run{
         final HandlerThread thread=new HandlerThread("ColorOS-MediaWave",Process.THREAD_PRIORITY_BACKGROUND);
         final Handler handler;
         final MediaWaveCapture loop;
-        Run(MediaWaveCapture.Backend backend){
+        final MediaWaveBluetooth bluetooth;
+        Run()throws ReflectiveOperationException{
+            bluetooth=new MediaWaveBluetooth(context);
+            AudioManager manager=audio;
+            var backend=new AndroidMediaWaveBackend(()->module.config.extras().waveOptions(),message->{
+                if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))module.info(message);
+            },message->detail(DiagnosticPoint.State.WAITING,message),()->MediaWaveOutput.mediaPolicy(manager));
             thread.start();handler=new Handler(thread.getLooper());
             loop=new MediaWaveCapture(new MediaWaveCapture.Scheduler(){
                 public void post(Runnable action,long delay){handler.postDelayed(action,delay);}
                 public void remove(Runnable action){handler.removeCallbacks(action);}
             },backend,(ticket,levels)->main.post(()->accept(this,ticket,levels)),
-                    (ticket,reason)->main.post(()->fallback(this,ticket,reason)));
+                    (ticket,reason)->main.post(()->fallback(this,ticket,reason)),
+                    error->DiagnosticReporter.failure(DiagnosticPoint.MEDIA_WAVE_CAPTURE,error),
+                    request->module.config.extras().waveOptions().displayDelayMs(backend.presentationOutput()));
             loop.interval(options.intervalMs());
+            bluetooth.start();
+        }
+        void detail(DiagnosticPoint.State state,String value) {
+            DiagnosticReporter.detail(DiagnosticPoint.MEDIA_WAVE_CAPTURE,state,
+                    value+" active-a2dp="+bluetooth.current());
         }
     }
     private void fallback(Run source,long ticket,String reason){
         if(run==source && ticket==source.loop.generation()){
             module.report(DiagnosticPoint.MEDIA_WAVE_CAPTURE,DiagnosticPoint.State.NATIVE);
+            source.detail(DiagnosticPoint.State.NATIVE,"fallback="+reason);
             continuity.fallback();stopOutput();module.info("Realtime media waveform fallback: "+reason);
         }
     }
@@ -344,7 +382,10 @@ final class MediaWaveFeature {
                 || ticket!=source.loop.generation() || request==null)return;
         if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))trace.sample(SystemClock.uptimeMillis(),levels);
         envelope.sample(levels);
-        if (!continuity.custom()) module.report(DiagnosticPoint.MEDIA_WAVE_CAPTURE, DiagnosticPoint.State.ACTIVE);
+        if (!continuity.custom()) {
+            module.report(DiagnosticPoint.MEDIA_WAVE_CAPTURE, DiagnosticPoint.State.ACTIVE);
+            source.detail(DiagnosticPoint.State.ACTIVE,"capture delivering spectrum");
+        }
         continuity.sampled();
         if(!rendering){
             rendering=true;
@@ -425,7 +466,12 @@ final class MediaWaveFeature {
         rendering=false;envelope.reset();stopFrames();
     }
     private void unavailable(String reason){
-        if(run!=null)run.loop.request(null);request=null;blocked=true;cancelTrackWait();stopOutput();module.info(reason+"; OEM animation retained");
+        if(run!=null){
+            run.loop.request(null);
+            run.detail(DiagnosticPoint.State.FAILED,"fallback="+reason);
+            run.bluetooth.close();
+        }
+        request=null;blocked=true;cancelTrackWait();stopOutput();module.info(reason+"; OEM animation retained");
     }
     void renderFailure(){if(Looper.myLooper()==Looper.getMainLooper())unavailable("Media waveform rendering unavailable");else main.post(()->unavailable("Media waveform rendering unavailable"));}
     boolean rendering(){return rendering;}

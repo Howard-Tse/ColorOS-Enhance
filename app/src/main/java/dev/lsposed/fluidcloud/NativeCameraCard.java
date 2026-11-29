@@ -55,6 +55,8 @@ final class NativeCameraCard {
     private final NativeCardMaterial materials = new NativeCardMaterial();
     private final WeakHashMap<View, Elevation> elevations = new WeakHashMap<>();
     private final java.util.Set<View> mutedBlur = java.util.Collections.newSetFromMap(new WeakHashMap<>());
+    private final WeakHashMap<View, Float> handoffDarkness = new WeakHashMap<>();
+    private boolean handoffBlurAvailable = true;
     private boolean aligning;
     private record Position(float nativeY, float appliedY, int inset, boolean enabled) { }
     private record Margin(int nativeTop, int appliedTop) { }
@@ -327,6 +329,19 @@ final class NativeCameraCard {
         Rect current = cameraAnchor(container);
         return current != null && !current.isEmpty() ? current : openAnchors.get(container);
     }
+    View cameraAnchoredLeadingCard() {
+        for (var entry : positions.entrySet()) {
+            ViewGroup list = entry.getKey();
+            if (list == null || entry.getValue().inset() <= 0 || !list.isAttachedToWindow()) continue;
+            for (int i = 0; i < list.getChildCount(); i++) {
+                View card = list.getChildAt(i);
+                if (cardType.isInstance(card) && itemPosition(list, card) == 0 && card.getWidth() > 0)
+                    return card;
+            }
+        }
+        return null;
+    }
+
     private Morph morphFor(View card, Rect mask, boolean enabled) {
         Rect camera = cameraFor(card, enabled);
         if (camera == null) return null;
@@ -410,26 +425,59 @@ final class NativeCameraCard {
             if (blurBackgroundType.isInstance(group.getChildAt(i))) return group.getChildAt(i);
         return null;
     }
+    void updateHandoffMaterial(View card, double darkness) {
+        if (darkness > 0 && headers.containsKey(card)) handoffDarkness.put(card, (float) darkness);
+        else handoffDarkness.remove(card);
+        float blend = materialBlend(card, surfaceBlend(card, true));
+        updateHeader(card, blend);
+        updateHandoffBlur(card, blend);
+    }
+    private float materialBlend(View card, float geometryBlend) {
+        return Math.min(geometryBlend, 1f - handoffDarkness.getOrDefault(card, 0f));
+    }
+    private void updateHandoffBlur(View card, float blend) {
+        if (!handoffBlurAvailable) return;
+        View background = blurBackground(card);
+        if (background == null) return;
+        try {
+            // The native background blur has its own alpha and radius, driven by
+            // CardView.setAlpha. A render-node transition alpha alone misses it.
+            Reflect.call(blurAlpha, background,
+                    card.getAlpha() * card.getTransitionAlpha() * blend);
+            if (blend < 1f) mutedBlur.add(card);
+        } catch (RuntimeException | LinkageError unavailable) {
+            handoffBlurAvailable = false;
+            android.util.Log.w("COSCameraHandoff", "Native card blur opacity unavailable", unavailable);
+        }
+    }
     void updateSurface(View card, boolean enabled) {
         float blend = surfaceBlend(card, enabled);
+        float material = materialBlend(card, blend);
         updateMaterialOutline(card);
-        var reference = headers.get(card);
-        CameraHeaderSurface header = reference == null ? null : reference.get();
-        if (header != null) { sizePaintLayer(header, card); header.update(blend); }
-        if (blend >= 1) { restoreSurface(card); return; }
-        float current = card.getElevation(); Elevation previous = elevations.get(card);
-        float nativeValue = previous != null && current == previous.appliedValue() ? previous.nativeValue() : current;
-        float value = nativeValue * blend;
-        elevations.put(card, new Elevation(nativeValue, value));
-        if (current != value) card.setElevation(value);
+        updateHeader(card, material);
+        if (blend >= 1) restoreElevation(card);
+        else {
+            float current = card.getElevation(); Elevation previous = elevations.get(card);
+            float nativeValue = previous != null && current == previous.appliedValue() ? previous.nativeValue() : current;
+            float value = nativeValue * blend;
+            elevations.put(card, new Elevation(nativeValue, value));
+            if (current != value) card.setElevation(value);
+        }
+        if (handoffDarkness.containsKey(card)) { updateHandoffBlur(card, material); return; }
+        if (blend >= 1) { restoreBlur(card); return; }
         View background = blurBackground(card);
         if (background != null) {
             mutedBlur.add(card);
             Reflect.call(blurAlpha, background, card.getAlpha() * blend);
         }
     }
+    private void updateHeader(View card, float blend) {
+        var reference = headers.get(card);
+        CameraHeaderSurface header = reference == null ? null : reference.get();
+        if (header != null) { sizePaintLayer(header, card); header.update(blend); }
+    }
     void drawSurface(View card, android.graphics.Canvas canvas, boolean enabled) {
-        float blend = surfaceBlend(card, enabled);
+        float blend = materialBlend(card, surfaceBlend(card, enabled));
         if (blend < 1) canvas.drawColor(android.graphics.Color.argb(Math.round((1 - blend) * 255), 0, 0, 0));
         // At rest the native material owns the entire surface. A permanent
         // black header would split template highlights even below the OEM glow.
@@ -495,8 +543,15 @@ final class NativeCameraCard {
         materials.resize(background.getForeground(), bounds.width(), bounds.height());
     }
     private void restoreSurface(View card) {
+        handoffDarkness.remove(card);
+        restoreElevation(card);
+        restoreBlur(card);
+    }
+    private void restoreElevation(View card) {
         Elevation elevation = elevations.remove(card);
         if (elevation != null && card.getElevation() == elevation.appliedValue()) card.setElevation(elevation.nativeValue());
+    }
+    private void restoreBlur(View card) {
         if (mutedBlur.remove(card)) {
             View background = blurBackground(card);
             if (background != null) Reflect.call(blurAlpha, background, card.getAlpha());
@@ -504,7 +559,7 @@ final class NativeCameraCard {
     }
     private void restoreSurfaces(View ancestor) {
         var cards = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<View, Boolean>());
-        cards.addAll(elevations.keySet()); cards.addAll(mutedBlur);
+        cards.addAll(elevations.keySet()); cards.addAll(mutedBlur); cards.addAll(handoffDarkness.keySet());
         for (View card : cards) if (card != null && (ancestor == null || within(card, ancestor))) restoreSurface(card);
     }
     private void updateChildren(ViewGroup container, boolean enabled) {
@@ -763,7 +818,7 @@ final class NativeCameraCard {
         if (header.getParent() != card) return;
         if (card.indexOfChild(header) != card.getChildCount() - 1) header.bringToFront();
         sizePaintLayer(header, card);
-        header.update(surfaceBlend(card, true));
+        header.update(materialBlend(card, surfaceBlend(card, true)));
     }
     private static void sizePaintLayer(View layer, View card) {
         if (layer.getWidth() != card.getWidth() || layer.getHeight() != card.getHeight())

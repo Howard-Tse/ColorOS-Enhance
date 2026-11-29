@@ -127,7 +127,7 @@ private fun DiagnosticsScreen(activity: DiagnosticsActivity) {
                     val sdk = SeedlingSdkDiagnostics.request(app, options.interfaces)
                     val report = buildString {
                         appendLine("ColorOS 增强 · 模块诊断")
-                        appendLine("格式 2")
+                        appendLine("格式 3")
                         appendLine("导出时间 ${reportTime.format(Instant.ofEpochMilli(now))}")
                         appendLine(current.service)
                         appendLine()
@@ -140,7 +140,11 @@ private fun DiagnosticsScreen(activity: DiagnosticsActivity) {
                             }
                         }
                         appendLine("\n最近事件（最近 ${options.duration.toMinutes()} 分钟，${events.size} 条）")
-                        for (entry in events) appendLine("${reportTime.format(Instant.ofEpochMilli(entry.time()))} ${entry.point().scope.label} ${entry.point().name} ${entry.state().name}")
+                        for (entry in events) {
+                            append("${reportTime.format(Instant.ofEpochMilli(entry.time()))} ${entry.point().scope.label} ${entry.point().name} ${entry.state().name}")
+                            if (entry.detail().isNotEmpty()) append(" · ${entry.detail()}")
+                            appendLine()
+                        }
                         if (options.interfaces) {
                             appendLine("\ninterfaces/ 包含已安装系统组件中选定的 DEX 类、成员和关键指令的符号引用。")
                             appendLine("候选类缺失可能是固件差异，接口清单与 Hook 的实际运行状态应一起查看。")
@@ -182,7 +186,7 @@ private fun DiagnosticsScreen(activity: DiagnosticsActivity) {
                     SwitchPreference(includeInterfaces, { includeInterfaces = it }, "同时导出系统接口",
                         summary = "附加系统组件中的关键类、方法签名、字段和代码引用。")
                     BasicComponent(title = if (saving) "正在保存…" else "保存诊断包", enabled = !saving,
-                        summary = "ZIP 内包含固件、组件版本和最多 512 条模块事件。",
+                        summary = "ZIP 内包含固件、组件版本和最多 512 条模块事件，含已记录的回退原因与异常位置。",
                         onClick = { picker.launch("ColorOS-Enhance-diagnostics.zip") })
                 } }
                 for (host in DiagnosticPoint.Scope.entries) {

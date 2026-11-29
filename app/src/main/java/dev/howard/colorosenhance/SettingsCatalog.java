@@ -96,8 +96,20 @@ public final class SettingsCatalog {
         items.add(new Item("媒体实时律动参数",MediaWaveOptions.MIX_COMPATIBILITY_KEY,"音效兼容采样",
                 "遇到音效冲突时尝试采集系统输出混音。柱高可能受其他应用声音影响，也可能影响硬件卸载并增加耗电。",false,
                 null,0,0,0,1,1,"",new Visibility("realtime_media_wave",true),null));
+        items.add(new Item("媒体实时律动参数",MediaWaveOptions.LEGACY_PRIVATE_KEY,"旧版独立采样",
+                "使用兼容模式加入前的独立音轨路径，启用期间停用音效兼容采样。可能影响第三方音效。",false,
+                null,0,0,0,1,1,"",new Visibility("realtime_media_wave",true),null));
         items.add(waveNumber("wave_interval_ms","读取间隔","间隔越短，采样与频谱计算越频繁，可能更耗电。默认 80 ms。",
                 defaults.intervalMs(), MediaWaveOptions.INTERVAL_MIN_MS, MediaWaveOptions.INTERVAL_MAX_MS, MediaWaveOptions.INTERVAL_STEP_MS, "ms"));
+        items.add(waveNumber(MediaWaveOptions.BLUETOOTH_DELAY_KEY,"蓝牙显示延迟",
+                "使用蓝牙音频输出时，为六柱额外延后显示。若画面先于声音变化，可以增加此值。默认 60 ms。",
+                defaults.bluetoothDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
+        items.add(waveNumber(MediaWaveOptions.WIRED_DELAY_KEY,"有线／USB 显示延迟",
+                "使用有线耳机、USB 耳机或解码器时，为六柱额外延后显示。默认 0 ms。",
+                defaults.wiredDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
+        items.add(waveNumber(MediaWaveOptions.SPEAKER_DELAY_KEY,"扬声器显示延迟",
+                "使用手机内置扬声器时，为六柱额外延后显示。默认 0 ms。",
+                defaults.speakerDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
         items.add(waveNumber("wave_sensitivity","灵敏度","调整六个频段的整体柱高。",
                 defaults.sensitivityPercent(), MediaWaveOptions.SENSITIVITY_MIN_PERCENT, MediaWaveOptions.SENSITIVITY_MAX_PERCENT, MediaWaveOptions.SENSITIVITY_STEP_PERCENT, "%"));
         items.add(waveNumber("wave_attack_ms","上升平滑时间","越小越快跟随声音增强，越大越平缓。",
@@ -213,7 +225,9 @@ public final class SettingsCatalog {
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
         if ("notification_popup_seconds".equals(key) || "notification_capsule_max_dp".equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
-        if(key.startsWith("wave_"))return Boolean.TRUE.equals(values.get("realtime_media_wave"));
+        if(key.startsWith("wave_"))return Boolean.TRUE.equals(values.get("realtime_media_wave"))
+                && !(MediaWaveOptions.MIX_COMPATIBILITY_KEY.equals(key)
+                && Boolean.TRUE.equals(values.get(MediaWaveOptions.LEGACY_PRIVATE_KEY)));
         if (CapsuleMarqueeOptions.ENABLED.equals(key)) return true;
         if (key.startsWith("capsule_marquee_")) return Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
         if ("capsule_height_percent".equals(key)) return Boolean.TRUE.equals(values.get("capsule_size_enabled"));

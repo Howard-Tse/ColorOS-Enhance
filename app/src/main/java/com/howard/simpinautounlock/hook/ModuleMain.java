@@ -61,6 +61,7 @@ public final class ModuleMain extends XposedModule {
             SafeLog.runtimeBoundary(PinStorageTraceEvent.PHONE_RUNTIME_READY_EARLY);
         } catch (Throwable error) {
             DiagnosticReporter.report(DiagnosticPoint.SIM, DiagnosticPoint.State.FAILED);
+            DiagnosticReporter.failure(DiagnosticPoint.SIM, error);
             SafeLog.failure("PHONE_RUNTIME_INIT_FAILED");
         }
     }

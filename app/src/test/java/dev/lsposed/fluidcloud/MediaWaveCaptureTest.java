@@ -17,11 +17,12 @@ public class MediaWaveCaptureTest {
         void next(){delays.removeFirst();tasks.removeFirst().run();}
     }
     private static final class Backend implements MediaWaveCapture.Backend {
-        boolean safe=true,readable=true,unsafe,effectConflict,outputMix;int checks,opens,closes,reads,notReady,transientReads,warmupReads;Runnable duringCheck=()->{},duringOpen=()->{};
+        boolean safe=true,readable=true,unsafe,effectConflict,effectBusy,outputMix;int checks,opens,closes,reads,notReady,transientReads,warmupReads;Runnable duringCheck=()->{},duringOpen=()->{};
         final List<String> events=new ArrayList<>();
         public boolean safe(MediaWaveCapture.Request request){checks++;duringCheck.run();return safe;}
         public MediaWaveCapture.Route route(MediaWaveCapture.Request request)throws Exception{
             if(effectConflict){checks++;return MediaWaveCapture.Route.EFFECT_CONFLICT;}
+            if(effectBusy){checks++;return MediaWaveCapture.Route.EFFECT_BUSY;}
             if(outputMix){checks++;return MediaWaveCapture.Route.SAFE_OUTPUT_MIX;}
             if(unsafe){checks++;duringCheck.run();return MediaWaveCapture.Route.UNSAFE;}
             return MediaWaveCapture.Backend.super.route(request);
@@ -71,6 +72,45 @@ public class MediaWaveCaptureTest {
         var f=new Fixture();f.backend.safe=false;f.capture.request(A);f.clock.next();
         f.capture.request(null);while(!f.clock.tasks.isEmpty())f.clock.next();
         assertEquals(1,f.backend.checks);assertEquals(0,f.backend.opens);
+    }
+
+    @Test public void additionalDisplayDelayIsIndependentOfSamplingAndUpdatesWithoutReopening(){
+        Clock clock=new Clock();Backend backend=new Backend();
+        List<Long> displayed=new ArrayList<>();int[] delay={60};
+        var capture=new MediaWaveCapture(clock,backend,(ticket,levels)->displayed.add(clock.now()),
+                (ticket,reason)->fail(reason),error->fail(error.toString()),request->delay[0]);
+        capture.request(A);clock.next();
+        assertTrue(displayed.isEmpty());
+        assertEquals(List.of(60L,80L),clock.delays);
+        clock.time=60;clock.next();
+        clock.time=80;clock.next();
+        delay[0]=0;
+        clock.time=140;clock.next(); // The old timing must not publish a queued frame.
+        clock.time=160;clock.next();
+        assertEquals(List.of(60L,160L),displayed);
+        assertEquals(1,backend.opens);
+    }
+
+    @Test public void pausingOrChangingTracksCancelsDelayedLevelsBeforeTheyCanBeDrawn(){
+        for(var next:new MediaWaveCapture.Request[]{null,B}){
+            Clock clock=new Clock();Backend backend=new Backend();
+            List<Long> displayed=new ArrayList<>();
+            var capture=new MediaWaveCapture(clock,backend,(ticket,levels)->displayed.add(ticket),
+                    (ticket,reason)->fail(reason),error->fail(error.toString()),request->60);
+            capture.request(A);clock.next();
+            long newTicket=capture.request(next);
+            clock.time=60;clock.next(); // Even an old timer that runs before the worker's stop cannot publish.
+            clock.time=80;clock.next(); // Old sample exits against the new generation.
+            clock.next();
+            if(next==null){
+                assertTrue(displayed.isEmpty());
+                assertTrue(clock.tasks.isEmpty());
+            }else{
+                clock.time=140;clock.next();
+                assertEquals(List.of(newTicket),displayed);
+            }
+            assertEquals(1,backend.closes);
+        }
     }
     @Test public void initialNoInitRecoversWithoutRequiringPauseOrAnotherCapsuleAppearance(){
         var f=new Fixture();f.backend.notReady=2;f.capture.request(A);
@@ -154,6 +194,19 @@ public class MediaWaveCaptureTest {
         f.capture.request(null);f.clock.next();
         f.backend.effectConflict=false;f.capture.request(A);f.clock.next();
         assertEquals(2,f.backend.checks);assertEquals(1,f.backend.opens);assertEquals(1,f.outputs);
+    }
+    @Test public void releasingAnOccupiedEffectCanResumeTheSamePlayingTrack(){
+        var f=new Fixture();f.backend.effectBusy=true;long ticket=f.capture.request(A);f.clock.next();f.clock.next();
+        assertEquals(2,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(1,f.fallbacks);
+        f.backend.effectBusy=false;f.clock.next();
+        assertEquals(ticket,f.capture.generation());assertEquals(1,f.backend.opens);assertEquals(1,f.outputs);
+    }
+    @Test public void aBusyEffectThatNeverReleasesExhaustsTheSharedBudgetWithoutOpening(){
+        var f=new Fixture();f.backend.effectBusy=true;f.capture.request(A);
+        while(!f.clock.tasks.isEmpty())f.clock.next();
+        assertEquals(6,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(1,f.fallbacks);
+        f.capture.request(null);f.clock.next();f.capture.request(A);f.clock.next();
+        assertEquals(6,f.backend.checks);assertTrue(f.clock.tasks.isEmpty());
     }
     @Test public void outputMixNeedsConsentAndTurningItOffClosesTheExistingCapture(){
         var f=new Fixture();f.backend.outputMix=true;

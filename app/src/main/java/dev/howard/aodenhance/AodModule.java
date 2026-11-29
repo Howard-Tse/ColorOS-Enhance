@@ -57,6 +57,9 @@ public final class AodModule extends XposedModule {
     }
     void info(String message) { log(Log.INFO, "AodEnhance", message); }
     void warnOnce(String feature, Throwable error) {
-        if (warned.add(feature)) log(Log.WARN, "AodEnhance", feature, error);
+        if (warned.add(feature)) {
+            DiagnosticReporter.failure(DiagnosticPoint.AOD, error);
+            log(Log.WARN, "AodEnhance", feature, error);
+        }
     }
 }

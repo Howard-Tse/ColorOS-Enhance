@@ -17,12 +17,16 @@ import java.util.concurrent.TimeUnit;
 
 /** Process-local, batched diagnostics. Hook and frame callbacks never perform I/O. */
 public final class DiagnosticReporter {
-    private record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long elapsed) { }
+    private record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long elapsed, String detail) { }
+    private record Detail(DiagnosticPoint point, DiagnosticPoint.State state, String text) { }
+    static final int MAX_DETAIL = 700;
     private static final int MAX_PENDING = 96;
     private static final long MIN_INTERVAL_MS = 1_000;
     private static final Binder PROCESS = new Binder();
     private static final ArrayDeque<Signal> pending = new ArrayDeque<>();
     private static final EnumMap<DiagnosticPoint, Signal> last = new EnumMap<>(DiagnosticPoint.class);
+    private static final java.util.LinkedHashMap<Detail, Long> recentDetails =
+            new java.util.LinkedHashMap<>(16, .75f, true);
     private static final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1, task -> {
         Thread thread = new Thread(task, "coloros-diagnostics");
         thread.setDaemon(true);
@@ -40,18 +44,48 @@ public final class DiagnosticReporter {
 
     private DiagnosticReporter() { }
 
-    static void execute(Runnable task) { worker.execute(task); }
+    public static void execute(Runnable task) { worker.execute(task); }
 
     public static synchronized void report(DiagnosticPoint point, DiagnosticPoint.State state) {
         long now = SystemClock.elapsedRealtime();
         Signal previous = last.get(point);
         if (previous != null && previous.state == state) return;
-        Signal next = new Signal(point, state, now);
+        Signal next = new Signal(point, state, now, "");
         last.put(point, next);
         // Coalesce a burst for a single probe while retaining its final state.
         if (previous != null && now - previous.elapsed < MIN_INTERVAL_MS) pending.remove(previous);
+        enqueue(next);
+    }
+
+    /** Adds bounded technical context to history without changing the live Hook state. */
+    public static synchronized void detail(DiagnosticPoint point, DiagnosticPoint.State state, String detail) {
+        if (!validDetail(detail) || detail.isEmpty()) return;
+        long now = SystemClock.elapsedRealtime();
+        var key = new Detail(point, state, detail);
+        Long previous = recentDetails.get(key);
+        long interval = state == DiagnosticPoint.State.FAILED ? 15_000 : MIN_INTERVAL_MS;
+        if (previous != null && now - previous < interval) return;
+        recentDetails.put(key, now);
+        if (recentDetails.size() > MAX_PENDING) recentDetails.pollFirstEntry();
+        enqueue(new Signal(point, state, now, detail));
+    }
+
+    public static void failure(DiagnosticPoint point, Throwable error) {
+        if (error == null) return;
+        try { detail(point, DiagnosticPoint.State.FAILED, DiagnosticFailure.describe(error)); }
+        catch (RuntimeException | LinkageError ignored) { /* Never interrupt error recovery. */ }
+    }
+
+    static boolean validDetail(String detail) {
+        if (detail == null || detail.length() > MAX_DETAIL) return false;
+        for (int i = 0; i < detail.length(); i++)
+            if (detail.charAt(i) < ' ' || detail.charAt(i) > '~') return false;
+        return true;
+    }
+
+    private static void enqueue(Signal signal) {
         if (pending.size() == MAX_PENDING) pending.removeFirst();
-        pending.addLast(next);
+        pending.addLast(signal);
         retries = 0;
         schedule(650);
     }
@@ -78,12 +112,15 @@ public final class DiagnosticReporter {
             else if (context != null) {
                 Bundle request = new Bundle();
                 String[] points = new String[batch.size()], states = new String[points.length];
+                String[] details = new String[points.length];
                 long[] times = new long[points.length];
                 for (int i = 0; i < batch.size(); i++) {
                     Signal signal = batch.get(i);
                     points[i] = signal.point.name(); states[i] = signal.state.name(); times[i] = signal.elapsed;
+                    details[i] = signal.detail;
                 }
                 request.putStringArray("points", points); request.putStringArray("states", states);
+                request.putStringArray("details", details);
                 request.putLongArray("times", times); request.putBinder("process", PROCESS);
                 Bundle response = context.getContentResolver().call(DiagnosticProvider.URI, "record",
                         batch.getFirst().point.scope.name(), request);

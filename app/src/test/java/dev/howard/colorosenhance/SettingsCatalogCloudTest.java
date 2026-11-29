@@ -50,7 +50,7 @@ public class SettingsCatalogCloudTest {
     @Test public void cloudCatalogContainsThreeScenePairsWithOemDefaults() {
         SettingsCatalog.Group cloud = SettingsCatalog.find("cloud");
         assertNotNull(cloud);
-        assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_interval_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused", "capsule_size_enabled", "capsule_height_percent",
+        assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused", "capsule_size_enabled", "capsule_height_percent",
                 "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats", "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
                 "capsule_offset_x_dp", "capsule_offset_y_dp", "capsule_landscape_offset_x_dp", "capsule_landscape_offset_y_dp",
@@ -180,7 +180,8 @@ public class SettingsCatalogCloudTest {
     }
     @Test public void spectrumParametersAreNumericControlsGatedOnlyByTheMediaSwitch(){
         var on=Map.<String,Object>of("enabled",true,"realtime_media_wave",true);
-        for(String key:List.of("wave_interval_ms","wave_sensitivity","wave_attack_ms","wave_release_ms")){
+        for(String key:List.of("wave_interval_ms","wave_sensitivity","wave_attack_ms","wave_release_ms",
+                "wave_bluetooth_delay_ms","wave_wired_delay_ms","wave_speaker_delay_ms")){
             var value=item(key);assertTrue(value.valueOnly());assertTrue(value.valueEnabled(on));assertTrue(value.visible(on));
             assertFalse(value.visible(Map.of()));assertTrue(SettingsCatalog.controlEnabled("cloud",key,on));
             assertFalse(SettingsCatalog.controlEnabled("cloud",key,Map.of("enabled",true,"unbind_status_bar",true)));
@@ -192,6 +193,9 @@ public class SettingsCatalogCloudTest {
         assertEquals(5, item("wave_sensitivity").min());assertEquals(500, item("wave_sensitivity").max());
         assertEquals(5, item("wave_attack_ms").min());assertEquals(1000, item("wave_attack_ms").max());
         assertEquals(10, item("wave_release_ms").min());assertEquals(2000, item("wave_release_ms").max());
+        assertEquals(60, item("wave_bluetooth_delay_ms").valueDefault());
+        assertEquals(0, item("wave_wired_delay_ms").valueDefault());
+        assertEquals(0, item("wave_speaker_delay_ms").valueDefault());
         assertFalse(item("wave_hold_paused").defaultFlag());assertTrue(item("wave_hold_paused").visible(on));
         assertTrue(SettingsCoordinator.validValue("cloud","wave_hold_paused",true));
         var compatibility=item("wave_mix_compatibility");

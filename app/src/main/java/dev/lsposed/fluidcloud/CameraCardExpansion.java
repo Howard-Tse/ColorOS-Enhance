@@ -1,6 +1,7 @@
 package dev.lsposed.fluidcloud;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -151,6 +152,7 @@ final class CameraCardExpansion {
                         safe(() -> result[0] = nativeCard.intrinsicHeight((View) chain.getThisObject(), nativeHeight, true));
                     return result[0];
                 }));
+                installCapsuleHandoff(loader, nativeCard, view, hooks);
                 hooks.add(module.hook(nativeCard.detach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     safe(() -> nativeCard.detached((ViewGroup) chain.getThisObject()));
                     return chain.proceed();
@@ -197,13 +199,20 @@ final class CameraCardExpansion {
                 }));
                 // This legacy CardView inherits FrameLayout dispatchDraw. Its camera surfaces
                 // are already reconciled by the container pre-draw callback.
+                NativeCardGlass cardGlass = glass;
                 if (!nativeCard.alternateLegacy) hooks.add(module.hook(nativeCard.foreground).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     View owner = (View) chain.getThisObject();
-                    if (!failed && nativeCard.cardType.isInstance(owner) && enabled())
+                    if (failed || !nativeCard.cardType.isInstance(owner)) return chain.proceed();
+                    boolean fromCamera = enabled();
+                    if (fromCamera)
                         safe(() -> nativeCard.beforeDraw(owner, true));
+                    NativeFlashlightBeam.Frame beam = cardGlass != null && Looper.myLooper() == Looper.getMainLooper()
+                            ? cardGlass.prepareBeam(owner, fromCamera) : null;
                     // The header is the last child. Native dispatchDraw renders
                     // its own spotlight afterwards, so one highlight spans both.
-                    return chain.proceed();
+                    Object result = chain.proceed();
+                    if (beam != null) cardGlass.drawBeam(beam, (Canvas) chain.getArg(0));
+                    return result;
                 }));
                 hooks.add(module.hook(nativeCard.cardAlpha).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     Object result = chain.proceed();
@@ -241,6 +250,17 @@ final class CameraCardExpansion {
                 for (var hook : hooks) hook.unhook();
                 module.error("Camera card contract unavailable; native card behavior retained", error);
             }
+        }
+    }
+    private void installCapsuleHandoff(ClassLoader loader, NativeCameraCard cards, View capsuleRoot,
+                                       ArrayList<XposedInterface.HookHandle> hooks) {
+        int start = hooks.size();
+        try {
+            new NativeCapsuleCardHandoff(loader).install(module, cards, capsuleRoot, this::enabled, hooks);
+            module.info("Native camera capsule handoff installed");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            while (hooks.size() > start) hooks.removeLast().unhook();
+            module.error("Native camera capsule handoff contract unavailable", unavailable);
         }
     }
     private NativeInstantCameraCard installInstant(ClassLoader loader, NativeCameraCard cards,
