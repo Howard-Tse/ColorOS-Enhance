@@ -7,11 +7,11 @@ import java.util.function.ToIntFunction;
 /** One serialized worker and effect, bounded user capture interval; no UI-thread audio calls. */
 final class MediaWaveCapture {
     record Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
-                   MediaWaveOutput output) {
+                   MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy) {
         Request(int uid,int session,int route){this(uid,session,route,0);}
         Request(int uid,int session,int route,int player){this(uid,session,route,player,false);}
         Request(int uid,int session,int route,int player,boolean allowOutputMix){
-            this(uid,session,route,player,allowOutputMix,false,MediaWaveOutput.UNKNOWN);
+            this(uid,session,route,player,allowOutputMix,false,MediaWaveOutput.UNKNOWN,false,false);
         }
         Request {
             if(uid<0 || session<=0)throw new IllegalArgumentException("A private playback session is required");

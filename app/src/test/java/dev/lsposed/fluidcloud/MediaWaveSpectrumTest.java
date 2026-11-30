@@ -64,8 +64,23 @@ public class MediaWaveSpectrumTest {
         assertTrue(levels.e() > 0);
         assertEquals(0, levels.f(), 0);
     }
+    @Test public void highRateMixerKeepsResolvedBandsEvenWhenTheLowestBandHasNoBins() {
+        int[] bins = {0, 1, 3, 6, 15, 36};
+        for (int rate : new int[]{176_400_000, 192_000_000}) {
+            var spectrum = new MediaWaveSpectrum(rate);
+            for (int band = 1; band < bins.length; band++) {
+                byte[] fft = new byte[1024];
+                fft[2 * bins[band]] = 50;
+                var levels = spectrum.read(fft, 100);
+                for (int i = 0; i < bins.length; i++) {
+                    if (i == band) assertTrue(levels.at(i) > 0);
+                    else assertEquals(0, levels.at(i), 0);
+                }
+            }
+        }
+    }
     @Test public void unknownOrUnresolvableRatesAndWrongCaptureSizeFailClosed(){
-        for(int rate:new int[]{0,-1,48_000,192_000_000})try{new MediaWaveSpectrum(rate);fail();}catch(IllegalArgumentException expected){ }
+        for(int rate:new int[]{0,-1,48_000,384_000_000})try{new MediaWaveSpectrum(rate);fail();}catch(IllegalArgumentException expected){ }
         try{new MediaWaveSpectrum(48_000_000).read(new byte[256],100);fail();}catch(IllegalArgumentException expected){ }
     }
 }

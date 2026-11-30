@@ -22,13 +22,17 @@ final class MediaWaveBluetooth extends BroadcastReceiver implements BluetoothPro
     private static final String PRIVILEGED = "android.permission.BLUETOOTH_PRIVILEGED";
     private static final String A2DP_ACTION = "android.bluetooth.a2dp.profile.action.";
     private final Context context;
+    private final Runnable formatChanged;
     private BluetoothAdapter adapter;
     private BluetoothProfile profile;
     private Method activeDevice, codecStatus, codecConfig;
-    private boolean registered, closed;
+    private boolean registered, closed, formatReported;
     private volatile String current = "pending";
 
-    MediaWaveBluetooth(Context context) { this.context = context; }
+    MediaWaveBluetooth(Context context, Runnable formatChanged) {
+        this.context = context;
+        this.formatChanged = formatChanged;
+    }
     String current() { return current; }
     void start() { DiagnosticReporter.execute(this::connect); }
     void close() { DiagnosticReporter.execute(this::disconnect); }
@@ -109,18 +113,25 @@ final class MediaWaveBluetooth extends BroadcastReceiver implements BluetoothPro
             Object device = activeDevice.invoke(profile);
             Object status = device == null ? null : codecStatus.invoke(profile, device);
             Object config = status == null ? null : codecConfig.invoke(status);
-            update(device == null ? "no-active-a2dp" : config == null ? "codec-unavailable" : describe(config));
+            if (config == null) {
+                update(device == null ? "no-active-a2dp" : "codec-unavailable");
+            } else {
+                boolean changed = update(describe(config));
+                if (changed && formatReported) formatChanged.run();
+                formatReported = true;
+            }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             update("codec-query-failed");
             DiagnosticReporter.failure(DiagnosticPoint.MEDIA_WAVE_CAPTURE, error);
         }
     }
 
-    private void update(String value) {
-        if (current.equals(value)) return;
+    private boolean update(String value) {
+        if (current.equals(value)) return false;
         current = value;
         DiagnosticReporter.detail(DiagnosticPoint.MEDIA_WAVE_CAPTURE, DiagnosticPoint.State.READY,
                 "active-a2dp=" + value);
+        return true;
     }
 
     private static String describe(Object config) {

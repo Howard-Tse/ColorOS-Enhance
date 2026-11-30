@@ -18,6 +18,11 @@ enum MediaWaveOutput {
         return selected;
     }
 
+    static boolean isSingleA2dp(int[] portIds, IntUnaryOperator typeForPort) {
+        return portIds != null && portIds.length == 1
+                && typeForPort.applyAsInt(portIds[0]) == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP;
+    }
+
     static MediaWaveOutput mediaPolicy(AudioManager manager) {
         try {
             MediaWaveOutput selected = UNKNOWN;

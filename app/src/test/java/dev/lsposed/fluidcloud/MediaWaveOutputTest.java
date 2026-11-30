@@ -5,6 +5,8 @@ import java.util.function.IntUnaryOperator;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class MediaWaveOutputTest {
     @Test public void playbackUsesRoutedPortsAndIgnoresOtherConnectedDevices() {
@@ -23,5 +25,19 @@ public class MediaWaveOutputTest {
         assertEquals(MediaWaveOutput.OTHER, MediaWaveOutput.resolve(new int[]{14}, ports));
         assertEquals(MediaWaveOutput.UNKNOWN, MediaWaveOutput.resolve(new int[]{0}, ports));
         assertEquals(MediaWaveOutput.UNKNOWN, MediaWaveOutput.resolve(null, ports));
+    }
+
+    @Test public void a2dpRequiresTheTracksOnlyOutputToBeA2dp() {
+        IntUnaryOperator ports = id -> switch (id) {
+            case 7 -> AudioDeviceInfo.TYPE_BLUETOOTH_A2DP;
+            case 9 -> AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+            case 13 -> AudioDeviceInfo.TYPE_BLE_HEADSET;
+            default -> AudioDeviceInfo.TYPE_UNKNOWN;
+        };
+        assertTrue(MediaWaveOutput.isSingleA2dp(new int[]{7}, ports));
+        assertFalse(MediaWaveOutput.isSingleA2dp(new int[]{7, 9}, ports));
+        assertFalse(MediaWaveOutput.isSingleA2dp(new int[]{13}, ports));
+        assertFalse(MediaWaveOutput.isSingleA2dp(new int[]{0}, ports));
+        assertFalse(MediaWaveOutput.isSingleA2dp(null, ports));
     }
 }

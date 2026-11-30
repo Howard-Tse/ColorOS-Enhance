@@ -10,12 +10,13 @@ final class MediaWaveSpectrum {
     }
 
     MediaWaveSpectrum(int samplingRateMilliHz, MediaWaveBands bands) {
-        if (samplingRateMilliHz <= 0) throw new IllegalArgumentException("Unknown sampling rate");
+        if (samplingRateMilliHz <= 0 || samplingRateMilliHz > 192_000_000)
+            throw new IllegalArgumentException("Unknown sampling rate");
         double binWidthHz = samplingRateMilliHz / (1000d * SIZE);
         setBoundaries(MediaWaveBands.DEFAULTS, binWidthHz);
-        // Keep the existing sampling-rate contract. On a supported rate, an empty
-        // custom band simply has zero energy and can be adjusted during playback.
-        for (int band = 0; band < MediaWaveLevels.COUNT; band++) {
+        // At 176.4 or 192 kHz the first non-DC bin sits above the lowest default
+        // band. Leave that band silent, just like empty custom bands.
+        for (int band = 1; band < MediaWaveLevels.COUNT; band++) {
             if (boundaries[band] == boundaries[band + 1]) {
                 throw new IllegalArgumentException("Insufficient spectral resolution");
             }

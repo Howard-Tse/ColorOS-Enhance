@@ -210,6 +210,41 @@ public class AudioFlingerWaveRouteTest {
         for(String flags:new String[]{"0","0x0","0x2","0x8","0xa"})
             assertTrue(flags,safe(HEADER.replace("flags 0x8","flags "+flags)+ROW,10352,3673));
     }
+    @Test public void a2dpMixerCanUsePrivatePcmAcrossRatesWithTheUltrasoundCapability(){
+        String output = HEADER.replace(STREAM, " AudioStreamOut: 0x456 flags 0x80000\n"
+                + " Sample rate: 192000 Hz\n");
+        String snapshot = output+ROW+"  0 Effect Chains\n";
+        for(int rate:new int[]{44100,48000,88200,96000,176400,192000}){
+            for(String format:new String[]{"00000001","00000003","00000006"}){
+                String route = snapshot.replace("192000",Integer.toString(rate)).replace("00000001",format);
+                var assessment = AudioFlingerWaveRoute.assess(route,10352,3673,false,false,true);
+                assertEquals(MediaWaveCapture.Route.SAFE,assessment.route());
+                assertEquals(rate,assessment.samplingRateHz());
+            }
+        }
+        assertEquals(MediaWaveCapture.Route.UNSAFE,inspect(snapshot,10352,3673));
+        for(String invalid:new String[]{snapshot.replace("192000","16000"),snapshot.replace("192000","384000"),
+                snapshot.replace(" Sample rate: 192000 Hz\n",""),snapshot.replace("MIXER","OFFLOAD"),
+                snapshot.replace("0x80000","0x80010"),snapshot.replace("0x80000","0x80001"),
+                snapshot.replace("false false 10","true false 10"),snapshot.replace("00000001","08000000")}){
+            assertEquals(invalid,MediaWaveCapture.Route.UNSAFE,
+                    AudioFlingerWaveRoute.assess(invalid,10352,3673,true,false,true).route());
+        }
+        assertEquals(MediaWaveCapture.Route.UNSAFE,
+                AudioFlingerWaveRoute.assess(output+" F1 "+ROW.trim()+"\n  0 Effect Chains\n",
+                        10352,3673,false,true,true).route());
+    }
+    @Test public void highRateA2dpMixerStillUsesTheExistingEffectPolicy(){
+        String snapshot = HEADER.replace("flags 0x8","flags 0x80008")
+                .replace("  1 Tracks"," Sample rate: 192000 Hz\n  1 Tracks")+ROW
+                +"  1 Effect Chains\n"+chain(0,JDSP,true,false,1);
+        assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,
+                AudioFlingerWaveRoute.assess(snapshot,10352,3673,false,false,true).route());
+        assertEquals(MediaWaveCapture.Route.SAFE_OUTPUT_MIX,
+                AudioFlingerWaveRoute.assess(snapshot,10352,3673,true,false,true).route());
+        assertEquals(MediaWaveCapture.Route.SAFE,
+                AudioFlingerWaveRoute.assess(snapshot,10352,3673,false,true,true).route());
+    }
     @Test public void absentMalformedNullOrRepeatedOutputStreamFieldsFailClosed(){
         for(String stream:new String[]{"",STREAM.replace("flags 0x8","flags unknown"),STREAM.replace("0x456","(nil)"),
                 STREAM+STREAM,STREAM+STREAM.replace("flags 0x8","flags 0x2")})

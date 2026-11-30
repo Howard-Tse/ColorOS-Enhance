@@ -71,13 +71,24 @@ final class MediaWaveFeature {
     private final AudioDeviceCallback deviceCallback=new AudioDeviceCallback(){
         @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added){
             if(!listening)return;
-            for(var device:added)if(device.isSink())outputTypes.put(device.getId(),device.getType());
-            routeChanged();
+            boolean changed=false;
+            for(var device:added){
+                // The analysis copy creates its own virtual port without changing playback.
+                if(!device.isSink() || device.getType()==AudioDeviceInfo.TYPE_REMOTE_SUBMIX)continue;
+                outputTypes.put(device.getId(),device.getType());
+                changed=true;
+            }
+            if(changed)routeChanged();
         }
         @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed){
             if(!listening)return;
-            for(var device:removed)if(device.isSink())outputTypes.delete(device.getId());
-            routeChanged();
+            boolean changed=false;
+            for(var device:removed){
+                if(outputTypes.indexOfKey(device.getId())<0)continue;
+                outputTypes.delete(device.getId());
+                changed=true;
+            }
+            if(changed)routeChanged();
         }
     };
     private final BroadcastReceiver screen=new BroadcastReceiver(){
@@ -337,7 +348,9 @@ final class MediaWaveFeature {
         int route=31*(31*routeEpoch+continuity.epoch())+Arrays.hashCode(ports);
         int player=playerInterface==null?0:(int)Reflect.call(playerInterface,found);
         return new MediaWaveCapture.Request(uid,id,route,player,allowOutputMix,options.legacyPrivate(),
-                MediaWaveOutput.resolve(ports,outputTypes::get));
+                MediaWaveOutput.resolve(ports,outputTypes::get),
+                MediaWaveOutput.isSingleA2dp(ports,outputTypes::get),
+                found.getAudioAttributes().getAllowedCapturePolicy()==AudioAttributes.ALLOW_CAPTURE_BY_ALL);
     }
     private MediaWaveCapture.Request blockedTrack(String reason) { playbackBlocker=reason;return null; }
     private void ensureRun()throws ReflectiveOperationException{
@@ -349,11 +362,13 @@ final class MediaWaveFeature {
         final MediaWaveCapture loop;
         final MediaWaveBluetooth bluetooth;
         Run()throws ReflectiveOperationException{
-            bluetooth=new MediaWaveBluetooth(context);
+            bluetooth=new MediaWaveBluetooth(context,()->main.post(()->{
+                if(run==this && request!=null && request.output()==MediaWaveOutput.BLUETOOTH)routeChanged();
+            }));
             AudioManager manager=audio;
             var backend=new AndroidMediaWaveBackend(()->module.config.extras().waveOptions(),message->{
                 if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))module.info(message);
-            },message->detail(DiagnosticPoint.State.WAITING,message),()->MediaWaveOutput.mediaPolicy(manager));
+            },message->detail(DiagnosticPoint.State.WAITING,message),()->MediaWaveOutput.mediaPolicy(manager),context);
             thread.start();handler=new Handler(thread.getLooper());
             loop=new MediaWaveCapture(new MediaWaveCapture.Scheduler(){
                 public void post(Runnable action,long delay){handler.postDelayed(action,delay);}
