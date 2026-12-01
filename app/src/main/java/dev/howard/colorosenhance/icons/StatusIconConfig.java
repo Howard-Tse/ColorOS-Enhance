@@ -9,7 +9,7 @@ public record StatusIconConfig(boolean enabled, int bluetoothMode, Set<String> s
                                boolean keyguardFollow,boolean orderEnabled,IconOrder order) {
     public static final String GROUP = "icons", PREFIX = "shade_only.";
     public static final String[] BLUETOOTH_LABELS = {"跟随系统", "仅连接时可见", "仅连接耳机或有电量的设备时可见"};
-    public StatusIconConfig { shadeOnly = Set.copyOf(shadeOnly);java.util.Objects.requireNonNull(order); }
+    public StatusIconConfig { shadeOnly = Set.copyOf(shadeOnly);order=java.util.Objects.requireNonNull(order).withoutFixedSlots(); }
     public StatusIconConfig(boolean enabled,int bluetoothMode,Set<String> shadeOnly,boolean forceHdHome,boolean keyguardFollow){
         this(enabled,bluetoothMode,shadeOnly,forceHdHome,keyguardFollow,false,IconOrder.EMPTY);
     }

@@ -23,7 +23,6 @@ final class NativeDialogs {
     private final Consumer<String> error;
     private final List<EditText> inputs=new ArrayList<>();
     private Dialog active;
-    private dev.howard.colorosenhance.ui.FeatureDemoView activeDemo;
     NativeDialogs(Context context,HostReflection host,Consumer<String> error) {
         this.context=context; this.host=host; this.error=error;
     }
@@ -143,26 +142,6 @@ final class NativeDialogs {
         try { show(title,message,null,()-> { clear(); action.run(); }); }
         catch(ReflectiveOperationException | RuntimeException failure) { failed(); }
     }
-    void demo(String kind,String route,String title,String summary,Map<String,?> values){
-        clear();
-        try{
-            var illustration=new dev.howard.colorosenhance.ui.FeatureDemoView(context,kind);
-            activeDemo=illustration;
-            illustration.presentation(route);illustration.values(values);
-            Object builder=host.create("com.coui.appcompat.dialog.COUIAlertDialogBuilder",context);
-            host.call(builder,"setTitle",title+" · 效果演示");host.call(builder,"setMessage",summary);
-            host.call(builder,"setView",illustration);
-            host.call(builder,"setPositiveButton","知道了",(DialogInterface.OnClickListener)null);
-            Dialog dialog=(Dialog)host.call(builder,"create");active=dialog;
-            dialog.setOnDismissListener(ignored->{
-                illustration.stop();if(activeDemo==illustration)activeDemo=null;
-                if(active==dialog){active=null;clearText();}
-            });
-            dialog.show();
-            Button button=(Button)host.call(dialog,"getButton",DialogInterface.BUTTON_POSITIVE);
-            button.setOnClickListener(ignored->clear());
-        }catch(ReflectiveOperationException|RuntimeException failure){failed();}
-    }
     void choice(String title,CharSequence[] labels,int checked,IntConsumer selected) {
         clear();
         try {
@@ -260,8 +239,6 @@ final class NativeDialogs {
         }
     }
     void clear() {
-        var illustration=activeDemo;activeDemo=null;
-        if(illustration!=null)illustration.stop();
         Dialog old=active; active=null; clearText();
         if(old!=null) old.dismiss();
     }

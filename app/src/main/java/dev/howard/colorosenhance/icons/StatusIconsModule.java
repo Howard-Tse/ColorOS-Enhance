@@ -33,6 +33,8 @@ public final class StatusIconsModule extends XposedModule {
     private final Map<Object,List<String>> homeBlocks = new WeakHashMap<>();
     private Method setBlocks;
     private HomeIconOrder ordering;
+    private ShadeIconOrder shadeOrdering;
+    private final Map<Object, java.lang.ref.WeakReference<View>> controlMirrors=new WeakHashMap<>();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
         allowed = !param.isSystemServer() && "com.android.systemui".equals(param.getProcessName());
@@ -49,6 +51,7 @@ public final class StatusIconsModule extends XposedModule {
         ClassLoader loader = param.getClassLoader();
         installOrdering(loader);
         installSeamless(loader);
+        if(shadeOrdering!=null)installShadeOrdering(loader);
         installKeyguardFraction(loader);
         installSlots(loader);
         installHomeOverrides(loader);
@@ -61,7 +64,11 @@ public final class StatusIconsModule extends XposedModule {
         StatusIconConfig previous=config;
         try { config = StatusIconConfig.from(preferences.getAll()); }
         catch (RuntimeException unavailable) { config = StatusIconConfig.from(Map.of()); warn("配置读取", unavailable); }
-        main.post(()->{visibility.refresh();if(ordering!=null)ordering.refresh();});
+        main.post(()->{
+            visibility.refresh();
+            if(ordering!=null)ordering.refresh();
+            if(shadeOrdering!=null)shadeOrdering.refresh();
+        });
         if(previous.enabled()!=config.enabled() || previous.forceHdHome()!=config.forceHdHome()) main.post(this::refreshHomeOverrides);
     }
     private void installOrdering(ClassLoader loader){
@@ -76,6 +83,7 @@ public final class StatusIconsModule extends XposedModule {
             var adapter=new HomeIconOrder(()->config,update,error->warn("自定义图标排序",error));
             hook(apply).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 if(config.ordersHome()&&chain.getArg(0) instanceof View view){
+                    if(shadeOrdering!=null)shadeOrdering.nativeChanged(view);
                     try{
                         var target=adapter.target(view);
                         if(target!=null){
@@ -146,6 +154,8 @@ public final class StatusIconsModule extends XposedModule {
                     NativeIconPolicy policy=NativeIconPolicy.read(chain.getThisObject(),group);
                     visibility.group(group, String.valueOf(location),policy);
                     if(ordering!=null&&"HOME".equals(String.valueOf(location)))ordering.group(group,policy);
+                    if(shadeOrdering!=null&&Set.of("QS","SHADE_CARRIER_GROUP").contains(String.valueOf(location)))
+                        shadeOrdering.group(group,policy);
                     if(Set.of("QS","SHADE_CARRIER_GROUP","KEYGUARD").contains(String.valueOf(location)))
                         registerPanelBattery(group,String.valueOf(location));
                     if(!policy.known())warn("系统图标隐藏策略",new IllegalStateException("Unknown native hide collections"));
@@ -164,7 +174,9 @@ public final class StatusIconsModule extends XposedModule {
         Method slot = IconReflection.method(view.getClass(), "getSlot");
         Method blocked = IconReflection.method(view.getClass(), "isIconBlocked");
         if (visible.getReturnType() != boolean.class || slot.getReturnType() != String.class) return;
-        visibility.icon(view,(String)slot.invoke(view),visible,blocked);
+        String name=(String)slot.invoke(view);
+        visibility.icon(view,name,visible,blocked);
+        if(shadeOrdering!=null)shadeOrdering.icon(view,name,visible,blocked);
         slotMethods.put(view.getClass(), slot);
         if (!hooked.add(visible)) return;
         hook(visible).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -175,8 +187,8 @@ public final class StatusIconsModule extends XposedModule {
                 // Different subclasses can share isIconVisible but override getSlot.
                 Method getter = slotMethods.get(icon.getClass());
                 if (getter == null) return result;
-                String name = (String) getter.invoke(icon);
-                return visibility.visible(icon, name, true);
+                String slotName = (String) getter.invoke(icon);
+                return visibility.visible(icon, slotName, true);
             } catch (ReflectiveOperationException | RuntimeException unavailable) { warn("图标可见性", unavailable); return result; }
         });
     }
@@ -250,23 +262,31 @@ public final class StatusIconsModule extends XposedModule {
                 }finally{canvas.restoreToCount(save);}
             }));
             for(Method mirror:mirrors) {
+                boolean systemIconFrame="SystemIconFakeFrame".equals(mirror.getDeclaringClass().getSimpleName());
                 installed.add(hook(mirror).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     View original=(View)source.invoke(chain.getThisObject());
                     var transform=visibility.mirrored(original);
-                    if(transform.dx()==0 && transform.alpha()==1)return chain.proceed();
-                    Canvas canvas=(Canvas)chain.getArg(0);int save=canvas.save();
+                    ShadeIconOrder shade=shadeOrdering;
+                    View mirrorView=(View)chain.getThisObject();
+                    ShadeIconOrder.MirrorScope previous=null;
+                    boolean systemMirror=shade!=null&&systemIconFrame;
+                    if(systemMirror)previous=shade.enterMirror(mirrorView);
                     try {
-                        canvas.translate(transform.dx(),0);
-                        if(transform.alpha()<1) {
-                            boolean right=original.getParent() instanceof ViewGroup parent && visibility.rightAnchored(parent);
-                            if(visibility.reveal(original)) {
-                                var reveal=IconDrawPlan.reveal(0,original.getWidth(),right,transform.alpha());
-                                canvas.clipRect(reveal.left(),0,reveal.right(),original.getHeight());
+                        if(transform.dx()==0 && transform.alpha()==1)return chain.proceed();
+                        Canvas canvas=(Canvas)chain.getArg(0);int save=canvas.save();
+                        try {
+                            canvas.translate(transform.dx(),0);
+                            if(transform.alpha()<1) {
+                                boolean right=original.getParent() instanceof ViewGroup parent && visibility.rightAnchored(parent);
+                                if(visibility.reveal(original)) {
+                                    var reveal=IconDrawPlan.reveal(0,original.getWidth(),right,transform.alpha());
+                                    canvas.clipRect(reveal.left(),0,reveal.right(),original.getHeight());
+                                }
+                                canvas.saveLayerAlpha(null,Math.round(255*transform.alpha()));
                             }
-                            canvas.saveLayerAlpha(null,Math.round(255*transform.alpha()));
-                        }
-                        return chain.proceed();
-                    }finally{canvas.restoreToCount(save);}
+                            return chain.proceed();
+                        }finally{canvas.restoreToCount(save);}
+                    }finally{if(systemMirror)shade.exitMirror(previous);}
                 }));
                 deoptimize(mirror);
             }
@@ -278,12 +298,68 @@ public final class StatusIconsModule extends XposedModule {
             }));
             deoptimize(dispatch);
             visibility.seamless(true);
+            if(ordering!=null){
+                shadeOrdering=new ShadeIconOrder(()->config,ordering,visibility::overlayAlpha,error->warn("下拉图标布局",error));
+                visibility.shadeOrdering(shadeOrdering);
+            }
             log(Log.INFO,"StatusIcons","保留原生布局的下拉绘制接口已加载");
         }catch(ReflectiveOperationException | RuntimeException unavailable) {
             for(var handle:installed)handle.unhook();
             visibility.seamless(false);warn("下拉无缝绘制",unavailable);
         }
     }
+    private void installShadeOrdering(ClassLoader loader) {
+        installShadeRow(loader,"com.oplus.systemui.separate.OplusSimpleQSFakeController",false);
+        installShadeRow(loader,"com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController",true);
+    }
+    private void installShadeRow(ClassLoader loader,String className,boolean controls) {
+        String surface=controls?"控制中心":"通知中心";
+        try {
+            Class<?> type=Class.forName(className,false,loader);
+            Class<?> fake=Class.forName("com.oplus.systemui.seamless.widget.SystemIconFakeFrame",false,loader);
+            Method source=IconReflection.method(fake,"getMView");
+            Method init=controls?IconReflection.method(type,"onInit"):IconReflection.method(type,"initView",View.class);
+            hook(init).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                Object result=chain.proceed();
+                try {
+                    Object controller=chain.getThisObject();
+                    View right=(View)IconReflection.field(controller,controls?"statusIconsView":"oplusStatusBarIconContainer");
+                    View carrier=controls?controlCarrier(controller)
+                            :(View)IconReflection.call(IconReflection.field(controller,"oplusQSSimpleHeader"),"getNITZContainer");
+                    View mirror=panelMirror(controller,controls,fake);
+                    if(right!=null && carrier!=null && mirror!=null){
+                        shadeOrdering.register(right,carrier,mirror,source,controls);
+                        if(controls)controlMirrors.put(controller,new java.lang.ref.WeakReference<>(mirror));
+                    }
+                }catch(ReflectiveOperationException|RuntimeException error){warn(surface+"图标容器",error);}
+                return result;
+            });
+            if(controls){
+                Method update=IconReflection.method(type,"updateRightArea",float.class);
+                hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                    Object result=chain.proceed();
+                    var reference=controlMirrors.get(chain.getThisObject());
+                    View mirror=reference==null?null:reference.get();
+                    if(mirror!=null)shadeOrdering.controlsFraction(mirror,(float)chain.getArg(0));
+                    return result;
+                });
+                deoptimize(update);
+            }
+        }catch(ReflectiveOperationException|RuntimeException error){warn(surface+"图标排序接口",error);}
+    }
+    private static View controlCarrier(Object controller)throws ReflectiveOperationException {
+        try{return (View)IconReflection.field(controller,"carrierContainer");}
+        catch(NoSuchFieldException older){return (View)IconReflection.field(controller,"clockContainer");}
+    }
+    private static View panelMirror(Object controller,boolean controls,Class<?> mirrorType)throws ReflectiveOperationException {
+        Object container=IconReflection.field(controller,controls?"fakeStatusIconContainer":"fakeStatusBarIconsContainer");
+        if(container instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            View child=group.getChildAt(i);
+            if(mirrorType.isInstance(child))return child;
+        }
+        return null;
+    }
+
     private void installKeyguardFraction(ClassLoader loader) {
         try {
             // The normal notification panel fraction is already 1 on the resting lockscreen.
@@ -309,6 +385,7 @@ public final class StatusIconsModule extends XposedModule {
     }
     private void updateFraction(String source,float value,float combined) {
         visibility.fraction(combined);
+        if(shadeOrdering!=null && "notification".equals(source))shadeOrdering.notificationFraction(value);
         if(Log.isLoggable("COSIconDraw",Log.DEBUG)) {
             int step=Math.round(combined*10);
             if(step!=diagnosticFraction) {diagnosticFraction=step;Log.d("COSIconDraw",source+" fraction="+value+", combined="+combined);}
@@ -332,7 +409,9 @@ public final class StatusIconsModule extends XposedModule {
             Class<?> bar = Class.forName("com.android.systemui.statusbar.phone.PhoneStatusBarView", false, loader);
             hook(IconReflection.method(bar, "onFinishInflate")).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
-                if (chain.getThisObject() instanceof ViewGroup group) {registerSpecials(group);if(ordering!=null)ordering.root(group);}
+                if (chain.getThisObject() instanceof ViewGroup group) {
+                    registerSpecials(group);if(ordering!=null)ordering.root(group);
+                }
                 return result;
             });
             // Clock and battery are separate views, not IconManager slots. Only registered

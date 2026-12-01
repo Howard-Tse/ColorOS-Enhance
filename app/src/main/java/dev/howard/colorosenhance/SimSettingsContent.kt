@@ -41,13 +41,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.howard.simpinautounlock.management.SimManagementController
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 /** Only credential-free controller state is observed; PIN input is transient and never saveable. */
 @Composable
@@ -129,7 +122,7 @@ fun SimSettingsContent(app: EnhanceApplication) {
             Text(
                 text = snapshot.message(),
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                color = SettingsColors.onSurfaceVariantSummary,
                 fontSize = 14.sp,
             )
         }
@@ -148,20 +141,20 @@ fun SimSettingsContent(app: EnhanceApplication) {
                     Text(
                         text = presentation.displayText(),
                         fontSize = 14.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = SettingsColors.onSurfaceVariantSummary,
                     )
                     if (presentation.pendingWarningVisible()) {
                         Text(
                             text = "配置已暂存，完成首次导入前请勿换卡或交换卡槽。",
                             fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.primary,
+                            color = SettingsColors.primary,
                         )
                     }
                     if (slot.message().isNotBlank()) {
                         Text(
                             text = if (slot.error()) "未完成：${slot.message()}" else slot.message(),
                             fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = SettingsColors.onSurfaceVariantSummary,
                         )
                     }
                 }
@@ -203,7 +196,7 @@ fun SimSettingsContent(app: EnhanceApplication) {
                 Text(
                     text = "关闭开关不会重新锁定已解锁的 SIM。每张卡每次开机最多自动验证一次，失败或超时后保留手动输入。",
                     fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = SettingsColors.onSurfaceVariantSummary,
                 )
                 TextButton(
                     text = "清除所有卡槽配置",
@@ -249,7 +242,7 @@ fun SimSettingsContent(app: EnhanceApplication) {
                         Text(
                             text = "输入此 SIM 卡当前使用的 PIN，保存后启用。",
                             fontSize = 14.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = SettingsColors.onSurfaceVariantSummary,
                         )
                         TextField(
                             value = pin,
@@ -283,7 +276,7 @@ fun SimSettingsContent(app: EnhanceApplication) {
                             keyboardActions = KeyboardActions(onDone = { saveDraft() }),
                             modifier = Modifier.fillMaxWidth().testTag("sim_pin_confirmation"),
                         )
-                        inputError?.let { Text(text = it, fontSize = 13.sp, color = MiuixTheme.colorScheme.primary) }
+                        inputError?.let { Text(text = it, fontSize = 13.sp, color = SettingsColors.primary) }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TextButton(text = "取消", onClick = { clearDraft() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
                             TextButton(text = "保存并启用", onClick = { saveDraft() }, enabled = editingAvailable, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("sim_pin_commit"))

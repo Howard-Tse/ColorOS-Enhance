@@ -14,7 +14,7 @@ import static org.junit.Assert.*;
 public class IconOrderEditorTest {
     @Test public void longClickableRowsCanScrollWithoutTheHostDialogStealingTheirMove(){
         var context=RuntimeEnvironment.getApplication();context.getResources().getDisplayMetrics().heightPixels=2200;
-        var host=new InterceptingHost(context);List<String> slots=new ArrayList<>(List.of("clock","battery"));
+        var host=new InterceptingHost(context);List<String> slots=new ArrayList<>();
         for(int i=0;i<30;i++)slots.add("slot_"+i);
         var editor=new IconOrderEditor(context,IconOrder.EMPTY,slots);host.addView(editor,new android.widget.FrameLayout.LayoutParams(-1,700));
         host.measure(View.MeasureSpec.makeMeasureSpec(800,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1100,View.MeasureSpec.EXACTLY));host.layout(0,0,800,1100);
@@ -28,24 +28,40 @@ public class IconOrderEditorTest {
         assertEquals(0,host.stolenMoves);assertTrue(right.getScrollY()>0);
     }
     @Test public void accessibilityUsesTheSameCrossAreaAndWithinAreaReorderAsDragging(){
-        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),new IconOrder(List.of("clock"),List.of("wifi","battery")),List.of("clock","wifi","battery"));
-        View battery=editor.findViewWithTag("battery");action(battery,"移到左侧");
-        assertEquals(List.of("battery","clock"),editor.value().left());assertEquals(List.of("wifi"),editor.value().right());
-        action(editor.findViewWithTag("battery"),"向后移动");
-        assertEquals(List.of("clock","battery"),editor.value().left());
-        action(editor.findViewWithTag("clock"),"移到右侧");
-        assertEquals(List.of("clock","wifi"),editor.value().right());
+        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),new IconOrder(List.of("bluetooth"),List.of("wifi","vpn")),List.of("bluetooth","wifi","vpn"));
+        View vpn=editor.findViewWithTag("vpn");action(vpn,"移到左侧");
+        assertEquals(List.of("vpn",IconOrder.NOTIFICATIONS,"bluetooth"),editor.value().left());assertEquals(List.of("wifi"),editor.value().right());
+        action(editor.findViewWithTag("vpn"),"向后移动");
+        assertEquals(List.of(IconOrder.NOTIFICATIONS,"vpn","bluetooth"),editor.value().left());
+        action(editor.findViewWithTag("bluetooth"),"移到右侧");
+        assertEquals(List.of("bluetooth","wifi"),editor.value().right());
     }
     @Test public void cancellingDoesNotMutateTheInputAndResetRestoresBothPhysicalAreas(){
-        var saved=new IconOrder(List.of("wifi","battery"),List.of("clock"));
-        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),saved,List.of("clock","wifi","battery"));
-        action(editor.findViewWithTag("wifi"),"移到右侧");assertEquals(List.of("wifi","battery"),saved.left());
+        var saved=new IconOrder(List.of("wifi","vpn"),List.of("bluetooth"));
+        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),saved,List.of("bluetooth","wifi","vpn"));
+        action(editor.findViewWithTag("wifi"),"移到右侧");assertEquals(List.of("wifi","vpn"),saved.left());
         findText(editor,"恢复原厂顺序").performClick();
-        assertEquals(List.of("clock"),editor.value().left());assertEquals(List.of("wifi","battery"),editor.value().right());
+        assertEquals(List.of(IconOrder.NOTIFICATIONS),editor.value().left());assertEquals(List.of("bluetooth","wifi","vpn"),editor.value().right());
         assertEquals("",editor.encodedValue());
     }
+    @Test public void fixedRowsShowWithoutActionsAndNotificationsCanOnlyMoveWithinTheLeftColumn(){
+        var slots=List.of("wifi","vpn");
+        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),new IconOrder(List.of("wifi"),List.of("vpn")),slots);
+        for(String fixed:List.of("clock","battery")){
+            View view=editor.findViewWithTag(fixed);
+            assertNotNull(view);
+            assertFalse(view.isLongClickable());
+            assertTrue(view.createAccessibilityNodeInfo().getActionList().stream().noneMatch(item->item.getLabel()!=null));
+        }
+        View notifications=editor.findViewWithTag(IconOrder.NOTIFICATIONS);
+        assertTrue(notifications.isLongClickable());
+        assertTrue(notifications.createAccessibilityNodeInfo().getActionList().stream()
+                .noneMatch(item->"移到右侧".contentEquals(item.getLabel()==null?"":item.getLabel())));
+        action(notifications,"向后移动");
+        assertEquals(List.of("wifi",IconOrder.NOTIFICATIONS),editor.value().left());
+    }
     @Test public void shortDialogKeepsTheRestoreButtonInsideItsMeasuredBounds(){
-        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),IconOrder.EMPTY,List.of("clock","wifi","battery"));
+        var editor=new IconOrderEditor(RuntimeEnvironment.getApplication(),IconOrder.EMPTY,List.of("bluetooth","wifi","vpn"));
         editor.measure(View.MeasureSpec.makeMeasureSpec(700,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(700,View.MeasureSpec.AT_MOST));
         editor.layout(0,0,editor.getMeasuredWidth(),editor.getMeasuredHeight());
         View restore=findText(editor,"恢复原厂顺序");assertTrue(restore.getBottom()<=editor.getHeight());assertTrue(restore.getHeight()>0);

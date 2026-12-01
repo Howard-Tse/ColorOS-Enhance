@@ -11,11 +11,14 @@ public final class ScopeRestartController {
         this.worker=worker; this.main=main; this.job=job; this.changed=changed;
     }
     public synchronized boolean start() {
+        return start(job);
+    }
+    public synchronized boolean start(Supplier<ScopeRestarter.Outcome> operation) {
         if(running) return false;
         running=true; result=null; changed.run();
         try { worker.execute(()-> {
             ScopeRestarter.Outcome outcome;
-            try { outcome=job.get(); } catch(RuntimeException failure) { outcome=ScopeRestarter.failure(ScopeRestarter.Code.FAILED); }
+            try { outcome=operation.get(); } catch(RuntimeException failure) { outcome=ScopeRestarter.failure(ScopeRestarter.Code.FAILED); }
             ScopeRestarter.Outcome completed=outcome==null ? ScopeRestarter.failure(ScopeRestarter.Code.FAILED) : outcome;
             main.execute(()->complete(completed));
         }); } catch(RuntimeException rejected) { complete(ScopeRestarter.failure(ScopeRestarter.Code.FAILED)); }

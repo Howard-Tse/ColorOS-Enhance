@@ -21,6 +21,19 @@ public class ScopeRestartTest {
         assertEquals(ScopeRestarter.Code.ROOT_DENIED,ScopeRestarter.parse(1,"Permission denied").code());
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,"COLOROS_SCOPE_ERROR phone TIMEOUT").code());
     }
+    @Test public void pageAndAllModesRequireOnlyTheirAllowlistedTargets() {
+        var ui=ScopeRestarter.Action.forPage("cloud_notifications");
+        assertEquals(ScopeRestarter.Action.SYSTEM_UI,ui);
+        assertEquals(ScopeRestarter.Action.PHONE,ScopeRestarter.Action.forPage("sim_slots"));
+        assertNull(ScopeRestarter.Action.forPage("installer"));
+        String one="COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPES_DONE\n";
+        assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,one,ui).code());
+        assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,SUCCESS,ui).code());
+        String engine="COLOROS_SCOPE_OK engine 104 0\n";
+        assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,engine+SUCCESS,ScopeRestarter.Action.ALL).code());
+        assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,SUCCESS,ScopeRestarter.Action.ALL).code());
+        assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,engine+SUCCESS).code());
+    }
     @Test public void repeatedClicksShareOneJobAndOnlyCompletionPublishesResult() {
         ArrayDeque<Runnable> worker=new ArrayDeque<>(),main=new ArrayDeque<>();
         var controller=new ScopeRestartController(worker::add,main::add,()->ScopeRestarter.parse(0,SUCCESS),()->{});

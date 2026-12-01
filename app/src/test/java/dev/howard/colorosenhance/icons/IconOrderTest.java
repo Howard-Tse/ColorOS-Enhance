@@ -24,11 +24,19 @@ public class IconOrderTest {
         assertEquals(List.of("clock"),initial.left());
     }
     @Test public void newFirmwareSlotsAppendWithoutDiscardingUnavailableSavedSlotsOrSubscriptionOrder(){
-        var saved=new IconOrder(List.of("clock","wifi"),List.of("future_vendor","battery"));
-        var merged=saved.withAvailable(List.of("mobile","mobile","volte","battery","clock"));
-        assertEquals(List.of("clock","wifi"),merged.left());
-        assertEquals(List.of("future_vendor","mobile","volte","battery"),merged.right());
+        var saved=new IconOrder(List.of("bluetooth","wifi"),List.of("future_vendor","vpn"));
+        var merged=saved.withAvailable(List.of("mobile","mobile","volte","vpn","bluetooth"));
+        assertEquals(List.of("bluetooth","wifi"),merged.left());
+        assertEquals(List.of("future_vendor","vpn","mobile","volte"),merged.right());
     }
+    @Test public void oldLayoutsIgnoreClockAndBatteryPositionsWithoutChangingTheirVisibilityRules(){
+        var saved=new IconOrder(List.of("battery","wifi"),List.of("clock","mobile"));
+        var config=StatusIconConfig.from(Map.of("enabled",true,"order_enabled",true,
+                IconOrder.KEY,saved.encode(),"shade_only.clock",true));
+        assertEquals(new IconOrder(List.of("wifi"),List.of("mobile")),config.order());
+        assertTrue(config.shadeOnly().contains("clock"));
+    }
+
     @Test public void masterAndOrderSwitchBothGateLayoutAndMissingPreferencesRemainNative(){
         assertFalse(StatusIconConfig.from(Map.of()).ordersHome());
         assertFalse(StatusIconConfig.from(Map.of("order_enabled",true)).ordersHome());

@@ -22,8 +22,8 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 83
-        versionName = "1.32.11"
+        versionCode = 84
+        versionName = "1.33.0"
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
         buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")
         manifestPlaceholders["publicApplicationId"] = publicApplicationId
@@ -65,6 +65,7 @@ dependencies {
     implementation("io.github.libxposed:service:102.0.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.material3:material3:1.4.0")
     implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.4")
     implementation("io.github.kyant0:backdrop:2.0.1")

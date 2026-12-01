@@ -7,14 +7,32 @@ public final class SettingsRoutes {
     public static final String FRAGMENT = "com.coui.appcompat.preference.COUIPreferenceFragment";
     public static final String MARKER = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".embedded";
     public static final String ROUTE = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".route";
+    static final String ROUNDED_PAGE_ENTER = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".rounded_page_enter";
+    private static final String SOURCE_APP = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".notification_app";
     private static final Set<String> ROUTES = dev.howard.colorosenhance.SettingsLayout.routes();
     public static Intent intent(String route) {
+        return intent(route, null, null);
+    }
+    public static Intent notificationApp(String pkg, String label) {
+        if (!dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg))
+            throw new IllegalArgumentException("Unknown notification app");
+        return intent("cloud_notification_apps", pkg, label);
+    }
+    static String appPackage(Bundle args) {
+        if (!"cloud_notification_apps".equals(route(args))) return null;
+        Object source = args.get(SOURCE_APP);
+        return source instanceof String pkg
+                && dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg) ? pkg : null;
+    }
+    private static Intent intent(String route, String pkg, String label) {
         if (!ROUTES.contains(route)) throw new IllegalArgumentException("Unknown settings page");
         Bundle args = new Bundle(); args.putBoolean(MARKER,true); args.putString(ROUTE,route);
+        if (pkg != null) args.putString(SOURCE_APP, pkg);
         return new Intent().setClassName("com.android.settings","com.android.settings.SubSettings")
                 .putExtra(":settings:show_fragment",FRAGMENT)
                 .putExtra(":settings:show_fragment_args",args)
-                .putExtra(":settings:show_fragment_title",title(route));
+                .putExtra(ROUNDED_PAGE_ENTER, !"home".equals(route))
+                .putExtra(":settings:show_fragment_title",label == null ? title(route) : label);
     }
     public static boolean accepts(String fragment,Intent intent) {
         try {

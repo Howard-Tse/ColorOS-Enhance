@@ -23,6 +23,7 @@ final class IconVisibility {
     private final Map<View, Special> specials = new WeakHashMap<>();
     private final Supplier<StatusIconConfig> config;
     private HomeIconOrder ordering;
+    private ShadeIconOrder shadeOrdering;
     private StatusIconConfig.BluetoothState bluetooth = StatusIconConfig.BluetoothState.unknown();
     private boolean applying;
     private boolean seamless;
@@ -48,6 +49,7 @@ final class IconVisibility {
     }
     IconVisibility(Supplier<StatusIconConfig> config) { this.config = config; }
     void ordering(HomeIconOrder ordering){this.ordering=ordering;ordering.pixels(this::invalidatePresentation);}
+    void shadeOrdering(ShadeIconOrder ordering){shadeOrdering=ordering;}
     private void invalidatePresentation(){
         for(ViewGroup group:new ArrayList<>(drawGroups.keySet()))group.invalidate();
         for(View mirror:new ArrayList<>(mirrors))mirror.invalidate();
@@ -63,7 +65,11 @@ final class IconVisibility {
     void icon(View view, String slot, Method visible, Method blocked) {
         icons.put(view,new Icon(slot,visible,blocked,IconReflection.optional(view.getClass(),"getVisibleState")));
     }
-    void seamless(boolean ready) { seamless=ready;refresh(); }
+    void seamless(boolean ready) {
+        seamless=ready;
+        if(ordering!=null)ordering.notificationDrawing(ready);
+        refresh();
+    }
     void mirror(View view, boolean home) { if(home)mirrors.add(view);else mirrors.remove(view); }
     void fraction(float value) {
         if (!Float.isFinite(value)) return;
@@ -261,15 +267,28 @@ final class IconVisibility {
             if (panelClocks.contains(child)) return new IconDrawPlan.Transform(0,fraction);
         }
         Frame frame=drawing.get();
+        if(shadeOrdering!=null && shadeOrdering.suppressed(child))
+            return new IconDrawPlan.Transform(0,0);
         var nativeTransform=frame!=null && frame.parent==parent ? frame.transforms.getOrDefault(child,IconDrawPlan.Transform.NONE)
                 : IconDrawPlan.Transform.NONE;
-        Float ordered=ordering==null?null:ordering.offset(child,fraction);
+        if(seamless && ordering!=null){
+            float notificationOffset=ordering.notificationOffset(child);
+            if(notificationOffset!=0)return new IconDrawPlan.Transform(nativeTransform.dx()+notificationOffset,nativeTransform.alpha());
+        }
+        Float ordered=shadeOrdering==null?null:shadeOrdering.offset(child);
+        if(ordered==null && ordering!=null)ordered=ordering.offset(child,fraction);
         Float alpha=ordering==null?null:ordering.alpha(child);
         // Clock/battery wrappers can compact the entire icon container. Its children
         // already have their ordered targets, so that ancestor shift would count twice.
         if(ordered==null && nativeTransform.dx()!=0 && ordering!=null && ordering.containsOrderedGroup(child))
             ordered=0f;
         return ordered==null?nativeTransform:new IconDrawPlan.Transform(ordered,nativeTransform.alpha()*(alpha==null?1:alpha));
+    }
+    float overlayAlpha(View child) {
+        if (!(child.getParent() instanceof ViewGroup parent)) return 1;
+        Frame frame=begin(parent);
+        try { return frame==null?1:frame.transforms.getOrDefault(child,IconDrawPlan.Transform.NONE).alpha(); }
+        finally { end(frame); }
     }
     IconDrawPlan.Transform mirrored(View source) {
         // OEM fake frames draw the source directly, bypassing its parent's drawChild.

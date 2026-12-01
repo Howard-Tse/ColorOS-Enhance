@@ -23,7 +23,7 @@ public class LaunchUpdateCheckTest {
                 new GitHubUpdateClient.Result(release(69),null),new GitHubUpdateClient.Result(release(68),null)}) {
             Fixture f=new Fixture();f.result=result;
             f.checks.foreground();f.checks.check();f.complete();
-            assertNull(f.checks.pending());assertEquals(0,f.notifications);
+            assertNull(f.checks.pending());assertEquals(1,f.notifications);assertTrue(f.checks.checked());
             f.checks.check();assertEquals(0,f.worker.size());
         }
     }
@@ -50,21 +50,24 @@ public class LaunchUpdateCheckTest {
     }
     @Test public void unexpectedFailureAndRejectedWorkerStaySilent() {
         Queue worker=new Queue(),main=new Queue();
-        LaunchUpdateCheck check=new LaunchUpdateCheck(worker,main,()->false,()->true,code->false,preview->{throw new IllegalStateException();},69,()->fail("No error popup"));
+        LaunchUpdateCheck check=new LaunchUpdateCheck(worker,main,()->false,()->true,code->false,preview->{throw new IllegalStateException();},69,()->{});
         check.foreground();check.check();worker.run();main.run();assertNull(check.pending());
-        check=new LaunchUpdateCheck(task->{throw new java.util.concurrent.RejectedExecutionException();},main,()->false,()->true,code->false,preview->null,69,()->fail("No error popup"));
+        check=new LaunchUpdateCheck(task->{throw new java.util.concurrent.RejectedExecutionException();},main,()->false,()->true,code->false,preview->null,69,()->{});
         check.foreground();check.check();assertNull(check.pending());
     }
-    @Test public void disabledPromptsSkipLaunchRequestAndIgnoreAnInFlightResult() {
+    @Test public void disabledPromptsStillExposeTheAvailableVersionToTheHomeCard() {
         Fixture f = new Fixture();
         f.promptsEnabled = false;
         f.checks.foreground(); f.checks.check();
-        assertTrue(f.worker.isEmpty());
+        assertTrue(f.checks.running()); f.complete();
+        assertEquals(f.release, f.checks.latest().release()); assertNull(f.checks.pending());
+        f.checks.background(); f.checks.foreground();
         f.promptsEnabled = true;
         f.checks.check(); f.worker.run();
         f.promptsEnabled = false;
         f.main.run();
         assertNull(f.checks.pending());
+        assertEquals(f.release, f.checks.latest().release());
     }
 
     @Test public void skipOnlySuppressesTheChosenVersionOnLaterVisits() {
@@ -76,6 +79,17 @@ public class LaunchUpdateCheckTest {
         f.result = new GitHubUpdateClient.Result(release(f.skippedCode + 1), null);
         f.checks.foreground(); f.checks.check(); f.complete();
         assertEquals(f.skippedCode + 1, f.checks.pending().versionCode());
+    }
+    @Test public void aManualResultUpdatesTheCardWithoutBeingOverwrittenByAnEarlierRequest() {
+        Fixture f = new Fixture();
+        f.checks.foreground();
+        f.checks.check();
+        var newer = new GitHubUpdateClient.Result(release(75), null);
+        f.checks.manualResult(false, newer);
+        f.complete();
+        assertSame(newer, f.checks.latest());
+        assertFalse(f.checks.running());
+        assertNull(f.checks.pending());
     }
 
     @Test public void aPreviewPromptRespectsOptInEvenIfItFinishesAfterOptOut() {

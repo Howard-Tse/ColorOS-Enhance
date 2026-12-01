@@ -14,23 +14,24 @@ import java.util.*;
 /** Framework-only editor: uses the caller's Material or COUI dialog theme in both hosts. */
 @android.annotation.SuppressLint({"ViewConstructor","SetTextI18n"}) // Programmatic editor with required state; shared Chinese labels also run inside Settings' resource context.
 public final class IconOrderEditor extends LinearLayout {
-    public static final String HELP="长按图标或拖动柄，在同一区域内排序，也可拖到另一区域。每个区域均按屏幕从左到右排列。确认后保存；隐藏的图标仍可排序。";
+    public static final String HELP="长按拖动图标可调整顺序。通知图标仅可在左侧排序，时钟和电池位置固定。";
     private static final int UP=View.generateViewId(),DOWN=View.generateViewId(),OTHER=View.generateViewId();
-    private final List<String> available;
+    private final Set<String> available;
+    private final IconOrder defaults;
     private final LinearLayout left,right;
     private IconOrder value;
     private boolean restored;
     private final String dragToken=UUID.randomUUID().toString();
     public IconOrderEditor(Context context,IconOrder current,List<String> slots){
-        super(context);available=List.copyOf(slots);
-        if(StatusIconCatalog.usesColorOsRingerSlot(slots) && !slots.contains("mute"))current=current.ringerSlot();
-        value=current.withAvailable(slots);
+        super(context);available=Set.copyOf(slots);
+        defaults=IconOrder.EMPTY.forEditor(slots);
+        value=current.forEditor(slots);
         setOrientation(VERTICAL);setPadding(dp(16),dp(8),dp(16),dp(4));
         TextView hint=new TextView(context);hint.setText(HELP);hint.setTextSize(14);hint.setPadding(0,0,0,dp(12));addView(hint);
         LinearLayout columns=new LinearLayout(context);columns.setOrientation(HORIZONTAL);
         addView(columns,new LayoutParams(-1,0,1));
         left=column(columns,"左侧",true);right=column(columns,"右侧",false);
-        Button reset=new Button(context);reset.setText("恢复原厂顺序");reset.setOnClickListener(v->{value=IconOrder.EMPTY.withAvailable(available);restored=true;render();});
+        Button reset=new Button(context);reset.setText("恢复原厂顺序");reset.setOnClickListener(v->{value=defaults;restored=true;render();});
         addView(reset,new LayoutParams(-1,-2));render();
     }
     public IconOrder value(){return value;}
@@ -56,7 +57,8 @@ public final class IconOrderEditor extends LinearLayout {
         ScrollView scroll=new ScrollView(getContext());scroll.setFillViewport(true);column.addView(scroll,new LayoutParams(-1,0,1));
         LinearLayout list=new LinearLayout(getContext());list.setOrientation(VERTICAL);list.setMinimumHeight(dp(96));scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
         scroll.setOnDragListener((v,event)->{
-            boolean ours=event.getLocalState() instanceof Drag drag && drag.token.equals(dragToken);
+            boolean ours=event.getLocalState() instanceof Drag drag && drag.token.equals(dragToken)
+                    && IconOrder.canMove(drag.slot,toLeft);
             if(!ours)return false;
             switch(event.getAction()){
                 case DragEvent.ACTION_DRAG_ENTERED -> scroll.setBackgroundColor(0x182080ff);
@@ -67,7 +69,7 @@ public final class IconOrderEditor extends LinearLayout {
                 case DragEvent.ACTION_DROP -> {
                     Drag drag=(Drag)event.getLocalState();
                     int index=dropIndex(list,event.getY()+scroll.getScrollY(),drag.slot);
-                    value=value.move(drag.slot,toLeft,index);restored=false;scroll.setBackgroundColor(Color.TRANSPARENT);render();
+                    move(drag.slot,toLeft,index);scroll.setBackgroundColor(Color.TRANSPARENT);
                 }
                 case DragEvent.ACTION_DRAG_EXITED,DragEvent.ACTION_DRAG_ENDED -> scroll.setBackgroundColor(Color.TRANSPARENT);
                 default -> { }
@@ -85,28 +87,36 @@ public final class IconOrderEditor extends LinearLayout {
         }
         return index;
     }
-    private void render(){render(left,value.left(),true);render(right,value.right(),false);}
+    private boolean move(String slot,boolean onLeft,int index){
+        IconOrder next=value.moveVisible(slot,onLeft,index,available);
+        if(next.equals(value))return false;
+        value=next;restored=false;render();return true;
+    }
+    private void render(){render(left,value.editorRows(true,available),true);render(right,value.editorRows(false,available),false);}
     private void render(LinearLayout list,List<String> slots,boolean onLeft){
         list.removeAllViews();
-        for(String slot:slots){
-            TextView row=new TextView(getContext());row.setText("☰  "+StatusIconCatalog.label(slot));row.setTextSize(14);
+        for(int index=0;index<slots.size();index++){
+            String slot=slots.get(index);
+            int position=index;
+            boolean sortable=IconOrder.sortable(slot);
+            TextView row=new TextView(getContext());row.setText(sortable?"☰  "+StatusIconCatalog.label(slot):
+                    StatusIconCatalog.label(slot)+"（固定）");row.setTextSize(14);
             row.setTag(slot);row.setPadding(dp(10),dp(14),dp(8),dp(14));row.setMinHeight(dp(54));row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             GradientDrawable background=new GradientDrawable();background.setCornerRadius(dp(12));background.setColor(0x10808080);row.setBackground(background);
             LayoutParams params=new LayoutParams(-1,-2);params.bottomMargin=dp(6);list.addView(row,params);
+            if(!sortable)continue;
             row.setOnLongClickListener(v->v.startDragAndDrop(ClipData.newPlainText("icon-order",""),new View.DragShadowBuilder(v),new Drag(dragToken,slot),0));
             row.setFocusable(true);row.setContentDescription(StatusIconCatalog.label(slot)+"，"+(onLeft?"左侧":"右侧")+"，长按拖动排序");
             row.setAccessibilityDelegate(new View.AccessibilityDelegate(){
                 @Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){
                     super.onInitializeAccessibilityNodeInfo(host,info);
-                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(UP,"向前移动"));
-                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(DOWN,"向后移动"));
-                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(OTHER,onLeft?"移到右侧":"移到左侧"));
+                    if(position>(onLeft?1:0))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(UP,"向前移动"));
+                    if(position<slots.size()-(onLeft?1:2))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(DOWN,"向后移动"));
+                    if(IconOrder.canMove(slot,!onLeft))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(OTHER,onLeft?"移到右侧":"移到左侧"));
                 }
                 @Override public boolean performAccessibilityAction(View host,int action,android.os.Bundle args){
-                    List<String> source=onLeft?value.left():value.right();int index=source.indexOf(slot);
-                    if(action==UP || action==DOWN || action==OTHER){
-                        value=value.move(slot,action==OTHER?!onLeft:onLeft,action==OTHER?0:index+(action==UP?-1:1));restored=false;render();return true;
-                    }
+                    if(action==UP || action==DOWN)return move(slot,onLeft,position+(action==UP?-1:1));
+                    if(action==OTHER)return move(slot,!onLeft,0);
                     return super.performAccessibilityAction(host,action,args);
                 }
             });

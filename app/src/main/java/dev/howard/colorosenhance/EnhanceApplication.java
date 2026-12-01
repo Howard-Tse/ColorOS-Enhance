@@ -5,6 +5,7 @@ import android.os.Looper;
 import android.content.SharedPreferences;
 import com.howard.simpinautounlock.ModuleApplication;
 import com.google.android.material.color.DynamicColors;
+import com.google.android.material.color.DynamicColorsOptions;
 import dev.howard.aodenhance.SystemUiRestarter;
 import dev.howard.colorosenhance.updates.GitHubUpdateClient;
 import io.github.libxposed.service.XposedService;
@@ -34,7 +35,9 @@ public final class EnhanceApplication extends ModuleApplication {
             task->new Thread(task,"coloros-scope-restart").start(),main::post,this::runScopeRestart,this::managementChanged);
     public static final String RESTART_CONFIRMATION="将依次重启系统界面、电话服务和设置。状态栏与锁屏会短暂重新加载，电话和移动网络可能暂时中断；请先结束通话。设置将关闭后重新打开。\n\n首次执行需在 KernelSU 中允许 ColorOS 增强的 root 权限。此操作不会重启手机，不能代替 SIM PIN 的完整开机验证，也不能加载系统框架中的安装器替换功能。";
     @Override public void onCreate() {
-        super.onCreate(); DynamicColors.applyToActivitiesIfAvailable(this);
+        super.onCreate();
+        DynamicColors.applyToActivitiesIfAvailable(this, new DynamicColorsOptions.Builder()
+                .setPrecondition((activity, overlay) -> usesSystemAccent()).build());
         registerActivityLifecycleCallbacks(new dev.howard.colorosenhance.updates.UpdateAppLifecycle(main,launchUpdates));
     }
     @Override protected void onFrameworkServiceChanged(XposedService service) { settings.refresh(); notifyViews(); migration.frameworkChanged(); }
@@ -43,9 +46,9 @@ public final class EnhanceApplication extends ModuleApplication {
     public boolean prefersPrereleases() { return updatePreferences().getBoolean(PREFER_PRERELEASES, false); }
     public void setPreferPrereleases(boolean prefer) {
         updatePreferences().edit().putBoolean(PREFER_PRERELEASES, prefer).apply();
-        launchUpdates.dismiss();
+        launchUpdates.channelChanged();
     }
-    public boolean updatePromptsEnabled() { return updatePreferences().getBoolean(UPDATE_PROMPTS, true); }
+    public boolean updatePromptsEnabled() { return updatePreferences().getBoolean(UPDATE_PROMPTS, false); }
     public void setUpdatePromptsEnabled(boolean enabled) {
         updatePreferences().edit().putBoolean(UPDATE_PROMPTS, enabled).apply();
         if (!enabled) launchUpdates.dismiss();
@@ -66,12 +69,39 @@ public final class EnhanceApplication extends ModuleApplication {
     public void observe(Runnable observer) { observers.addIfAbsent(observer); }
     public void removeObserver(Runnable observer) { observers.remove(observer); }
     public SettingsCoordinator settings() { return settings; }
+    public String settingsStyle() {
+        return SettingsPresentation.style(getSharedPreferences(SettingsPresentation.PREFERENCES, MODE_PRIVATE)
+                .getString(SettingsPresentation.STYLE, SettingsPresentation.MIUIX));
+    }
+    public boolean setSettingsStyle(String style) {
+        boolean saved = getSharedPreferences(SettingsPresentation.PREFERENCES, MODE_PRIVATE).edit()
+                .putString(SettingsPresentation.STYLE, SettingsPresentation.style(style)).commit();
+        if (saved) notifyViews();
+        return saved;
+    }
+    public boolean usesSystemAccent() {
+        return getSharedPreferences(SettingsPresentation.PREFERENCES, MODE_PRIVATE).getBoolean(SettingsPresentation.SYSTEM_ACCENT, true);
+    }
+    public int settingsAccent() {
+        return SettingsPresentation.accentIndex(getSharedPreferences(SettingsPresentation.PREFERENCES, MODE_PRIVATE)
+                .getInt(SettingsPresentation.ACCENT, 0));
+    }
+    public boolean setSettingsAccent(boolean system, int index) {
+        boolean saved = getSharedPreferences(SettingsPresentation.PREFERENCES, MODE_PRIVATE).edit()
+                .putBoolean(SettingsPresentation.SYSTEM_ACCENT, system)
+                .putInt(SettingsPresentation.ACCENT, SettingsPresentation.accentIndex(index)).commit();
+        if (saved) notifyViews();
+        return saved;
+    }
     public boolean setLauncherVisible(boolean visible) {
         boolean saved=new LauncherVisibility(this).setVisible(visible); managementChanged(); return saved;
     }
     private void managementChanged() { managementRevision++; notifyViews(); }
     public boolean anyRestarting() { return restarting || scopeRestart.running(); }
     public boolean restartScopes() { return !restarting && scopeRestart.start(); }
+    public boolean restart(ScopeRestarter.Action action) {
+        return action != null && !restarting && scopeRestart.start(()->runScopeRestart(action));
+    }
     public android.os.Bundle managementState() {
         android.os.Bundle state=new android.os.Bundle();
         state.putLong("management_revision",managementRevision);
@@ -82,8 +112,11 @@ public final class EnhanceApplication extends ModuleApplication {
         return state;
     }
     private ScopeRestarter.Outcome runScopeRestart() {
+        return runScopeRestart(ScopeRestarter.Action.STANDARD);
+    }
+    private ScopeRestarter.Outcome runScopeRestart(ScopeRestarter.Action action) {
         try(InputStream input=getResources().openRawResource(R.raw.restart_scopes)) {
-            return ScopeRestarter.restart(getCacheDir(),new String(input.readAllBytes(),StandardCharsets.UTF_8),android.os.Process.myUid()/100000);
+            return ScopeRestarter.restart(getCacheDir(),new String(input.readAllBytes(),StandardCharsets.UTF_8),android.os.Process.myUid()/100000,action);
         } catch(Exception failed) { return ScopeRestarter.failure(ScopeRestarter.Code.FAILED); }
     }
     private SettingsCoordinator.Source settingsSource() {

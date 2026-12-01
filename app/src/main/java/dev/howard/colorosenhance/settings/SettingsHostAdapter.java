@@ -43,6 +43,15 @@ final class SettingsHostAdapter {
         });
         after(start,object->{ NativeSettingsPage page=pages.get(object); if(page!=null) page.start(); });
         try {
+            Class<?> subSettings=host.type("com.android.settings.SubSettings");
+            after(HostReflection.method(subSettings,"onEnterAnimationComplete"),object->{
+                if (subSettings.isInstance(object) && object instanceof Activity owner)
+                    for (NativeSettingsPage page:pages.values()) page.onEnterAnimationComplete(owner);
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // RoundedPageEnter also restores the outline if this host omits the callback.
+        }
+        try {
             Class<?> preference=host.type("androidx.preference.Preference");
             Class<?> holder=host.type("androidx.preference.PreferenceViewHolder");
             java.lang.reflect.Field itemView=holder.getField("itemView");

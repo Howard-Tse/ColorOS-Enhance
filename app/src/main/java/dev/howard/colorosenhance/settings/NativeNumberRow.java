@@ -39,6 +39,10 @@ final class NativeNumberRow {
     NativeNumberRow(SettingsCatalog.Item item,Supplier<State> state,Save save,Runnable manual) {
         this.item=item;this.state=state;this.save=save;this.manual=manual;
     }
+    SettingsCatalog.Item item() { return item; }
+    State snapshot() { return state.get(); }
+    void save(int value,long revision) { save.commit(value, revision); }
+    void openInput() { manual.run(); }
     void bind(ViewGroup target,HostReflection host) {
         TextView title=target.findViewById(android.R.id.title);
         TextView summary=target.findViewById(android.R.id.summary);

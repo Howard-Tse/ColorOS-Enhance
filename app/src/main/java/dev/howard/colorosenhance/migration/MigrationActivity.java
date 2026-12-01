@@ -12,21 +12,24 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.activity.OnBackPressedCallback;
 import dev.howard.colorosenhance.EnhanceApplication;
 import dev.howard.colorosenhance.MainActivity;
+import dev.howard.colorosenhance.SettingsPageHost;
 
 /** The migration surface is private to the new app; uninstall always uses system confirmation. */
 public final class MigrationActivity extends AppCompatActivity {
     private EnhanceApplication app;private LinearLayout content;
     private final Runnable redraw=this::render;
     @Override public void onCreate(Bundle state){
+        SettingsPageHost.applyAppearance(this);
         super.onCreate(state);app=(EnhanceApplication)getApplication();
         var scroll=new android.widget.ScrollView(this);content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
-        int pad=Math.round(24*getResources().getDisplayMetrics().density);content.setPadding(pad,pad*2,pad,pad*2);
-        scroll.setFillViewport(true);scroll.addView(content);setContentView(scroll);setTitle("旧版设置迁移");
+        int pad=Math.round(24*getResources().getDisplayMetrics().density);content.setPadding(pad,pad,pad,pad*2);
+        scroll.setFillViewport(true);scroll.addView(content);
         getOnBackPressedDispatcher().addCallback(this,new OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){
                 if(app.migration().blocksEditing())finishAffinity();else finish();
             }
         });
+        SettingsPageHost.install(this,"旧版设置迁移",scroll,()->getOnBackPressedDispatcher().onBackPressed());
         render();
     }
     @Override public void onStart(){super.onStart();app.observe(redraw);app.migration().foreground(this);render();}
@@ -35,7 +38,7 @@ public final class MigrationActivity extends AppCompatActivity {
     private void button(String title,Runnable action){var view=new Button(this);view.setText(title);view.setOnClickListener(v->action.run());content.addView(view);}
     private void render(){
         if(content==null)return;content.removeAllViews();var migration=app.migration();
-        text("ColorOS 增强 · 自动迁移",24);text(migration.message(),16);
+        text(migration.message(),16);
         text("旧包："+MigrationProtocol.LEGACY+"\n新包："+MigrationProtocol.CURRENT,12);
         if(migration.phase()==MigrationController.Phase.READING){content.addView(new ProgressBar(this));return;}
         if(migration.phase()==MigrationController.Phase.COMPLETE){

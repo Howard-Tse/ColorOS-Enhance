@@ -2,7 +2,7 @@
 
 ColorOS Enhance original code is MIT, Copyright (c) 2026 Howard. Third-party components retain their own licenses and notices.
 
-This inventory covers the 110 distinct coordinates resolved for version 1.31.0 releaseRuntimeClasspath (unchanged from 1.30.0). Android platform APIs are provided by the device, and libxposed API is a compile-only dependency.
+This inventory covers the 113 distinct artifacts resolved for version 1.33.0 releaseRuntimeClasspath. The device provides Android platform APIs. The libxposed API is a compile-only dependency.
 
 The attributions and complete applicable license texts are shipped in [assets/licenses](app/src/main/assets/licenses): NOTICE.txt, project-mit.txt, materialkolor-mit.txt, and ui-apache-2.0.txt. MaterialKolor text is taken from upstream tag 5.0.1. AndroidX and Google Maven metadata, Maven Central POMs, and upstream licenses were checked; Guava ListenableFuture inherits its Apache license from guava-parent 26.0-android.
 
@@ -25,6 +25,8 @@ The attributions and complete applicable license texts are shipped in [assets/li
 | androidx.compose.animation:animation-core-android:1.12.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.compose.foundation:foundation-android:1.12.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.compose.foundation:foundation-layout-android:1.12.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
+| androidx.compose.material:material-ripple-android:1.12.0-alpha03 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
+| androidx.compose.material3:material3-android:1.5.0-alpha22 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.compose.material3:material3-window-size-class-android:1.5.0-alpha22 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.compose.runtime:runtime-android:1.12.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.compose.runtime:runtime-annotation-android:1.12.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
@@ -61,6 +63,7 @@ The attributions and complete applicable license texts are shipped in [assets/li
 | androidx.lifecycle:lifecycle-process:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.lifecycle:lifecycle-runtime-android:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.lifecycle:lifecycle-runtime-compose-android:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
+| androidx.lifecycle:lifecycle-common-java8:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.lifecycle:lifecycle-runtime-ktx-android:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.lifecycle:lifecycle-viewmodel-android:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |

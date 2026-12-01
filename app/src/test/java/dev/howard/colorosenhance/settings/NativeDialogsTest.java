@@ -35,27 +35,6 @@ public class NativeDialogsTest {
         assertEquals(List.of("4826:4826"),saved); assertFalse(dialog.isShowing());
         for(EditText field:fields) assertEquals("",field.getText().toString());
     }
-    @Test public void illustrationUsesNativeDialogWithoutAddingCredentialInputsOrSavingAnything(){
-        SettingsEntranceTest.Host host=new SettingsEntranceTest.Host();
-        NativeDialogs dialogs=new NativeDialogs(host.context,new HostReflection(getClass().getClassLoader()),error->fail(error));
-        Map<String,Object> values=new HashMap<>(Map.of("unbind_status_bar",true,"recents",true));
-        dialogs.demo("scenes","cloud_portrait","场景与方向","效果示意",values);
-        AlertDialog dialog=(AlertDialog)ShadowDialog.getLatestDialog();assertNotNull(dialog);assertTrue(dialog.isShowing());
-        assertTrue(inputs(dialog.getWindow().getDecorView()).isEmpty());
-        assertEquals(Map.of("unbind_status_bar",true,"recents",true),values);
-        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();assertFalse(dialog.isShowing());
-    }
-    @Test public void clearingNativeDemoStopsItImmediatelyAndCancelsPendingAutoplay(){
-        SettingsEntranceTest.Host host=new SettingsEntranceTest.Host();
-        NativeDialogs dialogs=new NativeDialogs(host.context,new HostReflection(getClass().getClassLoader()),error->fail(error));
-        dialogs.demo("camera","cloud_cards","展开卡片","效果示意",Map.of());
-        var illustration=(dev.howard.colorosenhance.ui.FeatureDemoView)org.robolectric.util.ReflectionHelpers.getField(dialogs,"activeDemo");
-        assertNotNull(illustration);dialogs.clear();
-        assertNull(org.robolectric.util.ReflectionHelpers.getField(dialogs,"activeDemo"));
-        assertNull(org.robolectric.util.ReflectionHelpers.getField(illustration,"animator"));
-        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        assertNull(org.robolectric.util.ReflectionHelpers.getField(illustration,"animator"));
-    }
     static List<EditText> inputs(View view) {
         List<EditText> result=new ArrayList<>(); if(view instanceof EditText edit) result.add(edit);
         if(view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++) result.addAll(inputs(group.getChildAt(i)));

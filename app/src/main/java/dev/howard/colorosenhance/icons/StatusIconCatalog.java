@@ -9,6 +9,7 @@ import java.util.*;
 public final class StatusIconCatalog {
     private static final Map<String, String> LABELS = Map.ofEntries(
             Map.entry("clock", "时钟"), Map.entry("battery", "电池"), Map.entry("bluetooth", "蓝牙"),
+            Map.entry(IconOrder.NOTIFICATIONS, "通知图标"),
             Map.entry("wifi", "Wi-Fi"), Map.entry("mobile", "移动网络信号"), Map.entry("airplane", "飞行模式"),
             Map.entry("alarm_clock", "闹钟"), Map.entry("volume", "静音／振动"), Map.entry("mute", "静音（独立槽位）"),
             Map.entry("zen", "勿扰模式"), Map.entry("rotate", "旋转锁定"), Map.entry("headset", "有线耳机"),
@@ -58,6 +59,9 @@ public final class StatusIconCatalog {
         for(String slot:slots)if(StatusIconConfig.validSlot(slot))result.add(slot);
         return List.copyOf(result);
     }
+    public static List<String> orderingSlots(Context context){
+        return slots(context).stream().filter(IconOrder::systemSlot).toList();
+    }
     static List<SettingsCatalog.Item> items(Collection<String> slots) {
         if(usesColorOsRingerSlot(slots)){var canonical=new ArrayList<>(slots);canonical.removeIf("mute"::equals);slots=canonical;}
         LinkedHashSet<String> unique = new LinkedHashSet<>();
@@ -65,7 +69,7 @@ public final class StatusIconCatalog {
         unique.addAll(slots);
         List<SettingsCatalog.Item> result = new ArrayList<>();
         result.add(new SettingsCatalog.Item("图标排序","order_enabled","自定义状态栏图标排序",
-                "编辑左右区域，支持拖动跨区移动，包括时钟与电池。仅调整普通状态栏；下拉面板保留系统布局与过渡。图标过多时按可用空间显示。关闭后恢复原厂顺序并保留配置。",
+                "可调整系统图标在状态栏两侧的顺序。左侧可调整通知图标的位置，时钟和电池沿用系统位置。下拉后的左侧系统图标排在运营商名称之后。",
                 false,null,0,0,0,1,1,"",null,null));
         result.add(new SettingsCatalog.Item("锁屏", "keyguard_follow", "锁屏沿用图标隐藏规则",
                 "锁屏状态栏也遵循系统隐藏设置、蓝牙显示条件和“仅下拉后显示”选择。仅下拉图标在展开面板时显示；不影响锁屏大时钟和息屏。关闭后恢复锁屏原生处理。",

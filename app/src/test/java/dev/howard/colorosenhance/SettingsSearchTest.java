@@ -27,7 +27,7 @@ public class SettingsSearchTest {
         assertTrue(SettingsSearch.search(context(),"蓝牙显示规则").stream()
                 .anyMatch(result->result.route().equals("icons")&&result.title().equals("蓝牙显示规则")));
         assertTrue(SettingsSearch.search(context(),"编辑图标顺序").stream()
-                .anyMatch(result->result.route().equals("icons")&&result.title().equals("编辑图标顺序")));
+                .anyMatch(result->result.route().equals("icons_order")&&result.title().equals("编辑图标顺序")));
         assertTrue(SettingsSearch.search(context(),"选择安装器").stream()
                 .anyMatch(result->result.route().equals("installer")&&result.title().equals("选择安装器")));
     }
@@ -61,5 +61,13 @@ public class SettingsSearchTest {
         assertTrue(SettingsSearch.search(context(),null).isEmpty());
         assertTrue(SettingsSearch.search(context()," \t ").isEmpty());
         assertTrue(SettingsSearch.search(context(),"no_such_feature_928134").isEmpty());
+    }
+    @Test public void searchOpensTheTabContainingTheResult() {
+        assertTrue(SettingsSearch.search(context(), "蓝牙显示延迟").stream().anyMatch(result ->
+                result.route().equals("cloud_media") && result.title().equals("蓝牙显示延迟") && result.tab() == 2));
+        assertTrue(SettingsSearch.search(context(), "六频段设置").stream().anyMatch(result ->
+                result.route().equals("cloud_media") && result.tab() == 1));
+        assertTrue(SettingsSearch.search(context(), "禁止原通知横幅").stream().anyMatch(result ->
+                result.route().equals("cloud_notifications") && result.tab() == 2));
     }
 }

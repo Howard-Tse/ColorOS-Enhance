@@ -11,14 +11,15 @@ import java.util.Objects;
 
 /** Searches presentation metadata only; never reads configured values, credentials or controller state. */
 public final class SettingsSearch {
-    public record Result(String route,String title,String summary) { }
+    public record Result(String route,String title,String summary,int tab) {
+        public Result(String route,String title,String summary) { this(route,title,summary,0); }
+    }
     private record ItemKey(String group,String key) { }
     private static final List<Result> ACTIONS=List.of(
             new Result("icons","蓝牙显示规则","状态栏图标 · 选择蓝牙仅连接、耳机或有电量设备时显示的规则"),
-            new Result("icons","编辑图标顺序","状态栏图标 · 编辑左右区域与顺序，支持自定义排序及跨区域拖动时钟、电池与系统图标"),
             new Result("installer","选择安装器","安装器替换 · 选择已安装且能处理 APK 的应用，也可恢复跟随系统"),
-            new Result("cloud_media", SettingsCatalog.WAVE_BANDS_TITLE, "媒体实时律动 · 自定义六频段分界和恢复默认频率"),
-            new Result("cloud_media", SettingsCatalog.WAVE_RESET_TITLE, "媒体实时律动 · 一次恢复全部调节参数")
+            new Result("cloud_media", SettingsCatalog.WAVE_BANDS_TITLE, "媒体实时律动 · 自定义六频段分界和恢复默认频率", 1),
+            new Result("cloud_media", SettingsCatalog.WAVE_RESET_TITLE, "媒体实时律动 · 一次恢复全部调节参数", 1)
     );
     private SettingsSearch() { }
 
@@ -44,9 +45,12 @@ public final class SettingsSearch {
                 if(!page.route().equals(page.group()))location.add(page.title());
                 location.add(item.section());
                 String summary=String.join(" · ",location)+"\n"+Objects.toString(item.description(),"");
-                addMatch(results,new Result(page.route(),item.title(),summary),needle);
+                addMatch(results,new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item)),needle);
             }
         }
+        for (var option : dev.howard.colorosenhance.notifications.NotificationSettingsOptions.ALL)
+            addMatch(results, new Result("cloud_notifications", option.title(), "通知转流体云 · " + option.section() +
+                    "\n" + option.summary(), SettingsPresentation.notificationTab(option.section(), option.key())), needle);
         return List.copyOf(results);
     }
 

@@ -5,30 +5,30 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.view.WindowCompat
 import dev.howard.colorosenhance.BuildConfig
 import dev.howard.colorosenhance.EnhanceApplication
-import dev.howard.colorosenhance.SettingsIcons
+import dev.howard.colorosenhance.BasicComponent
+import dev.howard.colorosenhance.Card
+import dev.howard.colorosenhance.SettingsColors
+import dev.howard.colorosenhance.SettingsPresentation
+import dev.howard.colorosenhance.SettingsTheme
+import dev.howard.colorosenhance.SettingsToolbar
+import dev.howard.colorosenhance.SwitchPreference
+import dev.howard.colorosenhance.Text
+import dev.howard.colorosenhance.TextButton
+import top.yukonga.miuix.kmp.basic.Scaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
 
 /** Shared manual update screen for both frontends. */
 class UpdateActivity : AppCompatActivity() {
@@ -42,7 +42,7 @@ class UpdateActivity : AppCompatActivity() {
 @Composable
 private fun UpdateScreen(activity: UpdateActivity) {
     val app = activity.application as EnhanceApplication
-    val appearance = remember { activity.getSharedPreferences("ui_presentation", Context.MODE_PRIVATE).getInt("appearance", 0).coerceIn(0, 2) }
+    val appearance = remember { activity.getSharedPreferences(SettingsPresentation.PREFERENCES, Context.MODE_PRIVATE).getInt("appearance", 0).coerceIn(0, 2) }
     val lightBars = when (appearance) { 1 -> true; 2 -> false; else -> !isSystemInDarkTheme() }
     SideEffect {
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
@@ -50,9 +50,6 @@ private fun UpdateScreen(activity: UpdateActivity) {
             isAppearanceLightNavigationBars = lightBars
         }
     }
-    val theme = remember(appearance) { ThemeController(when (appearance) {
-        1 -> ColorSchemeMode.MonetLight; 2 -> ColorSchemeMode.MonetDark; else -> ColorSchemeMode.MonetSystem
-    }) }
     var request by rememberSaveable { mutableIntStateOf(0) }
     var showUpdatePrompts by remember { mutableStateOf(app.updatePromptsEnabled()) }
     var includePrereleases by remember { mutableStateOf(app.prefersPrereleases()) }
@@ -62,18 +59,15 @@ private fun UpdateScreen(activity: UpdateActivity) {
         val selectedChannel = includePrereleases
         loading = true
         result = null
-        result = withContext(Dispatchers.IO) { GitHubUpdateClient().check(selectedChannel) }
+        val checked = withContext(Dispatchers.IO) { GitHubUpdateClient().check(selectedChannel) }
+        result = checked
+        app.launchUpdates().manualResult(selectedChannel, checked)
         loading = false
     }
-    MiuixTheme(controller = theme) {
-        val colors = MiuixTheme.colorScheme
+    SettingsTheme(app.settingsStyle(), dark = !lightBars, app.usesSystemAccent(), app.settingsAccent()) {
+        val colors = SettingsColors
         Box(Modifier.fillMaxSize().background(colors.surface)) {
-            Scaffold(topBar = {
-                TopAppBar(title = "检查更新", navigationIcon = {
-                    Box(Modifier.size(48.dp).clickable { activity.finish() }, contentAlignment = Alignment.Center) {
-                        Image(SettingsIcons.icon("back"), "返回", Modifier.size(24.dp), colorFilter = ColorFilter.tint(colors.onSurface))
-                    }
-                })
+            Scaffold(containerColor = colors.surface, topBar = { SettingsToolbar("检查更新", activity::finish)
             }, contentWindowInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
@@ -83,7 +77,7 @@ private fun UpdateScreen(activity: UpdateActivity) {
                             SwitchPreference(showUpdatePrompts, { enabled ->
                                 app.setUpdatePromptsEnabled(enabled)
                                 showUpdatePrompts = enabled
-                            }, "启动时提醒新版本", summary = "打开应用时检查更新，有新版本时弹窗提醒。")
+                            }, "启动时提醒新版本", summary = "发现新版本时弹窗提醒。")
                             SwitchPreference(includePrereleases, { include ->
                                 app.setPreferPrereleases(include)
                                 includePrereleases = include
@@ -128,8 +122,8 @@ private fun UpdateScreen(activity: UpdateActivity) {
                         }
                     }
                     item("privacy") {
-                        Text("手动检查包含已跳过的版本。通过 HTTPS 访问 GitHub，不发送模块配置、媒体数据或设备标识；GitHub 会收到网络请求的 IP 地址。下载和安装由你在浏览器及安装器中确认。",
-                            Modifier.padding(horizontal = 8.dp), fontSize = 12.sp, color = colors.onSurfaceVariantSummary)
+                        BasicComponent(title = "关于更新检查", summary = "手动检查也会显示已跳过的版本。",
+                            tip = "通过 HTTPS 访问 GitHub。GitHub 会收到请求的 IP 地址，模块配置与设备标识不会随请求发送。APK 在浏览器中下载，由安装器确认安装。")
                     }
                 }
             }

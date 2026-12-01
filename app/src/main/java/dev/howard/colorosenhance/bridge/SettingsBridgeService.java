@@ -69,13 +69,28 @@ public final class SettingsBridgeService extends Service {
                 return response;
             }
             case "management_status": return managementState("ok");
+            case "settings_style": {
+                String style = request.getString("style");
+                if (!SettingsPresentation.MIUIX.equals(style) && !SettingsPresentation.MATERIAL.equals(style))
+                    return status("invalid");
+                return managementState(app.setSettingsStyle(style) ? "ok" : "failed");
+            }
+            case "settings_accent": {
+                if (!(request.get("system") instanceof Boolean system) || !(request.get("accent") instanceof Integer accent)
+                        || accent != SettingsPresentation.accentIndex(accent)) return status("invalid");
+                return managementState(app.setSettingsAccent(system, accent) ? "ok" : "failed");
+            }
             case "launcher_visibility": {
                 if (!(request.get("visible") instanceof Boolean visible)) return status("invalid");
                 return managementState(app.setLauncherVisible(visible) ? "ok" : "failed");
             }
             case "restart_scopes": {
                 if (!Boolean.TRUE.equals(request.get("confirmed"))) return status("invalid");
-                return managementState(app.restartScopes() ? "accepted" : "busy");
+                if (!request.containsKey("action")) return managementState(app.restartScopes() ? "accepted" : "busy");
+                if (!(request.get("action") instanceof String action)) return status("invalid");
+                try {
+                    return managementState(app.restart(dev.howard.colorosenhance.ScopeRestarter.Action.valueOf(action)) ? "accepted" : "busy");
+                } catch (IllegalArgumentException unknown) { return status("invalid"); }
             }
             case "watch": {
                 IBinder token = request.getBinder("token");
@@ -134,11 +149,13 @@ public final class SettingsBridgeService extends Service {
     }
     private Bundle managementState(String status) {
         Bundle response=app.managementState(); response.putString("status",status);
+        appearance(response);
         return response;
     }
     private Bundle simState(String status) {
         SimManagementController.Snapshot snapshot = sim().snapshot();
         Bundle result = status(status); result.putString("message",snapshot.message());
+        appearance(result);
         for (SimManagementController.Slot slot : snapshot.slots()) {
             Bundle data = new Bundle();
             data.putString("summary",slot.presentation().displayText());
@@ -153,6 +170,7 @@ public final class SettingsBridgeService extends Service {
     }
     private Bundle config(String group,String status,SettingsCoordinator.State state) {
         Bundle response = status(status);
+        appearance(response);
         if (state == null) return response;
         response.putLong("revision",state.revision()); response.putBoolean("writable",state.writable());
         Bundle values = new Bundle();
@@ -166,6 +184,11 @@ public final class SettingsBridgeService extends Service {
         response.putBundle("values",values); return response;
     }
     static Bundle status(String value) { Bundle b = new Bundle(); b.putString("status",value); return b; }
+    private void appearance(Bundle response) {
+        response.putString("settings_style", app.settingsStyle());
+        response.putBoolean("settings_system_accent", app.usesSystemAccent());
+        response.putInt("settings_accent", app.settingsAccent());
+    }
     private void publishChange() {
         if (destroyed) return;
         for (Watch watch : new ArrayList<>(watches.values())) watch.receiver.send(0,status("changed"));

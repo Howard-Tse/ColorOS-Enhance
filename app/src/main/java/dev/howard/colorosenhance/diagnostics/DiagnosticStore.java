@@ -105,6 +105,19 @@ final class DiagnosticStore extends SQLiteOpenHelper {
         return result;
     }
 
+    Map<DiagnosticPoint, Signal> latestDetails() {
+        Map<DiagnosticPoint, Signal> result = new EnumMap<>(DiagnosticPoint.class);
+        try (Cursor cursor = getReadableDatabase().query("events", new String[]{"point", "state", "time", "detail"},
+                "detail <> ''", null, null, null, "_id DESC", Integer.toString(LIMIT))) {
+            while (cursor.moveToNext()) {
+                DiagnosticPoint point = DiagnosticPoint.valueOf(cursor.getString(0));
+                if (!result.containsKey(point)) result.put(point, new Signal(point, DiagnosticPoint.State.valueOf(cursor.getString(1)),
+                        cursor.getLong(2), cursor.getString(3)));
+            }
+        }
+        return result;
+    }
+
     private static Signal signal(Cursor cursor) {
         return new Signal(DiagnosticPoint.valueOf(cursor.getString(0)), DiagnosticPoint.State.valueOf(cursor.getString(1)), cursor.getLong(2));
     }

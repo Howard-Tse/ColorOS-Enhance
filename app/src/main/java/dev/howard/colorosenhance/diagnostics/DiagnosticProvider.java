@@ -17,11 +17,17 @@ import dev.howard.colorosenhance.BuildConfig;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Write-only ingress for the module's injected, preinstalled host processes. */
 public final class DiagnosticProvider extends ContentProvider {
     static final Uri URI = Uri.parse("content://" + BuildConfig.PUBLIC_APPLICATION_ID + ".diagnostics");
     private static final Map<DiagnosticPoint, IBinder> processes = new EnumMap<>(DiagnosticPoint.class);
+    private static final CopyOnWriteArrayList<Runnable> observers = new CopyOnWriteArrayList<>();
+
+    static void observe(Runnable observer) { observers.addIfAbsent(observer); }
+    static void removeObserver(Runnable observer) { observers.remove(observer); }
+    private static void changed() { observers.forEach(Runnable::run); }
 
     @Override public boolean onCreate() { return true; }
 
@@ -56,10 +62,12 @@ public final class DiagnosticProvider extends ContentProvider {
                 try {
                     if (!processes.containsValue(process)) process.linkToDeath(() -> {
                         synchronized (processes) { processes.values().removeIf(process::equals); }
+                        changed();
                     }, 0);
                     for (var signal : signals) if (signal.detail().isEmpty()) processes.put(signal.point(), process);
                 } catch (RemoteException exited) { /* Keep its history without marking it live. */ }
             }
+            changed();
             return Bundle.EMPTY;
         } catch (IllegalArgumentException | NullPointerException malformed) {
             return null;

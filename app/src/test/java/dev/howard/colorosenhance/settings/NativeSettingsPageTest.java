@@ -36,7 +36,7 @@ public class NativeSettingsPageTest {
         Bundle state=config(7,true);state.getBundle("values").putBoolean("shade_only.clock",true);f.backend.reply("snapshot",state);
         assertNull(f.host.screen.findPreference("enabled"));assertNull(f.host.screen.findPreference("bluetooth_mode"));
         assertNull(f.host.screen.findPreference("edit_order"));assertNull(f.host.screen.findPreference("order_enabled"));
-        assertNotNull(f.host.screen.findPreference("parent_status"));
+        assertNull(f.host.screen.findPreference("parent_status"));
         SwitchPreference clock=f.switchAt("shade_only.clock");assertTrue(clock.isChecked());assertTrue(clock.isEnabled());
         clock.getOnPreferenceChangeListener().onPreferenceChange(clock,false);
         Bundle put=f.backend.find("put").request;assertEquals("icons",put.getString("group"));
@@ -63,7 +63,7 @@ public class NativeSettingsPageTest {
         String hint = first.getPreference(0).getSummary().toString();
         assertTrue(hint.contains("重启系统界面"));
         assertTrue(hint.contains("未配置的场景仍跟随系统"));
-        assertNotNull(f.host.screen.findPreference("preview"));
+        assertNull(f.host.screen.findPreference("preview"));
     }
     @Test public void sceneInheritanceHidesItsNavigationOnlyAfterSaveAcknowledgment()throws Exception{
         Fixture f=new Fixture("cloud_scenes");f.page.start();f.backend.connected();
@@ -86,17 +86,22 @@ public class NativeSettingsPageTest {
         var line=NativeNumberRowTest.numericLine(root);var bar=(com.coui.appcompat.seekbar.COUISeekBar)line.getChildAt(0);
         bar.start();bar.move(8);f.backend.connected=false;f.backend.listener.onConnectionChanged(false);
         assertFalse(bar.isEnabled());bar.stop();assertTrue(f.backend.pending.isEmpty());
-        assertEquals("正在读取状态 · 点按返回总设置",f.host.screen.findPreference("parent_status").getSummary().toString());
+        assertNull(f.host.screen.findPreference("parent_status"));
     }
     @Test public void iconOrderEditorSavesBothSidesInOneRevisionedNativeWrite()throws Exception{
-        Fixture f=new Fixture("icons");f.page.start();f.backend.connected();f.backend.reply("snapshot",config(17,true));
+        Fixture f=new Fixture("icons");f.page.start();f.backend.connected();
+        Bundle snapshot=config(17,true);
+        snapshot.getBundle("values").putString("order_layout","v1|wifi,battery|mobile,clock");
+        f.backend.reply("snapshot",snapshot);
         var edit=f.host.screen.findPreference("edit_order");assertTrue(edit.isEnabled());edit.getOnPreferenceClickListener().onPreferenceClick(edit);
         var dialog=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
         Bundle write=f.backend.find("put").request;
         assertEquals("order_layout",write.getString("key"));assertEquals(17,write.getLong("revision"));
         var order=dev.howard.colorosenhance.icons.IconOrder.decode(write.getString("value"));
-        assertTrue(order.left().contains("clock"));assertTrue(order.right().contains("battery"));
+        assertEquals(java.util.List.of("cos_notification_icons","wifi"),order.left());
+        assertEquals("mobile",order.right().getFirst());
+        assertFalse(order.right().contains("clock"));assertFalse(order.right().contains("battery"));
     }
     @Test public void iconRulesUseNativeDialogAndRevisionedWriteWhilePreservingPage() throws Exception {
         Fixture f=new Fixture("icons");f.page.start();f.backend.connected();
@@ -421,6 +426,18 @@ public class NativeSettingsPageTest {
         assertFalse(master.isChecked()); assertFalse(master.isEnabled());
         assertTrue(f.host.screen.findPreference("status").getSummary().toString().contains("未确认"));
     }
+    @Test public void groupResetIsOnlyShownForGroupsWithSeveralNumericSettings()throws Exception{
+        for(String route:List.of("battery","aod")){
+            Fixture fixture=new Fixture(route);
+            fixture.page.start();
+            assertNotNull(route,fixture.host.screen.findPreference("reset"));
+        }
+        for(String route:List.of("control_center","icons","installer","sim","cloud","cloud_scenes")){
+            Fixture fixture=new Fixture(route);
+            fixture.page.start();
+            assertNull(route,fixture.host.screen.findPreference("reset"));
+        }
+    }
     @Test public void resetConfirmationCannotOverwriteAChangeFromAnotherFrontend()throws Exception{
         Fixture f=new Fixture("battery");f.page.start();f.backend.connected();f.backend.reply("snapshot",config(7,true));
         Preference reset=f.host.screen.findPreference("reset");reset.getOnPreferenceClickListener().onPreferenceClick(reset);
@@ -439,14 +456,16 @@ public class NativeSettingsPageTest {
     @Test public void homeAndChildStatusDoNotAdvertiseUnconfirmedEnabledValues()throws Exception{
         Bundle uncertain=config(10,true);uncertain.putString("status","uncertain");uncertain.putBoolean("writable",false);
         Fixture home=new Fixture("home");home.page.start();home.backend.connected();home.backend.replyGroup("cloud",uncertain);
-        String summary=home.host.screen.findPreference("open_cloud").getSummary().toString();
-        assertTrue(summary.startsWith("保存状态未确认"));assertFalse(summary.contains("已开启"));
+        Preference entry=home.host.screen.findPreference("open_cloud");
+        assertEquals("流体云",entry.getTitle().toString());
+        assertNull(entry.getSummary());
+        assertTrue(home.host.screen.findPreference("status").getSummary().toString().contains("保存状态未确认"));
         Fixture child=new Fixture("cloud_media");child.page.start();child.backend.connected();child.backend.reply("snapshot",uncertain);
-        assertEquals("保存状态未确认 · 点按返回总设置",child.host.screen.findPreference("parent_status").getSummary().toString());
+        assertNull(child.host.screen.findPreference("parent_status"));
         assertFalse(child.switchAt("keep_paused_music").isEnabled());
         child.backend.listener.onChanged();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         child.backend.reply("snapshot",config(11,true));
-        assertEquals("增强已开启 · 点按返回总设置",child.host.screen.findPreference("parent_status").getSummary().toString());
+        assertTrue(child.switchAt("keep_paused_music").isEnabled());
     }
     @Test public void homeUsesNativeRoutesAndKeepsEntryToggleSeparate() throws Exception {
         Fixture f=new Fixture("home"); f.page.start(); f.backend.connected();
@@ -536,7 +555,7 @@ public class NativeSettingsPageTest {
         f.backend.replyGroup("integration",config(7,true));
         assertEquals("设置与独立应用同步",status.getSummary().toString());
         assertTrue(f.switchAt("integration.show_entry").isEnabled());
-        assertTrue(f.host.screen.findPreference("open_battery").getSummary().toString().startsWith("已开启"));
+        assertNull(f.host.screen.findPreference("open_battery").getSummary());
     }
     @Test public void staleSuccessfulSnapshotCannotClearAnUnresolvedReadWarning() throws Exception {
         Fixture f=new Fixture("battery"); f.page.start(); f.backend.connected();

@@ -19,14 +19,35 @@ verified_pid() {
     [ "$name" = "$1" ] || return 1
     echo "$candidate"
 }
-old_systemui=$(verified_pid com.android.systemui) || fail systemui TARGET_UNAVAILABLE
-old_phone=$(verified_pid com.android.phone) || fail phone TARGET_UNAVAILABLE
-old_settings=$(verified_pid com.android.settings)
-if [ -z "$old_settings" ]; then
-    # An absent Settings process is fine; an ambiguous or unverified one must not be killed.
-    [ -z "$(pidof com.android.settings)" ] || fail settings TARGET_UNAVAILABLE
-    old_settings=0
-fi
+case "$operation" in
+    STANDARD) targets="systemui phone settings" ;;
+    ALL) targets="engine systemui phone settings" ;;
+    SYSTEM_UI) targets="systemui" ;;
+    PHONE) targets="phone" ;;
+    AOD) targets="engine systemui" ;;
+    SETTINGS) targets="settings" ;;
+    REBOOT)
+        check_deadline reboot
+        reply=$(svc power reboot 2>&1) || fail reboot FAILED
+        [ -z "$reply" ] || fail reboot FAILED
+        echo "COLOROS_SCOPE_OK reboot 0 0"
+        echo COLOROS_SCOPES_DONE
+        exit 0 ;;
+    *) fail all FAILED ;;
+esac
+optional_pid() {
+    pid=$(verified_pid "$1") && { echo "$pid"; return; }
+    [ -z "$(pidof "$1")" ] || return 1
+    echo 0
+}
+for target in $targets; do
+    case "$target" in
+        systemui) old_systemui=$(verified_pid com.android.systemui) || fail systemui TARGET_UNAVAILABLE ;;
+        phone) old_phone=$(verified_pid com.android.phone) || fail phone TARGET_UNAVAILABLE ;;
+        settings) old_settings=$(optional_pid com.android.settings) || fail settings TARGET_UNAVAILABLE ;;
+        engine) old_engine=$(optional_pid com.heytap.colorfulengine) || fail engine TARGET_UNAVAILABLE ;;
+    esac
+done
 restart_persistent() {
     scope=$1; package=$2; old_pid=$3
     check_deadline "$scope"
@@ -46,29 +67,42 @@ restart_persistent() {
     done
     fail "$scope" TIMEOUT
 }
-restart_persistent systemui com.android.systemui "$old_systemui"
-restart_persistent phone com.android.phone "$old_phone"
-check_deadline settings
-if [ "$old_settings" != 0 ]; then
-    current=$(verified_pid com.android.settings) || fail settings TARGET_UNAVAILABLE
-    [ "$current" = "$old_settings" ] || fail settings TARGET_UNAVAILABLE
-    kill -TERM "$old_settings" || fail settings FAILED
+stop_optional() {
+    scope=$1; package=$2; old_pid=$3
+    check_deadline "$scope"
+    current=$(optional_pid "$package") || fail "$scope" TARGET_UNAVAILABLE
+    [ "$current" = "$old_pid" ] || fail "$scope" TARGET_UNAVAILABLE
+    [ "$old_pid" != 0 ] || return 0
+    kill -TERM "$old_pid" || fail "$scope" FAILED
     attempt=0
-    while [ -e "/proc/$old_settings" ] && [ "$attempt" -lt 20 ]; do
+    while [ -e "/proc/$old_pid" ] && [ "$attempt" -lt 20 ]; do
         sleep 0.1; attempt=$((attempt+1))
     done
-    [ ! -e "/proc/$old_settings" ] || fail settings TIMEOUT
-fi
-check_deadline settings
-am start --user "$target_user" -W -a android.settings.SETTINGS -p com.android.settings >/dev/null 2>&1 || fail settings FAILED
-attempt=0
-while [ "$attempt" -lt 20 ]; do
-    next=$(verified_pid com.android.settings)
-    if [ -n "$next" ] && [ "$next" != "$old_settings" ]; then
-        echo "COLOROS_SCOPE_OK settings $old_settings $next"
-        echo COLOROS_SCOPES_DONE
-        exit 0
-    fi
-    sleep 0.5; attempt=$((attempt+1))
+    [ ! -e "/proc/$old_pid" ] || fail "$scope" TIMEOUT
+}
+restart_settings() {
+    stop_optional settings com.android.settings "$old_settings"
+    check_deadline settings
+    am start --user "$target_user" -W -a android.settings.SETTINGS -p com.android.settings >/dev/null 2>&1 || fail settings FAILED
+    attempt=0
+    while [ "$attempt" -lt 20 ]; do
+        next=$(verified_pid com.android.settings)
+        if [ -n "$next" ] && [ "$next" != "$old_settings" ]; then
+            echo "COLOROS_SCOPE_OK settings $old_settings $next"
+            return
+        fi
+        sleep 0.5; attempt=$((attempt+1))
+    done
+    fail settings TIMEOUT
+}
+for target in $targets; do
+    case "$target" in
+        systemui) restart_persistent systemui com.android.systemui "$old_systemui" ;;
+        phone) restart_persistent phone com.android.phone "$old_phone" ;;
+        settings) restart_settings ;;
+        engine)
+            stop_optional engine com.heytap.colorfulengine "$old_engine"
+            echo "COLOROS_SCOPE_OK engine $old_engine 0" ;;
+    esac
 done
-fail settings TIMEOUT
+echo COLOROS_SCOPES_DONE

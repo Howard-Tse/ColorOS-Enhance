@@ -1,0 +1,111 @@
+package dev.howard.colorosenhance;
+
+import java.util.List;
+import java.util.Map;
+
+/** Layout and explanatory copy shared by the standalone and embedded settings. */
+public final class SettingsPresentation {
+    public static final String MIUIX = "miuix";
+    public static final String MATERIAL = "material";
+    public static final String PREFERENCES = "ui_presentation";
+    public static final String STYLE = "style";
+    public static final String SYSTEM_ACCENT = "system_accent";
+    public static final String ACCENT = "accent";
+    public static final String NAVIGATION_STYLE = "navigation_style";
+    public static final String NAVIGATION_LABELS = "navigation_labels";
+    public static final List<String> ACCENTS = List.of("蓝色", "青色", "绿色", "紫色", "玫红", "橙色", "无强调色");
+    public static final int NEUTRAL_ACCENT = ACCENTS.size() - 1;
+    private static final int[] ACCENT_COLORS = {0xff2864d8, 0xff087d84, 0xff32734a, 0xff7954b8, 0xffa03972, 0xffb25717, 0xff666666};
+    public static final List<String> NAVIGATION_STYLES = List.of("贴底", "悬浮", "液态玻璃");
+    public static final List<String> NAVIGATION_LABEL_OPTIONS = List.of("图标和文字", "仅图标", "仅显示选中文字");
+
+    private static final Map<String, String> SUMMARIES = Map.ofEntries(
+            Map.entry("notification_cloud_enabled", "按应用、渠道与通知种类转换。"),
+            Map.entry("notification_popup_seconds", "自动展开的卡片停留多久。"),
+            Map.entry("notification_capsule_max_dp", "0 dp 使用系统宽度。"),
+            Map.entry("realtime_media_wave", "六根柱子随声音变化，更新模块后需重载系统界面。"),
+            Map.entry("wave_interval_ms", "间隔越短，波形更新越快。"),
+            Map.entry("wave_hold_paused", "暂停时冻结六根柱子的高度。"),
+            Map.entry("capsule_size_enabled", "100% 使用系统尺寸。"),
+            Map.entry("camera_card_expansion", "从摄像头处展开和收起卡片。"),
+            Map.entry("capsule_on_top", "胶囊显示在展开的卡片上方。"),
+            Map.entry("unbind_status_bar", "开启后，在下方配置竖屏和横屏场景。"),
+            Map.entry("capsule_keep_during_launch", "应用切换时保持可见，首次使用需重启手机。"),
+            Map.entry("suppressOriginalBanner", "保留通知中心里的通知，隐藏横幅。"),
+            Map.entry("keepAlerts", "响铃和震动跟随系统通知设置。"),
+            Map.entry("retainOnLock", "锁屏时继续使用已选的收纳或隐藏方式。"),
+            Map.entry("lockCards", "在锁屏通知列表中显示卡片。"),
+            Map.entry("groupApps", "把同一应用或会话的通知放在一张可翻页的卡片里。"),
+            Map.entry("history", "保留被新消息替换的旧消息。"),
+            Map.entry("swipeDismiss", "横滑展开的通知卡片即可清除。"),
+            Map.entry("floating", "支持浮窗的通知在卡片上显示按钮。")
+    );
+
+    private SettingsPresentation() { }
+
+    public static String style(String value) {
+        return MATERIAL.equals(value) ? MATERIAL : MIUIX;
+    }
+
+    public static int accentIndex(int index) {
+        return index >= 0 && index < ACCENTS.size() ? index : 0;
+    }
+
+    public static int accentColor(int index) { return ACCENT_COLORS[accentIndex(index)]; }
+
+    public static List<String> tabs(String route) {
+        return switch (route) {
+            case "cloud_media" -> List.of("媒体卡片", "频段设置", "采样延迟");
+            case "cloud_notifications" -> List.of("转换规则", "卡片显示", "原通知");
+            case "cloud_capsule" -> List.of("外观", "文字滚动", "交互");
+            default -> List.of();
+        };
+    }
+
+    public static int itemTab(String route, SettingsCatalog.Item item) {
+        if ("cloud_notifications".equals(route))
+            return "notification_capsule_max_dp".equals(item.key()) ? 1 : 0;
+        if ("cloud_capsule".equals(route)) return switch (item.section()) {
+            case "小胶囊文字滚动" -> 1;
+            case "小胶囊切换", "点击交互" -> 2;
+            default -> 0;
+        };
+        if (!"cloud_media".equals(route) || "媒体".equals(item.section())) return 0;
+        return switch (item.key()) {
+            case "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused" -> 1;
+            default -> 2;
+        };
+    }
+
+    public static boolean pinned(String key) {
+        return "realtime_media_wave".equals(key) || "notification_cloud_enabled".equals(key);
+    }
+
+    public static int notificationTab(String section, String key) {
+        if ("shadeCards".equals(key) || "lockCards".equals(key)) return 1;
+        return switch (section) {
+            case "原通知处理" -> 2;
+            case "卡片与交互", "胶囊外观" -> 1;
+            default -> 0;
+        };
+    }
+
+    public static String tip(String description) {
+        if (description == null) return null;
+        return description.codePointCount(0, description.length()) > 43 ? description : null;
+    }
+
+    public static String summary(String key, String description) {
+        String shortText = SUMMARIES.get(key);
+        if (shortText != null) return shortText;
+        if (tip(description) == null) return description;
+        int scene = description.lastIndexOf(" · ");
+        return scene >= 0 ? description.substring(scene + 3) : null;
+    }
+
+    public static String help(String key, String description) {
+        if (description == null || description.isBlank()) return null;
+        String summary = summary(key, description);
+        return description.equals(summary) ? null : description;
+    }
+}

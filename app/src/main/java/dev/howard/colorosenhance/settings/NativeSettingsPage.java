@@ -6,13 +6,23 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Menu;
+import dev.howard.colorosenhance.SettingsPresentation;
 import dev.howard.colorosenhance.SettingsCatalog;
 import dev.howard.colorosenhance.SettingsLayout;
+import dev.howard.colorosenhance.ScopeRestarter;
+import dev.howard.colorosenhance.RoundedPageEnter;
 import dev.howard.colorosenhance.EnhanceApplication;
 import dev.howard.colorosenhance.bridge.SettingsBridgeClient;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.lang.ref.WeakReference;
+import dev.howard.colorosenhance.notifications.NotificationAppLabels;
+import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 final class NativeSettingsPage {
     interface Backend { void connect(); void close(); boolean isConnected(); void request(Bundle request, Consumer<Bundle> reply); }
     interface Factory { Backend create(Context context, SettingsBridgeClient.Listener listener); }
@@ -24,6 +34,7 @@ final class NativeSettingsPage {
     private final HostReflection host;
     private final String route;
     private final String pageRoute;
+    private final String notificationApp;
     private final Context context;
     private final Factory factory;
     private final NativeDialogs dialogs;
@@ -31,9 +42,29 @@ final class NativeSettingsPage {
     private final Map<String,Object> controls=new LinkedHashMap<>();
     private final Map<Object,NativeNumberRow> numberRows=new IdentityHashMap<>();
     private NativePageInsets pageInsets;
-    private android.widget.LinearLayout notificationAppsPage;
-    private android.view.View notificationAppsList;
-    private android.widget.Button notificationAppsSave;
+    private RoundedPageEnter pageEnter;
+    private ViewGroup hostList;
+    private final View.OnAttachStateChangeListener attachListener = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {
+            // Let the Settings window finish attaching its RecyclerView before adding another child.
+            view.post(() -> { if (active && view == hostList) render(); });
+        }
+        @Override public void onViewDetachedFromWindow(View view) { }
+    };
+    private EmbeddedSettingsContent embedded;
+    private boolean embeddedUnavailable;
+    private String style;
+    private int selectedTab;
+    private final Map<Object, Integer> tabCategories = new IdentityHashMap<>();
+    private final Map<Object, String> itemSections = new IdentityHashMap<>();
+    private final Set<Object> switchRows = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Bundle appEditSnapshot;
+    private Bundle installerChoices;
+    private boolean installerLoading;
+    private boolean systemAccent = true;
+    private int accent;
+    private final Map<String, Supplier<EmbeddedSettingsContent.Choice>> choices = new HashMap<>();
+    private final Map<String, WeakReference<View>> choiceAnchors = new HashMap<>();
     private boolean insetsInitialized;
     private final Map<String,Bundle> states=new HashMap<>();
     private final Set<String> freshGroups=new HashSet<>();
@@ -47,6 +78,8 @@ final class NativeSettingsPage {
     private Backend backend;
     private Bundle simState;
     private Bundle managementState;
+    private Menu restartMenu;
+    private boolean restartFromPage;
     private boolean active,simLoaded,refreshQueued;
     private int generation;
     private String notice="正在连接…";
@@ -67,7 +100,12 @@ final class NativeSettingsPage {
         this.fragment=fragment; this.host=host; this.pageRoute=route;
         this.route="sim_slots".equals(route)?route:SettingsLayout.group(route); this.factory=factory;
         context=(Context)host.call(fragment,"getContext");
+        notificationApp = "cloud_notification_apps".equals(route) ? readNotificationApp() : null;
         dialogs=new NativeDialogs(context,host,this::message);
+    }
+    private String readNotificationApp() {
+        try { return SettingsRoutes.appPackage((Bundle)host.call(fragment, "getArguments")); }
+        catch (ReflectiveOperationException | RuntimeException unavailable) { return null; }
     }
     void create() throws ReflectiveOperationException {
         screen=host.call(host.call(fragment,"getPreferenceManager"),"createPreferenceScreen",context);
@@ -85,6 +123,10 @@ final class NativeSettingsPage {
                     jump(groups,"open_"+group.key(),group.title(),()->open(group.key()));}
             }
             Object integration=category("integration","模块管理");
+            choice(integration, "settings_style", "界面风格", this::styleChoice, null);
+            toggle(integration, "settings_system_accent", "使用系统强调色", null, value -> setAccent(value, accent));
+            choice(integration, "settings_accent", "强调色", () -> new EmbeddedSettingsContent.Choice(
+                    SettingsPresentation.ACCENTS, accent, index -> setAccent(false, index)), null);
             Object diagnostics=jump(integration,"module_diagnostics","模块状态",()->dev.howard.colorosenhance.diagnostics.DiagnosticLinks.open(context));
             host.call(diagnostics,"setSummary","查看固件版本、Hook 状态与回退记录，保存诊断包");
             toggle(integration,"launcher_visible","显示桌面图标","隐藏后可从此页面或 LSPosed 模块设置恢复，桌面刷新可能稍有延迟。",value->{
@@ -128,28 +170,36 @@ final class NativeSettingsPage {
                 master=category("master",null);
                 toggle(master,"enabled",SettingsCatalog.masterTitle(group),group.summary(),value->put(route,"enabled",value));
             }
-            var presentation=SettingsLayout.page(pageRoute);
-            if(!pageRoute.equals(route)){
-                Object parent=jump(information,"parent_status",group.title()+"增强",()->open(route));
-                host.call(parent,"setSummary","点按返回此功能的总设置");
-            }
-            if(presentation!=null && !presentation.demo().isEmpty()){
-                Object preview=jump(category("preview",null),"preview","查看效果演示",
-                        ()->dialogs.demo(presentation.demo(),pageRoute,presentation.title(),presentation.summary(),valueMap(route)));
-                host.call(preview,"setSummary","系统效果模拟 · 点按预览当前选项，不会修改设置");
-            }
             if (!scenePage) buildSubpages(List.of());
-            if("installer".equals(route))jump(category("installer_target","安装器"),"target_package","选择安装器",this::chooseInstaller);
-            if("icons".equals(pageRoute))jump(category("bluetooth_rules","蓝牙"),"bluetooth_mode","蓝牙显示规则",this::chooseBluetoothRule);
-            if("icons".equals(pageRoute))jump(category("icon_order","图标位置"),"edit_order","编辑左右区域与顺序",this::editIconOrder);
-            String section=null; Object current=master;
-            for(SettingsCatalog.Item item:SettingsLayout.items(context,pageRoute)) {
-                if (SettingsLayout.isSceneSetupItem(item)) continue;
-                if(!item.section().equals(section)) {
-                    section=item.section(); current=category("section_"+section,section);
-                    controls.put("section_"+section,current);
+            if ("installer".equals(route))
+                choice(category("installer_target","安装器"), "target_package", "选择安装器", this::installerChoice,
+                        () -> loadInstallers(true));
+            if ("icons".equals(pageRoute))
+                choice(category("bluetooth_rules","蓝牙"), "bluetooth_mode", "蓝牙显示规则", this::bluetoothChoice, null);
+            var tabs = SettingsPresentation.tabs(pageRoute);
+            var pageItems = SettingsLayout.items(context, pageRoute);
+            for (SettingsCatalog.Item item : pageItems) {
+                if (SettingsPresentation.pinned(item.key())) {
+                    toggle(category("feature_switch", null), item.key(), item.title(), item.description(), value -> put(route, item.key(), value));
+                }
+            }
+            if (!tabs.isEmpty()) choice(category("feature_tabs", null), "feature_tabs", "设置分类",
+                    () -> new EmbeddedSettingsContent.Choice(tabs, selectedTab, this::selectTab), null);
+            Map<String, Object> itemCategories = new LinkedHashMap<>();
+            for(SettingsCatalog.Item item:pageItems) {
+                if (SettingsLayout.isSceneSetupItem(item) || SettingsPresentation.pinned(item.key())) continue;
+                int tab = SettingsPresentation.itemTab(pageRoute, item);
+                String categoryKey = "section_" + item.section() + (tabs.isEmpty() ? "" : ":" + tab);
+                Object current = itemCategories.get(categoryKey);
+                if (current == null) {
+                    current = category(categoryKey, item.section());
+                    itemCategories.put(categoryKey, current);
+                    itemSections.put(current, item.section());
+                    if (!tabs.isEmpty()) tabCategories.put(current, tab);
                 }
                 if(!item.valueOnly())toggle(current,item.key(),item.title(),item.description(),value->put(route,item.key(),value));
+                if ("order_enabled".equals(item.key()))
+                    jump(current, "edit_order", "编辑图标顺序", this::editIconOrder);
                 if(item.adjustable()) {
                     Object numeric=preference(current,NUMBER,item.valueKey(),item.title()+(item.valueOnly()?"":"数值"));
                     Runnable manual=()->{
@@ -161,27 +211,30 @@ final class NativeSettingsPage {
                 }
             }
             if ("cloud_media".equals(pageRoute)) {
-                Object waveParameters = controls.get("section_媒体实时律动参数");
+                Object waveParameters = itemCategories.get("section_媒体实时律动参数:1");
                 jump(waveParameters, MediaWaveBands.KEY, SettingsCatalog.WAVE_BANDS_TITLE, this::editWaveBands);
                 jump(waveParameters, "reset_wave", SettingsCatalog.WAVE_RESET_TITLE, this::resetWave);
             }
             if ("cloud_notifications".equals(pageRoute)) buildNotificationOptions();
+            if ("icons_order".equals(pageRoute)) jump(information, "edit_order_fallback", "编辑图标顺序", this::editIconOrder);
             if ("cloud_notification_apps".equals(pageRoute)) jump(information, "notification_apps_fallback",
                     "在独立应用打开逐应用设置", this::openStandaloneNotificationApps);
             Object management=null;
-            if(pageRoute.equals(route)||"icons_visibility".equals(pageRoute))management=category("management",null);
+            boolean groupReset=SettingsLayout.showGroupReset(pageRoute);
+            if(groupReset || Set.of("icons","icons_visibility","sim","installer").contains(pageRoute))
+                management=category("management",null);
             if("installer".equals(route)) {
                 Object help=jump(management,"installer_help","使用说明",()->{});
                 host.call(help,"setSummary",SettingsCatalog.INSTALLER_HELP);
                 host.call(help,"setSelectable",false);
             }
-            if("icons".equals(route)) {
+            if(management!=null && "icons".equals(route)) {
                 Object help=jump(management,"icons_help","显示说明",()->{});
                 host.call(help,"setSummary","仅下拉后显示可逐项设置，包含时钟和电池，不影响应用通知小图标。蓝牙规则可与下拉开关同时使用；仅在系统当前需要显示时出现。锁屏默认沿用隐藏规则，可单独关闭；锁屏大时钟与息屏保持系统处理。更新模块后重启系统界面加载，之后可即时调整。");
                 host.call(help,"setSelectable",false);
             }
             if("sim".equals(route)) jump(management,"sim_slots","管理卡槽与 PIN",()->open("sim_slots"));
-            else if(pageRoute.equals(route)) jump(management,"reset","恢复本组默认设置",()->confirmReset(route));
+            else if(groupReset) jump(management,"reset","恢复本组默认设置",()->confirmReset(route));
         }
         host.call(fragment,"setPreferenceScreen",screen);
         render();
@@ -192,10 +245,9 @@ final class NativeSettingsPage {
             toggle(pages, item.key(), item.title(), item.description(), value -> put(route, item.key(), value));
         }
         for (var child : SettingsLayout.children(pageRoute)) {
-            if (child.route().equals("sim_slots") || child.route().equals("cloud_notification_apps")) continue;
+            if (child.route().equals("sim_slots") || child.route().equals("cloud_notification_apps") || child.route().equals("icons_order")) continue;
             if (pages == null) pages = category("pages", "功能分类");
-            Object target = jump(pages, "open_" + child.route(), child.title(), () -> open(child.route()));
-            host.call(target, "setSummary", child.summary());
+            jump(pages, "open_" + child.route(), child.title(), () -> open(child.route()));
         }
     }
     private Object category(String key,String title) throws ReflectiveOperationException {
@@ -213,8 +265,37 @@ final class NativeSettingsPage {
         Object preference=preference(parent,JUMP,key,title);
         host.listen(preference,"setOnPreferenceClickListener",args->{ if(active) click.run(); return true; }); return preference;
     }
+    private void choice(Object parent, String key, String title, Supplier<EmbeddedSettingsContent.Choice> supplier,
+                        Runnable requestMissing) throws ReflectiveOperationException {
+        choices.put(key, supplier);
+        jump(parent, key, title, () -> {
+            var options = supplier.get();
+            if (options != null) showChoice(key, title, options);
+            else if (requestMissing != null) requestMissing.run();
+        });
+    }
+    private void showChoice(String key, String title, EmbeddedSettingsContent.Choice options) {
+        WeakReference<View> bound = choiceAnchors.get(key);
+        View anchor = bound == null ? null : bound.get();
+        if (anchor == null || !anchor.isAttachedToWindow()) {
+            // Retain access on hosts without the preference holder binding hook.
+            dialogs.choice(title, options.getOptions().toArray(CharSequence[]::new), options.getSelected(), options.getChoose());
+            return;
+        }
+        var popup = new android.widget.PopupMenu(anchor.getContext(), anchor, android.view.Gravity.END);
+        for (int i = 0; i < options.getOptions().size(); i++) popup.getMenu().add(0, i, i, options.getOptions().get(i));
+        popup.getMenu().setGroupCheckable(0, true, true);
+        if (options.getSelected() >= 0 && options.getSelected() < options.getOptions().size())
+            popup.getMenu().getItem(options.getSelected()).setChecked(true);
+        popup.setOnMenuItemClickListener(item -> {
+            if (active) options.getChoose().accept(item.getItemId());
+            return true;
+        });
+        popup.show();
+    }
     private void toggle(Object parent,String key,String title,String summary,Consumer<Boolean> change) throws ReflectiveOperationException {
         Object preference=preference(parent,SWITCH,key,title);
+        switchRows.add(preference);
         if(summary!=null) host.call(preference,"setSummary",summary);
         host.listen(preference,"setOnPreferenceChangeListener",args->{
             if(active && args.length>1 && args[1] instanceof Boolean value) change.accept(value);
@@ -228,9 +309,23 @@ final class NativeSettingsPage {
         active=true; int epoch=++generation; freshGroups.clear(); numberPreviews.clear(); readNotices.clear(); simLoaded=false; notice="正在连接…"; render();
         try {
             Object owner=host.call(fragment,"getActivity");Object list=host.call(fragment,"getListView");
-            if(owner instanceof Activity activity && list instanceof android.view.ViewGroup group){
-                if(pageInsets!=null && pageInsets.owns(group))pageInsets.resume();
-                else {releaseView();pageInsets=new NativePageInsets(group,activity.getWindow().getDecorView(),!insetsInitialized);insetsInitialized=true;}
+            if(owner instanceof Activity activity && list instanceof ViewGroup group){
+                if (hostList != group) {
+                    if (hostList != null) releaseView();
+                    hostList = group;
+                    hostList.addOnAttachStateChangeListener(attachListener);
+                }
+                if (activity.getIntent().getBooleanExtra(SettingsRoutes.ROUNDED_PAGE_ENTER,false)) {
+                    activity.getIntent().removeExtra(SettingsRoutes.ROUNDED_PAGE_ENTER);
+                    pageEnter=RoundedPageEnter.begin(activity);
+                }
+                if (embedded != null) embedded.resume();
+                installRestartMenu(activity);
+                group.post(()->{
+                    if(active && hostList==group && restartMenu==null) { installRestartMenu(activity); renderEmbedded(); }
+                });
+                attachInsets(embedded == null ? group : embedded.getView(), activity);
+                renderEmbedded();
             }
         }catch(ReflectiveOperationException|RuntimeException unavailable){ /* Older host retains its own padding. */ }
         backend=factory.create(context,new SettingsBridgeClient.Listener() {
@@ -251,22 +346,39 @@ final class NativeSettingsPage {
         backend.connect();
     }
     void stop() {
-        active=false; generation++; refreshQueued=false; freshGroups.clear(); busy.clear(); numberPreviews.clear(); visibleBusy.clear(); busyTickets.clear(); reading.clear(); readAgain.clear();
-        dialogs.clear(); if(backend!=null) backend.close(); backend=null; render();
+        finishPageEnter();
+        active=false; installerLoading=false; installerChoices=null; generation++; refreshQueued=false; freshGroups.clear(); busy.clear(); numberPreviews.clear(); visibleBusy.clear(); busyTickets.clear(); reading.clear(); readAgain.clear();
+        clearInputs(); removeRestartMenu(); if(backend!=null) backend.close(); backend=null; render();
         if(pageInsets!=null)pageInsets.pause();
+        if(embedded!=null)embedded.pause();
     }
     void releaseView(){
+        finishPageEnter();
+        removeRestartMenu();
         if(pageInsets!=null){pageInsets.close();pageInsets=null;}
-        if (notificationAppsPage != null && notificationAppsPage.getParent() instanceof android.view.ViewGroup parent)
-            parent.removeView(notificationAppsPage);
-        if (notificationAppsList != null) {
-            notificationAppsList.removeOnLayoutChangeListener(notificationAppsInsets);
-            notificationAppsList.setVisibility(android.view.View.VISIBLE);
-        }
-        notificationAppsPage = null; notificationAppsList = null; notificationAppsSave = null;
+        if(embedded!=null){embedded.close();embedded=null;}
+        if (hostList != null) hostList.removeOnAttachStateChangeListener(attachListener);
+        hostList=null;
+        choiceAnchors.clear();
+        appEditSnapshot = null;
     }
-    void clearInputs() { dialogs.clear(); }
+    void clearInputs() { dialogs.clear(); if(embedded!=null)embedded.clearDialog(); }
+    void onEnterAnimationComplete(Activity owner) throws ReflectiveOperationException {
+        if (pageEnter != null && host.call(fragment,"getActivity")==owner) finishPageEnter();
+    }
+    private void finishPageEnter() {
+        if (pageEnter != null) {
+            pageEnter.finish();
+            pageEnter=null;
+        }
+    }
     void bindNumber(Object preference,android.view.ViewGroup row){
+        if (embedded != null) return;
+        try {
+            String key = (String)host.call(preference, "getKey");
+            choiceAnchors.values().removeIf(anchor -> anchor.get() == row);
+            if (choices.containsKey(key)) choiceAnchors.put(key, new WeakReference<>(row));
+        } catch (ReflectiveOperationException | RuntimeException unavailable) { /* Numeric controls keep their own fallback. */ }
         NativeNumberRow binding=numberRows.get(preference);if(binding!=null)binding.bind(row,host);
     }
     private NativeNumberRow.State numberState(SettingsCatalog.Item item){
@@ -307,7 +419,8 @@ final class NativeSettingsPage {
         if(!connected()) return;
         if("sim_slots".equals(route)) readSim(requestPhoneStatus);
         else for(String group:groups()) read(group);
-        if("home".equals(route)) readManagement();
+        if("home".equals(route) || restartFromPage) readManagement();
+        if ("installer".equals(pageRoute) && hostList != null) loadInstallers(false);
     }
     private void readManagement() {
         if(!reading.add("management")) { readAgain.add("management"); return; }
@@ -317,9 +430,170 @@ final class NativeSettingsPage {
             if(!"ok".equals(status)) readNotices.put("management",explain(status));
             else if(current) readNotices.remove("management");
             else if(managementState==null) readNotices.put("management",explain("failed"));
+            if(restartFromPage && current && !response.getBoolean("restarting")) {
+                restartFromPage=false;
+                String message=response.getString("restart_message","");
+                if(!message.isBlank())Toast.makeText(context,message,Toast.LENGTH_LONG).show();
+            }
             render();
             if(readAgain.remove("management")) readManagement();
         });
+    }
+    private void selectTab(int index) {
+        if (index < 0 || index >= SettingsPresentation.tabs(pageRoute).size() || selectedTab == index) return;
+        selectedTab = index;
+        render();
+    }
+    private void attachInsets(ViewGroup view, Activity activity) {
+        if (pageInsets != null && pageInsets.owns(view)) { pageInsets.resume(); return; }
+        if (pageInsets != null) pageInsets.close();
+        pageInsets = new NativePageInsets(view, activity.getWindow().getDecorView(), !insetsInitialized);
+        insetsInitialized = true;
+    }
+    private void installRestartMenu(Activity activity) {
+        if ("home".equals(pageRoute) || restartMenu != null) return;
+        View root=activity.getWindow().getDecorView();
+        ArrayDeque<View> views=new ArrayDeque<>();
+        views.add(root);
+        while(!views.isEmpty()) {
+            View view=views.remove();
+            if(view.isShown() && view.getClass().getSimpleName().endsWith("Toolbar")) {
+                try {
+                    if(host.call(view,"getMenu") instanceof Menu menu) {
+                        useCompactToolbarTitle(activity,view);
+                        restartMenu=menu;
+                        return;
+                    }
+                } catch(ReflectiveOperationException | RuntimeException unavailable) { /* Try the next toolbar. */ }
+            }
+            if(view instanceof ViewGroup group)
+                for(int i=0;i<group.getChildCount();i++) views.add(group.getChildAt(i));
+        }
+    }
+    private void useCompactToolbarTitle(Activity activity, View toolbar) {
+        try {
+            if (host.call(toolbar,"getNavigationIcon")==null) return;
+            String title=activity.getIntent().getStringExtra(":settings:show_fragment_title");
+            if (title!=null && !title.isBlank()) host.call(toolbar,"setTitle",title);
+            host.call(toolbar,"setTitleTextAppearance",activity,android.R.style.TextAppearance_Material_Widget_ActionBar_Title);
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            // Older Settings hosts manage their own title.
+        }
+        try { host.call(toolbar,"setTitleCentered",false); }
+        catch (ReflectiveOperationException | RuntimeException unavailable) { /* Android Toolbar already aligns at start. */ }
+    }
+    private void removeRestartMenu() {
+        if(embedded!=null) embedded.detachRestartMenu();
+        restartMenu=null;
+    }
+    private void restartScope(ScopeRestarter.Action action) {
+        if(!connected() || restartFromPage) {
+            Toast.makeText(context,restartFromPage?"正在重启作用域…":"请先连接配置服务。",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        restartFromPage=true;
+        Bundle request=command("restart_scopes"); request.putBoolean("confirmed",true);
+        request.putString("action",action.name());
+        send(request,response->{
+            String status=response.getString("status","failed");
+            if("accepted".equals(status)) readManagement();
+            else {
+                restartFromPage=false;
+                Toast.makeText(context,"busy".equals(status)?"已有重启任务正在执行。":explain(status),Toast.LENGTH_LONG).show();
+            }
+            render();
+        });
+        render();
+    }
+    private void renderEmbedded() {
+        if (style == null || hostList == null || !hostList.isAttachedToWindow() || !active || embeddedUnavailable) return;
+        try {
+            Consumer<EmbeddedSettingsContent> draw;
+            Bundle cloud = states.get("cloud");
+            if ("icons_order".equals(pageRoute)) {
+                Bundle icons=states.get("icons");
+                var current=dev.howard.colorosenhance.icons.StatusIconConfig.from(valueMap("icons")).order();
+                long revision=icons==null?-1:icons.getLong("revision",-1);
+                var slots=dev.howard.colorosenhance.icons.StatusIconCatalog.orderingSlots(context);
+                draw = target -> target.renderOrder(style, systemAccent, accent, current, slots, revision,
+                        displayedWritable("icons"), encoded -> saveIconOrder(encoded,revision,true));
+            } else if ("cloud_notification_apps".equals(pageRoute) && cloud != null) {
+                if (notificationApp != null && appEditSnapshot == null && displayedWritable("cloud")) appEditSnapshot = cloud;
+                Bundle snapshot = notificationApp == null ? cloud : appEditSnapshot;
+                if (snapshot == null) return;
+                var config = snapshot.getBundle("values");
+                var rules = NotificationCloudRules.from(config == null ? Map.of() : asMap(config));
+                long revision = snapshot.getLong("revision");
+                draw = target -> target.renderPicker(style, systemAccent, accent, notificationApp, rules,
+                        displayedWritable("cloud"), this::openNotificationApp, draft -> saveAppDraft(draft, revision));
+            } else {
+                var groups = embeddedGroups();
+                draw = target -> target.render(style, selectedTab, groups, systemAccent, accent);
+            }
+            if (embedded == null) {
+                embedded = EmbeddedSettingsContent.mount(hostList, pageRoute, this::selectTab, draw);
+                if (embedded == null) { embeddedUnavailable = true; return; }
+                if (context instanceof Activity activity) attachInsets(embedded.getView(), activity);
+            } else draw.accept(embedded);
+            boolean enabled=connected() && !restartFromPage;
+            embedded.renderRestartMenu(pageRoute,restartMenu,!"home".equals(pageRoute)?this::restartScope:null,enabled);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            embeddedUnavailable = true;
+            if (embedded != null) {
+                if (pageInsets != null) { pageInsets.close(); pageInsets = null; }
+                embedded.close();
+                embedded = null;
+                if (context instanceof Activity activity) attachInsets(hostList, activity);
+            }
+        }
+    }
+    private List<EmbeddedSettingsContent.Group> embeddedGroups() throws ReflectiveOperationException {
+        List<EmbeddedSettingsContent.Group> groups = new ArrayList<>();
+        int count = (Integer)host.call(screen, "getPreferenceCount");
+        for (int i = 0; i < count; i++) {
+            Object category = host.call(screen, "getPreference", i);
+            if (!Boolean.TRUE.equals(host.call(category, "isVisible"))) continue;
+            List<EmbeddedSettingsContent.Row> rows = new ArrayList<>();
+            int size = (Integer)host.call(category, "getPreferenceCount");
+            for (int index = 0; index < size; index++) {
+                Object row = host.call(category, "getPreference", index);
+                if (!Boolean.TRUE.equals(host.call(row, "isVisible"))) continue;
+                String key = (String)host.call(row, "getKey");
+                String title = Objects.toString(host.call(row, "getTitle"), "");
+                String description = Objects.toString(host.call(row, "getSummary"), null);
+                var binding = numberRows.get(row);
+                if (binding != null) description = binding.item().valueOnly() ? binding.item().description() : null;
+                boolean enabled = Boolean.TRUE.equals(host.call(row, "isEnabled"));
+                Boolean checked = switchRows.contains(row) ? (Boolean)host.call(row, "isChecked") : null;
+                Runnable click = Boolean.TRUE.equals(host.call(row, "isSelectable")) || checked != null ? () -> clickEmbedded(row) : null;
+                String setting = key.startsWith("notification_option_") ? key.substring("notification_option_".length()) : key;
+                rows.add(new EmbeddedSettingsContent.Row(key, title, SettingsPresentation.summary(setting, description),
+                        SettingsPresentation.help(setting, description), enabled, checked, click, binding,
+                        binding == null ? null : binding.snapshot(), choices.containsKey(key) ? choices.get(key).get() : null));
+            }
+            if (!rows.isEmpty()) groups.add(new EmbeddedSettingsContent.Group((String)host.call(category, "getKey"),
+                    Objects.toString(host.call(category, "getTitle"), null), rows));
+        }
+        return groups;
+    }
+    private void clickEmbedded(Object row) {
+        if (!active) return;
+        try { host.call(row, "performClick"); }
+        catch (ReflectiveOperationException | RuntimeException error) { message("此选项暂时无法打开。"); }
+    }
+    private EmbeddedSettingsContent.Choice styleChoice() {
+        return new EmbeddedSettingsContent.Choice(List.of("Miuix", "Material 3"),
+                SettingsPresentation.MATERIAL.equals(style) ? 1 : 0, index -> {
+                    Bundle request = command("settings_style");
+                    request.putString("style", index == 0 ? SettingsPresentation.MIUIX : SettingsPresentation.MATERIAL);
+                    managementAction(request);
+                });
+    }
+    private void setAccent(boolean system, int value) {
+        Bundle request = command("settings_accent");
+        request.putBoolean("system", system);
+        request.putInt("accent", value);
+        managementAction(request);
     }
     private boolean receiveManagement(Bundle response) {
         if(response.containsKey("launcher_visible") && response.containsKey("management_revision")) {
@@ -381,65 +655,91 @@ final class NativeSettingsPage {
         else if(value instanceof String v)request.putString("value",v);else request.putInt("value",(Integer)value);
         write(group,request);
     }
-    private void chooseInstaller() {
-        if(!writable("installer"))return;
-        long revision=states.get("installer").getLong("revision");
-        String selected=values("installer").getString("target_package","");
-        beginBusy("installer","正在读取安装器…");
-        send(command("installer_choices"),response->{
-            finishBusy("installer");render();
-            String[] packages=response.getStringArray("packages"),names=response.getStringArray("labels");
-            if(!"ok".equals(response.getString("status")) || packages==null || names==null || packages.length!=names.length) {
-                message("无法读取安装器列表，请重试。");return;
+    private void loadInstallers(boolean show) {
+        if (installerLoading || installerChoices != null || !connected()) return;
+        installerLoading = true;
+        send(command("installer_choices"), response -> {
+            installerLoading = false;
+            String[] packages = response.getStringArray("packages"), labels = response.getStringArray("labels");
+            if (!"ok".equals(response.getString("status")) || packages == null || labels == null || packages.length != labels.length) {
+                if (show) message("无法读取安装器列表，请重试。");
+                return;
             }
-            CharSequence[] labels=new CharSequence[names.length+1];labels[0]="跟随系统（不替换）";
-            int checked=0;for(int i=0;i<names.length;i++){labels[i+1]=names[i];if(packages[i].equals(selected))checked=i+1;}
-            dialogs.choice("选择安装器",labels,checked,index->{
-                if(!writable("installer") || index<0 || index>packages.length)return;
-                Bundle request=command("put");request.putString("group","installer");request.putString("key","target_package");
-                request.putString("value",index==0?"":packages[index-1]);request.putLong("revision",revision);write("installer",request);
-            });
+            installerChoices = response;
+            render();
+            var options = installerChoice();
+            if (show && options != null) showChoice("target_package", "选择安装器", options);
         });
     }
-    private void chooseBluetoothRule() {
-        if(!writable("icons") || !flag("icons","enabled",false))return;
-        long revision=states.get("icons").getLong("revision");
-        int mode=dev.howard.colorosenhance.icons.StatusIconConfig.from(valueMap("icons")).bluetoothMode();
-        dialogs.choice("蓝牙显示规则",dev.howard.colorosenhance.icons.StatusIconConfig.BLUETOOTH_LABELS,mode,index->{
-            if(!writable("icons"))return;
-            Bundle request=command("put");request.putString("group","icons");request.putString("key","bluetooth_mode");
-            request.putInt("value",index);request.putLong("revision",revision);write("icons",request);
-        });
+    private EmbeddedSettingsContent.Choice installerChoice() {
+        if (installerChoices == null || values("installer") == null) return null;
+        long revision = states.get("installer").getLong("revision");
+        String selected = values("installer").getString("target_package", "");
+        String[] packages = installerChoices.getStringArray("packages");
+        var labels = new ArrayList<String>();
+        labels.add("跟随系统");
+        labels.addAll(Arrays.asList(installerChoices.getStringArray("labels")));
+        int checked = Arrays.asList(packages).indexOf(selected) + 1;
+        return new EmbeddedSettingsContent.Choice(labels, checked, index ->
+                putChoice("installer", "target_package", index == 0 ? "" : packages[index - 1], revision));
+    }
+    private EmbeddedSettingsContent.Choice bluetoothChoice() {
+        if (values("icons") == null) return null;
+        long revision = states.get("icons").getLong("revision");
+        var config = dev.howard.colorosenhance.icons.StatusIconConfig.from(valueMap("icons"));
+        return new EmbeddedSettingsContent.Choice(Arrays.asList(dev.howard.colorosenhance.icons.StatusIconConfig.BLUETOOTH_LABELS),
+                config.bluetoothMode(), index -> putChoice("icons", "bluetooth_mode", index, revision));
+    }
+    private void putChoice(String group, String key, Object value, long revision) {
+        if (!writable(group)) return;
+        if (states.get(group).getLong("revision") != revision) { message(explain("conflict")); return; }
+        put(group, key, value);
     }
     private void editIconOrder(){
         if(!writable("icons"))return;
+        if(embedded!=null && !"icons_order".equals(pageRoute)){open("icons_order");return;}
         long revision=states.get("icons").getLong("revision");
         var config=dev.howard.colorosenhance.icons.StatusIconConfig.from(valueMap("icons"));
-        dialogs.iconOrder(config.order(),dev.howard.colorosenhance.icons.StatusIconCatalog.slots(context),encoded->{
-            if(!writable("icons"))return;
-            Bundle request=command("put");request.putString("group","icons");request.putString("key",dev.howard.colorosenhance.icons.IconOrder.KEY);
-            request.putString("value",encoded);request.putLong("revision",revision);write("icons",request);
+        var slots=dev.howard.colorosenhance.icons.StatusIconCatalog.orderingSlots(context);
+        dialogs.iconOrder(config.order(),slots,encoded->saveIconOrder(encoded,revision,false));
+    }
+    private void saveIconOrder(String encoded,long revision,boolean finish){
+        if(!writable("icons"))return;
+        Bundle request=command("put");request.putString("group","icons");
+        request.putString("key",dev.howard.colorosenhance.icons.IconOrder.KEY);
+        request.putString("value",encoded);request.putLong("revision",revision);
+        write("icons",request,status->{
+            if(finish && "ok".equals(status) && context instanceof Activity activity)activity.finish();
         });
     }
     private void buildNotificationOptions() throws ReflectiveOperationException {
-        String section = null; Object parent = null;
+        var categories = new LinkedHashMap<String, Object>();
         for (var option : dev.howard.colorosenhance.notifications.NotificationSettingsOptions.ALL) {
-            if (!option.section().equals(section)) { section = option.section(); parent = category("notification_" + section, section); }
+            int tab = SettingsPresentation.notificationTab(option.section(), option.key());
+            String section = option.section();
+            String categoryKey = "notification_" + section + ":" + tab;
+            Object parent = categories.get(categoryKey);
+            if (parent == null) {
+                parent = category(categoryKey, tab == 1 && "原通知处理".equals(section) ? "显示位置" : section);
+                categories.put(categoryKey, parent);
+                tabCategories.put(parent, tab);
+            }
             String key = "notification_option_" + option.key();
             if (option.toggle()) toggle(parent, key, option.title(), option.summary(), checked -> {
                 var rules = dev.howard.colorosenhance.notifications.NotificationCloudRules.from(valueMap("cloud"));
                 put("cloud", dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY, option.change(rules, checked ? 1 : 0).encode());
             });
-            else jump(parent, key, option.title(), () -> {
-                if (!writable("cloud")) return;
-                var rules = dev.howard.colorosenhance.notifications.NotificationCloudRules.from(valueMap("cloud"));
+            else choice(parent, key, option.title(), () -> {
+                if (values("cloud") == null) return null;
+                var rules = NotificationCloudRules.from(valueMap("cloud"));
                 long revision = states.get("cloud").getLong("revision");
-                dialogs.choice(option.title(), option.labels().toArray(CharSequence[]::new), option.selection(rules), index ->
+                return new EmbeddedSettingsContent.Choice(option.labels(), option.selection(rules), index ->
                         saveNotificationRules(option.change(rules, index).encode(), revision));
-            });
+            }, null);
             if (option.key().equals("denylist")) jump(parent, "notification_apps", "选择应用", this::editNotificationRules);
         }
         Object exceptions = category("notification_exceptions", "应用与渠道例外");
+        tabCategories.put(exceptions, 0);
         jump(exceptions, "notification_channels", "逐应用设置", () -> open("cloud_notification_apps"));
         Object help = jump(exceptions, "notification_help", "渠道获取与处理规则", () -> { });
         host.call(help, "setSummary", "选择应用后可查询渠道名称与 ID。应用尚未创建渠道时，可先发一条通知再刷新。静默通知按系统重要程度分类。系统关键提醒、已有流体云和媒体通知沿用系统处理。通知转成的卡片只在解锁后自动弹出。");
@@ -449,64 +749,55 @@ final class NativeSettingsPage {
                         "dev.howard.colorosenhance.notifications.NotificationTestActivity").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)));
     }
     private void saveNotificationRules(String encoded, long revision) {
-        saveNotificationRules(encoded, revision, () -> {});
+        saveNotificationRules(encoded, revision, status -> {});
     }
-    private void saveNotificationRules(String encoded, long revision, Runnable success) {
+    private void saveNotificationRules(String encoded, long revision, Consumer<String> complete) {
         if (!writable("cloud")) return;
         Bundle request = command("put"); request.putString("group", "cloud");
         request.putString("key", dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY);
-        request.putString("value", encoded); request.putLong("revision", revision); write("cloud", request, success);
+        request.putString("value", encoded); request.putLong("revision", revision); write("cloud", request, complete);
     }
     private void editNotificationRules() {
         if (!writable("cloud")) return;
         long revision = states.get("cloud").getLong("revision");
-        dialogs.notificationRules(dev.howard.colorosenhance.notifications.NotificationCloudRules.from(valueMap("cloud")),
-                encoded -> saveNotificationRules(encoded, revision));
+        var rules = NotificationCloudRules.from(valueMap("cloud"));
+        if (embedded != null) embedded.chooseNotificationApps(rules, encoded -> saveNotificationRules(encoded, revision));
+        else dialogs.notificationRules(rules, encoded -> saveNotificationRules(encoded, revision));
+    }
+    private void openNotificationApp(String pkg) {
+        Intent intent = SettingsRoutes.notificationApp(pkg, NotificationAppLabels.label(context, pkg));
+        if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { context.startActivity(intent); }
+        catch (RuntimeException failure) { message("无法打开此应用设置。"); }
     }
     private void openStandaloneNotificationApps() {
-        context.startActivity(new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
+        Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
                 "dev.howard.colorosenhance.MainActivity").putExtra("group", "cloud_notification_apps")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                .putExtra(dev.howard.colorosenhance.MainActivity.NOTIFICATION_APP, notificationApp)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
     }
-    private void renderNotificationApps(boolean writable) throws ReflectiveOperationException {
-        if (notificationAppsPage == null && active && writable("cloud")) {
-            Object list = host.call(fragment, "getListView");
-            if (!(list instanceof android.view.View original) || !(original.getParent() instanceof android.widget.FrameLayout parent)) return;
-            var rules = dev.howard.colorosenhance.notifications.NotificationCloudRules.from(valueMap("cloud"));
-            long revision = states.get("cloud").getLong("revision");
-            var page = new android.widget.LinearLayout(context);
-            page.setOrientation(android.widget.LinearLayout.VERTICAL);
-            var picker = new dev.howard.colorosenhance.notifications.NotificationAppPicker(context, rules, true);
-            page.addView(picker, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
-            var button = new android.widget.Button(context);
-            button.setText("保存");
-            button.setOnClickListener(v -> {
-                try {
-                    saveNotificationRules(picker.encodedValue(), revision, () -> {
-                        if (context instanceof Activity owner) owner.finish();
-                        else try {
-                            if (host.call(fragment, "getActivity") instanceof Activity owner) owner.finish();
-                        } catch (ReflectiveOperationException unavailable) { message("设置已保存"); }
-                    });
-                } catch (IllegalArgumentException exceeded) {
-                    message("规则过多，请减少所选应用或渠道例外后重试。");
+    private void saveAppDraft(NotificationCloudRules draft, long revision) {
+        try {
+            saveNotificationRules(draft.encode(), revision, status -> {
+                if (!"ok".equals(status)) {
+                    if ("conflict".equals(status)) {
+                        appEditSnapshot = null;
+                        render();
+                    }
+                    showAppDraftMessage(explain(status));
+                    return;
                 }
+                try { if (host.call(fragment, "getActivity") instanceof Activity owner) owner.finish(); }
+                catch (ReflectiveOperationException unavailable) { showAppDraftMessage("设置已保存"); }
             });
-            page.addView(button, new android.widget.LinearLayout.LayoutParams(-1, -2));
-            page.setPadding(original.getPaddingLeft(), original.getPaddingTop(), original.getPaddingRight(), original.getPaddingBottom());
-            original.addOnLayoutChangeListener(notificationAppsInsets);
-            parent.addView(page, new android.widget.FrameLayout.LayoutParams(-1, -1));
-            original.setVisibility(android.view.View.INVISIBLE);
-            notificationAppsPage = page;
-            notificationAppsList = original;
-            notificationAppsSave = button;
+        } catch (IllegalArgumentException exceeded) {
+            showAppDraftMessage("规则过多，请减少所选渠道后重试。");
         }
-        if (notificationAppsSave != null) notificationAppsSave.setEnabled(writable);
     }
-    private final android.view.View.OnLayoutChangeListener notificationAppsInsets = (view, left, top, right, bottom, a, b, c, d) -> {
-        if (notificationAppsPage != null)
-            notificationAppsPage.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(), view.getPaddingBottom());
-    };
+    private void showAppDraftMessage(String value) {
+        android.widget.Toast.makeText(context, value, android.widget.Toast.LENGTH_LONG).show();
+    }
     private void editWaveBands() {
         Map<String,Object> values = valueMap(route);
         if (!writable(route) || !SettingsCatalog.controlEnabled(route, MediaWaveBands.KEY, values)) return;
@@ -540,16 +831,16 @@ final class NativeSettingsPage {
         Bundle request=command("reset"); request.putString("group",group); request.putLong("revision",revision); write(group,request);
     }
     private void write(String group,Bundle request) {
-        write(group, request, () -> {});
+        write(group, request, status -> {});
     }
-    private void write(String group,Bundle request,Runnable success) {
+    private void write(String group,Bundle request,Consumer<String> complete) {
         beginBusy(group,"正在保存…");
         send(request,response->{
             finishBusy(group);
             String status=response.getString("status","failed");
             notice="ok".equals(status) ? "" : explain(status);
             receiveConfig(group,response); render();
-            if ("ok".equals(status)) success.run();
+            complete.accept(status);
         });
     }
     private void beginBusy(String group,String message) {
@@ -589,6 +880,11 @@ final class NativeSettingsPage {
         int epoch=generation;
         backend.request(request,response->{
             if(!active || epoch!=generation) return;
+            if (response != null && response.containsKey("settings_style")) {
+                style = SettingsPresentation.style(response.getString("settings_style"));
+                systemAccent = response.getBoolean("settings_system_accent", true);
+                accent = SettingsPresentation.accentIndex(response.getInt("settings_accent", 0));
+            }
             reply.accept(response==null ? failed() : response);
         });
     }
@@ -600,11 +896,15 @@ final class NativeSettingsPage {
             if(state.isEmpty()) state=connected() ? "设置与独立应用同步" : "连接已断开，点按重试。";
             summary(statusRow,state);
             if("home".equals(route)) {
-                for(SettingsCatalog.Group group:SettingsCatalog.GROUPS) {
-                    Bundle snapshot=states.get(group.key());
-                    String summary=snapshot==null?"正在读取…":!snapshot.getBoolean("writable")?"保存状态未确认":flag(group.key(),"enabled",false)?"已开启":"已关闭";
-                    summary(controls.get("open_"+group.key()),summary+" · "+group.summary());
-                }
+                summary(controls.get("settings_style"), style == null ? "正在读取…" :
+                        SettingsPresentation.MATERIAL.equals(style) ? "Material 3" : "Miuix");
+                boolean appearanceReady = style != null && displayedWritable("integration");
+                enabled("settings_style", appearanceReady);
+                checked("settings_system_accent", systemAccent);
+                enabled("settings_system_accent", appearanceReady);
+                visible("settings_accent", !systemAccent);
+                enabled("settings_accent", appearanceReady);
+                summary(controls.get("settings_accent"), SettingsPresentation.ACCENTS.get(accent));
                 checked("integration.show_entry",flag("integration","show_entry",true)); enabled("integration.show_entry",displayedWritable("integration"));
                 boolean managementReady=connected() && freshGroups.contains("management") && managementState!=null && !visibleBusy.contains("management");
                 checked("launcher_visible",managementState==null || managementState.getBoolean("launcher_visible"));
@@ -616,9 +916,6 @@ final class NativeSettingsPage {
             else {
                 boolean writable=displayedWritable(route);
                 checked("enabled",flag(route,"enabled",false)); enabled("enabled",writable);
-                summary(controls.get("parent_status"),!states.containsKey(route)?"正在读取状态 · 点按返回总设置":
-                        !states.get(route).getBoolean("writable")?"保存状态未确认 · 点按返回总设置":
-                        flag(route,"enabled",false)?"增强已开启 · 点按返回总设置":"增强尚未开启 · 点按返回总设置开启");
                 if("installer".equals(route)) {
                     enabled("target_package",writable);
                     Bundle stateBundle=states.get(route);
@@ -626,7 +923,7 @@ final class NativeSettingsPage {
                 }
                 if("icons".equals(route)) {
                     enabled("edit_order",writable);
-                    summary(controls.get("edit_order"),"长按拖动，支持跨左右区域移动，包括时钟与电池。确认后保存；开启自定义排序后应用。");
+                    summary(controls.get("edit_order"),"开启上方开关后应用排序。");
                     enabled("bluetooth_mode",writable && flag(route,"enabled",false));
                     int mode=dev.howard.colorosenhance.icons.StatusIconConfig.from(valueMap(route)).bluetoothMode();
                     summary(controls.get("bluetooth_mode"),dev.howard.colorosenhance.icons.StatusIconConfig.BLUETOOTH_LABELS[mode]);
@@ -665,15 +962,23 @@ final class NativeSettingsPage {
                     }
                     enabled("notification_apps", writable); enabled("notification_channels", writable);
                     summary(controls.get("notification_apps"), (rules.denylist() ? "黑名单 · " + rules.denied().size() : "白名单 · " + rules.allowed().size()) + " 个应用");
-                    summary(controls.get("notification_channels"), rules.overrides().size() + " 条例外；支持按名称查询实际渠道");
                 }
-                if ("cloud_notification_apps".equals(pageRoute)) renderNotificationApps(writable);
                 for(NativeNumberRow row:numberRows.values())row.update();
-                SettingsCatalog.Group currentGroup=SettingsCatalog.find(route,context);
-                for(String section:SettingsLayout.items(context,pageRoute).stream().map(SettingsCatalog.Item::section).distinct().toList())
-                    visible("section_"+section,SettingsCatalog.sectionVisible(currentGroup,section,valueMap(route)));
+                var tabs = SettingsPresentation.tabs(pageRoute);
+                if (!tabs.isEmpty()) summary(controls.get("feature_tabs"), tabs.get(selectedTab));
+                for (var entry : tabCategories.entrySet()) {
+                    setVisible(entry.getKey(), entry.getValue() == selectedTab &&
+                            (!"cloud_media".equals(pageRoute) || entry.getValue() == 0 || flag(route, "realtime_media_wave", false)));
+                }
+                SettingsCatalog.Group group = SettingsCatalog.find(route, context);
+                for (var entry : itemSections.entrySet()) {
+                    Integer tab = tabCategories.get(entry.getKey());
+                    boolean activeTab = tab == null || tab == selectedTab;
+                    setVisible(entry.getKey(), activeTab && SettingsCatalog.sectionVisible(group, entry.getValue(), valueMap(route)));
+                }
                 if(!"sim".equals(route)) enabled("reset",writable);
             }
+            renderEmbedded();
         } catch(ReflectiveOperationException | RuntimeException failure) { Toast.makeText(context,"此系统版本的设置控件不可用，请使用独立应用。",Toast.LENGTH_LONG).show(); }
     }
     private void renderSim() throws ReflectiveOperationException {
@@ -708,7 +1013,10 @@ final class NativeSettingsPage {
     private void visible(String key,boolean value) throws ReflectiveOperationException {
         Object control=controls.get(key);
         if(control==null)return;
-        if(Boolean.TRUE.equals(host.call(control,"isVisible"))!=value) host.call(control,"setVisible",value);
+        setVisible(control, value);
+    }
+    private void setVisible(Object control, boolean visible) throws ReflectiveOperationException {
+        if(Boolean.TRUE.equals(host.call(control,"isVisible")) != visible) host.call(control,"setVisible",visible);
     }
     private void summary(Object control,String value) throws ReflectiveOperationException {
         if(control==null)return;
@@ -716,7 +1024,9 @@ final class NativeSettingsPage {
     }
     private Map<String,Object> valueMap(String group) {
         Bundle values=values(group);
-        if(values==null) return Map.of();
+        return values==null ? Map.of() : asMap(values);
+    }
+    private static Map<String,Object> asMap(Bundle values) {
         Map<String,Object> result=new HashMap<>();
         for(String key:values.keySet()) result.put(key,values.get(key));
         return result;

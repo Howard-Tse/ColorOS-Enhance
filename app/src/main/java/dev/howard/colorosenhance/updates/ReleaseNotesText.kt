@@ -14,14 +14,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import dev.howard.colorosenhance.SettingsColors
 
 @Composable
 internal fun ReleaseNotesText(release: ReleaseInfo, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val colors = MiuixTheme.colorScheme
-    val annotated = remember(context, release, colors.primary) {
-        val linkStyle = TextLinkStyles(style = SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
+    val colors = SettingsColors
+    val primary = colors.primary
+    val annotated = remember(context, release, primary) {
+        val linkStyle = TextLinkStyles(style = SpanStyle(color = primary, textDecoration = TextDecoration.Underline))
         formatReleaseNotes(release, linkStyle) { UpdateLinks.browser(context, it) }
     }
     BasicText(annotated, modifier, style = TextStyle(color = colors.onSurfaceVariantSummary, fontSize = 14.sp, lineHeight = 21.sp))

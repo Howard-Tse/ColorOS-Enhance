@@ -79,10 +79,19 @@ final class NotificationChannelMetadata {
             var registered = (List<?>) Reflect.call(Reflect.method(type, "getMultiAppUids", List.class, String.class), manager, pkg);
             var alias = Reflect.method(type, "getMultiAppAlias", String.class, String.class, int.class);
             var identifier = Reflect.method(UserHandle.class, "getIdentifier", int.class);
+            PackageManager packages = context.getPackageManager();
             int position = 0;
             for (var profile : sorted) {
                 if (registered.stream().noneMatch(uid -> uid instanceof Integer id && id >= 0
                         && profile.getKey().equals(UserHandle.getUserHandleForUid(id)))) continue;
+                try {
+                    if (cloneUid(packages, pkg, profile.getKey()) < 0) continue;
+                } catch (ReflectiveOperationException unavailable) {
+                    // Older builds may only expose the ColorOS registration list.
+                } catch (RuntimeException failure) {
+                    // Reflect.call can wrap NameNotFoundException thrown for a removed instance.
+                    if (failure.getCause() instanceof PackageManager.NameNotFoundException) continue;
+                }
                 String name = (String) Reflect.call(alias, manager, pkg, Reflect.call(identifier, profile.getKey()));
                 position++;
                 result.put(profile.getValue(), name == null || name.isBlank() ? "分身 " + position : name);
