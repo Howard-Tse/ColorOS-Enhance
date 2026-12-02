@@ -4,6 +4,46 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class MediaWaveEnvelopeTest {
+    @Test public void aVisibleCaptureHandoffFallsAndTheNextTrackRisesFromTheCurrentHeight() {
+        for (boolean spring : new boolean[]{false, true}) {
+            var envelope = new MediaWaveEnvelope();
+            envelope.configure(MediaWaveOptions.from(java.util.Map.of("wave_spring", spring)));
+            var signal = new MediaWaveLevels(.9f, 0, 0, 0, 0, 0);
+            envelope.sample(signal);
+            for (int i = 0; i < 24; i++) envelope.step(16);
+            float before = envelope.at(0);
+            envelope.awaitCapture();
+            assertEquals(before, envelope.at(0), 0);
+            envelope.step(34);
+            float falling = envelope.at(0);
+            assertTrue(falling > 0 && falling < before);
+            envelope.awaitCapture();
+            assertFalse(envelope.sample(MediaWaveLevels.SILENT));
+            envelope.step(16);
+            float current = envelope.at(0);
+            assertTrue(current < falling);
+            envelope.sample(signal);
+            assertEquals(current, envelope.at(0), 0);
+            for (int i = 0; i < 24; i++) envelope.step(16);
+            assertTrue(envelope.at(0) > current);
+        }
+    }
+    @Test public void springCanOvershootThenSettlesAndRejectsQueuedOldColumnCounts() {
+        var envelope = new MediaWaveEnvelope();
+        envelope.configure(MediaWaveOptions.from(java.util.Map.of("wave_bar_count", 9,
+                "wave_spring", true, "wave_spring_damping", 50)));
+        assertFalse(envelope.sample(new MediaWaveLevels(.5f, 0, 0, 0, 0, 0)));
+        assertTrue(envelope.sample(new MediaWaveLevels(.5f, 0, 0, 0, 0, 0, 0, 0, 0)));
+        float peak = 0;
+        for (int i = 0; i < 90; i++) {
+            envelope.step(16);
+            peak = Math.max(peak, envelope.at(0));
+        }
+        assertTrue(peak > .53f);
+        assertEquals(.5f, envelope.at(0), .002f);
+        assertFalse(envelope.moving());
+        assertEquals(9, envelope.snapshot().size());
+    }
     private static final MediaWaveLevels SOUND=new MediaWaveLevels(.2f,.4f,.6f,.3f,.5f,.1f);
     @Test public void suspendedCaptureKeepsLastHeightsAndNewDataContinuesFromThem(){
         var envelope=new MediaWaveEnvelope();envelope.sample(SOUND);

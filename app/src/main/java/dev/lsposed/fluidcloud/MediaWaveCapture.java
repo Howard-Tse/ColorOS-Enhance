@@ -14,8 +14,9 @@ final class MediaWaveCapture {
             this(uid,session,route,player,allowOutputMix,false,MediaWaveOutput.UNKNOWN,false,false);
         }
         Request {
-            if(uid<0 || session<=0)throw new IllegalArgumentException("A private playback session is required");
-            if(legacyPrivate)allowOutputMix=false;
+            if(uid<0 || session<0 || session==0 && (!allowPlaybackCopy || legacyPrivate))
+                throw new IllegalArgumentException("A scoped media source is required");
+            if(legacyPrivate || session==0)allowOutputMix=false;
         }
     }
     interface Scheduler {
@@ -29,8 +30,8 @@ final class MediaWaveCapture {
         @Override void close();
     }
     enum Route {
-        SAFE, SAFE_OUTPUT_MIX, WAIT, UNSAFE, EFFECT_CONFLICT, EFFECT_BUSY;
-        boolean canOpen() { return this == SAFE || this == SAFE_OUTPUT_MIX; }
+        SAFE, SAFE_OUTPUT_MIX, SAFE_RETAINED_VISUALIZER, WAIT, UNSAFE, EFFECT_CONFLICT, EFFECT_BUSY;
+        boolean canOpen() { return this == SAFE || this == SAFE_OUTPUT_MIX || this == SAFE_RETAINED_VISUALIZER; }
     }
     interface Backend {
         boolean safe(Request request) throws Exception;
@@ -106,11 +107,12 @@ final class MediaWaveCapture {
                 return;
             }
             if(route==Route.UNSAFE || route==Route.EFFECT_BUSY){
-                // Restore OEM immediately, but a startup route can later settle on
-                // PCM or release the old visualizer without changing its player key.
-                // Recheck within the shared budget without touching any audio effects.
+                // Give a departing visualizer one read-only recheck before changing
+                // the drawing. A persistent conflict or unsafe route still falls back.
                 String reason=route==Route.UNSAFE?"unsafe audio route":"audio effect release pending";
-                stop();notifyFallback(ticket,reason);retry(ticket,next,reason);return;
+                stop();
+                if (route == Route.UNSAFE || retries > 0) notifyFallback(ticket,reason);
+                retry(ticket,next,reason);return;
             }
             if(!route.canOpen()){retry(ticket,next,"audio route not ready");return;}
             if(ticket!=generation)return;

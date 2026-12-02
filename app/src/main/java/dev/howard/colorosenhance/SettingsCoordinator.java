@@ -11,6 +11,8 @@ import java.util.function.Supplier;
 public final class SettingsCoordinator {
     private static final Set<String> WAVE_PARAMETERS = Set.of(MediaWaveBands.KEY, "wave_interval_ms",
             "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+            "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint",
+            "wave_spring", "wave_spring_ms", "wave_spring_damping",
             MediaWaveOptions.MIX_COMPATIBILITY_KEY, MediaWaveOptions.LEGACY_PRIVATE_KEY,
             MediaWaveOptions.BLUETOOTH_DELAY_KEY, MediaWaveOptions.WIRED_DELAY_KEY, MediaWaveOptions.SPEAKER_DELAY_KEY);
     public interface Source { Object identity(); PreferenceSession.Store open(String group); }
@@ -51,9 +53,13 @@ public final class SettingsCoordinator {
         if (!validValue(group,key,value)) return new Result("invalid",null);
         PreferenceSession session = session(group);
         if (session == null) return new Result("unavailable",null);
-        if ("cloud".equals(group) && MediaWaveBands.KEY.equals(key)) {
+        int columns = "cloud".equals(group) ? MediaWaveBands.countForKey(key) : 0;
+        if (columns > 0) {
             synchronized (session) {
-                if (waveEditingDisabled(session, expectedRevision)) return new Result("invalid", read(group));
+                if (session.available() && session.revision() == expectedRevision
+                        && (waveEditingDisabled(session, expectedRevision)
+                            || MediaWaveBands.from(session.snapshot()).count() != columns))
+                    return new Result("invalid", read(group));
                 String encoded = MediaWaveBands.parse((String) value).encode();
                 return result(group, session.saveAtRevision(expectedRevision, key, encoded));
             }
@@ -66,7 +72,9 @@ public final class SettingsCoordinator {
         if (session == null) return new Result("unavailable", null);
         synchronized (session) {
             if (waveEditingDisabled(session, expectedRevision)) return new Result("invalid", read("cloud"));
-            return result("cloud", session.clearKeysAtRevision(expectedRevision, WAVE_PARAMETERS));
+            var keys = new java.util.HashSet<>(WAVE_PARAMETERS);
+            for (String key : session.snapshot().keySet()) if (MediaWaveBands.countForKey(key) > 0) keys.add(key);
+            return result("cloud", session.clearKeysAtRevision(expectedRevision, keys));
         }
     }
 
@@ -96,8 +104,10 @@ public final class SettingsCoordinator {
         if (catalog == null || key == null) return false;
         if ("icons".equals(group)) return dev.howard.colorosenhance.icons.StatusIconConfig.validValue(key,value);
         if ("enabled".equals(key)) return value instanceof Boolean;
-        if ("cloud".equals(group) && MediaWaveBands.KEY.equals(key)) {
-            return value instanceof String text && MediaWaveBands.parse(text) != null;
+        int columns = "cloud".equals(group) ? MediaWaveBands.countForKey(key) : 0;
+        if (columns > 0) {
+            MediaWaveBands bands = value instanceof String text ? MediaWaveBands.parse(text) : null;
+            return bands != null && bands.count() == columns;
         }
         if ("cloud".equals(group) && dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY.equals(key))
             return value instanceof String text && dev.howard.colorosenhance.notifications.NotificationCloudRules.parse(text) != null;

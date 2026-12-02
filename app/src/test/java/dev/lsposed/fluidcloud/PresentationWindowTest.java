@@ -53,6 +53,28 @@ public class PresentationWindowTest {
         assertEquals(1,nativeAlpha(),0);assertEquals(Color.TRANSPARENT,draw().getPixel(65,35));
         frames.commit();assertEquals(0,nativeAlpha(),0);assertEquals(Color.GREEN,draw().getPixel(65,35));
     }
+    @Test public void onlyVisibleOverlayPixelsReserveSpaceInTheStatusBar() throws Exception {
+        RectF bounds = new RectF();
+        int[] location = new int[2];
+        assertFalse(StatusBarCapsuleBounds.read(root, bounds, location));
+
+        show();
+        assertEquals(0, nativeAlpha(), 0);
+        assertTrue(StatusBarCapsuleBounds.read(root, bounds, location));
+        assertEquals(new RectF(60, 30, 120, 60), bounds);
+
+        window.source.recoverBlank = () -> true;
+        pill.setVisibility(View.INVISIBLE);
+        stage(1);
+        assertTrue(window.source.hasContent());
+        assertFalse(StatusBarCapsuleBounds.read(root, bounds, location));
+
+        pill.setVisibility(View.VISIBLE);
+        stage(1);
+        assertTrue(StatusBarCapsuleBounds.read(root, bounds, location));
+        window.release();
+        assertFalse(StatusBarCapsuleBounds.read(root, bounds, location));
+    }
     @Test public void returningNativeClearsModuleInTheSameCommittedFrame()throws Exception{
         show();Pending frames=new Pending();window.frameSync=frames;
         window.request(CloudPresentationCoordinator.Owner.NATIVE,ticket,()->{});

@@ -802,14 +802,15 @@ final class NativeSettingsPage {
         Map<String,Object> values = valueMap(route);
         if (!writable(route) || !SettingsCatalog.controlEnabled(route, MediaWaveBands.KEY, values)) return;
         long revision = states.get(route).getLong("revision");
-        dialogs.waveBands(MediaWaveBands.from(values), encoded -> {
+        MediaWaveBands bands = MediaWaveBands.from(values);
+        dialogs.waveBands(bands, encoded -> {
             if (!writable(route)) return;
             if (states.get(route).getLong("revision") != revision) {
                 message(explain("conflict"));
                 return;
             }
             if (SettingsCatalog.controlEnabled(route, MediaWaveBands.KEY, valueMap(route))) {
-                put(route, MediaWaveBands.KEY, encoded);
+                put(route, MediaWaveBands.keyFor(bands.count()), encoded);
             }
         });
     }

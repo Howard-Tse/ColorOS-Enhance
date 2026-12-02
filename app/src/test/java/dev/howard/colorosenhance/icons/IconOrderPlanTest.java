@@ -36,6 +36,13 @@ public class IconOrderPlanTest {
         var plan=IconOrderPlan.create(IconOrder.EMPTY,List.of(cell(0,"wifi",Float.POSITIVE_INFINITY,false),cell(1,"battery",50,false)),bounds);
         assertFalse(plan.containsKey(0));assertEquals(930,plan.get(1).left(),0);
     }
+    @Test public void rightOverflowKeepsTheContiguousIconsClosestToTheBattery(){
+        var order=new IconOrder(List.of(),List.of("network_speed","stacked_mobile","wifi"));
+        var cells=List.of(cell(0,"network_speed",18,false),cell(1,"stacked_mobile",40,false),cell(2,"wifi",30,false));
+        var plan=IconOrderPlan.create(order,cells,new IconOrderPlan.Bounds(0,400,852,900));
+        assertEquals(Set.of(2),plan.keySet());
+        assertEquals(870,plan.get(2).left(),0);
+    }
     @Test public void shadeOnlySlotsDoNotEvictIconsThatFitInTheCollapsedStatusBar(){
         var plan=IconOrderPlan.create(new IconOrder(List.of(),List.of("clock","battery","wifi")),
                 List.of(cell(0,"clock",40,false),cell(1,"battery",60,false),cell(2,"wifi",60,true)),new IconOrderPlan.Bounds(0,400,800,900));

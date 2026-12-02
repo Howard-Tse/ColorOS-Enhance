@@ -18,7 +18,7 @@ public final class SettingsSearch {
     private static final List<Result> ACTIONS=List.of(
             new Result("icons","蓝牙显示规则","状态栏图标 · 选择蓝牙仅连接、耳机或有电量设备时显示的规则"),
             new Result("installer","选择安装器","安装器替换 · 选择已安装且能处理 APK 的应用，也可恢复跟随系统"),
-            new Result("cloud_media", SettingsCatalog.WAVE_BANDS_TITLE, "媒体实时律动 · 自定义六频段分界和恢复默认频率", 1),
+            new Result("cloud_media", SettingsCatalog.WAVE_BANDS_TITLE, "媒体实时律动 · 按柱数配置频率分界和恢复默认频率", 1),
             new Result("cloud_media", SettingsCatalog.WAVE_RESET_TITLE, "媒体实时律动 · 一次恢复全部调节参数", 1)
     );
     private SettingsSearch() { }
@@ -74,7 +74,8 @@ public final class SettingsSearch {
         }
     }
     private static void addMatch(List<Result> results,Result candidate,String needle){
-        if(normalize(candidate.title()+" "+candidate.summary()).contains(needle))results.add(candidate);
+        boolean previousBandTitle = SettingsCatalog.WAVE_BANDS_TITLE.equals(candidate.title()) && "六频段设置".contains(needle);
+        if(previousBandTitle || normalize(candidate.title()+" "+candidate.summary()).contains(needle))results.add(candidate);
     }
     private static String normalize(String value){
         if(value==null)return "";

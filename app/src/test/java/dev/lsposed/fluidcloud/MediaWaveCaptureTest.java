@@ -195,6 +195,19 @@ public class MediaWaveCaptureTest {
         f.backend.effectConflict=false;f.capture.request(A);f.clock.next();
         assertEquals(2,f.backend.checks);assertEquals(1,f.backend.opens);assertEquals(1,f.outputs);
     }
+    @Test public void aTransientEffectReleaseCanResumeBeforeTheRendererFallsBack(){
+        var f = new Fixture();
+        f.backend.effectBusy = true;
+        f.capture.request(A);
+        f.clock.next();
+        assertEquals(0, f.fallbacks);
+        assertEquals(0, f.backend.opens);
+        f.backend.effectBusy = false;
+        f.clock.next();
+        assertEquals(1, f.outputs);
+        assertEquals(0, f.fallbacks);
+    }
+
     @Test public void releasingAnOccupiedEffectCanResumeTheSamePlayingTrack(){
         var f=new Fixture();f.backend.effectBusy=true;long ticket=f.capture.request(A);f.clock.next();f.clock.next();
         assertEquals(2,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(1,f.fallbacks);

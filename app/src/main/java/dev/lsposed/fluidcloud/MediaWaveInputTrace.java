@@ -30,8 +30,8 @@ final class MediaWaveInputTrace {
         }else waveHold=Math.max(waveHold,now-waveChangedAt);
         if(!next.equals(levels)){levelChanges++;levelsChangedAt=now;levels=next;}
         else levelsHold=Math.max(levelsHold,now-levelsChangedAt);
-        if(next.equals(MediaWaveLevels.SILENT))empty++;
-        for(int i=0;i<MediaWaveLevels.COUNT;i++)if(next.at(i)>=.999f)clipped++;
+        if(next.isSilent())empty++;
+        for(int i=0;i<next.size();i++)if(next.at(i)>=.999f)clipped++;
         if(now-began<2000)return;
         output.accept("Media wave input ms="+(now-began)+" reads="+reads+" rawChanged="+rawChanges
                 +" levelsChanged="+levelChanges+" rawHold="+rawHold+" levelsHold="+levelsHold

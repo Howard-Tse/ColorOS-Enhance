@@ -15,6 +15,7 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
 /** ColorOS 16/17 use separate HOME and QS native icon instances. */
 public final class StatusIconsModule extends XposedModule {
@@ -33,6 +34,8 @@ public final class StatusIconsModule extends XposedModule {
     private final Map<Object,List<String>> homeBlocks = new WeakHashMap<>();
     private Method setBlocks;
     private HomeIconOrder ordering;
+    private NativeNotificationOverflow notificationOverflow;
+    private NativeStatusClockSize nativeClockSize;
     private ShadeIconOrder shadeOrdering;
     private final Map<Object, java.lang.ref.WeakReference<View>> controlMirrors=new WeakHashMap<>();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
@@ -50,12 +53,26 @@ public final class StatusIconsModule extends XposedModule {
         } catch (RuntimeException unavailable) { warn("配置通道", unavailable); DiagnosticReporter.report(DiagnosticPoint.ICONS, DiagnosticPoint.State.UNSUPPORTED); return; }
         ClassLoader loader = param.getClassLoader();
         installOrdering(loader);
+        try {
+            notificationOverflow = NativeNotificationOverflow.install(this, loader,
+                    () -> config.showsOverflowCount(), row -> ordering == null ? 1 : ordering.notificationScale(row),
+                    error -> warn("通知溢出数量", error));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            warn("通知溢出数量", unavailable);
+        }
+        installNativeClockSize(loader);
         installSeamless(loader);
         if(shadeOrdering!=null)installShadeOrdering(loader);
         installKeyguardFraction(loader);
         installSlots(loader);
         installHomeOverrides(loader);
         installPanelClock(loader);
+        if (ordering != null) {
+            try { NotificationClockTransition.install(this, loader, ordering); }
+            catch (ReflectiveOperationException | RuntimeException unavailable) {
+                warn("通知中心时钟交接", unavailable);
+            }
+        }
         installBluetooth(loader);
         installSpecials(loader);
         synchronized (warned) { DiagnosticReporter.report(DiagnosticPoint.ICONS, warned.isEmpty() ? DiagnosticPoint.State.INSTALLED : DiagnosticPoint.State.PARTIAL); }
@@ -67,6 +84,7 @@ public final class StatusIconsModule extends XposedModule {
         main.post(()->{
             visibility.refresh();
             if(ordering!=null)ordering.refresh();
+            if(notificationOverflow!=null)notificationOverflow.refresh();
             if(shadeOrdering!=null)shadeOrdering.refresh();
         });
         if(previous.enabled()!=config.enabled() || previous.forceHdHome()!=config.forceHdHome()) main.post(this::refreshHomeOverrides);
@@ -82,14 +100,16 @@ public final class StatusIconsModule extends XposedModule {
             var visible=state.getDeclaredField("visibleState");visible.setAccessible(true);
             var adapter=new HomeIconOrder(()->config,update,error->warn("自定义图标排序",error));
             hook(apply).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                if(config.ordersHome()&&chain.getArg(0) instanceof View view){
+                if(config.placesSystemIcons()&&chain.getArg(0) instanceof View view){
                     if(shadeOrdering!=null)shadeOrdering.nativeChanged(view);
                     try{
                         var target=adapter.target(view);
                         if(target!=null){
                             visible.setInt(chain.getThisObject(),target.visible()?0:2);
                             if(target.visible()){
-                                setX.invoke(chain.getThisObject(),target.x());
+                                // OEM uses positions in this right-side container to size the
+                                // notification area. Put left-side positions in drawing only.
+                                if(!target.drawOnly())setX.invoke(chain.getThisObject(),target.x());
                                 IconReflection.applyOrderAlpha(setAlpha,chain.getThisObject());
                             }
                         }
@@ -98,9 +118,33 @@ public final class StatusIconsModule extends XposedModule {
                 return chain.proceed();
             });
             deoptimize(update);ordering=adapter;visibility.ordering(adapter);
+            installNotificationOverflow(loader, adapter);
             log(Log.INFO,"StatusIcons","保留原生索引的左右排序接口已加载");
         }catch(ReflectiveOperationException|RuntimeException error){warn("左右图标排序接口",error);}
     }
+    private void installNotificationOverflow(ClassLoader loader, HomeIconOrder adapter) {
+        try {
+            Class<?> container = Class.forName("com.android.systemui.statusbar.phone.NotificationIconContainer", false, loader);
+            Method width = IconReflection.method(container, "getActualWidth");
+            Method update = IconReflection.method(container, "updateState");
+            Method right = IconReflection.method(container, "getRightBound");
+            Method calculate = IconReflection.method(container, "calculateIconXTranslations");
+            if (width.getReturnType() != int.class || update.getReturnType() != void.class
+                    || calculate.getReturnType() != void.class || right.getReturnType() != float.class)
+                throw new NoSuchMethodException("Notification icon overflow");
+            deoptimize(right);
+            deoptimize(calculate);
+            hook(width).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                int nativeWidth = (int) chain.proceed();
+                return chain.getThisObject() instanceof ViewGroup group && Looper.myLooper() == main.getLooper()
+                        ? adapter.notificationWidth(group, nativeWidth) : nativeWidth;
+            });
+            adapter.notificationReflow(update);
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            warn("通知图标原生溢出", unavailable);
+        }
+    }
+
     private void installHomeOverrides(ClassLoader loader) {
         try {
             Class<?> manager=Class.forName("com.android.systemui.statusbar.phone.ui.IconManager",false,loader);
@@ -239,18 +283,31 @@ public final class StatusIconsModule extends XposedModule {
             }));
             installed.add(hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 if(Looper.myLooper()!=main.getLooper())return chain.proceed();
-                IconVisibility.Frame frame=visibility.begin((ViewGroup)chain.getThisObject());
-                try{return chain.proceed();}finally{visibility.end(frame);}
+                ViewGroup parent = (ViewGroup) chain.getThisObject();
+                IconVisibility.Frame frame = visibility.begin(parent);
+                try {
+                    Object result = chain.proceed();
+                    visibility.drawOrderedLeft(parent, (Canvas) chain.getArg(0));
+                    return result;
+                } finally { visibility.end(frame); }
             }));
             installed.add(hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 ViewGroup parent=(ViewGroup)chain.getThisObject();View child=(View)chain.getArg(1);
                 var transform=visibility.transform(parent,child);
                 // Even at zero alpha, let Android record the child. OEM mirrors reuse that
                 // display list after the source status-bar window stops drawing.
-                if(transform.dx()==0 && transform.alpha()==1)return chain.proceed();
+                float notificationClip = visibility.notificationClip(parent);
+                float notificationScale = ordering == null ? 1 : ordering.notificationScale(parent);
+                if (transform.dx() == 0 && transform.alpha() == 1 && !Float.isFinite(notificationClip) && notificationScale == 1)
+                    return chain.proceed();
                 Canvas canvas=(Canvas)chain.getArg(0);int save=canvas.save();
                 try {
+                    if (Float.isFinite(notificationClip)) canvas.clipRect(0, 0, notificationClip, parent.getHeight());
                     canvas.translate(transform.dx(),0);
+                    if (notificationScale != 1) {
+                        canvas.scale(notificationScale, notificationScale, child.getX() + child.getWidth() / 2f,
+                                child.getY() + child.getHeight() / 2f);
+                    }
                     if(transform.alpha()<1) {
                         if(visibility.reveal(child)) {
                             var reveal=IconDrawPlan.reveal(child.getX(),child.getWidth(),visibility.rightAnchored(parent),transform.alpha());
@@ -309,10 +366,11 @@ public final class StatusIconsModule extends XposedModule {
         }
     }
     private void installShadeOrdering(ClassLoader loader) {
-        installShadeRow(loader,"com.oplus.systemui.separate.OplusSimpleQSFakeController",false);
-        installShadeRow(loader,"com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController",true);
+        boolean notifications = installShadeRow(loader,"com.oplus.systemui.separate.OplusSimpleQSFakeController",false);
+        boolean controls = installShadeRow(loader,"com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController",true);
+        ordering.rootDrawing(notifications && controls);
     }
-    private void installShadeRow(ClassLoader loader,String className,boolean controls) {
+    private boolean installShadeRow(ClassLoader loader,String className,boolean controls) {
         String surface=controls?"控制中心":"通知中心";
         try {
             Class<?> type=Class.forName(className,false,loader);
@@ -328,7 +386,8 @@ public final class StatusIconsModule extends XposedModule {
                             :(View)IconReflection.call(IconReflection.field(controller,"oplusQSSimpleHeader"),"getNITZContainer");
                     View mirror=panelMirror(controller,controls,fake);
                     if(right!=null && carrier!=null && mirror!=null){
-                        shadeOrdering.register(right,carrier,mirror,source,controls);
+                        BooleanSupplier keyguardVisible = controls ? controlKeyguardVisibility(controller) : () -> false;
+                        shadeOrdering.register(right,carrier,mirror,source,controls,keyguardVisible);
                         if(controls)controlMirrors.put(controller,new java.lang.ref.WeakReference<>(mirror));
                     }
                 }catch(ReflectiveOperationException|RuntimeException error){warn(surface+"图标容器",error);}
@@ -345,12 +404,46 @@ public final class StatusIconsModule extends XposedModule {
                 });
                 deoptimize(update);
             }
-        }catch(ReflectiveOperationException|RuntimeException error){warn(surface+"图标排序接口",error);}
+            return true;
+        }catch(ReflectiveOperationException|RuntimeException error){warn(surface+"图标排序接口",error);return false;}
     }
     private static View controlCarrier(Object controller)throws ReflectiveOperationException {
         try{return (View)IconReflection.field(controller,"carrierContainer");}
         catch(NoSuchFieldException older){return (View)IconReflection.field(controller,"clockContainer");}
     }
+
+    private BooleanSupplier controlKeyguardVisibility(Object controller) {
+        try {
+            Method visible = IconReflection.optional(controller.getClass(), "isKeyguardVisible");
+            if (visible != null && visible.getReturnType() == boolean.class)
+                return keyguardVisibility(controller, visible, null);
+            // Older controllers make the same decision directly on their native stub.
+            Object stub = IconReflection.field(controller, "stub");
+            Method showing = IconReflection.method(stub.getClass(), "isKeyguardShowing");
+            Method occluded = IconReflection.method(stub.getClass(), "isKeyguardOccluded");
+            if (showing.getReturnType() != boolean.class || occluded.getReturnType() != boolean.class)
+                throw new NoSuchMethodException("Native control center keyguard visibility");
+            return keyguardVisibility(stub, showing, occluded);
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            warn("控制中心锁屏状态接口", unavailable);
+            return () -> false;
+        }
+    }
+
+    private BooleanSupplier keyguardVisibility(Object owner, Method showing, Method occluded) {
+        var reference = new java.lang.ref.WeakReference<>(owner);
+        return () -> {
+            Object target = reference.get();
+            try {
+                return target != null && Boolean.TRUE.equals(showing.invoke(target))
+                        && (occluded == null || Boolean.FALSE.equals(occluded.invoke(target)));
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                warn("控制中心锁屏状态", unavailable);
+                return false;
+            }
+        };
+    }
+
     private static View panelMirror(Object controller,boolean controls,Class<?> mirrorType)throws ReflectiveOperationException {
         Object container=IconReflection.field(controller,controls?"fakeStatusIconContainer":"fakeStatusBarIconsContainer");
         if(container instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
@@ -433,12 +526,27 @@ public final class StatusIconsModule extends XposedModule {
             log(Log.INFO,"StatusIcons","锁屏状态栏图标接口已加载");
         }catch(ReflectiveOperationException | RuntimeException unavailable){warn("锁屏状态栏接口",unavailable);}
     }
+    private void installNativeClockSize(ClassLoader loader) {
+        if (ordering == null) return;
+        try {
+            nativeClockSize = new NativeStatusClockSize(this, loader, () -> config.homeAppearance().clockSize());
+            ordering.clockBaseline(nativeClockSize::baseline);
+        } catch (ClassNotFoundException unavailable) {
+            // Ordinary TextView-based clocks already use the configured size during measurement.
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            warn("时钟原生测量接口", unavailable);
+        }
+    }
     private void registerSpecials(View view) {
         registerSpecials(view,"HOME");
     }
     private void registerSpecials(View view,String location) {
         String type = view.getClass().getName();
-        if (isSubclass(view.getClass(), "com.android.systemui.statusbar.policy.Clock")) visibility.special(view, "clock",location);
+        if (isSubclass(view.getClass(), "com.android.systemui.statusbar.policy.Clock")) {
+            visibility.special(view, "clock",location);
+            if (nativeClockSize != null && "HOME".equals(location) && view instanceof android.widget.TextView clock)
+                nativeClockSize.registerHome(clock);
+        }
         else if (type.endsWith("BatteryMeterView")) visibility.special(view, "battery",location);
         else if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) registerSpecials(group.getChildAt(i),location);
     }

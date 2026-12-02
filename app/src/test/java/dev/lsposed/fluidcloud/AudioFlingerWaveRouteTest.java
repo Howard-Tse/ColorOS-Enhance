@@ -4,6 +4,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class AudioFlingerWaveRouteTest {
+    @Test public void sessionZeroOnlyPermitsTheScopedPlaybackCopyForAnOrdinaryUniqueTrack() {
+        var request = new MediaWaveCapture.Request(10352, 0, 1, 0, true, false,
+                MediaWaveOutput.SPEAKER, false, true);
+        assertFalse(request.allowOutputMix());
+        assertTrue(AndroidMediaWaveLoopback.eligible(request, 48_000));
+        assertThrows(IllegalArgumentException.class, () -> new MediaWaveCapture.Request(10352, 0, 1));
+        String zero = ROW.replace("3673", "0");
+        assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assessForScopedCopy(HEADER + zero, 10352, false).route());
+        assertEquals(3673, AudioFlingerWaveRoute.assessForScopedCopy(HEADER + ROW, 10352, false).matchedSession());
+        assertEquals(MediaWaveCapture.Route.WAIT,
+                AudioFlingerWaveRoute.assessForScopedCopy(HEADER + ROW + zero, 10352, false).route());
+        assertEquals(MediaWaveCapture.Route.WAIT,
+                AudioFlingerWaveRoute.assessForScopedCopy(HEADER + zero + zero, 10352, false).route());
+        assertEquals(MediaWaveCapture.Route.UNSAFE,
+                AudioFlingerWaveRoute.assessForScopedCopy(HEADER.replace("MIXER", "OFFLOAD") + zero, 10352, false).route());
+    }
     @Test public void captureRateBelongsToTheVerifiedOutputNotTheResampledTrackOrAnotherThread(){
         String rateHeader=HEADER.replace("  1 Tracks", " Sample rate: 48000 Hz\n  1 Tracks");
         assertEquals(48000,assess(rateHeader+ROW,10352,3673).samplingRateHz());
@@ -12,6 +28,26 @@ public class AudioFlingerWaveRouteTest {
         assertEquals(0,assess(rateHeader.replace("MIXER","OFFLOAD")+ROW,10352,3673).samplingRateHz());
         String other=rateHeader.replace("48000","96000").replace("AudioOut_15","AudioOut_20");
         assertEquals(48000,assess(other+ROW.replace("3673","3674")+rateHeader+ROW,10352,3673).samplingRateHz());
+    }
+    @Test public void sessionlessAAudioCanCopyExactlyOneVerifiedFastPcmTrack() {
+        String header = HEADER.replace(STREAM, " AudioStreamOut: 0x456 flags 0x4 (AUDIO_OUTPUT_FLAG_FAST)\n"
+                + " Sample rate: 48000 Hz\n");
+        String fast = " F1 " + ROW.trim().replace("00000001", "00000005").replace("44100", "48000") + "\n";
+        var result = AudioFlingerWaveRoute.assessForScopedCopy(header + fast, 10352, false);
+        assertEquals(MediaWaveCapture.Route.SAFE, result.route());
+        assertEquals(3673, result.matchedSession());
+        assertEquals(48000, result.samplingRateHz());
+        assertEquals(MediaWaveCapture.Route.UNSAFE, inspect(header + fast, 10352, 3673));
+        assertEquals(MediaWaveCapture.Route.WAIT,
+                AudioFlingerWaveRoute.assessForScopedCopy(header + fast + fast.replace("3673", "3674"), 10352, false).route());
+        for (String unsupported : new String[]{
+                header.replace("MIXER", "DIRECT") + fast,
+                header.replace("flags 0x4", "flags 0x5") + fast,
+                header + fast.replace("false false 10", "true false 10"),
+                header.replace("48000", "16000") + fast}) {
+            assertEquals(MediaWaveCapture.Route.UNSAFE,
+                    AudioFlingerWaveRoute.assessForScopedCopy(unsupported, 10352, false).route());
+        }
     }
     private static final String STREAM=" AudioStreamOut: 0x456 flags 0x8 (AUDIO_OUTPUT_FLAG_DEEP_BUFFER)\n";
     private static final String HEADER="Output thread 0x123, name AudioOut_15, tid 10, type 0 (MIXER):\n"+STREAM+"  1 Tracks of which 1 are active\n"
@@ -96,6 +132,31 @@ public class AudioFlingerWaveRouteTest {
         assertEquals(MediaWaveCapture.Route.EFFECT_BUSY,busy.route());
         assertFalse(busy.route().canOpen());
         assertTrue(safe(HEADER+ROW+"  1 Effect Chains\n"+chain(3673,VISUALIZER,false,false,0),10352,3673));
+    }
+    @Test public void recoverOnlyTheUnregisteredStockPrivateVisualizerWithNoClients() {
+        String head = HEADER.replace("  1 Tracks", " Sample rate: 48000 Hz\n  1 Tracks") + ROW;
+        String retained = chain(3673, VISUALIZER, true, false, 0)
+                .replace("003 y n y n", "003 n y y n")
+                .replace("Descriptor:\n", "Descriptor:\n            - UUID: d069d9e0-8329-11df-9168-0002a5d5c51b\n")
+                .replace("00000208", "00000008")
+                .replace("0 Clients:", "- implementor: The Android Open Source Project\n            0 Clients:");
+        String snapshot = head + "  2 Effect Chains\n" + retained + stockAudioX(true, false);
+        assertEquals(MediaWaveCapture.Route.SAFE_RETAINED_VISUALIZER,
+                AudioFlingerWaveRoute.assess(snapshot, 10352, 3673, false).route());
+        assertEquals(MediaWaveCapture.Route.SAFE_RETAINED_VISUALIZER,
+                AudioFlingerWaveRoute.assess(snapshot, 10352, 3673, true, true).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, inspect(snapshot.replace("48000 Hz", "invalid"), 10352, 3673));
+
+        for (String busy : new String[]{
+                retained.replace("0 Clients:", "1 Clients:"),
+                retained.replace("003 n y y n", "003 y y y n"),
+                retained.replace("003 n y y n", "003 n n y n"),
+                retained.replace("003 n y y n", "003 n y y y"),
+                retained.replace("The Android Open Source Project", "Unknown Vendor")}) {
+            assertEquals(MediaWaveCapture.Route.EFFECT_BUSY, inspect(head + "  1 Effect Chains\n" + busy, 10352, 3673));
+        }
+        assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,
+                inspect(head + "  2 Effect Chains\n" + retained + chain(0, JDSP, true, false, 1), 10352, 3673));
     }
     @Test public void onlyOptedInConflictsUseTheOutputMix() {
         String plain=HEADER+ROW+"  0 Effect Chains\n";

@@ -270,6 +270,26 @@ final class CloudExtras {
                 module.info("Native capsule empty-target cycle control installed"
                         +(cycle.semanticTransitions?" (DEX state/list references)":" (validated legacy contract)"));
             }catch(ReflectiveOperationException|RuntimeException|LinkageError error){rollback(start);module.error("Capsule cycle control unavailable; native swipe retained",error);}
+            try {
+                var autoReturn = new NativeCapsuleAutoReturn(lookup.load(NativeCapsuleAppearance.VIEWS + "CapsuleContainer"));
+                hooks.add(module.hook(autoReturn.select).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            // The native swipe uses both flags off. New or high-priority
+                            // events use the native selection paths with a flag set.
+                            if (closing || !module.config.keepCapsuleSelection()
+                                    || Boolean.TRUE.equals(chain.getArg(2)) || Boolean.TRUE.equals(chain.getArg(3))
+                                    || !(chain.getArg(0) instanceof String next) || next.isEmpty()
+                                    || autoReturn.alreadySelected(chain.getThisObject(), next)) return chain.proceed();
+                            Object result = chain.proceed();
+                            if (autoReturn.keep(chain.getThisObject(), next))
+                                module.report(DiagnosticPoint.CAPSULE_SELECTION, DiagnosticPoint.State.ACTIVE);
+                            return result;
+                        }));
+                module.report(DiagnosticPoint.CAPSULE_SELECTION, DiagnosticPoint.State.READY);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                module.report(DiagnosticPoint.CAPSULE_SELECTION, DiagnosticPoint.State.UNSUPPORTED);
+                module.error("Capsule idle return control unavailable; native selection retained", unavailable);
+            }
             start=hooks.size();
             try{
                 dim=new NativeCardDim(lookup);

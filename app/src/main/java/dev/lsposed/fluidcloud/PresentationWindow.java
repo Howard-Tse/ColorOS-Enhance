@@ -50,6 +50,7 @@ final class PresentationWindow {
     private final Path touchBoundary=new Path();
     private final Rect sourceBounds = new Rect();
     private final RectF capsuleBounds = new RectF();
+    private final StatusBarCapsuleBounds statusBarBounds = new StatusBarCapsuleBounds();
     private final RectF lastCapsuleBounds = new RectF();
     private CapsulePresentationGeometry.Profile lastCapsuleProfile;
     private RectF lastCapsuleAnchor;
@@ -132,7 +133,7 @@ final class PresentationWindow {
         view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(l!=ol || t!=ot || r!=or || b!=ob){dirty=true;changed.run();}});
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
             public void onViewAttachedToWindow(View v){changed.run();v.post(()->{if(!disposed){transferIfReady();changed.run();}});}
-            public void onViewDetachedFromWindow(View v){changed.run();}
+            public void onViewDetachedFromWindow(View v){statusBarBounds.update(host, v, null);changed.run();}
         });
         try {manager.addView(view,params);added=true;}catch(RuntimeException|LinkageError error){dispose();throw error;}
     }
@@ -237,6 +238,11 @@ final class PresentationWindow {
     }
     private void updateGeometry(){
         geometry=resolveGeometry();
+        // A recoverable blank slot retains its swipe area, with no visible capsule.
+        boolean occupiesBar = rendered == CloudPresentationCoordinator.Owner.MODULE && geometry != null
+                && accepts.test(frame.ticket()) && source.host.isAttachedToWindow()
+                && (source.hasVisibleCapsules() || frame.collapsing());
+        statusBarBounds.update(source.host, view, occupiesBar ? geometry.bounds() : null);
         boolean inputAvailable = frame != null && (!frame.collapsing() || frame.pose() == null
                 || frame.pose().body() > 0 && source.hasVisibleCapsules());
         if(lockExit==null && rendered==CloudPresentationCoordinator.Owner.MODULE && geometry!=null && inputAvailable && accepts.test(frame.ticket())){
@@ -366,6 +372,7 @@ final class PresentationWindow {
         if(disposed)return;
         transferEpoch++;pending=false;ready=null;rendered=desired=CloudPresentationCoordinator.Owner.NATIVE;
         frame=null;geometry=null;maskedGeometry=null;touch.setEmpty();rawTouch.setEmpty();
+        statusBarBounds.update(source.host, view, null);
         clearCapsuleGeometry();
         Throwable error=null;
         try{source.cancelTouch();}catch(RuntimeException|LinkageError failure){error=failure;}

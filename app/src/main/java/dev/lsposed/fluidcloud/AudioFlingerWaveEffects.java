@@ -6,20 +6,21 @@ import java.util.regex.Pattern;
 /** Check only the effect chains on the verified playback output. */
 final class AudioFlingerWaveEffects {
     private static final String VISUALIZER = "e46b26a0-dddd-11db-8afd-0002a5d5c51b";
+    static final String STOCK_VISUALIZER = "d069d9e0-8329-11df-9168-0002a5d5c51b";
     private static final String VOLUME = "09e8ede0-ddde-11db-b4f6-0002a5d5c51b";
     private static final String DYNAMICS = "7261676f-6d75-7369-6364-28e2fd3ac39e";
     private static final String OPLUS_AUDIO_X = "41f6c0f4-5d8f-11ec-bf63-0242ac130002";
     private static final Pattern CHAINS = Pattern.compile("(\\d+) Effect Chains");
     private static final Pattern CHAIN = Pattern.compile("(\\d+) effects? for session (-?\\d+)");
     private static final Pattern EFFECT = Pattern.compile("Effect ID \\d+:");
-    private static final Pattern STATE = Pattern.compile("(-?\\d+)\\s+\\d+\\s+[yn]\\s+[yn]\\s+([yn])\\s+([yn])");
+    private static final Pattern STATE = Pattern.compile("(-?\\d+)\\s+\\d+\\s+([yn])\\s+([yn])\\s+([yn])\\s+([yn])");
     private static final Pattern TYPE = Pattern.compile("- TYPE: ([\\da-fA-F-]{36})");
     private static final Pattern CLIENTS = Pattern.compile("(\\d+) Clients?:");
     private static final Pattern FLAGS = Pattern.compile("- flags: ([\\da-fA-F]{8})(?: \\(.*\\))?");
     private static final String STATUS_HEADER = "Session State Registered Internal Enabled Suspended:";
 
     enum Result {
-        CLEAR, UNKNOWN, GLOBAL, SESSION, VISUALIZER_IN_USE, STOCK_AUDIO_X_SUSPENDED
+        CLEAR, UNKNOWN, GLOBAL, SESSION, VISUALIZER_IN_USE, STOCK_AUDIO_X_SUSPENDED, RETAINED_PRIVATE_VISUALIZER
     }
 
     static Result inspect(String[] lines, int start, int end, int session) {
@@ -38,6 +39,7 @@ final class AudioFlingerWaveEffects {
         try {
             int expected = orphan ? -1 : Integer.parseInt(count.group(1));
             int found = 0;
+            Result available = Result.CLEAR;
             for (int i = start + 1; i < end; i++) {
                 var chain = CHAIN.matcher(lines[i].trim());
                 if (!chain.matches()) continue;
@@ -46,10 +48,13 @@ final class AudioFlingerWaveEffects {
                 if (owner != 0 && owner != session) continue;
                 int limit = nextHeader(CHAIN, lines, i + 1, end);
                 Result result = inspectChain(lines, i + 1, limit, owner, Integer.parseInt(chain.group(1)), outputMix);
-                if (result != Result.CLEAR) return result;
+                if (result == Result.RETAINED_PRIVATE_VISUALIZER) {
+                    if (available == result) return Result.UNKNOWN;
+                    available = result;
+                } else if (result != Result.CLEAR) return result;
                 i = limit - 1;
             }
-            return (orphan ? found > 0 : found == expected) ? Result.CLEAR : Result.UNKNOWN;
+            return (orphan ? found > 0 : found == expected) ? available : Result.UNKNOWN;
         } catch (NumberFormatException malformed) {
             return Result.UNKNOWN;
         }
@@ -57,29 +62,35 @@ final class AudioFlingerWaveEffects {
 
     private static Result inspectChain(String[] lines, int start, int end, int owner, int expected, boolean outputMix) {
         int found = 0;
+        Result available = Result.CLEAR;
         for (int i = nextHeader(EFFECT, lines, start, end); i < end;) {
             int limit = nextHeader(EFFECT, lines, i + 1, end);
             Result result = inspectEffect(lines, i + 1, limit, owner, outputMix);
-            if (result != Result.CLEAR) return result;
+            if (result == Result.RETAINED_PRIVATE_VISUALIZER) {
+                if (available == result) return Result.UNKNOWN;
+                available = result;
+            } else if (result != Result.CLEAR) return result;
             found++;
             i = limit;
         }
-        return found == expected ? Result.CLEAR : Result.UNKNOWN;
+        return found == expected ? available : Result.UNKNOWN;
     }
 
     private static Result inspectEffect(String[] lines, int start, int end, int owner, boolean outputMix) {
         String type = null, implementation = null, implementor = null;
         long flags = -1;
         int clients = -1;
-        boolean hasState = false, enabled = false, suspended = false;
+        boolean hasState = false, registered = false, internal = false, enabled = false, suspended = false;
         for (int i = start; i < end; i++) {
             String line = lines[i].trim();
             if (line.equals(STATUS_HEADER) && i + 1 < end) {
                 var state = STATE.matcher(lines[++i].trim());
                 if (!state.matches() || Integer.parseInt(state.group(1)) != owner || hasState) return Result.UNKNOWN;
                 hasState = true;
-                enabled = state.group(2).equals("y");
-                suspended = state.group(3).equals("y");
+                registered = state.group(2).equals("y");
+                internal = state.group(3).equals("y");
+                enabled = state.group(4).equals("y");
+                suspended = state.group(5).equals("y");
             } else if (line.startsWith("- TYPE:")) {
                 var value = TYPE.matcher(line);
                 if (!value.matches() || type != null) return Result.UNKNOWN;
@@ -110,6 +121,11 @@ final class AudioFlingerWaveEffects {
             return active && !exempt && !stockAudioX ? Result.GLOBAL : Result.CLEAR;
         }
         if (type.equals(VISUALIZER)) {
+            // After a client process dies, AudioFlinger can keep its pinned engine
+            // enabled on a live session even after unregistering its last handle.
+            if (owner > 0 && enabled && !suspended && !registered && internal && clients == 0
+                    && flags == 0x8 && STOCK_VISUALIZER.equalsIgnoreCase(implementation)
+                    && "The Android Open Source Project".equals(implementor)) return Result.RETAINED_PRIVATE_VISUALIZER;
             if (active || clients > 0) return Result.VISUALIZER_IN_USE;
             return clients == 0 ? Result.CLEAR : Result.UNKNOWN;
         }

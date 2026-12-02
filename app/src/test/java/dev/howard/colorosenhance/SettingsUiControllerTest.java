@@ -46,6 +46,18 @@ public class SettingsUiControllerTest {
         assertEquals("invalid",f.ui.put("battery","weight",700,revision));
         assertEquals(0,f.store("battery").writes);
     }
+    @Test public void statusBarAppearanceValuesFromTheDeviceCatalogCanBeSaved(){
+        var f = new Fixture();
+        var appearanceItems = dev.howard.colorosenhance.icons.StatusIconCatalog.appearanceItems();
+        var weight = appearanceItems.stream().filter(item -> item.key().equals("clock_weight")).findFirst().orElseThrow();
+        assertEquals("invalid", f.ui.number("icons", weight, 650, f.ui.state("icons").revision()));
+        assertEquals("ok", f.ui.toggle("icons", "enabled", true));
+        for (var item : appearanceItems) {
+            int value = item.valueDefault() + item.step();
+            assertEquals(item.key(), "ok", f.ui.number("icons", item, value, f.ui.state("icons").revision()));
+            assertEquals(value, f.ui.state("icons").values().get(item.valueKey()));
+        }
+    }
     @Test public void numericMetadataCannotBeUsedToWriteAnotherGroup(){
         var f=new Fixture();var item=item("battery","weight_enabled");
         assertEquals("invalid",f.ui.number("aod",item,700,f.ui.state("aod").revision()));
@@ -140,6 +152,7 @@ public class SettingsUiControllerTest {
                 "wave_sensitivity", 500, "wave_attack_ms", 1000, "wave_release_ms", 2000, "wave_hold_paused", true,
                 "wave_mix_compatibility", true, "wave_bluetooth_delay_ms", 240,
                 "wave_wired_delay_ms", 35, "wave_speaker_delay_ms", 15));
+        store.values.put(MediaWaveBands.keyFor(36), MediaWaveBands.DEFAULTS.expandedTo(36).encode());
         long stale = f.ui.state("cloud").revision();
         assertEquals("ok", f.ui.toggle("cloud", "hide_capsule_arrows", false));
         assertEquals("conflict", f.ui.resetWave(stale));
@@ -147,6 +160,27 @@ public class SettingsUiControllerTest {
         assertEquals("ok", f.ui.resetWave(f.ui.state("cloud").revision()));
         assertEquals(Map.of("enabled", true, "realtime_media_wave", true, "hide_capsule_arrows", false), store.values);
         assertEquals(2, store.writes);
+    }
+
+    @Test public void savingAndSwitchingColumnCountsKeepsSeparateFrequencyEdits() {
+        var f = new Fixture();
+        String six = "40,200,315,800,2000,5000,16000";
+        var eight = MediaWaveBands.parse("40,100,200,315,800,2000,5000,10000,16000");
+        String eightKey = MediaWaveBands.keyFor(8);
+        f.store("cloud").values.putAll(Map.of("enabled", true, "realtime_media_wave", true, MediaWaveBands.KEY, six));
+        var count = SettingsCatalog.find("cloud").items().stream().filter(item -> item.key().equals("wave_bar_count"))
+                .findFirst().orElseThrow();
+        long sixRevision = f.ui.state("cloud").revision();
+        assertEquals("invalid", f.ui.put("cloud", eightKey, eight.encode(), sixRevision));
+        assertEquals("ok", f.ui.number("cloud", count, 8, sixRevision));
+        long eightRevision = f.ui.state("cloud").revision();
+        assertEquals("invalid", f.ui.put("cloud", eightKey, six, eightRevision));
+        assertEquals("ok", f.ui.put("cloud", eightKey, eight.encode(), eightRevision));
+        assertEquals(eight, MediaWaveBands.from(f.ui.state("cloud").values()));
+        assertEquals("ok", f.ui.number("cloud", count, 6, f.ui.state("cloud").revision()));
+        assertEquals(six, MediaWaveBands.from(f.ui.state("cloud").values()).encode());
+        assertEquals("ok", f.ui.number("cloud", count, 8, f.ui.state("cloud").revision()));
+        assertEquals(eight, MediaWaveBands.from(f.ui.state("cloud").values()));
     }
 
     @Test public void bridgeWritesAndResetsCannotChangeWaveTuningWhileDisabled() {

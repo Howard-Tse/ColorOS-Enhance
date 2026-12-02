@@ -23,9 +23,11 @@ public final class SettingsPresentation {
             Map.entry("notification_cloud_enabled", "按应用、渠道与通知种类转换。"),
             Map.entry("notification_popup_seconds", "自动展开的卡片停留多久。"),
             Map.entry("notification_capsule_max_dp", "0 dp 使用系统宽度。"),
-            Map.entry("realtime_media_wave", "六根柱子随声音变化，更新模块后需重载系统界面。"),
+            Map.entry("realtime_media_wave", "柱子随声音变化，更新模块后需重载系统界面。"),
             Map.entry("wave_interval_ms", "间隔越短，波形更新越快。"),
-            Map.entry("wave_hold_paused", "暂停时冻结六根柱子的高度。"),
+            Map.entry("wave_attack_ms", "关闭弹簧动效时使用。"),
+            Map.entry("wave_release_ms", "关闭弹簧动效时使用。"),
+            Map.entry("wave_hold_paused", "暂停时冻结柱子的高度。"),
             Map.entry("capsule_size_enabled", "100% 使用系统尺寸。"),
             Map.entry("camera_card_expansion", "从摄像头处展开和收起卡片。"),
             Map.entry("capsule_on_top", "胶囊显示在展开的卡片上方。"),
@@ -72,7 +74,9 @@ public final class SettingsPresentation {
         };
         if (!"cloud_media".equals(route) || "媒体".equals(item.section())) return 0;
         return switch (item.key()) {
-            case "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused" -> 1;
+            case "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+                    "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint",
+                    "wave_spring", "wave_spring_ms", "wave_spring_damping" -> 1;
             default -> 2;
         };
     }

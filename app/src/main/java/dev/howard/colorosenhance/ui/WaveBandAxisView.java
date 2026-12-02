@@ -17,9 +17,8 @@ import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** An editor for the seven shared boundaries of the six frequency bands. */
+/** An editor for the shared boundaries of the active columns. */
 public final class WaveBandAxisView extends View {
-    private static final int BAND_COUNT = MediaWaveBands.EDGE_COUNT - 1;
     private static final double LOG_SPAN = Math.log((double) MediaWaveBands.MAX_HZ / MediaWaveBands.MIN_HZ);
     private static final int[] TICKS = {20, 100, 1000, 10000, 24000};
     private static final String[] TICK_LABELS = {"20", "100", "1k", "10k", "24k"};
@@ -53,6 +52,11 @@ public final class WaveBandAxisView extends View {
     public void setBands(MediaWaveBands bands) {
         MediaWaveBands value = Objects.requireNonNull(bands);
         if (this.bands.equals(value)) return;
+        if (this.bands.count() != value.count()) {
+            finishTouch();
+            selected = -1;
+            requestLayout();
+        }
         this.bands = value;
         invalidate();
     }
@@ -82,7 +86,8 @@ public final class WaveBandAxisView extends View {
         paint.setTextSize(sp(11));
         float legendCell = paint.measureText("24000–24000") + dp(12);
         legendColumns = Math.max(1, Math.min(3, (int) (available / legendCell)));
-        int legendRows = (BAND_COUNT + legendColumns - 1) / legendColumns;
+        int legendRows = bands.count() == MediaWaveBands.MIN_COLUMNS
+                ? (bands.count() + legendColumns - 1) / legendColumns : 0;
         int height = (int) Math.ceil(legendTop() + legendRows * legendRowHeight() + dp(4));
         setMeasuredDimension(width, resolveSize(height + getPaddingTop() + getPaddingBottom(), heightMeasureSpec));
     }
@@ -110,24 +115,24 @@ public final class WaveBandAxisView extends View {
 
         paint.setColor(withAlpha(mutedColor, 65));
         canvas.drawRoundRect(axisLeft(), axisY - dp(4), axisRight(), axisY + dp(4), dp(4), dp(4), paint);
-        for (int band = 0; band < BAND_COUNT; band++) {
+        for (int band = 0; band < bands.count(); band++) {
             paint.setColor(bandColor(band));
             canvas.drawRect(position(bands.edgeHz(band)), axisY - dp(4),
                     position(bands.edgeHz(band + 1)), axisY + dp(4), paint);
         }
 
-        for (int edge = 0; edge < MediaWaveBands.EDGE_COUNT; edge++) {
+        for (int edge = 0; edge <= bands.count(); edge++) {
             if (edge != selected) drawHandle(canvas, edge, axisY, false);
         }
         if (selected >= 0) drawHandle(canvas, selected, axisY, isEnabled());
         drawTicks(canvas, axisY);
-        drawLegend(canvas);
+        if (bands.count() == MediaWaveBands.MIN_COLUMNS) drawLegend(canvas);
         canvas.restoreToCount(restore);
     }
 
     private void drawHandle(Canvas canvas, int index, float y, boolean active) {
         float x = position(bands.edgeHz(index));
-        float radius = dp(active ? 7 : 5.5f);
+        float radius = dp(active ? 7 : bands.count() > 12 ? 3 : 5.5f);
         paint.setColor(withAlpha(active ? accentColor : textColor, isEnabled() ? 255 : 160));
         canvas.drawCircle(x, y, radius, paint);
         paint.setColor(withAlpha(Color.WHITE, active ? 245 : 220));
@@ -158,7 +163,7 @@ public final class WaveBandAxisView extends View {
         float width = (getWidth() - getPaddingRight() - dp(10) - left) / legendColumns;
         float textSize = sp(11);
         paint.setTextSize(textSize);
-        for (int band = 0; band < BAND_COUNT; band++) {
+        for (int band = 0; band < bands.count(); band++) {
             float x = left + (band % legendColumns) * width;
             float y = legendTop() + (band / legendColumns) * legendRowHeight();
             paint.setColor(bandColor(band));
@@ -240,7 +245,7 @@ public final class WaveBandAxisView extends View {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 int direction = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
-                selected = selected < 0 ? 0 : Math.max(0, Math.min(MediaWaveBands.EDGE_COUNT - 1, selected + direction));
+                selected = selected < 0 ? 0 : Math.clamp(selected + direction, 0, bands.count());
                 invalidate();
                 return true;
             }
@@ -258,8 +263,11 @@ public final class WaveBandAxisView extends View {
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         StringBuilder summary = new StringBuilder("对数频率轴（Hz）。");
-        for (int band = 0; band < BAND_COUNT; band++) {
-            summary.append("第 ").append(band + 1).append(" 柱 ").append(range(band)).append(" Hz。");
+        if (bands.count() == MediaWaveBands.MIN_COLUMNS) {
+            for (int band = 0; band < bands.count(); band++)
+                summary.append("第 ").append(band + 1).append(" 柱 ").append(range(band)).append(" Hz。");
+        } else {
+            summary.append("共 ").append(bands.count()).append(" 柱。");
         }
         info.setContentDescription(summary.append("可在下方输入具体分界频率。"));
     }
@@ -273,8 +281,8 @@ public final class WaveBandAxisView extends View {
 
     private void cycleCoincidentHandles() {
         float anchor = position(bands.edgeHz(tapClusterAnchor));
-        for (int step = 1; step < MediaWaveBands.EDGE_COUNT; step++) {
-            int candidate = (selected + step) % MediaWaveBands.EDGE_COUNT;
+        for (int step = 1; step <= bands.count(); step++) {
+            int candidate = (selected + step) % (bands.count() + 1);
             if (Math.abs(position(bands.edgeHz(candidate)) - anchor) <= dp(8)) {
                 selected = candidate;
                 invalidate();
@@ -286,7 +294,7 @@ public final class WaveBandAxisView extends View {
     private int nearestHandle(float x) {
         int nearest = -1;
         float distance = dp(24);
-        for (int index = 0; index < MediaWaveBands.EDGE_COUNT; index++) {
+        for (int index = 0; index <= bands.count(); index++) {
             float current = Math.abs(position(bands.edgeHz(index)) - x);
             if (current < distance) {
                 distance = current;
@@ -298,7 +306,7 @@ public final class WaveBandAxisView extends View {
 
     private void moveBoundary(int index, int frequency) {
         int low = index == 0 ? MediaWaveBands.MIN_HZ : bands.edgeHz(index - 1) + 1;
-        int high = index == MediaWaveBands.EDGE_COUNT - 1 ? MediaWaveBands.MAX_HZ : bands.edgeHz(index + 1) - 1;
+        int high = index == bands.count() ? MediaWaveBands.MAX_HZ : bands.edgeHz(index + 1) - 1;
         int value = Math.max(low, Math.min(high, frequency));
         if (bands.edgeHz(index) == value) return;
         var edges = new ArrayList<>(bands.edges());
@@ -324,7 +332,7 @@ public final class WaveBandAxisView extends View {
     private float legendTop() { return axisY() + dp(26) + sp(10); }
     private float legendRowHeight() { return dp(12) + sp(22); }
     private String range(int band) { return bands.edgeHz(band) + "–" + bands.edgeHz(band + 1); }
-    private int bandColor(int band) { return withAlpha(BAND_COLORS[band], isEnabled() ? 255 : 130); }
+    private int bandColor(int band) { return withAlpha(BAND_COLORS[band % BAND_COLORS.length], isEnabled() ? 255 : 130); }
     private static int withAlpha(int color, int alpha) { return (color & 0x00ffffff) | (alpha << 24); }
     private float dp(float value) { return value * getResources().getDisplayMetrics().density; }
     private float sp(float value) {

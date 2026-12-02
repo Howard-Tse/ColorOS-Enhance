@@ -54,6 +54,7 @@ final class NotificationCloudPresentation {
             if (Boolean.TRUE.equals(result)) return result;
             Object entryRow = chain.getArg(0);
             StatusBarNotification notification = feature.notification(entryRow);
+            if (notification != null && feature.listenerRemoved(notification)) return true;
             if (icons != null && notification != null) icons.beforeShadeRender(notification, entryRow);
             if (notification != null && summary(notification)) return true;
             if (feature.collectionPageShowing())

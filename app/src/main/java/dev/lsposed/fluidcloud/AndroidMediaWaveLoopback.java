@@ -37,12 +37,14 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
     private String failure;
 
     static boolean eligible(MediaWaveCapture.Request request, int mixerRate) {
-        return request.routedToA2dp() && request.allowPlaybackCopy() && !request.legacyPrivate()
-                && mixerRate >= MediaWaveBands.DEFAULTS.edgeHz(1) * MediaWaveSpectrum.SIZE;
+        return request.allowPlaybackCopy() && !request.legacyPrivate()
+                && (request.session() == 0 || request.routedToA2dp()
+                && mixerRate >= MediaWaveBands.DEFAULTS.edgeHz(1) * MediaWaveSpectrum.SIZE);
     }
 
-    static AndroidMediaWaveLoopback open(Context host, MediaWaveCapture.Request request,
+    static AndroidMediaWaveLoopback open(Context host, MediaWaveCapture.Request request, int session,
             Supplier<MediaWaveOptions> options, Consumer<String> onFailure) throws ReflectiveOperationException {
+        if (session < 0 || !request.allowPlaybackCopy()) return null;
         if (host.checkSelfPermission(ROUTING_PERMISSION) != PackageManager.PERMISSION_GRANTED
                 || host.checkSelfPermission(RECORD_PERMISSION) != PackageManager.PERMISSION_GRANTED) return null;
         Looper looper = Looper.myLooper();
@@ -62,7 +64,7 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
         Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_ATTRIBUTE_USAGE"),
                 new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
         Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_UID"), request.uid());
-        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_AUDIO_SESSION_ID"), request.session());
+        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_AUDIO_SESSION_ID"), session);
         Object rule = Reflect.call(Reflect.method(ruleBuilder, "build", ruleType), rules);
 
         Object mixConfig = mixBuilder.getConstructor(ruleType).newInstance(rule);

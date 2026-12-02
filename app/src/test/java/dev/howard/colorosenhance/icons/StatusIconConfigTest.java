@@ -50,15 +50,37 @@ public class StatusIconConfigTest {
         assertFalse(SettingsCoordinator.validValue("icons","shade_only.clock","true"));
     }
     @Test public void firmwareInventoryKeepsUnknownSlotsAndRemovesDuplicatesAndInvalidEntries() {
-        var items=StatusIconCatalog.items(List.of("clock","battery","wifi","wifi","future_vendor_icon","bad/slot",""));
-        assertEquals(7,items.size());
+        var items=StatusIconCatalog.items(List.of("clock","battery","wifi","wifi","future_vendor_icon","bad/slot",""))
+                .stream().filter(item -> StatusBarAppearance.setting(item.key()) == null).toList();
+        assertEquals(8,items.size());
         assertEquals("order_enabled",items.get(0).key());assertFalse(items.get(0).defaultFlag());
-        assertEquals("keyguard_follow",items.get(1).key());assertTrue(items.get(1).defaultFlag());
-        assertEquals("force_hd_home",items.get(2).key());
-        assertEquals("shade_only.future_vendor_icon",items.get(6).key());
-        assertTrue(items.get(6).title().contains("future_vendor_icon"));
+        assertEquals(StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT,items.get(1).key());
+        assertEquals("keyguard_follow",items.get(2).key());assertTrue(items.get(2).defaultFlag());
+        assertEquals("force_hd_home",items.get(3).key());
+        assertEquals("shade_only.future_vendor_icon",items.get(7).key());
+        assertTrue(items.get(7).title().contains("future_vendor_icon"));
         assertTrue(items.stream().filter(i->!i.key().equals("keyguard_follow")).noneMatch(i->i.defaultFlag()));
     }
+    @Test public void overflowCountRequiresBothSwitchesAndDefaultsOff() {
+        String key = StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT;
+        assertFalse(StatusIconConfig.from(Map.of("enabled", true)).showsOverflowCount());
+        assertFalse(StatusIconConfig.from(Map.of(key, true)).showsOverflowCount());
+        assertTrue(StatusIconConfig.from(Map.of("enabled", true, key, true)).showsOverflowCount());
+        assertTrue(SettingsCoordinator.validValue("icons", key, false));
+        assertFalse(SettingsCoordinator.validValue("icons", key, 1));
+    }
+    @Test public void statusBarAppearanceUsesStockValuesAndValidatesTheNumericControls() {
+        assertEquals(StatusBarAppearance.STOCK, StatusIconConfig.from(Map.of()).appearance());
+        for (var setting : StatusBarAppearance.Setting.values()) {
+            assertTrue(SettingsCoordinator.validValue("icons", setting.key, setting.stock));
+            assertFalse(SettingsCoordinator.validValue("icons", setting.key, setting.min - 1));
+            assertFalse(SettingsCoordinator.validValue("icons", setting.key, setting.max + 1));
+        }
+        assertTrue(SettingsCoordinator.validValue("icons", "clock_gap_dp", -4));
+        assertTrue(SettingsCoordinator.validValue("icons", "clock_weight", 650));
+        assertFalse(SettingsCoordinator.validValue("icons", "clock_weight", 655));
+    }
+
     @Test public void lockscreenRulesDefaultOnForNewAndUpgradedPreferencesButRespectExplicitOptOut() {
         assertTrue(StatusIconConfig.from(Map.of()).keyguardFollow());
         var config=StatusIconConfig.from(Map.of("enabled",true,"shade_only.wifi",true,"bluetooth_mode",1));

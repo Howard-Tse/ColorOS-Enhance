@@ -25,10 +25,11 @@ final class MediaWavePcmWindow {
     boolean ready() { return frames == SIZE; }
 
     MediaWaveLevels levels(MediaWaveOptions options) {
-        if (!ready()) return MediaWaveLevels.SILENT;
+        int count = options.appearance().count();
+        if (!ready()) return MediaWaveLevels.silent(count);
         int peak = 0;
         for (short sample : mono) peak = Math.max(peak, Math.abs((int) sample));
-        if (peak < 32) return MediaWaveLevels.SILENT;
+        if (peak < 32) return MediaWaveLevels.silent(count);
 
         for (int i = 0; i < SIZE; i++)
             pcm[i] = (byte) (128 + 127 * mono[(next + i) % SIZE] / peak);

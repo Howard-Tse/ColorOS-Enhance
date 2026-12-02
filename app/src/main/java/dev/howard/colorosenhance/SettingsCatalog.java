@@ -3,6 +3,7 @@ package dev.howard.colorosenhance;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import dev.lsposed.fluidcloud.CapsulePosition;
+import dev.lsposed.fluidcloud.CloudConfig;
 import dev.lsposed.fluidcloud.CloudCorners;
 import dev.lsposed.fluidcloud.CardSpacing;
 import dev.lsposed.fluidcloud.MediaWaveBands;
@@ -15,21 +16,23 @@ import java.util.StringJoiner;
 /** Values use integer units so tenths of a dp persist without float drift. */
 public final class SettingsCatalog {
     public static final String RESET_NUMBER_LABEL = "恢复此项默认值";
-    public static final String WAVE_BANDS_TITLE = "六频段设置";
-    public static final String WAVE_BANDS_HELP = "拖动频率轴上的分界点，或在下方输入 20–24000 Hz。六个区间从左到右对应六根柱。没有可用频点的区间显示为短柱。";
+    public static final String WAVE_BANDS_TITLE = "逐柱频段设置";
+    public static final String WAVE_BANDS_HELP = "拖动分界点或输入 20–24000 Hz。相邻两柱共用分界，每种柱数分别保存。频段超出实际采样范围或过窄时，可能没有可用频点。";
     public static final String WAVE_BANDS_ERROR = "请输入 20–24000 Hz 内严格递增的整数。";
     public static final String WAVE_RESET_TITLE = "恢复实时律动默认配置";
-    public static final String WAVE_RESET_HELP = "恢复六频段、读取间隔、灵敏度、平滑时间和暂停时的柱高选项。";
+    public static final String WAVE_RESET_HELP = "恢复律动外观、频段、采样和延迟参数。";
 
-    public static String waveBandEdgeTitle(int index) {
-        if (index == 0) return "起始频率（Hz）";
-        if (index == MediaWaveBands.EDGE_COUNT - 1) return "结束频率（Hz）";
-        return "第 " + index + "／" + (index + 1) + " 段分界（Hz）";
+    public static String waveBandEdgeTitle(int index, int columns) {
+        if (index == 0) return "第 1 柱起始频率（Hz）";
+        if (index == columns) return "第 " + columns + " 柱结束频率（Hz）";
+        return "第 " + index + "／" + (index + 1) + " 柱分界（Hz）";
     }
 
     public static String waveBandsSummary(MediaWaveBands bands) {
+        if (bands.count() > MediaWaveBands.MIN_COLUMNS)
+            return bands.count() + " 柱 · " + bands.edgeHz(0) + "–" + bands.edgeHz(bands.count()) + " Hz";
         StringJoiner ranges = new StringJoiner(" · ");
-        for (int index = 0; index < MediaWaveBands.EDGE_COUNT - 1; index++) {
+        for (int index = 0; index < bands.count(); index++) {
             ranges.add(bands.edgeHz(index) + "–" + bands.edgeHz(index + 1));
         }
         return ranges + " Hz";
@@ -91,7 +94,7 @@ public final class SettingsCatalog {
         items.add(flag("媒体","media_card_in_shade","在通知中心显示媒体卡片",
                 "媒体流体云存在时，也在通知中心显示系统媒体卡片。锁屏按系统处理。"));
         items.add(flag("媒体","realtime_media_wave","媒体实时律动",
-                "播放且胶囊可见时持续采样并计算六频段，可能增加耗电。遇到音效冲突、硬件卸载或无法安全采集时使用原厂动画。更新后需重启系统界面。"));
+                "播放且胶囊可见时持续采样并计算频谱，可能增加耗电。遇到音效冲突、硬件卸载或无法安全采集时使用原厂动画。更新后需重启系统界面。"));
         MediaWaveOptions defaults = MediaWaveOptions.DEFAULTS;
         items.add(new Item("媒体实时律动参数",MediaWaveOptions.MIX_COMPATIBILITY_KEY,"音效兼容采样",
                 "遇到音效冲突时尝试采集系统输出混音。柱高可能受其他应用声音影响，也可能影响硬件卸载并增加耗电。",false,
@@ -102,23 +105,39 @@ public final class SettingsCatalog {
         items.add(waveNumber("wave_interval_ms","读取间隔","间隔越短，采样与频谱计算越频繁，可能更耗电。默认 80 ms。",
                 defaults.intervalMs(), MediaWaveOptions.INTERVAL_MIN_MS, MediaWaveOptions.INTERVAL_MAX_MS, MediaWaveOptions.INTERVAL_STEP_MS, "ms"));
         items.add(waveNumber(MediaWaveOptions.BLUETOOTH_DELAY_KEY,"蓝牙显示延迟",
-                "使用蓝牙音频输出时，为六柱额外延后显示。若画面先于声音变化，可以增加此值。默认 60 ms。",
+                "使用蓝牙音频输出时，为律动额外延后显示。若画面先于声音变化，可以增加此值。默认 60 ms。",
                 defaults.bluetoothDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
         items.add(waveNumber(MediaWaveOptions.WIRED_DELAY_KEY,"有线／USB 显示延迟",
-                "使用有线耳机、USB 耳机或解码器时，为六柱额外延后显示。默认 0 ms。",
+                "使用有线耳机、USB 耳机或解码器时，为律动额外延后显示。默认 0 ms。",
                 defaults.wiredDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
         items.add(waveNumber(MediaWaveOptions.SPEAKER_DELAY_KEY,"扬声器显示延迟",
-                "使用手机内置扬声器时，为六柱额外延后显示。默认 0 ms。",
+                "使用手机内置扬声器时，为律动额外延后显示。默认 0 ms。",
                 defaults.speakerDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
-        items.add(waveNumber("wave_sensitivity","灵敏度","调整六个频段的整体柱高。",
+        items.add(waveNumber("wave_sensitivity","灵敏度","调整所有频段的整体柱高。",
                 defaults.sensitivityPercent(), MediaWaveOptions.SENSITIVITY_MIN_PERCENT, MediaWaveOptions.SENSITIVITY_MAX_PERCENT, MediaWaveOptions.SENSITIVITY_STEP_PERCENT, "%"));
-        items.add(waveNumber("wave_attack_ms","上升平滑时间","越小越快跟随声音增强，越大越平缓。",
+        items.add(waveNumber("wave_attack_ms","上升平滑时间","弹簧动效开启时，柱高由弹簧参数控制。关闭弹簧后，此设置恢复生效，值越小上升越快。",
                 defaults.attackMs(), MediaWaveOptions.ATTACK_MIN_MS, MediaWaveOptions.ATTACK_MAX_MS, MediaWaveOptions.ATTACK_STEP_MS, "ms"));
-        items.add(waveNumber("wave_release_ms","回落平滑时间","越小回落越快，越大保留起伏越久。",
+        items.add(waveNumber("wave_release_ms","回落平滑时间","弹簧动效开启时，柱高由弹簧参数控制。关闭弹簧后，此设置恢复生效，值越大回落越慢。",
                 defaults.releaseMs(), MediaWaveOptions.RELEASE_MIN_MS, MediaWaveOptions.RELEASE_MAX_MS, MediaWaveOptions.RELEASE_STEP_MS, "ms"));
         items.add(new Item("媒体实时律动参数","wave_hold_paused","暂停时保留最后柱高",
-                "开启后冻结暂停那一刻的六柱；关闭时平滑回落为短柱。两种模式均释放声音采集器。",false,
+                "开启后冻结暂停那一刻的柱高。关闭时平滑回落。暂停后会释放声音采集器。",false,
                 null,0,0,0,1,1,"",new Visibility("realtime_media_wave",true),null));
+        var look = MediaWaveOptions.Appearance.DEFAULTS;
+        items.add(waveNumber("wave_bar_count", "柱子数量", "更多柱子会细分自定义频段。胶囊宽度会随柱数调整。",
+                look.count(), 6, MediaWaveOptions.Appearance.MAX_COUNT, 1, "根"));
+        var waveVisible = new Visibility("realtime_media_wave", true);
+        items.add(new Item("媒体实时律动参数", "wave_bar_width", "柱子粗细", "受胶囊可用宽度限制。", false,
+                "wave_bar_width", look.widthTenths(), 10, 50, 1, 10, "dp", waveVisible, null));
+        items.add(new Item("媒体实时律动参数", "wave_bar_gap", "柱子间距", "受胶囊可用宽度限制。", false,
+                "wave_bar_gap", look.gapTenths(), 5, 30, 1, 10, "dp", waveVisible, null));
+        items.add(new Item("媒体实时律动参数", "wave_album_tint", "从专辑封面取色",
+                "用虚化后的封面呈现柱子渐变。没有封面时使用系统配色。", false, null, 0, 0, 0, 1, 1, "", waveVisible, null));
+        items.add(new Item("媒体实时律动参数", "wave_spring", "弹簧动效",
+                "柱高带回弹，柱宽随音量轻微变化。", false, null, 0, 0, 0, 1, 1, "", waveVisible, null));
+        items.add(waveNumber("wave_spring_ms", "弹簧周期", "值越小，柱子的弹簧响应越快。",
+                look.springMs(), 150, 600, 5, "ms"));
+        items.add(waveNumber("wave_spring_damping", "弹簧阻尼", "值越大，回弹越轻。",
+                look.dampingPercent(), 50, 100, 1, "%"));
         items.add(value("小胶囊外观","capsule_size_enabled","自定义小胶囊尺寸",
                 "下方调节横向长度，100% 为原厂尺寸。不拉伸文字和图标；尺寸过小时内容可能裁剪，最大高度受状态栏空间限制。",
                 "capsule_width_percent",100,50,200,1,1,"%"));
@@ -149,6 +168,8 @@ public final class SettingsCatalog {
         addCapsulePosition(items, "横屏", "capsule_landscape_");
         items.add(flag("小胶囊切换","skip_empty_capsule","跳过空白状态，循环切换",
                 "左右滑动仅在当前有效流体云之间循环；只有一个时保持当前项。不影响系统主动隐藏流体云。"));
+        items.add(flag("小胶囊切换",CloudConfig.KEEP_CAPSULE_SELECTION,"保持手动选中的胶囊",
+                "左右滑动切换后，取消系统几秒后的自动切回。来电及新提醒仍按系统规则处理。"));
         items.add(flag("点击交互","block_capsule_click_top","防止点击流体云触发回顶",
                 "点击流体云时只执行原生流体云操作，不同时让当前应用回到顶部；状态栏其他区域保持系统处理。"));
         items.add(flag("展开卡片","selected_card_first","当前胶囊卡片优先置顶",
@@ -225,9 +246,16 @@ public final class SettingsCatalog {
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
         if ("notification_popup_seconds".equals(key) || "notification_capsule_max_dp".equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
-        if(key.startsWith("wave_"))return Boolean.TRUE.equals(values.get("realtime_media_wave"))
-                && !(MediaWaveOptions.MIX_COMPATIBILITY_KEY.equals(key)
-                && Boolean.TRUE.equals(values.get(MediaWaveOptions.LEGACY_PRIVATE_KEY)));
+        if (key.startsWith("wave_")) {
+            if (!Boolean.TRUE.equals(values.get("realtime_media_wave"))) return false;
+            boolean spring = Boolean.TRUE.equals(values.get("wave_spring"));
+            return switch (key) {
+                case MediaWaveOptions.MIX_COMPATIBILITY_KEY -> !Boolean.TRUE.equals(values.get(MediaWaveOptions.LEGACY_PRIVATE_KEY));
+                case "wave_spring_ms", "wave_spring_damping" -> spring;
+                case "wave_attack_ms", "wave_release_ms" -> !spring;
+                default -> true;
+            };
+        }
         if (CapsuleMarqueeOptions.ENABLED.equals(key)) return true;
         if (key.startsWith("capsule_marquee_")) return Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
         if ("capsule_height_percent".equals(key)) return Boolean.TRUE.equals(values.get("capsule_size_enabled"));
@@ -242,7 +270,8 @@ public final class SettingsCatalog {
                 || List.of("hide_capsule_stroke","hide_capsule_arrows","capsule_keep_in_foreground","skip_empty_capsule","card_dim_enabled",
                         "capsule_corners_enabled","card_corners_enabled","capsule_size_enabled","capsule_offset_x_dp","capsule_offset_y_dp",
                         "capsule_landscape_offset_x_dp","capsule_landscape_offset_y_dp",
-                        "selected_card_first", CardSpacing.SIDE, CardSpacing.GAP, CardSpacing.HORIZONTAL, CardSpacing.VERTICAL).contains(key)
+                        "selected_card_first", CloudConfig.KEEP_CAPSULE_SELECTION,
+                        CardSpacing.SIDE, CardSpacing.GAP, CardSpacing.HORIZONTAL, CardSpacing.VERTICAL).contains(key)
                 || Boolean.TRUE.equals(values.get("unbind_status_bar"));
     }
     public static boolean sectionVisible(Group group, String section, Map<String, ?> values) {
@@ -264,7 +293,8 @@ public final class SettingsCatalog {
             value("文字位置","horizontal_offset_enabled","水平偏移","基于系统原位置叠加，正值向右。","horizontal_offset_tenths_dp",0,-30,30,1,10,"dp"),
             value("文字位置","vertical_offset_enabled","垂直偏移","基于系统原位置叠加，正值向下。","vertical_offset_tenths_dp",0,-30,30,1,10,"dp")
         )),
-        new Group("icons", "状态栏图标", "蓝牙显示规则与各图标仅下拉后显示", List.of()),
+        new Group("icons", "状态栏图标", "时钟、图标布局与显示规则",
+                dev.howard.colorosenhance.icons.StatusIconCatalog.appearanceItems()),
         new Group("control_center", "控制中心", "磁贴纵向展开、整页滚动与横屏分页过渡", List.of(
             flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","把下方分页磁贴接成连续行，上下滑动整个控制中心；滚动到底后再次上滑，或从屏幕底部上滑可收起。进入编辑时暂时恢复原厂布局。"),
             flag("磁贴布局","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),

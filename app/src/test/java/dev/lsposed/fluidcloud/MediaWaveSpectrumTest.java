@@ -5,6 +5,39 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class MediaWaveSpectrumTest {
+    @Test public void moreColumnsSeparateTwoTonesFromWithinOneConfiguredBand() {
+        var compact = new MediaWaveSpectrum(48_000_000);
+        var bands = MediaWaveBands.DEFAULTS.expandedTo(36);
+        var expanded = new MediaWaveSpectrum(48_000_000, bands);
+        byte[] lower = new byte[MediaWaveSpectrum.SIZE], higher = new byte[MediaWaveSpectrum.SIZE];
+        lower[2 * 110] = 70;
+        higher[2 * 300] = 70;
+        assertEquals(compact.read(lower, 100), compact.read(higher, 100));
+        var a = expanded.read(lower, 100);
+        var b = expanded.read(higher, 100);
+        assertEquals(36, a.size());
+        assertFalse(a.isSilent());
+        assertFalse(b.isSilent());
+        assertNotEquals(a, b);
+        for (int i = 0; i < a.size(); i++) assertTrue(a.at(i) == 0 || b.at(i) == 0);
+        assertEquals(36, new MediaWaveSpectrum(192_000_000, bands).read(lower, 100).size());
+    }
+    @Test public void editingOneColumnBoundaryMovesTheSameToneAcrossCaptureRates() {
+        var original = MediaWaveBands.parse("40,125,315,800,2000,5000,8000,10000,16000");
+        var changed = MediaWaveBands.parse("40,125,315,800,2000,5000,7000,10000,16000");
+        for (int rate : new int[]{48_000_000, 96_000_000, 192_000_000}) {
+            byte[] fft = new byte[MediaWaveSpectrum.SIZE];
+            int bin = (int) (7_500_000L * MediaWaveSpectrum.SIZE / rate);
+            fft[2 * bin] = 70;
+            var before = new MediaWaveSpectrum(rate, original).read(fft, 100);
+            var after = new MediaWaveSpectrum(rate, changed).read(fft, 100);
+            assertEquals(8, before.size());
+            assertTrue(before.at(5) > 0);
+            assertEquals(0, before.at(6), 0);
+            assertEquals(0, after.at(5), 0);
+            assertEquals(before.at(5), after.at(6), 0);
+        }
+    }
     @Test public void sixMusicFrequenciesDriveOnlyTheirCorrespondingLeftToRightColumn(){
         int[] bins={2,5,12,30,70,200};
         for(int rate:new int[]{44_100_000,48_000_000})for(int band=0;band<6;band++){

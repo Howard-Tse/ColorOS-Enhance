@@ -65,4 +65,16 @@ public class MediaWaveOptionsTest {
         assertEquals("20,200,315,800,2000,5000,24000", custom.encode());
         assertEquals(custom, MediaWaveBands.parse(custom.encode()));
     }
+
+    @Test public void everyColumnCountCanStartFromTheStoredSixBandBoundaries() {
+        var six = MediaWaveBands.parse("20,93,94,96,105,8000,24000");
+        for (int count = 6; count <= 36; count++) {
+            var options = MediaWaveOptions.from(Map.of(MediaWaveBands.KEY, six.encode(), "wave_bar_count", count));
+            assertEquals(count, options.bands().count());
+            assertTrue(options.bands().edges().containsAll(six.edges()));
+            assertEquals(options.bands(), MediaWaveBands.parse(options.bands().encode()));
+        }
+        var veryNarrow = MediaWaveBands.parse("20,21,22,23,24,25,26");
+        assertEquals(36, veryNarrow.expandedTo(36).count());
+    }
 }

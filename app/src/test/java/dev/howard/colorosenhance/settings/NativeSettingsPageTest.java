@@ -298,6 +298,35 @@ public class NativeSettingsPageTest {
         assertEquals(MediaWaveBands.DEFAULTS.encode(), restore.getString("value"));
         assertEquals(8, restore.getLong("revision"));
     }
+    @Test public void waveformEditorTracksTheCurrentColumnCountAndSpringDisablesSmoothing() throws Exception {
+        Fixture f = new Fixture("cloud_media");
+        f.page.start();
+        f.backend.connected();
+        Bundle initial = config(7, true);
+        Bundle values = initial.getBundle("values");
+        values.putBoolean("realtime_media_wave", true);
+        values.putBoolean("wave_spring", true);
+        values.putInt("wave_bar_count", 36);
+        f.backend.reply("snapshot", initial);
+        assertFalse(f.host.screen.findPreference("wave_attack_ms").isEnabled());
+        assertFalse(f.host.screen.findPreference("wave_release_ms").isEnabled());
+        assertTrue(f.host.screen.findPreference("wave_spring_ms").isEnabled());
+
+        Preference row = f.host.screen.findPreference(MediaWaveBands.KEY);
+        assertTrue(row.getSummary().toString().startsWith("36 柱"));
+        row.getOnPreferenceClickListener().onPreferenceClick(row);
+        var dialog = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        var fields = NativeDialogsTest.inputs(dialog.getWindow().getDecorView());
+        assertEquals(37, fields.size());
+        fields.getLast().setText("21500");
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        Bundle request = f.backend.find("put").request;
+        assertEquals(MediaWaveBands.keyFor(36), request.getString("key"));
+        var bands = MediaWaveBands.parse(request.getString("value"));
+        assertEquals(36, bands.count());
+        assertEquals(21500, bands.edgeHz(36));
+    }
+
     @Test public void waveResetSendsTheDedicatedCloudCommandAtTheConfirmedRevision() throws Exception {
         Fixture f = new Fixture("cloud_media");
         f.page.start();

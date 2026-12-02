@@ -762,7 +762,7 @@ private fun NumberDialog(dialog: SettingsModal.Number, controller: SettingsUiCon
 private fun WaveBandsDialog(dialog: SettingsModal.Bands, controller: SettingsUiController,
                             dismiss: () -> Unit, feedback: (String) -> Unit) {
     val inputs = remember(dialog) {
-        List(MediaWaveBands.EDGE_COUNT) { index -> dialog.bands.edgeHz(index).toString() }.toMutableStateList()
+        dialog.bands.edges().map(Int::toString).toMutableStateList()
     }
     var error by remember(dialog) { mutableStateOf(false) }
     val maxDigits = MediaWaveBands.MAX_HZ.toString().length
@@ -770,31 +770,33 @@ private fun WaveBandsDialog(dialog: SettingsModal.Bands, controller: SettingsUiC
     val colors = SettingsColors
     val axisColors = Triple(colors.onSurface.toArgb(), colors.onSurfaceVariantSummary.toArgb(), colors.primary.toArgb())
     fun save(bands: MediaWaveBands) {
-        feedback(controller.put("cloud", MediaWaveBands.KEY, bands.encode(), dialog.revision))
+        feedback(controller.put("cloud", MediaWaveBands.keyFor(dialog.bands.count()), bands.encode(), dialog.revision))
         dismiss()
     }
     WindowDialog(show = true, title = SettingsCatalog.WAVE_BANDS_TITLE, summary = SettingsCatalog.WAVE_BANDS_HELP,
         onDismissRequest = dismiss) {
         Column(Modifier.imePadding()) {
-            Column(Modifier.heightIn(max = 320.dp).verticalScrollCompat(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AndroidView(factory = { context ->
-                    WaveBandAxisView(context).apply { setBands(dialog.bands) }
-                }, modifier = Modifier.fillMaxWidth().testTag("wave_band_axis"), update = { axis ->
-                    axis.setPalette(axisColors.first, axisColors.second, axisColors.third)
-                    axis.setOnBandsChanged { bands ->
-                        for (index in inputs.indices) inputs[index] = bands.edgeHz(index).toString()
-                        error = false
-                    }
-                    if (parsed != null) axis.setBands(parsed)
-                    axis.isEnabled = parsed != null
-                })
-                inputs.forEachIndexed { index, input ->
-                    TextField(value = input, onValueChange = { value ->
+            LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item("axis") {
+                    AndroidView(factory = { context ->
+                        WaveBandAxisView(context).apply { setBands(dialog.bands) }
+                    }, modifier = Modifier.fillMaxWidth().testTag("wave_band_axis"), update = { axis ->
+                        axis.setPalette(axisColors.first, axisColors.second, axisColors.third)
+                        axis.setOnBandsChanged { bands ->
+                            for (index in inputs.indices) inputs[index] = bands.edgeHz(index).toString()
+                            error = false
+                        }
+                        if (parsed != null) axis.setBands(parsed)
+                        axis.isEnabled = parsed != null
+                    })
+                }
+                items(inputs.size, key = { it }) { index ->
+                    TextField(value = inputs[index], onValueChange = { value ->
                         if (value.length <= maxDigits && value.all { it in '0'..'9' }) {
                             inputs[index] = value
                             error = false
                         }
-                    }, label = SettingsCatalog.waveBandEdgeTitle(index), singleLine = true,
+                    }, label = SettingsCatalog.waveBandEdgeTitle(index, dialog.bands.count()), singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth().testTag("wave_edge_$index"))
                 }
@@ -802,7 +804,7 @@ private fun WaveBandsDialog(dialog: SettingsModal.Bands, controller: SettingsUiC
             if (error || parsed == null) Text(SettingsCatalog.WAVE_BANDS_ERROR, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xffc24747))
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                TextButton("恢复默认", { save(MediaWaveBands.DEFAULTS) }, Modifier.weight(1.6f))
+                TextButton("恢复默认", { save(MediaWaveBands.DEFAULTS.expandedTo(dialog.bands.count())) }, Modifier.weight(1.6f))
                 TextButton("取消", dismiss, Modifier.weight(1f))
                 TextButton("保存", {
                     val bands = MediaWaveBands.parse(inputs.joinToString(","))

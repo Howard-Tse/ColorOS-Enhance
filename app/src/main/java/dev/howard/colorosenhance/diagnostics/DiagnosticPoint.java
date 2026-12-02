@@ -19,6 +19,7 @@ public enum DiagnosticPoint {
     MEDIA_WAVE(Scope.UI, "cloud", "realtime_media_wave", "实时律动采集与绘制接口"),
     MEDIA_WAVE_CAPTURE(Scope.UI, "cloud", "realtime_media_wave", "实时律动采集状态"),
     CLICK_TOP(Scope.UI, "cloud", "block_capsule_click_top", "胶囊点击与状态栏回顶"),
+    CAPSULE_SELECTION(Scope.UI, "cloud", dev.lsposed.fluidcloud.CloudConfig.KEEP_CAPSULE_SELECTION, "胶囊手动选择保持"),
     CAMERA_CARD(Scope.UI, "cloud", "camera_card_expansion", "摄像头区域展开"),
     CLOUD_EXTRAS(Scope.UI, "cloud", "enabled", "胶囊外观、卡片排序与背景"),
     NOTIFICATION_CLOUD(Scope.UI, "cloud", "notification_cloud_enabled", "通知收纳与卡片渲染"),

@@ -10,12 +10,13 @@ public final class SettingsLayout {
     private static final List<Page> PAGES=List.of(
             new Page("cloud_notifications","cloud","通知转流体云","应用与渠道、通知种类、收纳和卡片交互","cloud"),
             new Page("cloud_notification_apps","cloud","逐应用设置","名单、浮窗打开与渠道规则","cloud_notifications"),
-            new Page("cloud_media","cloud","媒体与实时律动","媒体常驻、六频段与采样参数","cloud"),
+            new Page("cloud_media","cloud","媒体与实时律动","媒体常驻、逐柱频段与采样参数","cloud"),
             new Page("cloud_capsule","cloud","小胶囊与交互","尺寸、位置、圆角、边框、循环切换与点击","cloud"),
             new Page("cloud_cards","cloud","展开卡片","卡片间距、圆角、摄像头区域展开与背景压暗","cloud"),
             new Page("cloud_scenes","cloud","场景与方向","状态栏解绑、锁屏动画与横竖屏场景","cloud"),
             new Page("cloud_portrait","cloud","竖屏场景","全屏、最近任务、下拉与其他场景","cloud_scenes"),
             new Page("cloud_landscape","cloud","横屏场景","独立配置，或沿用竖屏选择","cloud_scenes"),
+            new Page("icons_appearance","icons","时钟与图标布局","调整时钟字体、位置与图标间距","icons"),
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
             new Page("icons_visibility","icons","仅下拉后显示","逐项选择时钟、电池与系统图标","icons"),
             new Page("sim_slots","sim","卡槽与 PIN","两张 SIM 卡分别管理","sim")
@@ -35,7 +36,8 @@ public final class SettingsLayout {
     public static boolean showGroupReset(String route) {
         if("cloud".equals(route))return false;
         SettingsCatalog.Group group=SettingsCatalog.find(route);
-        return group!=null && group.items().stream().filter(SettingsCatalog.Item::adjustable).limit(3).count()==3;
+        return group!=null && group.items().stream().filter(item -> item.adjustable() && belongs(route,item))
+                .limit(3).count()==3;
     }
     public static boolean isSceneSetupItem(SettingsCatalog.Item item) {
         return "unbind_status_bar".equals(item.key()) || "capsule_lock_exit".equals(item.key())
@@ -58,7 +60,9 @@ public final class SettingsLayout {
             case "cloud_scenes" -> section.equals("场景控制")||item.key().equals("landscape_follow_portrait");
             case "cloud_portrait" -> section.startsWith("竖屏");
             case "cloud_landscape" -> section.startsWith("横屏")&&!item.key().equals("landscape_follow_portrait");
-            case "icons" -> !section.equals("仅下拉后显示");
+            case "icons" -> !section.equals("仅下拉后显示")
+                    && dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) == null;
+            case "icons_appearance" -> dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) != null;
             case "icons_visibility" -> section.equals("仅下拉后显示");
             case "sim_slots", "icons_order" -> false;
             default -> true;

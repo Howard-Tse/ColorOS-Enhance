@@ -6,11 +6,14 @@ import java.util.regex.Pattern;
 
 /** Positive allow-list of a live ordinary mixer track, never a capability guess. */
 final class AudioFlingerWaveRoute {
-    record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output) {
+    record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output,int matchedSession) {
         Assessment(MediaWaveCapture.Route route,String reason){this(route,reason,0);}
         Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz){this(route,reason,samplingRateHz,"");}
+        Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output) {
+            this(route,reason,samplingRateHz,output,-1);
+        }
         Assessment result(MediaWaveCapture.Route next,String reason){
-            return new Assessment(next,reason,samplingRateHz,output);
+            return new Assessment(next,reason,samplingRateHz,output,matchedSession);
         }
     }
     private static final Pattern RATE=Pattern.compile("^Sample rate: (\\d+) Hz$");
@@ -21,6 +24,7 @@ final class AudioFlingerWaveRoute {
     private static final Pattern PERFECT=Pattern.compile(".*\\s[A-Za-z]\\s+\\d+\\s+\\d+\\s+(true|false)\\s+(true|false)\\s+\\S+.*");
     // AudioStreamOut::flags is audio_output_flags_t.
     private static final long ORDINARY_OUTPUT_FLAGS=0x2|0x8; // PRIMARY, DEEP_BUFFER
+    private static final long FAST_OUTPUT_FLAG=0x4;
     private static final long ULTRASOUND_OUTPUT_FLAG=0x80000;
     // The track table's Flags column is audio_track_cblk_t::mFlags, not output flags.
     private static final long KNOWN_CBLK_FLAGS=0x7ef;
@@ -37,7 +41,7 @@ final class AudioFlingerWaveRoute {
             catch(NumberFormatException unknown){invalid=true;}
         }
     }
-    private record Candidate(Output output,String fast,String kind,String details,String line) { }
+    private record Candidate(Output output,String fast,String kind,String details,String line,int session) { }
     static boolean safe(String dump,int uid,int session){
         return inspect(dump,uid,session)==MediaWaveCapture.Route.SAFE;
     }
@@ -55,7 +59,15 @@ final class AudioFlingerWaveRoute {
     }
     static Assessment assess(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
                              boolean routedToA2dp){
-        if(dump==null || uid<0 || session<=0 || dump.length()>262144)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
+        if (session <= 0) return new Assessment(MediaWaveCapture.Route.WAIT, "private session not ready");
+        return assessOutput(dump, uid, session, allowOutputMix, legacyPrivate, routedToA2dp);
+    }
+    static Assessment assessForScopedCopy(String dump, int uid, boolean routedToA2dp) {
+        return assessOutput(dump, uid, 0, false, false, routedToA2dp);
+    }
+    private static Assessment assessOutput(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
+                                           boolean routedToA2dp) {
+        if(dump==null || uid<0 || session<0 || dump.length()>262144)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
         Output current=null;boolean tracks=false;var candidates=new ArrayList<Candidate>();
         String[] lines=dump.split("\n");
         var outputs=new ArrayList<Output>();
@@ -102,23 +114,25 @@ final class AudioFlingerWaveRoute {
             Matcher row=TRACK.matcher(line);
             if(!row.matches())continue;
             try{
-                if(Integer.parseInt(row.group(5))!=uid || Integer.parseInt(row.group(6))!=session)continue;
+                if(Integer.parseInt(row.group(5))!=uid)continue;
+                int trackSession = Integer.parseInt(row.group(6));
+                if(session != 0 && trackSession != session)continue;
                 // Old inactive AudioTracks can outlive their replacements in the same
                 // session. Only the live output describes the route we may capture.
                 if(!row.group(3).equals("yes"))continue;
-                candidates.add(new Candidate(current,row.group(1),row.group(2),row.group(7),line));
+                candidates.add(new Candidate(current,row.group(1),row.group(2),row.group(7),line,trackSession));
             }catch(NumberFormatException invalid){return new Assessment(MediaWaveCapture.Route.WAIT,"track values not ready");}
         }
         // Finish each thread block before judging it: stream metadata must not leak
         // across outputs, and a later contradictory field must still fail closed.
         Assessment waiting=null,safe=null;
         for(Candidate candidate:candidates){
-            Assessment result=assess(candidate,routedToA2dp);
+            Assessment result=assess(candidate,routedToA2dp,session==0);
             Output thread=candidate.output();
             String output=" playback-thread="+thread.type+" flags="+(thread.streams==1 && !thread.invalid
                     ? "0x"+Long.toHexString(thread.flags) : "unknown")
                     +" mixer-rate="+(thread.rateFields==1 ? thread.rate : 0);
-            result=new Assessment(result.route(),result.reason(),result.samplingRateHz(),output);
+            result=new Assessment(result.route(),result.reason(),result.samplingRateHz(),output,candidate.session());
             if(result.route()==MediaWaveCapture.Route.UNSAFE)return result;
             if(result.route()==MediaWaveCapture.Route.WAIT){if(waiting==null)waiting=result;}
             else safe=result;
@@ -126,10 +140,14 @@ final class AudioFlingerWaveRoute {
         if(waiting!=null)return waiting;
         if(candidates.size()!=1)return new Assessment(MediaWaveCapture.Route.WAIT,candidates.isEmpty()?"live track not ready":"ambiguous live tracks");
         // The pre-compatibility path still requires a positively identified ordinary PCM track.
-        if(legacyPrivate)return safe;
+        // For a missing session, the verified mixer track supplies the exact session
+        // for a UID-scoped copy. This branch never attaches an effect to the output.
+        if(session==0)return safe;
         Output selected=candidates.getFirst().output();
         var effects=AudioFlingerWaveEffects.inspect(lines,selected.effectsStart,selected.effectsEnd,session);
-        if(effects!=AudioFlingerWaveEffects.Result.CLEAR && effects!=AudioFlingerWaveEffects.Result.UNKNOWN && allowOutputMix){
+        if(legacyPrivate && effects!=AudioFlingerWaveEffects.Result.RETAINED_PRIVATE_VISUALIZER)return safe;
+        if(effects!=AudioFlingerWaveEffects.Result.CLEAR && effects!=AudioFlingerWaveEffects.Result.UNKNOWN
+                && effects!=AudioFlingerWaveEffects.Result.RETAINED_PRIVATE_VISUALIZER && allowOutputMix){
             var mix=unknownOutput ? AudioFlingerWaveEffects.Result.UNKNOWN
                     : outputMixStatus(lines,outputs,orphanStart,orphanEnd);
             if(mix==AudioFlingerWaveEffects.Result.CLEAR)
@@ -143,6 +161,9 @@ final class AudioFlingerWaveRoute {
             case SESSION -> safe.result(MediaWaveCapture.Route.EFFECT_CONFLICT,"playback session audio effect active");
             case VISUALIZER_IN_USE -> safe.result(MediaWaveCapture.Route.EFFECT_BUSY,"playback session visualizer in use");
             case STOCK_AUDIO_X_SUSPENDED -> safe.result(MediaWaveCapture.Route.EFFECT_BUSY,"stock audio effect suspended");
+            case RETAINED_PRIVATE_VISUALIZER -> safe.samplingRateHz()>0
+                    ? safe.result(MediaWaveCapture.Route.SAFE_RETAINED_VISUALIZER,"unowned stock visualizer retained on private session")
+                    : safe.result(MediaWaveCapture.Route.WAIT,"retained visualizer mixer rate not ready");
         };
     }
     private static AudioFlingerWaveEffects.Result outputMixStatus(String[] lines,ArrayList<Output> outputs,int orphanStart,int orphanEnd){
@@ -154,14 +175,18 @@ final class AudioFlingerWaveRoute {
         return orphanStart<0 ? AudioFlingerWaveEffects.Result.CLEAR
                 : AudioFlingerWaveEffects.inspectOutputMix(lines,orphanStart,orphanEnd);
     }
-    private static Assessment assess(Candidate track,boolean routedToA2dp){
+    private static Assessment assess(Candidate track,boolean routedToA2dp,boolean scopedCopy){
         Output output=track.output();
         if(!output.type.equals("MIXER"))return new Assessment(MediaWaveCapture.Route.UNSAFE,"output="+output.type);
-        if(track.fast()!=null)return new Assessment(MediaWaveCapture.Route.UNSAFE,"fast track");
+        boolean fast=track.fast()!=null;
+        if(fast && !scopedCopy)return new Assessment(MediaWaveCapture.Route.UNSAFE,"fast track");
         if(track.kind()!=null)return new Assessment(MediaWaveCapture.Route.WAIT,"track type not ordinary");
         if(output.streams!=1 || output.invalid)return new Assessment(MediaWaveCapture.Route.WAIT,"output flags not ready");
         int rate=output.rateFields==1 && output.rate>=32000 && output.rate<=192000?output.rate:0;
-        long extraFlags=output.flags&~ORDINARY_OUTPUT_FLAGS;
+        // AAudio can omit the Java session while using a FAST track on the PCM mixer.
+        // A verified per-session copy can read it without attaching a Visualizer effect.
+        long allowedFlags=ORDINARY_OUTPUT_FLAGS | (scopedCopy && fast && rate!=0 ? FAST_OUTPUT_FLAG : 0);
+        long extraFlags=output.flags&~allowedFlags;
         // Some A2DP outputs advertise the ultrasound capability on a PCM mixer.
         // Verify the live route instead of relying on codec rate or bitrate.
         boolean a2dpMixer=routedToA2dp && rate!=0 && extraFlags==ULTRASOUND_OUTPUT_FLAG;
@@ -179,7 +204,8 @@ final class AudioFlingerWaveRoute {
             if(!perfect.matches())return new Assessment(MediaWaveCapture.Route.WAIT,"track columns not ready");
             if(!perfect.group(1).equals("false"))return new Assessment(MediaWaveCapture.Route.UNSAFE,"bit-perfect track");
             if(!(detail.group(1).equals("A") || detail.group(1).equals("r")))return new Assessment(MediaWaveCapture.Route.WAIT,"track state not ready");
-            return new Assessment(MediaWaveCapture.Route.SAFE,"ordinary PCM mixer output=0x"+Long.toHexString(output.flags)+" cblk=0x"+Long.toHexString(cblk),rate);
+            String source=fast?"scoped copy of fast PCM mixer":"ordinary PCM mixer";
+            return new Assessment(MediaWaveCapture.Route.SAFE,source+" output=0x"+Long.toHexString(output.flags)+" cblk=0x"+Long.toHexString(cblk),rate);
         }catch(NumberFormatException invalid){return new Assessment(MediaWaveCapture.Route.WAIT,"track values not ready");}
     }
 }

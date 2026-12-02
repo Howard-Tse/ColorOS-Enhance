@@ -53,7 +53,7 @@ final class NativeDialogs {
             axis.setBands(bands);
             fields.addView(axis, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT));
-            EditText[] boundaries = new EditText[MediaWaveBands.EDGE_COUNT];
+            EditText[] boundaries = new EditText[bands.count() + 1];
             float density = context.getResources().getDisplayMetrics().density;
             for (int i = 0; i < boundaries.length; i++) {
                 EditText boundary = input(InputType.TYPE_CLASS_NUMBER);
@@ -63,7 +63,7 @@ final class NativeDialogs {
                 boundaries[i] = boundary;
 
                 TextView label = new TextView(context);
-                label.setText(SettingsCatalog.waveBandEdgeTitle(i));
+                label.setText(SettingsCatalog.waveBandEdgeTitle(i, bands.count()));
                 label.setLabelFor(boundary.getId());
                 LinearLayout row = new LinearLayout(context);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -112,7 +112,7 @@ final class NativeDialogs {
                 save.accept(entered.encode());
             }, () -> {
                 clear();
-                save.accept(MediaWaveBands.DEFAULTS.encode());
+                save.accept(MediaWaveBands.DEFAULTS.expandedTo(bands.count()).encode());
             });
         } catch (ReflectiveOperationException | RuntimeException failure) { failed(); }
     }

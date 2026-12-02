@@ -23,7 +23,7 @@ public class SettingsCatalogCloudTest {
     }
     @Test public void newChoicesAreSharedOptInControlsIndependentOfUnbindAndNumericWritesAreBounded(){
         var values=Map.<String,Object>of("enabled",true);
-        for(String key:List.of("realtime_media_wave","hide_capsule_stroke","hide_capsule_arrows","capsule_keep_in_foreground","skip_empty_capsule","card_dim_enabled",
+        for(String key:List.of("realtime_media_wave","hide_capsule_stroke","hide_capsule_arrows","capsule_keep_in_foreground","skip_empty_capsule","keep_capsule_selection","card_dim_enabled",
                 "capsule_corners_enabled","card_corners_enabled","capsule_size_enabled","capsule_marquee_enabled","selected_card_first","capsule_lock_exit")){
             assertFalse(item(key).defaultFlag());assertTrue(SettingsCatalog.controlEnabled("cloud",key,values));
             assertFalse(SettingsCatalog.controlEnabled("cloud",key,Map.of()));assertTrue(SettingsCoordinator.validValue("cloud",key,true));
@@ -50,11 +50,13 @@ public class SettingsCatalogCloudTest {
     @Test public void cloudCatalogContainsThreeScenePairsWithOemDefaults() {
         SettingsCatalog.Group cloud = SettingsCatalog.find("cloud");
         assertNotNull(cloud);
-        assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused", "capsule_size_enabled", "capsule_height_percent",
+        assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+                "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
+                "capsule_size_enabled", "capsule_height_percent",
                 "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats", "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
                 "capsule_offset_x_dp", "capsule_offset_y_dp", "capsule_landscape_offset_x_dp", "capsule_landscape_offset_y_dp",
-                "skip_empty_capsule", "block_capsule_click_top", "selected_card_first", "camera_card_expansion", "card_dim_enabled",
+                "skip_empty_capsule", "keep_capsule_selection", "block_capsule_click_top", "selected_card_first", "camera_card_expansion", "card_dim_enabled",
                 "card_corners_enabled", "card_continuous_corners", "card_side_margin_dp", "card_gap_dp",
                 "card_content_horizontal_dp", "card_content_vertical_dp", "unbind_status_bar", "capsule_lock_exit",
                 "capsule_on_top", "capsule_keep_during_launch", "fullscreen", "fullscreen_animation",
@@ -177,6 +179,21 @@ public class SettingsCatalogCloudTest {
     private static SettingsCatalog.Item item(String key) {
         return SettingsCatalog.find("cloud").items().stream()
                 .filter(value -> value.key().equals(key)).findFirst().orElseThrow();
+    }
+    @Test public void waveformAppearanceExposesWidthWithTenthsAndGatesSpringTuning() {
+        var wave = Map.of("enabled", true, "realtime_media_wave", true);
+        var spring = Map.of("enabled", true, "realtime_media_wave", true, "wave_spring", true);
+        assertTrue(item("wave_bar_count").visible(wave));
+        assertFalse(SettingsCoordinator.validValue("cloud", "wave_bar_count", 5));
+        assertTrue(SettingsCoordinator.validValue("cloud", "wave_bar_count", 36));
+        assertTrue(SettingsCoordinator.validValue("cloud", "wave_bar_width", 25));
+        assertFalse(SettingsCatalog.controlEnabled("cloud", "wave_spring_ms", wave));
+        assertTrue(SettingsCatalog.controlEnabled("cloud", "wave_spring_ms", spring));
+        for (String key : List.of("wave_attack_ms", "wave_release_ms")) {
+            assertTrue(SettingsCatalog.controlEnabled("cloud", key, wave));
+            assertFalse(SettingsCatalog.controlEnabled("cloud", key, spring));
+            assertTrue(SettingsPresentation.help(key, item(key).description()).contains("关闭弹簧后"));
+        }
     }
     @Test public void spectrumParametersAreNumericControlsGatedOnlyByTheMediaSwitch(){
         var on=Map.<String,Object>of("enabled",true,"realtime_media_wave",true);

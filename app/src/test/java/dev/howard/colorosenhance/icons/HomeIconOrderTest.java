@@ -54,6 +54,141 @@ public class HomeIconOrderTest {
             assertEquals(0,f.clock.getTranslationX(),0);assertEquals(0,impostor.getTranslationX(),0);
         }
     }
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void clockAppearanceKeepsNativeUpdatesAndRestoresStock() throws Exception {
+        try (var f = new Fixture()) {
+            f.clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 20);
+            var originalFace = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL);
+            f.clock.setTypeface(originalFace);
+            f.clock.setTranslationX(3);
+            f.clock.setTranslationY(4);
+            f.prefs.putAll(Map.of("enabled", true, "clock_weight", 650, "clock_size_percent", 115,
+                    "clock_offset_x_dp", -2, "clock_offset_y_dp", 1));
+            float density = f.clock.getResources().getDisplayMetrics().density;
+            f.adapter.refresh();
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(23, f.clock.getTextSize(), .01f);
+            assertEquals(650, f.clock.getTypeface().getWeight());
+            assertEquals(3 - 2 * density, f.clock.getTranslationX(), .01f);
+            assertEquals(4 + density, f.clock.getTranslationY(), .01f);
+            assertNull(f.adapter.target(f.wifi));
+
+            f.clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 24);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(27.6f, f.clock.getTextSize(), .01f);
+            f.prefs.put("enabled", false);
+            f.adapter.refresh();
+            assertEquals(24, f.clock.getTextSize(), .01f);
+            assertSame(originalFace, f.clock.getTypeface());
+            assertEquals(3, f.clock.getTranslationX(), .01f);
+            assertEquals(4, f.clock.getTranslationY(), .01f);
+        }
+    }
+
+    @Test public void customGapsAndNotificationSizeFollowTheHomeOrderAndMirror() throws Exception {
+        try (var f = new Fixture()) {
+            var visibility = new IconVisibility(() -> StatusIconConfig.from(f.prefs));
+            visibility.ordering(f.adapter);
+            visibility.seamless(true);
+            var order = new IconOrder(List.of("wifi", IconOrder.NOTIFICATIONS, "mobile"), List.of());
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true, IconOrder.KEY, order.encode(),
+                    "clock_gap_dp", 4, "status_icon_gap_dp", 2, "notification_area_gap_dp", 3,
+                    "notification_icon_size_percent", 90));
+            f.adapter.refresh();
+            float density = f.root.getResources().getDisplayMetrics().density;
+            assertEquals(90 + 4 * density - 600, f.adapter.target(f.wifi).x(), .01f);
+            assertEquals(30 + 9 * density, visibility.mirrored(f.notifications).dx(), .01f);
+            assertEquals(.9f, f.adapter.notificationScale(f.notifications), 0);
+            assertEquals(1f, f.adapter.notificationScale(f.icons), 0);
+
+            f.prefs.put("order_enabled", false);
+            f.adapter.refresh();
+            assertEquals(4 * density, visibility.mirrored(f.notifications).dx(), .01f);
+            assertFalse(f.adapter.target(f.wifi).drawOnly());
+            f.prefs.put("enabled", false);
+            f.adapter.refresh();
+            assertEquals(0, visibility.mirrored(f.notifications).dx(), 0);
+            assertEquals(1f, f.adapter.notificationScale(f.notifications), 0);
+        }
+    }
+
+    @Test public void oemClockUsesTheFirmwareSizeEvenWhenThePaintWasAlreadyScaled() throws Exception {
+        try (var f = new Fixture()) {
+            f.adapter.clockBaseline(clock -> clock == f.clock ? 46 : 0);
+            f.clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 53);
+            f.prefs.putAll(Map.of("enabled", true, "clock_size_percent", 116));
+            f.adapter.refresh();
+            assertEquals(53, f.clock.getTextSize(), .01f);
+            f.prefs.put("clock_size_percent", 100);
+            f.adapter.refresh();
+            assertEquals(46, f.clock.getTextSize(), .01f);
+        }
+    }
+
+    @Test public void notificationClockDrawingsKeepMatchingAsTheNativeHandoffReverses() throws Exception {
+        try (var f = new Fixture()) {
+            FrameLayout mirror = new FrameLayout(f.activity.get());
+            TextView header = new TextView(f.activity.get());
+            mirror.setAlpha(.4f);
+            header.setAlpha(.6f);
+            for (float ratio : new float[]{.75f, 1.16f, 1.35f}) {
+                var appearance = new StatusBarClock.Motion(ratio, 12f, -8f, 2f);
+                for (float progress : new float[]{0f, .25f, .7f, 1f, .7f, .25f, 0f}) {
+                    float nativeScale = 1 + 2 * progress;
+                    mirror.setScaleX(nativeScale); mirror.setScaleY(nativeScale);
+                    header.setScaleX(nativeScale); header.setScaleY(nativeScale);
+                    mirror.setTranslationX(80); mirror.setTranslationY(90);
+                    header.setTranslationX(200); header.setTranslationY(120);
+
+                    NotificationClockTransition.align(mirror, header, appearance, progress);
+
+                    assertEquals(header.getScaleX(), mirror.getScaleX() * ratio, .001f);
+                    assertEquals(header.getScaleY(), mirror.getScaleY() * ratio, .001f);
+                    assertEquals(header.getTranslationX() - 200,
+                            mirror.getTranslationX() - 80 + 12 * mirror.getScaleX(), .001f);
+                    assertEquals(header.getTranslationY() - 120,
+                            mirror.getTranslationY() - 90 - 6 * mirror.getScaleY(), .001f);
+                    assertEquals(nativeScale + (ratio - 1) * (1 - progress), header.getScaleX(), .001f);
+                    assertEquals(.4f, mirror.getAlpha(), 0);
+                    assertEquals(.6f, header.getAlpha(), 0);
+                }
+            }
+        }
+    }
+
+    @Test public void nativeBurnInShiftMovesTheCustomizedClockAndBothLeftGapsTogether() throws Exception {
+        try (var f = new Fixture()) {
+            var wrapper = new FrameLayout(f.activity.get());
+            wrapper.setTag("clock_for_fake");
+            f.leftRow.removeView(f.clock);
+            f.leftRow.addView(wrapper, 0);
+            wrapper.addView(f.clock);
+            wrapper.layout(0, 0, 70, 40);
+            f.clock.layout(0, 0, 70, 40);
+            f.adapter.notificationDrawing(true);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi", IconOrder.NOTIFICATIONS), List.of()).encode(),
+                    "clock_size_percent", 116, "clock_offset_x_dp", 2, "clock_gap_dp", -4,
+                    "notification_area_gap_dp", 1));
+            f.adapter.refresh();
+            var motion = f.adapter.clockMotion(wrapper);
+            assertNotNull(motion);
+            float sourceX = f.clock.getTranslationX();
+            float iconX = f.adapter.target(f.wifi).x();
+            float notificationX = f.adapter.notificationOffset(f.notifications);
+
+            for (float shift : new float[] {-10f, 7f, 0f}) {
+                f.contents.setTranslationX(shift);
+                f.root.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(shift, f.contents.getTranslationX(), 0);
+                assertEquals(sourceX, f.clock.getTranslationX(), 0);
+                assertEquals(iconX, f.adapter.target(f.wifi).x(), .001f);
+                assertEquals(notificationX, f.adapter.notificationOffset(f.notifications), .001f);
+                assertEquals(motion, f.adapter.clockMotion(wrapper));
+            }
+        }
+    }
+
     @Test public void growingNotificationRegionMovesAnOrderedIconOutOfItsWayAndThenRestoresIt()throws Exception{
         try(var f=new Fixture()){
             f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,IconOrder.KEY,
@@ -63,12 +198,53 @@ public class HomeIconOrderTest {
 
             f.notifications.layout(70,0,470,40);
             f.root.getViewTreeObserver().dispatchOnPreDraw();
-            assertEquals(830-600,f.adapter.target(f.wifi).x(),0);
+            assertFalse(f.adapter.target(f.wifi).visible());
             assertEquals(0,f.notifications.getTranslationX(),0);
 
             f.notifications.layout(70,0,180,40);
             f.root.getViewTreeObserver().dispatchOnPreDraw();
             assertEquals(200-600,f.adapter.target(f.wifi).x(),0);
+        }
+    }
+
+    @Test public void hiddenCapsuleWithRetainedWidthReleasesBothSidesBeforeTheNextLayout() throws Exception {
+        try (var f = new Fixture()) {
+            FrameLayout host = new FrameLayout(f.activity.get());
+            var longPill = new CapsuleView(f.activity.get());
+            var shortPill = new CapsuleView(f.activity.get());
+            f.contents.addView(host);
+            host.addView(longPill);
+            host.addView(shortPill);
+            host.layout(0, 0, 1000, 60);
+            longPill.layout(48, 0, 882, 40);
+            shortPill.layout(420, 0, 576, 40);
+            shortPill.setVisibility(View.INVISIBLE);
+            f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,
+                    IconOrder.KEY,new IconOrder(List.of("wifi"),List.of("mobile")).encode()));
+            f.adapter.refresh();
+            assertFalse(f.adapter.target(f.wifi).visible());
+            assertFalse(f.adapter.target(f.mobile).visible());
+
+            longPill.setVisibility(View.INVISIBLE);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(834, longPill.getWidth());
+            assertTrue(f.adapter.target(f.wifi).visible());
+            assertTrue(f.adapter.target(f.mobile).visible());
+
+            longPill.setVisibility(View.VISIBLE);
+            shortPill.setVisibility(View.VISIBLE);
+            longPill.setAlpha(0);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(f.adapter.target(f.wifi).visible());
+            assertTrue(f.adapter.target(f.mobile).visible());
+
+            longPill.setAlpha(1);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(f.adapter.target(f.mobile).visible());
+            host.setAlpha(0);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(f.adapter.target(f.wifi).visible());
+            assertTrue(f.adapter.target(f.mobile).visible());
         }
     }
 
@@ -82,6 +258,8 @@ public class HomeIconOrderTest {
 
             assertEquals(90-600,f.adapter.target(f.wifi).x(),0);
             assertEquals(170-600,f.adapter.target(f.mobile).x(),0);
+            assertTrue(f.adapter.target(f.wifi).drawOnly());
+            assertEquals(0,f.wifi.getX(),0);
             assertEquals(30,visibility.transform(f.leftRow,f.notifications).dx(),0);
             assertEquals(30,visibility.mirrored(f.notifications).dx(),0);
             assertEquals(0,visibility.mirrored(f.leftRow).dx(),0);
@@ -95,14 +273,22 @@ public class HomeIconOrderTest {
             assertEquals(0,visibility.mirrored(f.notifications).dx(),0);
 
             f.prefs.remove("shade_only.wifi");
+            f.adapter.notificationReflow(NotificationIconContainer.class.getMethod("updateState"));
             f.notifications.layout(70,0,470,40);
             f.root.getViewTreeObserver().dispatchOnPreDraw();
-            assertEquals(830-600,f.adapter.target(f.wifi).x(),0);
-            assertEquals(0,visibility.mirrored(f.notifications).dx(),0);
+            assertTrue(f.adapter.target(f.wifi).visible());
+            assertFalse(f.adapter.target(f.mobile).visible());
+            assertEquals(30,visibility.mirrored(f.notifications).dx(),0);
+            int available = (int) (380 - 4 * f.root.getResources().getDisplayMetrics().density);
+            assertEquals(available, f.adapter.notificationWidth(f.notifications, 400));
+            assertEquals(1, f.notifications.updates);
+            assertEquals(400, f.notifications.getWidth());
 
             f.notifications.layout(70,0,120,40);
             f.root.getViewTreeObserver().dispatchOnPreDraw();
             assertEquals(30,visibility.mirrored(f.notifications).dx(),0);
+            assertEquals(50, f.adapter.notificationWidth(f.notifications, 50));
+            assertEquals(2, f.notifications.updates);
             f.prefs.put("order_enabled",false);
             f.adapter.refresh();
             assertEquals(0,visibility.transform(f.leftRow,f.notifications).dx(),0);
@@ -141,6 +327,107 @@ public class HomeIconOrderTest {
             }
         }
     }
+    @Test public void iconsMovedLeftFollowTheLeftCapsuleAnimationUnderTheRightNativeCanvas() throws Exception {
+        try (var f = new Fixture()) {
+            f.adapter.notificationDrawing(true);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+            f.leftRow.coord = -8;
+            f.rightRow.coord = 10;
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(132, 600 + f.wifi.getX() + 10 + f.adapter.offset(f.wifi, 0), .01f);
+            assertEquals(132, 600 + f.wifi.getX() + f.adapter.shadeDepartureOffset(f.wifi, 0), .01f);
+            f.leftRow.coord = f.rightRow.coord = 0;
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(140, 600 + f.wifi.getX() + f.adapter.offset(f.wifi, 0), .01f);
+        }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void movedIconRendersInTheStatusBarRootAndIsAbsentFromTheRightMirrorSource() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi", IconOrder.NOTIFICATIONS), List.of("mobile")).encode()));
+            var visibility = new IconVisibility(() -> StatusIconConfig.from(f.prefs));
+            visibility.ordering(f.adapter);
+            visibility.seamless(true);
+            f.adapter.rootDrawing(true);
+            f.wifi.setBackgroundColor(android.graphics.Color.WHITE);
+            f.adapter.refresh();
+
+            assertEquals(0, visibility.transform(f.icons, f.wifi).alpha(), 0);
+            assertEquals(0, visibility.mirrored(f.wifi).alpha(), 0);
+            var pixels = android.graphics.Bitmap.createBitmap(1000, 80, android.graphics.Bitmap.Config.ARGB_8888);
+            visibility.drawOrderedLeft(f.root, new android.graphics.Canvas(pixels));
+            assertEquals(android.graphics.Color.WHITE, pixels.getPixel(95, 10));
+            assertEquals(android.graphics.Color.TRANSPARENT, pixels.getPixel(605, 10));
+        }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void relocatedIconsRerecordWhenOnlyNativeOpacityOrShadeProgressChanges() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi", IconOrder.NOTIFICATIONS), List.of("mobile")).encode()));
+            var visibility = new IconVisibility(() -> StatusIconConfig.from(f.prefs));
+            visibility.ordering(f.adapter);
+            visibility.seamless(true);
+            f.adapter.rootDrawing(true);
+            f.wifi.setBackgroundColor(android.graphics.Color.WHITE);
+            f.adapter.refresh();
+
+            var pixels = android.graphics.Bitmap.createBitmap(1000, 80, android.graphics.Bitmap.Config.ARGB_8888);
+            var canvas = new android.graphics.Canvas(pixels);
+            java.util.function.IntConsumer assertFrame = alpha -> {
+                int before = f.root.invalidations;
+                f.root.getViewTreeObserver().dispatchOnPreDraw();
+                assertTrue(f.root.invalidations > before);
+                pixels.eraseColor(android.graphics.Color.TRANSPARENT);
+                visibility.drawOrderedLeft(f.root, canvas);
+                assertEquals(alpha, android.graphics.Color.alpha(pixels.getPixel(95, 10)));
+                assertEquals(140 - 50 - 600, f.adapter.target(f.wifi).x(), .01f);
+            };
+            f.rightRow.setAlpha(.5f); // HOME side hides during app/overview transitions.
+            assertFrame.accept(128);
+            f.icons.setTransitionAlpha(.5f); // Native panel/scene transition property.
+            assertFrame.accept(64);
+            f.right.setVisibility(View.INVISIBLE);
+            assertFrame.accept(0);
+            f.right.setVisibility(View.VISIBLE);
+            assertFrame.accept(64);
+            f.icons.setTransitionAlpha(1);
+            f.rightRow.setAlpha(1);
+            assertFrame.accept(255);
+
+            int before = f.root.invalidations;
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(before, f.root.invalidations);
+            visibility.fraction(.4f);
+            assertTrue(f.root.invalidations > before);
+        }
+    }
+
+    @Test public void clearAllReservesRoomForIconsStillFadingInTheNotificationRow() throws Exception {
+        try (var f = new Fixture()) {
+            f.adapter.notificationDrawing(true);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+            int nativePasses = f.icons.updates;
+            var transientIcon = new View(f.activity.get());
+            transientIcon.layout(76, 0, 102, 30);
+            IconReflection.method(FrameLayout.class, "addTransientView", View.class, int.class)
+                    .invoke(f.notifications, transientIcon, 0);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(192 - 600, f.adapter.target(f.wifi).x(), 0);
+            IconReflection.method(FrameLayout.class, "removeTransientView", View.class)
+                    .invoke(f.notifications, transientIcon);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(140 - 600, f.adapter.target(f.wifi).x(), 0);
+            assertEquals(nativePasses, f.icons.updates);
+        }
+    }
     @Test public void orderingSwitchHandsBackNativeGeometryWithoutADeferredAnimation()throws Exception{
         try(var f=new Fixture()){
             f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,"shade_only.mobile",true,IconOrder.KEY,new IconOrder(List.of("wifi","clock"),List.of("mobile","battery")).encode()));
@@ -163,7 +450,8 @@ public class HomeIconOrderTest {
             finally{visibility.end(frame);}
         }
     }
-    @Test public void shadeAndNativeMirrorMeetAtEveryFractionAndKeepTheCarrierClear()throws Exception{
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void shadeAndNativeMirrorMeetAtEveryFractionAndKeepTheCarrierClear()throws Exception{
         try(var f=new Fixture()){
             f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,
                     IconOrder.KEY,new IconOrder(List.of("wifi"),List.of("mobile")).encode()));
@@ -190,7 +478,7 @@ public class HomeIconOrderTest {
             shade.group(icons,new NativeIconPolicy(List.of(),true));
             for(var icon:List.of(wifi,mobile))shade.icon(icon,icon.slot,
                     NativeIcon.class.getMethod("isIconVisible"),NativeIcon.class.getMethod("isIconBlocked"));
-            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),false);
+            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),false,() -> false);
             int[] coordinates=new int[2];
             f.wifi.getLocationOnScreen(coordinates);
             float homeX=coordinates[0]+f.adapter.offset(f.wifi,0);
@@ -225,6 +513,149 @@ public class HomeIconOrderTest {
             }
             assertTrue(shade.suppressed(wifi));
             assertTrue(right.getClipChildren());
+
+            // A width-hidden icon uses the carrier's animation in both panels.
+            f.notifications.layout(70, 0, 470, 40);
+            wifi.setBackgroundColor(android.graphics.Color.WHITE);
+            var overflowFrame = android.graphics.Bitmap.createBitmap(1000, 80, android.graphics.Bitmap.Config.ARGB_8888);
+            var overflowCanvas = new android.graphics.Canvas(overflowFrame);
+            for (boolean controls : new boolean[]{false, true}) {
+                shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),controls,() -> false);
+                for (float fraction : new float[]{.12f, .68f, .3f}) {
+                    float translationX = 25 * fraction;
+                    carrier.setTranslationX(translationX);
+                    carrier.setTranslationY(25);
+                    carrier.setTransitionAlpha(fraction);
+                    right.setAlpha(.8f);
+                    right.setTranslationY(-8);
+                    if (controls) shade.controlsFraction(mirror, fraction);
+                    else shade.notificationFraction(fraction);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    assertFalse(f.adapter.target(f.wifi).visible());
+                    assertEquals(afterCarrier + translationX, nativeX + shade.offset(wifi), .01f);
+                    var mirrorScope = shade.enterMirror(mirror);
+                    try {
+                        assertTrue(shade.suppressed(f.wifi));
+                        assertNull(shade.offset(f.wifi));
+                    } finally { shade.exitMirror(mirrorScope); }
+                    overflowFrame.eraseColor(android.graphics.Color.TRANSPARENT);
+                    panel.draw(overflowCanvas);
+                    int iconX = Math.round(afterCarrier + translationX) + 5;
+                    assertEquals(Math.round(255 * fraction),
+                            android.graphics.Color.alpha(overflowFrame.getPixel(iconX, 60)));
+                    assertEquals(0, android.graphics.Color.alpha(overflowFrame.getPixel(iconX, 6)));
+                }
+            }
+            // On lockscreen, the left icon fades with the carrier even if its HOME
+            // counterpart can be drawn. The unlocked control center still uses that source.
+            f.notifications.layout(70, 0, 70, 40);
+            var keyguard = new java.util.concurrent.atomic.AtomicBoolean(true);
+            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),true,keyguard::get);
+            for (float fraction : new float[]{.04f, .68f, 1f, .3f, .04f}) {
+                carrier.setTranslationX(30 * fraction);
+                carrier.setTransitionAlpha(fraction);
+                shade.controlsFraction(mirror, fraction);
+                panel.getViewTreeObserver().dispatchOnPreDraw();
+                assertTrue(f.adapter.target(f.wifi).visible());
+                float expectedX = afterCarrier + carrier.getTranslationX();
+                assertEquals(expectedX, nativeX + shade.offset(wifi), .01f);
+                var mirrorScope = shade.enterMirror(mirror);
+                try {
+                    assertTrue(shade.suppressed(f.wifi));
+                    assertNull(shade.offset(f.wifi));
+                    assertNotNull(shade.offset(f.mobile));
+                } finally { shade.exitMirror(mirrorScope); }
+                overflowFrame.eraseColor(android.graphics.Color.TRANSPARENT);
+                panel.draw(overflowCanvas);
+                assertEquals(Math.round(255 * fraction),
+                        android.graphics.Color.alpha(overflowFrame.getPixel(Math.round(expectedX) + 5, 60)));
+                assertEquals(0, android.graphics.Color.alpha(overflowFrame.getPixel(Math.round(homeX) + 5, 6)));
+            }
+            shade.controlsFraction(mirror, 0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertNotNull(shade.offset(wifi));
+            carrier.setTransitionAlpha(0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertNull(shade.offset(wifi));
+            assertFalse(shade.suppressed(wifi));
+            carrier.setTransitionAlpha(1);
+            shade.controlsFraction(mirror, 1);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            keyguard.set(false);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            var unlockedMirror = shade.enterMirror(mirror);
+            try { assertNotNull(shade.offset(f.wifi)); }
+            finally { shade.exitMirror(unlockedMirror); }
+
+            carrier.setTranslationX(0);
+            carrier.setTranslationY(0);
+            carrier.setTransitionAlpha(1);
+            right.setTranslationY(0);
+            right.setAlpha(1);
+            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),false,() -> false);
+
+            // Clearing the notifications can shrink the row and hide the shade
+            // mirror before the separate status bar has rendered its next frame.
+            f.wifi.setBackgroundColor(android.graphics.Color.WHITE);
+            f.notifications.layout(70, 0, 70, 40);
+            shade.notificationFraction(.58f);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(shade.suppressed(f.wifi));
+            f.right.setAlpha(0);
+            shade.notificationFraction(.06f);
+            assertFalse(shade.suppressed(f.wifi)); // The callback unblocks HOME before either window draws.
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            int restingX = 600 + Math.round(f.wifi.getX() + f.adapter.offset(f.wifi, 0));
+            var capture = android.graphics.Bitmap.createBitmap(1000, 80, android.graphics.Bitmap.Config.ARGB_8888);
+            var canvas = new android.graphics.Canvas(capture);
+            var replay = shade.enterMirror(mirror);
+            try { assertTrue(shade.suppressed(f.wifi)); }
+            finally { shade.exitMirror(replay); }
+            mirror.setAlpha(0);
+            right.setVisibility(View.INVISIBLE);
+            shade.notificationFraction(0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(shade.suppressed(f.wifi));
+            capture.eraseColor(android.graphics.Color.TRANSPARENT);
+            panel.draw(canvas);
+            assertEquals(255, android.graphics.Color.alpha(capture.getPixel(restingX + 4, 10)));
+            var tail = shade.enterMirror(mirror);
+            try { assertTrue(shade.suppressed(f.wifi)); }
+            finally { shade.exitMirror(tail); }
+            f.right.setAlpha(.2f);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            capture.eraseColor(android.graphics.Color.TRANSPARENT);
+            panel.draw(canvas);
+            assertEquals(0, android.graphics.Color.alpha(capture.getPixel(restingX + 4, 10)));
+            f.right.setAlpha(0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            panel.draw(canvas);
+            assertEquals(0, android.graphics.Color.alpha(capture.getPixel(restingX + 4, 10)));
+            f.right.setAlpha(1f);
+            right.setVisibility(View.VISIBLE);
+            mirror.setAlpha(1f);
+            // A HOME-only slot (such as location) follows the left mirror and
+            // remains absent when there is no corresponding open-shade icon.
+            wifi.blocked = true;
+            shade.nativeChanged(wifi);
+            shade.notificationFraction(.4f);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertNull(shade.offset(wifi));
+            assertTrue(shade.suppressed(f.wifi));
+            shade.notificationFraction(1);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(shade.suppressed(f.wifi));
+            var open = shade.enterMirror(mirror);
+            try { assertTrue(shade.suppressed(f.wifi)); }
+            finally { shade.exitMirror(open); }
+            shade.notificationFraction(0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(shade.suppressed(f.wifi));
+            var prior = shade.enterMirror(mirror);
+            try {
+                assertTrue(shade.suppressed(f.wifi));
+                assertFalse(shade.suppressed(f.mobile));
+            } finally { shade.exitMirror(prior); }
             f.prefs.put("order_enabled",false);
             shade.refresh();
             assertNull(shade.offset(wifi));
@@ -255,9 +686,11 @@ public class HomeIconOrderTest {
 
     private static final class Fixture implements AutoCloseable {
         final org.robolectric.android.controller.ActivityController<Activity> activity=Robolectric.buildActivity(Activity.class).setup().visible();
-        final FrameLayout root=new FrameLayout(activity.get()),contents=new FrameLayout(activity.get()),left=new FrameLayout(activity.get()),right=new FrameLayout(activity.get());
-        final LinearLayout leftRow=new LinearLayout(activity.get()),rightRow=new LinearLayout(activity.get());
-        final FrameLayout notifications=new FrameLayout(activity.get());
+        final InvalidatingFrame root=new InvalidatingFrame(activity.get());
+        final FrameLayout contents=new FrameLayout(activity.get()),left=new FrameLayout(activity.get()),right=new FrameLayout(activity.get());
+        final StartSideExceptHeadsUpLayout leftRow=new StartSideExceptHeadsUpLayout(activity.get());
+        final EndSideContentLayout rightRow=new EndSideContentLayout(activity.get());
+        final NotificationIconContainer notifications=new NotificationIconContainer(activity.get());
         final TextView clock=new TextView(activity.get()),battery=new TextView(activity.get());
         final NativeGroup icons=new NativeGroup(activity.get());
         final NativeIcon wifi=new NativeIcon(activity.get(),"wifi"),mobile=new NativeIcon(activity.get(),"mobile");
@@ -277,6 +710,32 @@ public class HomeIconOrderTest {
         }
         public void close(){prefs.clear();adapter.refresh();activity.pause().stop().destroy();}
     }
+    private static final class InvalidatingFrame extends FrameLayout {
+        int invalidations;
+        InvalidatingFrame(android.content.Context context) { super(context); }
+        @Override public void invalidate() {
+            super.invalidate();
+            invalidations++;
+        }
+    }
+    public static final class StartSideExceptHeadsUpLayout extends LinearLayout {
+        float coord;
+        StartSideExceptHeadsUpLayout(android.content.Context context) { super(context); }
+        public float getTransXForCoord() { return coord; }
+    }
+    public static final class EndSideContentLayout extends LinearLayout {
+        float coord;
+        EndSideContentLayout(android.content.Context context) { super(context); }
+        public float getTransXForCoord() { return coord; }
+    }
+    public static final class NotificationIconContainer extends FrameLayout {
+        int updates;
+        NotificationIconContainer(android.content.Context context) { super(context); }
+        public void updateState() { updates++; }
+    }
+    private static final class CapsuleView extends View {
+        CapsuleView(android.content.Context context) { super(context); }
+    }
     public static final class NativeGroup extends LinearLayout {
         int updates;public boolean mIsEnableAnimation=true;HomeIconOrder order;final List<Boolean> animationPasses=new ArrayList<>();
         NativeGroup(android.content.Context context){super(context);}
@@ -284,7 +743,7 @@ public class HomeIconOrderTest {
             updates++;animationPasses.add(mIsEnableAnimation);float cursor=0;
             for(int i=0;i<getChildCount();i++){
                 View child=getChildAt(i);var target=order==null?null:order.target(child);
-                child.setX(target!=null&&target.visible()?target.x():cursor);
+                child.setX(target!=null&&target.visible()&&!target.drawOnly()?target.x():cursor);
                 cursor+=child.getWidth()+child.getPaddingStart()+child.getPaddingEnd();
             }
         }

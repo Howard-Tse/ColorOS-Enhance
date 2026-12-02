@@ -77,10 +77,10 @@ final class IconVisibility {
         if (fraction==next) return;
         fraction=next;
         if (config.get().enabled()) {
-            for (ViewGroup group : new ArrayList<>(drawGroups.keySet())) group.invalidate();
             // The status bar window may stop drawing while the shade is open. Its OnDrawListener
             // then cannot invalidate the OEM mirror's hardware display list for the next fraction.
-            for (View mirror : new ArrayList<>(mirrors)) mirror.invalidate();
+            invalidatePresentation();
+            if (ordering != null) ordering.invalidateLeftPresentation();
             for (View clock : new ArrayList<>(panelClocks)) clock.invalidate();
             for (ViewGroup parent : new ArrayList<>(panelClockParents)) parent.invalidate();
         }
@@ -183,8 +183,8 @@ final class IconVisibility {
         // Callers run on the main looper, including preference changes.
         for (var entry : new ArrayList<>(specials.entrySet())) applySpecial(entry.getKey(), entry.getValue());
         for (ViewGroup group : new ArrayList<>(groups.keySet())) group.requestLayout();
-        for (ViewGroup group : new ArrayList<>(drawGroups.keySet())) group.invalidate();
-        for (View mirror : new ArrayList<>(mirrors)) mirror.invalidate();
+        invalidatePresentation();
+        if (ordering != null) ordering.invalidateLeftPresentation();
         for (View clock : new ArrayList<>(panelClocks)) clock.invalidate();
         for (ViewGroup parent : new ArrayList<>(panelClockParents)) parent.invalidate();
     }
@@ -262,16 +262,20 @@ final class IconVisibility {
         Boolean end=drawGroups.get(parent);
         return end!=null && end != (parent.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL);
     }
+    float notificationClip(ViewGroup parent) {
+        return seamless && ordering != null ? ordering.notificationClip(parent) : Float.POSITIVE_INFINITY;
+    }
     IconDrawPlan.Transform transform(ViewGroup parent, View child) {
         if (seamless && config.get().enabled() && config.get().shadeOnly().contains("clock")) {
             if (panelClocks.contains(child)) return new IconDrawPlan.Transform(0,fraction);
         }
         Frame frame=drawing.get();
-        if(shadeOrdering!=null && shadeOrdering.suppressed(child))
+        if (ordering != null && ordering.drawnAtRoot(child) || shadeOrdering != null && shadeOrdering.suppressed(child))
             return new IconDrawPlan.Transform(0,0);
         var nativeTransform=frame!=null && frame.parent==parent ? frame.transforms.getOrDefault(child,IconDrawPlan.Transform.NONE)
                 : IconDrawPlan.Transform.NONE;
         if(seamless && ordering!=null){
+            if (!ordering.notificationFits(parent, child)) return new IconDrawPlan.Transform(0, 0);
             float notificationOffset=ordering.notificationOffset(child);
             if(notificationOffset!=0)return new IconDrawPlan.Transform(nativeTransform.dx()+notificationOffset,nativeTransform.alpha());
         }
@@ -284,6 +288,11 @@ final class IconVisibility {
             ordered=0f;
         return ordered==null?nativeTransform:new IconDrawPlan.Transform(ordered,nativeTransform.alpha()*(alpha==null?1:alpha));
     }
+    void drawOrderedLeft(ViewGroup root, android.graphics.Canvas canvas) {
+        if (!seamless || ordering == null) return;
+        ordering.drawAtRoot(root, canvas, fraction, this::overlayAlpha);
+    }
+
     float overlayAlpha(View child) {
         if (!(child.getParent() instanceof ViewGroup parent)) return 1;
         Frame frame=begin(parent);

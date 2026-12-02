@@ -13,6 +13,8 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
 import android.media.session.MediaController;
+import android.media.MediaMetadata;
+import android.graphics.Bitmap;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Handler;
@@ -36,6 +38,7 @@ import io.github.libxposed.api.XposedInterface;
 
 /** Single shared audio owner for OEM, shade and module-presented capsule views. */
 final class MediaWaveFeature {
+    private static final long TRACK_HANDOFF_GRACE_MS = 360;
     private final HookEntry module;
     private final MediaWaveTrace trace;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -44,17 +47,26 @@ final class MediaWaveFeature {
     private final SparseIntArray outputTypes=new SparseIntArray();
     private final Method token,packageName,clientUid,sessionId,playerState,playerInterface;
     private final ArrayList<NativeMediaWave> plugins=new ArrayList<>();
+    private final MediaWaveArtworkTransition artwork = new MediaWaveArtworkTransition(main, () -> {
+        for (var plugin : plugins) plugin.invalidate();
+    });
     private final Set<Object> cards=Collections.newSetFromMap(new WeakHashMap<>());
     private final MediaWaveEnvelope envelope=new MediaWaveEnvelope();
-    private MediaWaveOptions options=MediaWaveOptions.DEFAULTS;
+    private volatile MediaWaveOptions options=MediaWaveOptions.DEFAULTS;
     private final MediaWaveContinuity continuity=new MediaWaveContinuity();
     private final Runnable refresh=this::refresh;
     private final Runnable frame=this::frame;
     private final Runnable missingTrack=this::missingTrack;
+    private final Runnable finishPlaybackStop = () -> {
+        ended = true;
+        retireOutput();
+        changed();
+    };
     private WeakReference<Object> owner=new WeakReference<>(null);
     private Context context;
     private AudioManager audio;
     private MediaController media;
+    private WeakReference<Bitmap> artworkSource = new WeakReference<>(null);
     private MediaSession.Token selected,destroyed;
     private List<AudioPlaybackConfiguration> playbacks=List.of();
     private boolean enabled,listening,screenReady,playing,resting,ended,queued,framing,rendering,blocked,waitingTrack,waitingVisibility;
@@ -149,7 +161,12 @@ final class MediaWaveFeature {
     }
     void configurationChanged(){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(this::configurationChanged);return;}
+        var previousLook = options.appearance();
         options=module.config.extras().waveOptions();envelope.configure(options);
+        if (previousLook.albumTint() != options.appearance().albumTint()) refreshArtwork();
+        if (!previousLook.equals(options.appearance())) {
+            for (var plugin : plugins) plugin.reconfigure();
+        }
         if(run!=null)run.loop.interval(options.intervalMs());
         boolean next=module.config.realtimeMediaWave();
         if(next!=enabled){
@@ -204,7 +221,7 @@ final class MediaWaveFeature {
         playbacks=List.of();
         outputTypes.clear();
         if(media!=null)try{media.unregisterCallback(mediaCallback);}catch(RuntimeException|LinkageError ignored){ }
-        media=null;selected=null;playing=false;resting=false;uid=-1;continuity.clear();
+        media=null;selected=null;playing=false;resting=false;uid=-1;artworkSource.clear();artwork.update(null, false);continuity.clear();
     }
     private void selectMedia(){
         if(!enabled || !listening)return;
@@ -213,17 +230,21 @@ final class MediaWaveFeature {
         if(next!=null && next.equals(destroyed))next=null;
         if(java.util.Objects.equals(next,selected))return;
         if(media!=null)media.unregisterCallback(mediaCallback);media=null;selected=next;playing=false;resting=false;uid=-1;
-        retireOutput();continuity.source(next);
+        retireOutput();continuity.source(next);artworkSource.clear();artwork.update(null, false);
         if(next!=null)try{
             String name=(String)Reflect.call(packageName,chosen);
             uid=context.getPackageManager().getPackageUid(name,0);
             media=new MediaController(context,next);mediaCallback=callback(media,next);media.registerCallback(mediaCallback,main);
+            refreshArtwork();
             updatePlayback(media.getPlaybackState());
         }catch(Exception|LinkageError error){selected=null;media=null;uid=-1;continuity.clear();}
     }
     private MediaController.Callback callback(MediaController controller,MediaSession.Token identity){
         return new MediaController.Callback(){
             private boolean current(){return media==controller && java.util.Objects.equals(selected,identity);}
+            @Override public void onMetadataChanged(MediaMetadata metadata) {
+                if (current()) updateArtwork(metadata, true);
+            }
             @Override public void onPlaybackStateChanged(PlaybackState state){
                 if(!current())return;
                 updatePlayback(state);
@@ -236,19 +257,60 @@ final class MediaWaveFeature {
         };
     }
 
+    private void refreshArtwork() {
+        MediaMetadata metadata = null;
+        if (media != null && options.appearance().albumTint()) {
+            try { metadata = media.getMetadata(); }
+            catch (RuntimeException unavailable) { /* Keep the OEM color while metadata is unavailable. */ }
+        }
+        artworkSource.clear();
+        updateArtwork(metadata, false);
+    }
+
+    private void updateArtwork(MediaMetadata metadata, boolean delay) {
+        Bitmap sampled = null;
+        Bitmap source = null;
+        if (options.appearance().albumTint() && metadata != null) {
+            for (String key : new String[]{MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART,
+                    MediaMetadata.METADATA_KEY_DISPLAY_ICON}) {
+                try {
+                    source = metadata.getBitmap(key);
+                    if (source != null && source == artworkSource.get()) return;
+                    sampled = MediaWaveArtwork.prepare(source);
+                }
+                catch (RuntimeException unavailable) { continue; }
+                if (sampled != null) break;
+            }
+        }
+        artworkSource = new WeakReference<>(sampled == null ? null : source);
+        artwork.update(sampled, delay);
+    }
+
     private void updatePlayback(PlaybackState state) {
         boolean wasPlaying = playing;
         boolean wasResting = resting;
         int status = state == null ? PlaybackState.STATE_NONE : state.getState();
         playing = status == PlaybackState.STATE_PLAYING;
         boolean terminal = MediaWaveTail.terminal(status);
-        ended = continuity.playback(playing, terminal);
+        boolean stopping = continuity.playback(playing, terminal);
+        if (stopping && status != PlaybackState.STATE_ERROR && rendering && !ended) {
+            // A track change can briefly report STOPPED or NONE on the same token.
+            // Release capture at once and let the custom bars settle toward rest.
+            resting = false;
+            cancelTrackWait();
+            envelope.awaitCapture();
+            cancelCapture();
+            if (!main.hasCallbacks(finishPlaybackStop)) main.postDelayed(finishPlaybackStop, TRACK_HANDOFF_GRACE_MS);
+            return;
+        }
+        main.removeCallbacks(finishPlaybackStop);
+        ended = stopping;
         resting = status == PlaybackState.STATE_PAUSED || (terminal && !ended);
         if (ended) {
             retireOutput();
         } else if (wasPlaying != playing || wasResting != resting) {
             cancelTrackWait();
-            suspendMotion();
+            if (resting) suspendMotion();
             if (!playing) cancelCapture();
         }
     }
@@ -278,14 +340,17 @@ final class MediaWaveFeature {
                 if(!state.equals(diagnostic)){diagnostic=state;module.info(state);}
             }
             if(visible && next==null && continuity.custom()){
-                if(!waitingTrack){waitingTrack=true;main.postDelayed(missingTrack,240);}
+                if(!waitingTrack){waitingTrack=true;main.postDelayed(missingTrack,TRACK_HANDOFF_GRACE_MS);}
             }else cancelTrackWait();
             if (!java.util.Objects.equals(next, request)) {
                 request=next;
                 if (next != null) {
                     module.report(DiagnosticPoint.MEDIA_WAVE_CAPTURE, DiagnosticPoint.State.WAITING);
-                    envelope.captureStarting();
-                    stopFrames();
+                    if (rendering && !resting) envelope.awaitCapture();
+                    else {
+                        envelope.captureStarting();
+                        stopFrames();
+                    }
                     ensureRun();
                     run.loop.request(next);
                 } else if (run != null) {
@@ -294,13 +359,15 @@ final class MediaWaveFeature {
             }
             syncVisibilityWatch();
             // Pausing or temporarily hiding the capsule releases audio, not its appearance.
-            // Keep the six-bar renderer through native card animations and reacquisition.
+            // Keep the custom renderer through native card animations and reacquisition.
             if(selected==null || uid<0 || ended){retireOutput();return;}
             if(continuity.custom())rendering=true;
-            if (!capsuleAvailable || (!resting && next == null)) {
+            if (!capsuleAvailable) {
                 suspendMotion();
             } else if (resting) {
                 envelope.pause(options.holdPaused());
+            } else if (next == null && rendering) {
+                envelope.awaitCapture();
             }
             if(rendering){
                 boolean presented=false;for(var plugin:plugins)presented|=plugin.present();
@@ -343,14 +410,17 @@ final class MediaWaveFeature {
             found=config;
         }
         if(found==null)return blockedTrack("no active track for selected app");
-        int id=(int)Reflect.call(sessionId,found);if(id<=0)return blockedTrack("private audio session unavailable");
+        int id=(int)Reflect.call(sessionId,found);
+        boolean allowCopy=found.getAudioAttributes().getAllowedCapturePolicy()==AudioAttributes.ALLOW_CAPTURE_BY_ALL;
+        if(id<=0 && options.legacyPrivate())return blockedTrack("private audio session unavailable in legacy mode");
+        if(id<=0 && !allowCopy)return blockedTrack("no private session and playback copy not allowed");
         int[] ports=(int[])Reflect.get(devices,found);
         int route=31*(31*routeEpoch+continuity.epoch())+Arrays.hashCode(ports);
         int player=playerInterface==null?0:(int)Reflect.call(playerInterface,found);
-        return new MediaWaveCapture.Request(uid,id,route,player,allowOutputMix,options.legacyPrivate(),
+        return new MediaWaveCapture.Request(uid,Math.max(0,id),route,player,allowOutputMix,options.legacyPrivate(),
                 MediaWaveOutput.resolve(ports,outputTypes::get),
                 MediaWaveOutput.isSingleA2dp(ports,outputTypes::get),
-                found.getAudioAttributes().getAllowedCapturePolicy()==AudioAttributes.ALLOW_CAPTURE_BY_ALL);
+                allowCopy);
     }
     private MediaWaveCapture.Request blockedTrack(String reason) { playbackBlocker=reason;return null; }
     private void ensureRun()throws ReflectiveOperationException{
@@ -406,7 +476,7 @@ final class MediaWaveFeature {
             rendering=true;
             boolean any=false;for(var plugin:plugins)any|=plugin.present();
             if(!any){rendering=false;changed();return;}
-            module.info("Realtime media spectrum active: private PCM mixer, six frequency bands");
+            module.info("Realtime media spectrum active: bands=" + levels.size());
         }
         boolean visible=false;for(var plugin:plugins)visible|=plugin.activeVisible();
         if(!visible){changed();return;}
@@ -422,7 +492,7 @@ final class MediaWaveFeature {
         long now = SystemClock.uptimeMillis();
         if (lastFrame < 0) lastFrame = now;
         framing = true;
-        main.postDelayed(frame, Math.max(0, MediaWaveEnvelope.FRAME_MS - (now - lastFrame)));
+        main.postDelayed(frame, Math.max(0, frameInterval() - (now - lastFrame)));
     }
     private void frame(){
         framing=false;if(!rendering || !enabled)return;
@@ -437,7 +507,7 @@ final class MediaWaveFeature {
         if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))trace.frame(now);
         boolean moving=envelope.step(elapsed);
         for(var plugin:plugins)plugin.invalidate();
-        if(moving){framing=true;main.postDelayed(frame,MediaWaveEnvelope.FRAME_MS);}
+        if(moving){framing=true;main.postDelayed(frame,frameInterval());}
         else lastFrame=-1;
     }
 
@@ -459,6 +529,7 @@ final class MediaWaveFeature {
     }
 
     private void stopOutput(){
+        main.removeCallbacks(finishPlaybackStop);
         waitingVisibility=false;syncVisibilityWatch();
         rendering=false;envelope.reset();stopFrames();
         for(var plugin:plugins)try{plugin.restore();}
@@ -467,6 +538,7 @@ final class MediaWaveFeature {
     private void retireOutput(){
         // Audio/session ownership ends immediately. Already-bound waveforms alone keep
         // their last displayed pixels until the native outgoing capsule becomes hidden.
+        main.removeCallbacks(finishPlaybackStop);
         cancelTrackWait();
         waitingVisibility=false;syncVisibilityWatch();
         cancelCapture();
@@ -494,6 +566,9 @@ final class MediaWaveFeature {
     private void syncVisibilityWatch(){for(var plugin:plugins)plugin.awaitVisibility(awaitingVisibility());}
     boolean resumeOem(){return playing && screenReady;}
     boolean awaitingVisibleWave(){return enabled && !blocked && !continuity.failed() && listening && playing && screenReady && request==null && cards.isEmpty();}
+    private int frameInterval() { return options.appearance().spring() ? 16 : MediaWaveEnvelope.FRAME_MS; }
+    MediaWaveOptions.Appearance appearance() { return options.appearance(); }
+    Bitmap artwork() { return artwork.displayed(); }
     float level(int index){return envelope.at(index);}
     void waveformDrawn(boolean tail){if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))trace.draw(SystemClock.uptimeMillis(),tail);}
     boolean visible(View view){return screenReady && module.mediaWaveVisible(view);}

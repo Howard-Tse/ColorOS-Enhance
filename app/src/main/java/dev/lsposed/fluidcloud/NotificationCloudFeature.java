@@ -35,6 +35,8 @@ final class NotificationCloudFeature {
     final NotificationShadePages expandedPages = new NotificationShadePages();
     final NotificationCloudHistory history = new NotificationCloudHistory();
     private final Map<String, Object> entries = new LinkedHashMap<>();
+    // A platform removal can precede or bypass the display collection callback.
+    private final Map<String, Long> listenerRemovals = new LinkedHashMap<>();
     private final Method all, sbn, ranking, findEntry;
     private Object collection;
     private Context context;
@@ -47,6 +49,7 @@ final class NotificationCloudFeature {
     private boolean screenBlocked;
     private boolean unlockedSnapshot;
     private boolean preparingUnlock;
+    private boolean nativeKeyguardExit;
     private boolean historySeedPending;
     private Object observedCollection, collectionObserver;
     private final Set<String> newNotificationKeys = new HashSet<>();
@@ -90,17 +93,15 @@ final class NotificationCloudFeature {
             if (name.equals("onEntryRemoved")) {
                 StatusBarNotification item = notification(args[0]);
                 String key = item.getKey();
-                if (rules.history() && args.length > 1 && args[1] instanceof Integer reason) {
-                    long now = android.os.SystemClock.elapsedRealtime();
-                    history.removed(item, reason, now, openCleanup.consumeOpen(item, now), historyEnabled());
+                var tracked = store.get(key);
+                if (!listenerRemoved(item) && (tracked == null || tracked.value().getPostTime() <= item.getPostTime())) {
+                    remove(item, args.length > 1 && args[1] instanceof Integer reason ? reason : -1);
                 }
-                newNotificationKeys.remove(key);
-                if (capsuleResume != null) capsuleResume.removed(key);
-                if (presentation != null) presentation.removed(key);
-                store.remove(key);
+                listenerRemovals.remove(key, item.getPostTime());
             }
             changed();
         });
+        installListenerRemoval(loader);
         for (var constructor : pipeline.getDeclaredConstructors()) {
             Class<?>[] parameters = constructor.getParameterTypes();
             for (int i = 0; i < parameters.length; i++) if (parameters[i] == type) {
@@ -121,7 +122,10 @@ final class NotificationCloudFeature {
                 boolean showing = (boolean) chain.getArg(0);
                 boolean entering = showing && !screenBlocked;
                 if (entering) enterKeyguard();
-                else if (!showing && screenBlocked) prepareUnlock();
+                else if (!showing && screenBlocked) {
+                    nativeKeyguardExit = !Boolean.TRUE.equals(chain.getArg(1));
+                    prepareUnlock();
+                }
                 Object result = chain.proceed();
                 if (!showing && screenBlocked) leaveKeyguard();
                 else if (showing && enabled() && rules.retainOnLock()) lockPolicyChanged();
@@ -165,12 +169,71 @@ final class NotificationCloudFeature {
         }
         configurationChanged(module.cloudValues());
     }
+
+    private void installListenerRemoval(ClassLoader loader) {
+        try {
+            Class<?> type = Reflect.type(loader, "com.android.systemui.statusbar.NotificationListener");
+            Method method = Reflect.method(type, "onNotificationRemoved", void.class, StatusBarNotification.class,
+                    NotificationListenerService.RankingMap.class, int.class);
+            module.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (configured && chain.getArg(0) instanceof StatusBarNotification item
+                        && chain.getArg(1) instanceof NotificationListenerService.RankingMap rankingMap
+                        && chain.getArg(2) instanceof Integer reason
+                        && (reason == NotificationListenerService.REASON_LISTENER_CANCEL
+                            || reason == NotificationListenerService.REASON_LISTENER_CANCEL_ALL)
+                        && !rankingMap.getRanking(item.getKey(), new NotificationListenerService.Ranking())) {
+                    main.post(() -> {
+                        try { listenerRemove(item, reason); }
+                        catch (RuntimeException | LinkageError unavailable) {
+                            failure("Notification listener dismissal could not be synchronized", unavailable);
+                        }
+                    });
+                }
+                return result;
+            });
+            module.info("Notification listener dismissal synchronization connected");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            failure("Notification listener dismissal synchronization unavailable", unavailable);
+        }
+    }
+
+    private void listenerRemove(StatusBarNotification item, int reason) {
+        String key = item.getKey();
+        if (!enabled() || collection == null || listenerRemoved(item)) return;
+        var tracked = store.get(key);
+        if ((tracked == null || tracked.value().getPostTime() != item.getPostTime()) && !store.suppressed(key)) return;
+        Object current = Reflect.call(findEntry, collection, key);
+        if (current == null || notification(current).getPostTime() != item.getPostTime()) return;
+        listenerRemovals.put(key, item.getPostTime());
+        remove(item, reason);
+        if (presentation != null) presentation.invalidate();
+        changed();
+    }
+
+    boolean listenerRemoved(StatusBarNotification item) {
+        Long removed = listenerRemovals.get(item.getKey());
+        return removed != null && item.getPostTime() <= removed;
+    }
+
+    private void remove(StatusBarNotification item, int reason) {
+        String key = item.getKey();
+        if (rules.history() && reason >= 0) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            history.removed(item, reason, now, openCleanup.consumeOpen(item, now), historyEnabled());
+        }
+        newNotificationKeys.remove(key);
+        if (capsuleResume != null) capsuleResume.removed(key);
+        if (presentation != null) presentation.removed(key);
+        store.remove(key);
+    }
     private void captureCollection(Object value) {
         if (value == null) return;
         collection = value;
         main.post(() -> {
             if (observedCollection == value) return;
             try {
+                if (observedCollection != null) listenerRemovals.clear();
                 Object listeners = Reflect.get(Reflect.field(value.getClass(), "mNotifCollectionListeners", Object.class), value);
                 Method add;
                 try { add = Reflect.method(listeners.getClass(), "addIfAbsent", boolean.class, Object.class); }
@@ -250,6 +313,8 @@ final class NotificationCloudFeature {
             capsuleResume.host(root);
     }
     private void enterKeyguard() {
+        nativeKeyguardExit = false;
+        if (capsuleResume != null) capsuleResume.cancelNativeExit();
         if (!screenBlocked && unlocked() && capsuleResume != null) capsuleResume.remember();
         if (preparingUnlock) cancelUnlock();
         screenBlocked = true;
@@ -260,10 +325,15 @@ final class NotificationCloudFeature {
         if (rules.history() && nativeCloud != null) nativeCloud.hideHistoricalPages();
     }
     private void cancelUnlock() {
+        nativeKeyguardExit = false;
         preparingUnlock = false;
         if (presentation != null) presentation.finishUnlock();
-        if (capsuleResume != null) capsuleResume.cancelUnlock();
+        if (capsuleResume != null) {
+            capsuleResume.cancelNativeExit();
+            capsuleResume.cancelUnlock();
+        }
     }
+    boolean nativeKeyguardExit() { return nativeKeyguardExit; }
     private void prepareUnlock() {
         if (preparingUnlock || !enabled() || nativeCloud == null || collection == null) return;
         preparingUnlock = true;
@@ -273,6 +343,7 @@ final class NotificationCloudFeature {
     private void leaveKeyguard() {
         screenBlocked = false;
         preparingUnlock = false;
+        if (capsuleResume != null) capsuleResume.confirmUnlock();
         if (!configured && !active) return;
         main.removeCallbacks(refreshTask);
         scheduled = true;
@@ -351,7 +422,7 @@ final class NotificationCloudFeature {
             if (collectionPage != null) collectionPage.close();
             if (active && nativeCloud != null) nativeCloud.update(java.util.List.of(), rules);
             // A successful open stays cleared until the source notification is removed, including across lock/unlock.
-            if (!enabled()) store.clear(); else store.forgetViews();
+            if (!enabled()) { store.clear(); listenerRemovals.clear(); } else store.forgetViews();
             if (actions != null) actions.retainFloatingButtons(java.util.Set.of());
             entries.clear(); newNotificationKeys.clear(); active = false; return;
         }
@@ -360,8 +431,13 @@ final class NotificationCloudFeature {
             Set<String> reminders = newNotificationKeys.isEmpty() ? Set.of() : new HashSet<>();
             java.util.Set<String> liveKeys = new java.util.HashSet<>();
             var live = new ArrayList<StatusBarNotification>();
+            var stillPending = listenerRemovals.isEmpty() ? null : new HashSet<String>();
             for (Object entry : (Collection<?>) Reflect.call(all, collection)) {
                 StatusBarNotification notification = notification(entry);
+                if (listenerRemoved(notification)) {
+                    if (stillPending != null) stillPending.add(notification.getKey());
+                    continue;
+                }
                 live.add(notification);
                 if (NotificationCloudPresentation.summary(notification)) continue;
                 String key = notification.getKey();
@@ -377,6 +453,7 @@ final class NotificationCloudFeature {
                     store.put(key, notification.getPackageName(), notification.getNotification().getChannelId(), notification);
                 }
             }
+            if (stillPending != null) listenerRemovals.keySet().retainAll(stillPending);
             if (historyEnabled()) {
                 history.retainLive(next.keySet());
                 historySeedPending = false;
@@ -448,7 +525,7 @@ final class NotificationCloudFeature {
     boolean canConvertForIcon(Object entry, StatusBarNotification notification) {
         return enabled() && nativeCloud != null && nativeCloud.available() && rules.hideOriginal()
                 && (rules.original() != NotificationCloudRules.Original.COLLECT || collectionSupported())
-                && !store.suppressed(notification.getKey()) && eligible(entry, notification);
+                && !listenerRemoved(notification) && !store.suppressed(notification.getKey()) && eligible(entry, notification);
     }
     boolean convertibleAfterUnlock(Object entry) {
         StatusBarNotification source = notification(entry);

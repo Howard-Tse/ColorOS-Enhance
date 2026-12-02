@@ -42,7 +42,7 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
         if (latency < 0 || latency > 3000) throw new IllegalArgumentException("Unknown visualizer latency");
         delayMs = latency;
         // Read the currently aligned frame before switching only this capture window.
-        engine.capture(pcm); held = levels(options.get()); primed = !held.equals(MediaWaveLevels.SILENT);
+        engine.capture(pcm); held = levels(options.get()); primed = !held.isSilent();
         engine.latencyMs(0);
         if (engine.latencyMs() != 0) throw new IllegalStateException("Capture latency did not settle");
     }
@@ -75,6 +75,11 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
         int actual = engine.samplingRateHz();
         if (actual <= 0 || actual > 192000) throw new IllegalStateException("Unknown capture sampling rate");
         if (spectrum == null || rate != actual || !selected.bands().equals(bands)) {
+            int barCount = selected.bands().count();
+            if (held.size() != barCount) {
+                held = MediaWaveLevels.silent(barCount);
+                primed = false;
+            }
             spectrum = new MediaWaveSpectrum(Math.multiplyExact(actual, 1000), selected.bands());
             rate = actual; bands = selected.bands(); pending.clear();
         }

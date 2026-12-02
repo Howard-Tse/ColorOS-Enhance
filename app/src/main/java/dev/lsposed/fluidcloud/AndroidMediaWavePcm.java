@@ -12,10 +12,11 @@ import java.util.function.Supplier;
 final class AndroidMediaWavePcm {
     private static final UUID TYPE = UUID.fromString("e46b26a0-dddd-11db-8afd-0002a5d5c51b");
     private static final UUID ANY = UUID.fromString("ec7178ec-e5e1-4432-a3f4-4657e6795210"); // EFFECT_TYPE_NULL
+    private static final UUID STOCK = UUID.fromString(AudioFlingerWaveEffects.STOCK_VISUALIZER);
     private AndroidMediaWavePcm() { }
 
     static MediaWaveCapture.Source open(int session, int rate, Supplier<MediaWaveOptions> options,
-                                        Consumer<String> diagnostic) throws Exception {
+                                        Consumer<String> diagnostic, boolean retained) throws Exception {
         if (session <= 0) throw new IllegalArgumentException("Private session required");
         if (rate < 32000 || rate > 192000) throw new IllegalArgumentException("Verified mixer rate required");
         Method set = Reflect.method(AudioEffect.class, "setParameter", int.class, int.class, int.class);
@@ -24,7 +25,9 @@ final class AndroidMediaWavePcm {
         var constructor = AudioEffect.class.getDeclaredConstructor(UUID.class, UUID.class, int.class, int.class);
         constructor.setAccessible(true);
         AudioEffect effect;
-        try { effect = (AudioEffect) constructor.newInstance(TYPE, ANY, 0, session); }
+        // A recovery handle must lose arbitration if another client attached after the snapshot.
+        try { effect = (AudioEffect) constructor.newInstance(TYPE, retained ? STOCK : ANY,
+                retained ? Integer.MIN_VALUE : 0, session); }
         catch (InvocationTargetException error) {
             Throwable cause = error.getCause();
             // A newly advertised AudioTrack can precede its attachable private engine.
@@ -37,7 +40,8 @@ final class AndroidMediaWavePcm {
         boolean configured = false, transferred = false;
         int restoreLatency = -1;
         try {
-            if (!effect.hasControl() || effect.getEnabled()) throw new MediaWaveCapture.NotReady("Visualizer already in use");
+            if (!effect.hasControl() || !retained && effect.getEnabled())
+                throw new MediaWaveCapture.NotReady("Visualizer already in use");
             int[] value = new int[1];
             // Older HIDL implementations cannot read LATENCY. Leave them on the
             // established Visualizer API, without a firmware/version-name guess.
@@ -45,7 +49,9 @@ final class AndroidMediaWavePcm {
             int latency = value[0];
             if (latency < 0 || latency > 3000) return null;
             restoreLatency = latency;
+            if (!effect.hasControl()) throw new MediaWaveCapture.NotReady("Visualizer control changed");
             configured = true;
+            if (retained && effect.getEnabled()) require(effect.setEnabled(false));
             require((int) Reflect.call(set, effect, 0, MediaWaveSpectrum.SIZE));
             require((int) Reflect.call(set, effect, 1, 0)); // NORMALIZED, same as Visualizer.
             require(effect.setEnabled(true));

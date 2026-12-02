@@ -58,14 +58,18 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         checkNumber++;
         approved=null;
         try{
-            var assessment=AudioFlingerWaveRoute.assess(snapshot(),request.uid(),request.session(),
-                    request.allowOutputMix(),request.legacyPrivate(),request.routedToA2dp());
+            String live = snapshot();
+            var assessment = request.session() == 0
+                    ? AudioFlingerWaveRoute.assessForScopedCopy(live, request.uid(), request.routedToA2dp())
+                    : AudioFlingerWaveRoute.assess(live, request.uid(), request.session(),
+                            request.allowOutputMix(), request.legacyPrivate(), request.routedToA2dp());
             presentationOutput=request.output();
             if(presentationOutput==MediaWaveOutput.UNKNOWN)presentationOutput=policyOutput.get();
             if(assessment.route().canOpen())approved=new ApprovedCapture(request,assessment);
             diagnostic.accept("Media wave route check: request="+requestNumber+" check="+checkNumber+" "+assessment.route()+" "+assessment.reason());
             acquisition.accept("route="+assessment.route()+" reason="+assessment.reason()+assessment.output()
-                    +" mode="+(request.legacyPrivate()?"legacy-private": options.get().mixCompatibility()?"protected-with-mix":"protected-private")
+                    +" mode="+(request.session()==0?"scoped-copy":request.legacyPrivate()?"legacy-private":
+                    options.get().mixCompatibility()?"protected-with-mix":"protected-private")
                     +" mix-eligible="+request.allowOutputMix()
                     +" output="+presentationOutput
                     +" output-source="+(request.output()==MediaWaveOutput.UNKNOWN?"media-policy":"track")
@@ -103,17 +107,20 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         ApprovedCapture capture=approved;approved=null;
         if(capture==null || !capture.request().equals(request))throw new MediaWaveCapture.NotReady("Audio route changed");
         boolean outputMix=capture.assessment().route()==MediaWaveCapture.Route.SAFE_OUTPUT_MIX;
+        boolean retainedVisualizer=capture.assessment().route()==MediaWaveCapture.Route.SAFE_RETAINED_VISUALIZER;
         if(outputMix && (!request.allowOutputMix() || !options.get().mixCompatibility()))
             throw new MediaWaveCapture.NotReady("Output mix disabled");
         int pcmRate=capture.assessment().samplingRateHz();
+        int copySession=request.session()==0 ? capture.assessment().matchedSession() : request.session();
         if(host!=null && AndroidMediaWaveLoopback.eligible(request,pcmRate) && !request.equals(copyUnavailable)){
             try{
-                var source=AndroidMediaWaveLoopback.open(host,request,options,reason->{
+                var source=AndroidMediaWaveLoopback.open(host,request,copySession,options,reason->{
                     copyUnavailable=request;
                     acquisition.accept("long-window fallback="+reason);
                 });
                 if(source!=null){
-                    acquisition.accept("capture=session-pcm-copy analysis-rate=48000 mixer-rate="+pcmRate);
+                    acquisition.accept("capture="+(request.session()==0?"verified-uid-session":"session")
+                            +"-pcm-copy analysis-rate=48000 mixer-rate="+pcmRate);
                     return source;
                 }
                 copyUnavailable=request;
@@ -123,6 +130,8 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
                 acquisition.accept("long-window fallback="+unavailable.getClass().getSimpleName());
             }
         }
+        // Without a reported private session, the copy above is the only allowed route.
+        if(request.session()==0)throw new MediaWaveCapture.NotReady("scoped PCM without private session unavailable");
         if(outputMix){
             diagnostic.accept("Media wave capture: compatible output mix");
             MediaWaveCapture.Source source=platformVisualizer(0,null); // Android chooses the music output for session 0.
@@ -134,18 +143,21 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         // broken wrapped capture window. Unsupported older engines keep the API path.
         try {
             MediaWaveCapture.Source fresh = pcmRate > 0
-                    ? AndroidMediaWavePcm.open(request.session(), pcmRate, options, diagnostic) : null;
+                    ? AndroidMediaWavePcm.open(request.session(), pcmRate, options, diagnostic, retainedVisualizer) : null;
             if (fresh != null) {
-                acquisition.accept("capture=private-pcm rate="+pcmRate);
+                acquisition.accept("capture=private-pcm rate="+pcmRate
+                        +(retainedVisualizer?" recovered-retained-visualizer":""));
                 return fresh;
             }
         } catch (MediaWaveCapture.NotReady waiting) {
             throw waiting;
         } catch (Exception | LinkageError unavailable) {
+            if (retainedVisualizer) throw new MediaWaveCapture.NotReady("retained private visualizer unavailable", unavailable);
             diagnostic.accept("Media wave capture: platform Visualizer API (fresh PCM capability unavailable: "
                     + unavailable.getClass().getSimpleName() + ")");
             acquisition.accept("private-pcm unavailable exception="+unavailable.getClass().getSimpleName());
         }
+        if (retainedVisualizer) throw new MediaWaveCapture.NotReady("retained visualizer lacks private PCM support");
         MediaWaveCapture.Source source=platformVisualizer(request.session(),diagnostic);
         acquisition.accept("capture=private-platform-visualizer");
         return source;
@@ -220,7 +232,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
                         catch(RuntimeException ignored){/* Diagnostics cannot fail a valid FFT capture. */}
                         long now=SystemClock.uptimeMillis();inputTrace.read(now,now-began,samples,observed,levels,currentOptions);
                     }else{inputTrace=null;traceWaveform=null;}
-                    if (traceReads > 0 && (--traceReads == 0 || !levels.equals(MediaWaveLevels.SILENT))) {
+                    if (traceReads > 0 && (--traceReads == 0 || !levels.isSilent())) {
                         // Compare the same real FFT under both mappings. Only normalized bar
                         // heights are logged, once per mapping change when diagnostics are enabled.
                         String previous = previousSpectrum == null ? "" : " previous="
@@ -238,7 +250,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
     }
     private static String percentLevels(MediaWaveLevels levels) {
         var values = new java.util.StringJoiner(",", "[", "]");
-        for (int index = 0; index < MediaWaveLevels.COUNT; index++) {
+        for (int index = 0; index < levels.size(); index++) {
             values.add(Integer.toString(Math.round(100 * levels.at(index))));
         }
         return values.toString();

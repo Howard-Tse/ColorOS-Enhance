@@ -35,6 +35,15 @@ public class CloudConfigTest {
         values.put("enabled",false);var disabled=CloudConfig.from(values);
         assertFalse(disabled.hideCapsuleStroke());assertFalse(disabled.hideCapsuleArrows());assertFalse(disabled.skipEmptyCapsule());assertFalse(disabled.dimCardBackground());
     }
+    @Test public void manualCapsuleSelectionIsOptInAndWorksWithoutNotificationConversion() {
+        assertFalse(CloudConfig.from(Map.of("enabled", true)).keepCapsuleSelection());
+        assertFalse(CloudConfig.from(Map.of(CloudConfig.KEEP_CAPSULE_SELECTION, true)).keepCapsuleSelection());
+        var config = CloudConfig.from(Map.of("enabled", true, CloudConfig.KEEP_CAPSULE_SELECTION, true,
+                "notification_cloud_enabled", false));
+        assertTrue(config.keepCapsuleSelection());
+        assertTrue(config.forOrientation(true).keepCapsuleSelection());
+        assertTrue(config.withCapsuleOnTop(true).keepCapsuleSelection());
+    }
     @Test public void malformedExtrasNeverEnableOverridesAndDimIsBounded(){
         var malformed=CloudConfig.from(Map.of("enabled",true,"hide_capsule_stroke","true","card_dim_enabled","true","card_dim_percent","80"));
         assertFalse(malformed.hideCapsuleStroke());assertFalse(malformed.dimCardBackground());assertEquals(30,malformed.extras().dimPercent());

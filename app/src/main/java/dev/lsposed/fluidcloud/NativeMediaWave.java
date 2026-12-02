@@ -1,10 +1,14 @@
 package dev.lsposed.fluidcloud;
 
 import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.Shader;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -15,6 +19,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -28,6 +33,7 @@ final class NativeMediaWave implements AutoCloseable {
     private final MediaWaveFeature feature;
     private final HookEntry module;
     private final Method json, image, completed, draw, pause;
+    private final Class<?> lottieViewType;
     private final Field lottie;
     private final Set<View> roots=Collections.newSetFromMap(new WeakHashMap<>());
     private final MediaWaveTail tail;
@@ -40,7 +46,10 @@ final class NativeMediaWave implements AutoCloseable {
     private final WeakHashMap<Resources,Map<String,MediaWaveStyle>> assets=new WeakHashMap<>();
     private final IdentityHashMap<Drawable,Binding> active=new IdentityHashMap<>();
     private final WeakHashMap<Drawable,Boolean> traced=new WeakHashMap<>();
+    private final Set<Drawable> probedDrawables = Collections.newSetFromMap(new WeakHashMap<>());
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private Bitmap contrastSource;
+    private final Map<Integer, Bitmap> contrastTextures = new HashMap<>();
     private boolean enabled,bootstrapDirty=true;
     NativeMediaWave(HookEntry module,View root,ClassLoader loader,MediaWaveFeature feature)throws ReflectiveOperationException{
         this.module=module;this.feature=feature;
@@ -49,6 +58,7 @@ final class NativeMediaWave implements AutoCloseable {
         visibilityWake=new MediaWaveVisibilityWake(this::observedViews,feature::awaitingVisibility,this::canWake,feature::changed);
         Class<?> view=Reflect.type(loader,"com.oplus.systemui.plugins.shared.template.component.view.CustomLottieView");
         if(!ImageView.class.isAssignableFrom(view))throw new NoSuchMethodException("Unknown voice-print view");
+        lottieViewType = view;
         Class<?> base=view.getSuperclass();Method found=null;Field field=null;
         for(Method method:base.getDeclaredMethods()){
             if(!method.isBridge() && !method.isSynthetic() && method.getReturnType()==void.class
@@ -101,7 +111,10 @@ final class NativeMediaWave implements AutoCloseable {
                     else models.remove(view);
                     // The same ImageView may receive a new composition without replacing its
                     // Drawable. Keep ownership until the new model has been identified.
-                    if(enabled && (previous || models.containsKey(view)))feature.changed();
+                    if (enabled && (previous || models.containsKey(view))) {
+                        prepareWidth(view);
+                        feature.changed();
+                    }
                 }
                 return result;
             }));
@@ -115,8 +128,62 @@ final class NativeMediaWave implements AutoCloseable {
                 if(chain.getThisObject() instanceof ImageView view)loaded(view);
                 return result;
             }));
+            installWidthRebind();
+            installWidthMeasurement();
         }catch(RuntimeException|LinkageError failure){close();throw failure;}
     }
+
+    private void installWidthRebind() {
+        ClassLoader loader = lottieViewType.getClassLoader();
+        String template = "com.oplus.systemui.plugins.shared.template.component.";
+        try {
+            Class<?> binder = Reflect.type(loader, template + "module.p");
+            Class<?> model = Reflect.type(loader, template + "model.L");
+            Field target = Reflect.uniqueField(binder, field -> field.getType() == lottieViewType
+                    && !java.lang.reflect.Modifier.isStatic(field.getModifiers()));
+            Method rebind = Reflect.method(binder, "p", void.class, model);
+            // This binder rewrites the image's stock width before the template measures
+            // the capsule again. Reapply the owned width in the same binding pass.
+            hooks.add(module.hook(rebind).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (enabled && (feature.rendering() || !active.isEmpty())
+                        && Reflect.get(target, chain.getThisObject()) instanceof ImageView view) prepareWidth(view);
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // The bound view's layout listener also works on alternate template contracts.
+        }
+    }
+    private void installWidthMeasurement() {
+        try {
+            Class<?> capsule = Reflect.type(lottieViewType.getClassLoader(),
+                    "com.oplus.systemui.plugins.seedling.capsule.ui.view.CapsuleView");
+            Method measure = Reflect.method(capsule, "onMeasure", void.class, int.class, int.class);
+            if (measure.getDeclaringClass() != capsule) return;
+            hooks.add(module.hook(measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (enabled && (feature.rendering() || !active.isEmpty()) && chain.getThisObject() instanceof View view) {
+                    // The unfold animator captures the native measured width. Its first
+                    // target must already include the waveform width even if the view
+                    // has not drawn or resumed audio since leaving the foreground app.
+                    for (ImageView model : new ArrayList<>(models.keySet()))
+                        if (containingCapsule(model) == view) prepareWidth(model);
+                }
+                return chain.proceed();
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Exact-model bind and the layout listener remain available.
+        }
+    }
+
+    private void prepareWidth(ImageView view) {
+        if (containingCapsule(view) == null) return;
+        Drawable drawable = view.getDrawable();
+        if (drawable == null || !matches(view, drawable)) return;
+        Binding binding = active.get(drawable);
+        if (binding == null && feature.rendering()) binding = bind(view, drawable);
+        if (binding != null && binding.view == view) binding.applyWidth();
+    }
+
     void enabled(boolean value){
         if(enabled==value)return;enabled=value;
         if(value){
@@ -132,7 +199,13 @@ final class NativeMediaWave implements AutoCloseable {
                     }
                     // Native rebinds can draw before the posted state refresh. Bind in this
                     // very draw to prevent one frame of the original decorative animation.
-                    if(binding==null && target!=null && (feature.rendering() || tail.frame(target)!=null) && capsule(target))binding=bind(target,drawable);
+                    if (binding == null && target != null && (feature.rendering() || tail.frame(target) != null)
+                            && capsule(target)) {
+                        // Composition completion can race the first draw of a replacement
+                        // view. Reuse the native cache's identity check once for this drawable.
+                        if (!models.containsKey(target) && probedDrawables.add(drawable)) identify(target);
+                        binding = bind(target, drawable);
+                    }
                     if(binding!=null && capsule(binding.view)){
                         // Native media refreshes may restart the decorative clock.
                         // Stop only this specific waveform, never a capsule geometry animator.
@@ -158,6 +231,8 @@ final class NativeMediaWave implements AutoCloseable {
             });
         }else{
             visibilityWake.clear();
+            contrastSource = null;
+            contrastTextures.clear();
             try{restore();}finally{if(drawHook!=null){drawHook.unhook();drawHook=null;}}
         }
     }
@@ -197,7 +272,13 @@ final class NativeMediaWave implements AutoCloseable {
     private void loaded(ImageView view){
         bootstrapDirty=true;
         if(!models.containsKey(view))identify(view);
-        if(models.containsKey(view)){rememberRoot(view);if(enabled)feature.changed();}
+        if(models.containsKey(view)){
+            rememberRoot(view);
+            if(enabled){
+                prepareWidth(view);
+                feature.changed();
+            }
+        }
     }
     private void bootstrap(View node){
         if(node instanceof ImageView view)identify(view);
@@ -217,10 +298,12 @@ final class NativeMediaWave implements AutoCloseable {
         return MediaWaveViewVisibility.eligible(view,false,feature::visible);
     }
     static boolean capsule(ImageView view){
-        if(view==null || !view.isAttachedToWindow())return false;
-        for(View node=view;node!=null;node=node.getParent() instanceof View parent?parent:null)
-            if(node.getClass().getSimpleName().equals("CapsuleView"))return true;
-        return false;
+        return view != null && view.isAttachedToWindow() && containingCapsule(view) != null;
+    }
+    private static View containingCapsule(View view) {
+        for (View node = view; node != null; node = node.getParent() instanceof View parent ? parent : null)
+            if (node.getClass().getSimpleName().equals("CapsuleView")) return node;
+        return null;
     }
     boolean present(){
         tail.clear(); // A newly validated presentation takes ownership from an outgoing snapshot.
@@ -232,7 +315,15 @@ final class NativeMediaWave implements AutoCloseable {
             Drawable original=view.getDrawable();
             // A composition must have finished loading; never replace an image or fallback drawable.
             if(original==null || original!=Reflect.get(lottie,view) || !(original instanceof Animatable animation))continue;
-            if(!active.containsKey(original) && bind(view,original)!=null){view.invalidate();feature.pixels(view);}
+            Binding existing = active.get(original);
+            if (existing != null && existing.view == view) existing.applyWidth();
+            else {
+                Binding binding = bind(view, original);
+                if (binding == null) continue;
+                binding.applyWidth();
+                view.invalidate();
+                feature.pixels(view);
+            }
         }
         return !active.isEmpty();
     }
@@ -241,10 +332,15 @@ final class NativeMediaWave implements AutoCloseable {
     }
     private Binding bind(ImageView view,Drawable drawable){
         if(!lottie.getDeclaringClass().isInstance(view) || !matches(view,drawable) || !(drawable instanceof Animatable animation))return null;
-        active.entrySet().removeIf(entry->entry.getValue().view==view && entry.getKey()!=drawable);
+        restoreView(view, false);
         MediaWaveStyle style=assetStyle(view,models.get(view));
         Binding binding=new Binding(view,drawable,animation.isRunning(),style);active.put(drawable,binding);
+        binding.resize();
         Reflect.call(pause,drawable);return binding;
+    }
+    void reconfigure() {
+        for (Binding binding : active.values()) binding.resize();
+        invalidate();
     }
     void invalidate(){
         for(Binding binding:active.values()){
@@ -271,6 +367,7 @@ final class NativeMediaWave implements AutoCloseable {
         if(forgetTail)tail.forget(view);
         for(var entry:new ArrayList<>(active.entrySet()))if(entry.getValue().view==view){
             Binding binding=entry.getValue();active.remove(entry.getKey());
+            binding.restoreWidth();
             if(view.isAttachedToWindow() && view.getDrawable()==binding.original){
                 if(binding.wasRunning && feature.resumeOem() && binding.original instanceof Animatable animation)animation.start();
                 view.invalidate();feature.pixels(view);
@@ -295,27 +392,132 @@ final class NativeMediaWave implements AutoCloseable {
         }
         return known.get(json);
     }
-    private final class Binding{
+    private Bitmap artworkTexture(Bitmap source, int fillOpacity) {
+        if (source != contrastSource) {
+            contrastSource = source;
+            contrastTextures.clear();
+        }
+        return source == null ? null : contrastTextures.computeIfAbsent(fillOpacity,
+                alpha -> MediaWaveArtwork.brightenForBlack(source, alpha));
+    }
+
+    private final class Binding implements View.OnLayoutChangeListener {
         final ImageView view;final Drawable original;final boolean wasRunning;final MediaWaveStyle style;
-        Binding(ImageView view,Drawable original,boolean running,MediaWaveStyle style){this.view=view;this.original=original;wasRunning=running;this.style=style;}
+        final float maximumHeight;
+        private final int steadyArtworkOpacity;
+        private final MediaWaveViewWidth width;
+        private Bitmap artwork;
+        private BitmapShader artworkShader;
+        private final Rect artworkBounds = new Rect();
+        private final Matrix artworkTransform = new Matrix();
+        private boolean resizeQueued;
+        Binding(ImageView view,Drawable original,boolean running,MediaWaveStyle style){
+            this.view=view;this.original=original;wasRunning=running;this.style=style;
+            width = new MediaWaveViewWidth(view);
+            steadyArtworkOpacity = style.bars().getFirst().alpha(Color.WHITE, 255);
+            view.addOnLayoutChangeListener(this);
+            float highest = 0;
+            for (var bar : style.bars()) highest = Math.max(highest, bar.max());
+            maximumHeight = highest;
+        }
+
+        @Override public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                int oldLeft, int oldTop, int oldRight, int oldBottom) {
+            resize();
+        }
+
+        void resize() {
+            if (resizeQueued || !width.needsUpdate(desiredWidth())) return;
+            resizeQueued = true;
+            view.post(() -> {
+                resizeQueued = false;
+                if (active.get(original) != this || !matches(view, original)) return;
+                applyWidth();
+            });
+        }
+
+        private int desiredWidth() {
+            var look = feature.appearance();
+            float density = view.getResources().getDisplayMetrics().density;
+            float bars = look.count() * look.widthTenths() * (look.spring() ? 1.145f : 1f);
+            float gaps = (look.count() - 1) * look.gapTenths();
+            return Math.max(1, Math.round(density * Math.min(96, 4 + (bars + gaps) / 10)));
+        }
+
+        void applyWidth() {
+            int desired = desiredWidth();
+            if (width.needsUpdate(desired)) width.apply(desired);
+        }
+
+        void restoreWidth() {
+            view.removeOnLayoutChangeListener(this);
+            width.restore();
+        }
+
         void draw(Canvas canvas,Drawable drawable){
             Rect bounds=drawable.getBounds();if(bounds.isEmpty())return;
-            float sx=bounds.width()/style.width(),sy=bounds.height()/style.height();
-            paint.setColorFilter(drawable.getColorFilter()!=null?drawable.getColorFilter():view.getColorFilter());
+            var look = feature.appearance();
             MediaWaveLevels frozen=tail.frame(view);
-            for(int i=0;i<MediaWaveLevels.COUNT;i++){
-                var bar=style.bars().get(i);
-                int tint=view.getImageTintList()==null?Color.rgb(Color.red(bar.color()),Color.green(bar.color()),Color.blue(bar.color()))
-                        :view.getImageTintList().getColorForState(view.getDrawableState(),bar.color()|0xff000000);
-                paint.setColor(tint);paint.setAlpha(bar.alpha(tint,drawable.getAlpha()));
-                float width=bar.width()*sx,height=bar.height(frozen==null?feature.level(i):frozen.at(i))*sy;
-                float left=bounds.left+bar.x()*sx-width/2,center=bounds.top+bar.y()*sy;
-                canvas.drawRoundRect(left,center-height/2,left+width,center+height/2,width/2,bar.width()*sy/2,paint);
+            int count = frozen == null ? look.count() : frozen.size();
+            var base = style.bars().get(0);
+            BitmapShader cover = coverShader(bounds);
+            paint.setShader(cover);
+            int color;
+            if (cover == null) {
+                paint.setColorFilter(drawable.getColorFilter() != null ? drawable.getColorFilter() : view.getColorFilter());
+                color = view.getImageTintList() == null ? base.color() | 0xff000000
+                        : view.getImageTintList().getColorForState(view.getDrawableState(), base.color() | 0xff000000);
+            } else {
+                paint.setColorFilter(null);
+                color = Color.WHITE;
             }
+            paint.setColor(color);
+            paint.setAlpha(base.alpha(color, drawable.getAlpha()));
+            float density = view.getResources().getDisplayMetrics().density;
+            float breath = look.spring() ? 1.145f : 1f;
+            float barWidth = density * look.widthTenths() / 10;
+            float gap = density * look.gapTenths() / 10;
+            float fullWidth = count * barWidth * breath + (count - 1) * gap;
+            float fit = Math.min(1, Math.max(1, bounds.width() - 2 * density) / fullWidth);
+            barWidth *= fit;
+            float step = barWidth * breath + gap * fit;
+            float first = bounds.exactCenterX() - step * (count - 1) / 2;
+            float tall = maximumHeight * bounds.height() / style.height();
+            float shortBar = Math.min(tall, barWidth);
+            for (int i=0;i<count;i++) {
+                float level = frozen == null ? feature.level(i) : frozen.at(i);
+                float width = barWidth * (1 + (breath - 1) * level);
+                float height = shortBar + (tall - shortBar) * level;
+                float x = first + i * step, y = bounds.exactCenterY();
+                float radius = Math.min(width, height) / 2;
+                canvas.drawRoundRect(x - width/2, y - height/2, x + width/2, y + height/2, radius, radius, paint);
+            }
+            if (cover != null) paint.setShader(null);
             feature.waveformDrawn(frozen!=null);
+        }
+
+        private BitmapShader coverShader(Rect bounds) {
+            Bitmap current = feature.artwork();
+            if (current != artwork) {
+                artwork = current;
+                Bitmap texture = artworkTexture(current, steadyArtworkOpacity);
+                artworkShader = texture == null ? null
+                        : new BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                if (artworkShader != null) artworkShader.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+                artworkBounds.setEmpty();
+            }
+            if (artworkShader != null && !artworkBounds.equals(bounds)) {
+                artworkBounds.set(bounds);
+                artworkTransform.setScale(bounds.width() / (float) current.getWidth(),
+                        bounds.height() / (float) current.getHeight());
+                artworkTransform.postTranslate(bounds.left, bounds.top);
+                artworkShader.setLocalMatrix(artworkTransform);
+            }
+            return artworkShader;
         }
     }
     @Override public void close(){
         visibilityWake.clear();enabled(false);for(var hook:hooks)hook.unhook();hooks.clear();models.clear();assets.clear();roots.clear();
+        probedDrawables.clear();
     }
 }

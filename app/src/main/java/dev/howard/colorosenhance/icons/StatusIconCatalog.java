@@ -69,14 +69,18 @@ public final class StatusIconCatalog {
         unique.addAll(slots);
         List<SettingsCatalog.Item> result = new ArrayList<>();
         result.add(new SettingsCatalog.Item("图标排序","order_enabled","自定义状态栏图标排序",
-                "可调整系统图标在状态栏两侧的顺序。左侧可调整通知图标的位置，时钟和电池沿用系统位置。下拉后的左侧系统图标排在运营商名称之后。",
+                "可调整系统图标在状态栏两侧的顺序。左侧可调整通知图标的位置，时钟和电池在排序列表中固定。下拉后的左侧系统图标排在运营商名称之后。",
                 false,null,0,0,0,1,1,"",null,null));
+        result.add(new SettingsCatalog.Item("通知图标", StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT, "空间不足时显示通知数量",
+                "通知图标放不下时，在省略点的位置显示系统统计的通知总数。",
+                false, null, 0, 0, 0, 1, 1, "", null, null));
         result.add(new SettingsCatalog.Item("锁屏", "keyguard_follow", "锁屏沿用图标隐藏规则",
                 "锁屏状态栏也遵循系统隐藏设置、蓝牙显示条件和“仅下拉后显示”选择。仅下拉图标在展开面板时显示；不影响锁屏大时钟和息屏。关闭后恢复锁屏原生处理。",
                 true, null, 0, 0, 0, 1, 1, "", null, null));
         result.add(new SettingsCatalog.Item("高清通话", "force_hd_home", "普通状态栏显示高清通话",
                 "解除系统默认仅在下拉面板显示 VoLTE 的限制；仍需当前网络支持，且系统设置未关闭该图标。若同时开启 VoLTE 的“仅下拉后显示”，则以下方设置为准。",
                 false, null, 0, 0, 0, 1, 1, "", null, null));
+        result.addAll(appearanceItems());
         for (String slot : unique) if (StatusIconConfig.validSlot(slot)) {
             String title = LABELS.getOrDefault(slot, "系统图标（" + slot + "）");
             result.add(new SettingsCatalog.Item("仅下拉后显示", StatusIconConfig.PREFIX + slot, title,
@@ -87,6 +91,24 @@ public final class StatusIconCatalog {
         }
         return List.copyOf(result);
     }
+    public static List<SettingsCatalog.Item> appearanceItems() {
+        var settings = StatusBarAppearance.Setting.values();
+        var items = new ArrayList<SettingsCatalog.Item>(settings.length);
+        String[] titles = {"字重", "字号", "水平偏移", "垂直偏移", "时钟后间距",
+                "系统图标间距", "通知图标区间距", "通知图标大小"};
+        String[] descriptions = {"0 跟随系统。数值越大，数字越粗。", "100% 为系统字号。",
+                "负值向左，正值向右。", "负值向上，正值向下。", "调整时钟与后方第一项的距离。",
+                "调整系统图标之间的距离。缩小时保留防重叠空间。", "调整通知图标区与相邻系统图标的距离。",
+                "按原有位置缩放通知图标。"};
+        for (int i = 0; i < settings.length; i++) {
+            var setting = settings[i];
+            items.add(new SettingsCatalog.Item(i < 4 ? "时钟" : "图标尺寸与间距", setting.key, titles[i],
+                    descriptions[i], false, setting.key, setting.stock, setting.min, setting.max,
+                    setting.step, 1, setting.unit, null, null));
+        }
+        return List.copyOf(items);
+    }
+
     /** Known ColorOS 16/17 inventory: the ringer policy writes silent/vibrate to volume. */
     public static boolean usesColorOsRingerSlot(Collection<String> slots){
         return usesColorOsRingerSlot(slots,android.os.Build.VERSION.SDK_INT);
