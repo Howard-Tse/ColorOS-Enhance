@@ -304,6 +304,107 @@ public class HomeIconOrderTest {
             assertTrue(f.icons.getClipChildren());assertTrue(f.failures.isEmpty());
         }
     }
+    @Test public void leftNotificationBudgetKeepsWholeScaledIconsAndRespectsEarlierSlots() throws Exception {
+        try (var f = new Fixture()) {
+            f.adapter.notificationDrawing(true);
+            f.adapter.notificationReflow(NotificationIconContainer.class.getMethod("updateState"));
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true, "clock_gap_dp", 2,
+                    "notification_icon_size_percent", 120, IconOrder.KEY,
+                    new IconOrder(List.of("wifi", IconOrder.NOTIFICATIONS), List.of("mobile")).encode()));
+            var capsule = new CapsuleView(f.activity.get());
+            f.root.addView(capsule);
+            capsule.layout(156, 0, 844, 40);
+            var notification = new View(f.activity.get());
+            f.notifications.addView(notification);
+            notification.layout(0, 0, 24, 32);
+            f.adapter.refresh();
+            assertTrue(f.adapter.target(f.wifi).visible());
+            assertTrue(f.adapter.notificationFits(f.notifications, notification));
+            notification.setTranslationX(10);
+            assertFalse(f.adapter.notificationFits(f.notifications, notification));
+            capsule.layout(111, 0, 889, 40);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(f.adapter.target(f.wifi).visible());
+            assertEquals(0, f.adapter.notificationWidth(f.notifications, 50));
+            assertFalse(f.adapter.notificationFits(f.notifications, notification));
+        }
+    }
+    @Test public void returningCapsuleAllocatesRingerBeforeBothFormsOfNotificationCount() throws Exception {
+        try (var f = new Fixture()) {
+            var area = new FrameLayout(f.activity.get());
+            var badge = new NotificationBadgeView(f.activity.get());
+            f.leftRow.removeView(f.notifications);
+            f.notifications.setTag(null);
+            area.setTag("notification_icon_area");
+            area.addView(f.notifications);
+            area.addView(badge);
+            f.leftRow.addView(area);
+            area.layout(70, 0, 120, 40);
+            f.notifications.layout(0, 0, 50, 40);
+            badge.layout(0, 0, 16, 32);
+            var ringer = new NativeIcon(f.activity.get(), "mute");
+            f.icons.addView(ringer);
+            ringer.layout(0, 0, 30, 40);
+            var capsule = new CapsuleView(f.activity.get());
+            f.root.addView(capsule);
+            capsule.layout(123, 0, 877, 40);
+            capsule.setVisibility(View.INVISIBLE);
+            var visibility = new IconVisibility(() -> StatusIconConfig.from(f.prefs));
+            visibility.ordering(f.adapter);
+            visibility.seamless(true);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true, IconOrder.KEY,
+                    new IconOrder(List.of("mute", IconOrder.NOTIFICATIONS), List.of("wifi", "mobile")).encode()));
+            f.adapter.refresh();
+            assertTrue(f.adapter.target(ringer).visible());
+            assertEquals(1, visibility.transform(area, badge).alpha(), 0);
+
+            // Native layout can hide the right-side source as the capsule returns.
+            ringer.setVisibility(View.INVISIBLE);
+            capsule.setVisibility(View.VISIBLE);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertNotNull(f.adapter.target(ringer));
+            assertFalse(f.adapter.target(ringer).visible());
+            assertTrue(f.adapter.overflowedOnLeft(ringer));
+            assertEquals(0, f.adapter.notificationWidth(f.notifications, 50));
+            assertEquals(0, visibility.transform(area, badge).alpha(), 0);
+            assertEquals(0, visibility.mirrored(badge).alpha(), 0);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(0, visibility.transform(area, badge).alpha(), 0);
+
+            capsule.layout(135, 0, 865, 40);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(f.adapter.target(ringer).visible());
+            assertEquals(0, visibility.transform(area, badge).alpha(), 0);
+            capsule.setVisibility(View.INVISIBLE);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(1, visibility.transform(area, badge).alpha(), 0);
+        }
+    }
+    @Test public void lockExitRestoresPreviouslyCoveredLeftSlotsWithoutWaitingForNativeAddAnimation() throws Exception {
+        try (var f = new Fixture()) {
+            f.adapter.notificationDrawing(true);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true, IconOrder.KEY,
+                    new IconOrder(List.of("wifi", IconOrder.NOTIFICATIONS), List.of("mobile")).encode()));
+            var bounds = new dev.lsposed.fluidcloud.StatusBarCapsuleBounds();
+            var update = IconReflection.method(bounds.getClass(), "update", View.class, View.class,
+                    android.graphics.RectF.class, boolean.class);
+            update.invoke(bounds, f.root, f.root, new android.graphics.RectF(110, 0, 890, 40), true);
+            f.adapter.refresh();
+            assertTrue(f.adapter.overflowedOnLeft(f.wifi));
+            f.icons.animationPasses.clear();
+            try {
+                update.invoke(bounds, f.root, f.root, new android.graphics.RectF(480, 0, 520, 40), true);
+                f.root.getViewTreeObserver().dispatchOnGlobalLayout();
+                // A native hook can query the new geometry before the actual draw.
+                assertTrue(f.adapter.target(f.wifi).visible());
+                f.root.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(List.of(false), f.icons.animationPasses);
+                assertTrue(f.icons.mIsEnableAnimation);
+            } finally {
+                update.invoke(bounds, f.root, f.root, null, false);
+            }
+        }
+    }
     @Test public void dynamicNativeSlotsAreDiscoveredAndRemovedWithoutRestoringUnchangedSources()throws Exception{
         try(var f=new Fixture()){
             f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,IconOrder.KEY,new IconOrder(List.of("mute","clock"),List.of("wifi","mobile","battery")).encode()));
@@ -678,6 +779,81 @@ public class HomeIconOrderTest {
         assertTrue(ShadeIconOrder.positions(order,cells,200,359,8).isEmpty());
     }
 
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void panelSwitchUsesTheCarrierBeforeTheIncomingIconRowIsReady() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+
+            var context = f.activity.get();
+            var panel = new FrameLayout(context);
+            var right = new NativeGroup(context);
+            var wifi = new NativeIcon(context, "wifi");
+            var mobile = new NativeIcon(context, "mobile");
+            var carrier = new TextView(context);
+            var mirror = new Mirror(context, f.icons);
+            panel.addView(carrier);
+            panel.addView(right);
+            panel.addView(mirror);
+            right.addView(wifi);
+            right.addView(mobile);
+            f.root.addView(panel);
+            panel.layout(0, 0, 1000, 100);
+            carrier.setText("Carrier");
+            carrier.measure(View.MeasureSpec.makeMeasureSpec(260, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY));
+            carrier.layout(20, 20, 280, 60);
+            carrier.setPivotX(0);
+            carrier.setScaleX(.8f);
+            carrier.setTranslationX(14);
+            carrier.setTranslationY(10);
+            right.layout(125, 0, 130, 40);
+            right.setTranslationX(500);
+            wifi.layout(0, 0, 30, 40);
+            mobile.layout(35, 0, 75, 40);
+            mirror.layout(500, 0, 920, 40);
+            wifi.setBackgroundColor(android.graphics.Color.WHITE);
+
+            var shade = new ShadeIconOrder(() -> StatusIconConfig.from(f.prefs), f.adapter, view -> 1f, f.failures::add);
+            shade.group(right, new NativeIconPolicy(List.of(), true));
+            for (var icon : List.of(wifi, mobile)) shade.icon(icon, icon.slot,
+                    NativeIcon.class.getMethod("isIconVisible"), NativeIcon.class.getMethod("isIconBlocked"));
+            shade.register(right, carrier, mirror, Mirror.class.getMethod("getMView"), true, () -> false);
+            shade.controlsFraction(mirror, 0);
+            var switching = new java.util.concurrent.atomic.AtomicBoolean(true);
+            shade.nativeSwitch(switching::get);
+            assertTrue(shade.suppressed(wifi));
+            assertFalse(shade.suppressed(mobile));
+
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            int[] location = new int[2];
+            carrier.getLocationOnScreen(location);
+            float gap = 4 * carrier.getResources().getDisplayMetrics().density;
+            float end = location[0] + .8f * (carrier.getLayout().getLineRight(0) + gap);
+            wifi.getLocationOnScreen(location);
+            assertEquals(end, location[0] + shade.offset(wifi), .01f);
+            assertPanelPixel(panel, Math.round(end) + 4, 50, true);
+
+            carrier.setVisibility(View.INVISIBLE);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertNull(shade.offset(wifi));
+            assertTrue(shade.suppressed(wifi));
+            assertPanelPixel(panel, Math.round(end) + 4, 50, false);
+            switching.set(false);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(shade.suppressed(wifi));
+            assertTrue(f.failures.isEmpty());
+        }
+    }
+
+    private static void assertPanelPixel(View view, int x, int y, boolean visible) {
+        var bitmap = android.graphics.Bitmap.createBitmap(1000, 100, android.graphics.Bitmap.Config.ARGB_8888);
+        view.draw(new android.graphics.Canvas(bitmap));
+        assertEquals(visible ? 255 : 0, android.graphics.Color.alpha(bitmap.getPixel(x, y)));
+        bitmap.recycle();
+    }
+
     public static final class Mirror extends View {
         private final View source;
         Mirror(android.content.Context context,View source){super(context);this.source=source;}
@@ -732,6 +908,9 @@ public class HomeIconOrderTest {
         int updates;
         NotificationIconContainer(android.content.Context context) { super(context); }
         public void updateState() { updates++; }
+    }
+    private static final class NotificationBadgeView extends View {
+        NotificationBadgeView(android.content.Context context) { super(context); }
     }
     private static final class CapsuleView extends View {
         CapsuleView(android.content.Context context) { super(context); }

@@ -52,6 +52,23 @@ public class MediaWaveCaptureTest {
         var f=new Fixture();f.backend.warmupReads=100;f.capture.request(A);f.clock.next();
         f.clock.time=3501;f.clock.next();assertEquals(1,f.fallbacks);assertEquals(1,f.backend.closes);assertTrue(f.clock.tasks.isEmpty());
     }
+    @Test public void aTransientReadSignalsDecayOnceThenResumesPublishing() {
+        var clock = new Clock();
+        var backend = new Backend();
+        var events = new ArrayList<String>();
+        var capture = new MediaWaveCapture(clock, backend, (ticket, levels) -> events.add("sample"),
+                (ticket, reason) -> events.add("fallback"), error -> fail(error.toString()),
+                request -> 0, ticket -> events.add("rest"));
+        capture.request(A);
+        clock.next();
+        assertEquals(List.of("sample"), events);
+        backend.transientReads = 2;
+        clock.next();
+        clock.next();
+        assertEquals(List.of("sample", "rest"), events);
+        clock.next();
+        assertEquals(List.of("sample", "rest", "sample"), events);
+    }
     @Test public void cancellationDuringWarmupReleasesWithoutPublishingAnOldFrame(){
         var f=new Fixture();f.backend.warmupReads=100;f.capture.request(A);f.clock.next();
         f.capture.request(null);while(!f.clock.tasks.isEmpty())f.clock.next();assertEquals(0,f.outputs);assertEquals(1,f.backend.closes);
@@ -171,16 +188,16 @@ public class MediaWaveCaptureTest {
         f.capture.interval(-1);f.clock.next();assertEquals(20,f.clock.delays.getFirst().longValue());
         f.capture.request(null);while(!f.clock.tasks.isEmpty())f.clock.next();assertEquals(1,f.backend.closes);
     }
-    @Test public void explicitlyUnsafeRouteRestoresOemImmediatelyBeforeItsFirstReadOnlyRecheck(){
+    @Test public void unverifiedRouteDoesNotReplaceTheRendererDuringReadOnlyRecheck(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);f.clock.next();
-        assertEquals(0,f.backend.opens);assertEquals(0,f.backend.reads);assertEquals(1,f.backend.checks);assertEquals(1,f.fallbacks);
+        assertEquals(0,f.backend.opens);assertEquals(0,f.backend.reads);assertEquals(1,f.backend.checks);assertEquals(0,f.fallbacks);
         assertEquals(1,f.clock.tasks.size());assertEquals(180,f.clock.delays.getFirst().longValue());
     }
     @Test public void unsafeRouteCanBecomeSafeWithoutAnotherRequestOrSwitchChange(){
         var f=new Fixture();f.backend.unsafe=true;long ticket=f.capture.request(A);f.clock.next();
         f.backend.unsafe=false;f.clock.next();
         assertEquals(ticket,f.capture.generation());assertEquals(2,f.backend.checks);assertEquals(1,f.backend.opens);
-        assertEquals(1,f.outputs);assertEquals(1,f.fallbacks);
+        assertEquals(1,f.outputs);assertEquals(0,f.fallbacks);
     }
     @Test public void persistentUnsafeRouteHasOnlySixReadOnlyChecksAndNoEffectOrResidualTask(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);while(!f.clock.tasks.isEmpty())f.clock.next();
@@ -210,7 +227,7 @@ public class MediaWaveCaptureTest {
 
     @Test public void releasingAnOccupiedEffectCanResumeTheSamePlayingTrack(){
         var f=new Fixture();f.backend.effectBusy=true;long ticket=f.capture.request(A);f.clock.next();f.clock.next();
-        assertEquals(2,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(1,f.fallbacks);
+        assertEquals(2,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(0,f.fallbacks);
         f.backend.effectBusy=false;f.clock.next();
         assertEquals(ticket,f.capture.generation());assertEquals(1,f.backend.opens);assertEquals(1,f.outputs);
     }
@@ -233,15 +250,15 @@ public class MediaWaveCaptureTest {
     @Test public void cancellingUnsafeRecoveryPreventsEveryRemainingRouteRecheck(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);f.clock.next();
         f.capture.request(null);while(!f.clock.tasks.isEmpty())f.clock.next();
-        assertEquals(1,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(1,f.fallbacks);assertTrue(f.clock.tasks.isEmpty());
+        assertEquals(1,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(0,f.fallbacks);assertTrue(f.clock.tasks.isEmpty());
     }
     @Test public void unsafeRouteVisibilityChangesNeitherRearmItsBudgetNorClearItsFailedKey(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);f.clock.next();
         f.capture.request(null);while(!f.clock.tasks.isEmpty())f.clock.next();
         f.capture.request(A);f.clock.next();assertEquals(360,f.clock.delays.getFirst().longValue());
-        while(!f.clock.tasks.isEmpty())f.clock.next();assertEquals(6,f.backend.checks);assertEquals(2,f.fallbacks);
+        while(!f.clock.tasks.isEmpty())f.clock.next();assertEquals(6,f.backend.checks);assertEquals(1,f.fallbacks);
         f.capture.request(null);f.clock.next();f.backend.unsafe=false;f.capture.request(A);f.clock.next();
-        assertEquals(6,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(3,f.fallbacks);assertTrue(f.clock.tasks.isEmpty());
+        assertEquals(6,f.backend.checks);assertEquals(0,f.backend.opens);assertEquals(2,f.fallbacks);assertTrue(f.clock.tasks.isEmpty());
     }
     @Test public void unsafeRouteAndTransientReadsShareOneFiniteRecoveryBudget(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);f.clock.next();
@@ -253,9 +270,9 @@ public class MediaWaveCaptureTest {
     }
     @Test public void recoveredUnsafeRouteCanRestoreOemAgainIfItsLaterReadFails(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);f.clock.next();
-        f.backend.unsafe=false;f.clock.next();assertEquals(1,f.outputs);assertEquals(1,f.fallbacks);
+        f.backend.unsafe=false;f.clock.next();assertEquals(1,f.outputs);assertEquals(0,f.fallbacks);
         f.backend.readable=false;f.clock.next();
-        assertEquals(1,f.backend.closes);assertEquals(2,f.fallbacks);assertTrue(f.clock.tasks.isEmpty());
+        assertEquals(1,f.backend.closes);assertEquals(1,f.fallbacks);assertTrue(f.clock.tasks.isEmpty());
     }
     @Test public void replacingAnUnsafeRequestCannotOpenItsOldPendingRoute(){
         var f=new Fixture();f.backend.unsafe=true;f.capture.request(A);f.clock.next();

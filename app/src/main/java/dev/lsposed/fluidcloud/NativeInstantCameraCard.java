@@ -87,6 +87,9 @@ final class NativeInstantCameraCard {
         return type.isInstance(view.getParent()) && Reflect.call(current, view.getParent()) == view
                 && Boolean.TRUE.equals(Reflect.call(expanded, view.getParent()));
     }
+    View collapsedView(ViewGroup container) {
+        return Boolean.TRUE.equals(Reflect.call(expanded, container)) ? null : (View) Reflect.call(current, container);
+    }
     void applySpacing(ViewGroup container) {
         if (!cards.spacing.adjustsCard()) return;
         View body = (View) Reflect.call(current, container);

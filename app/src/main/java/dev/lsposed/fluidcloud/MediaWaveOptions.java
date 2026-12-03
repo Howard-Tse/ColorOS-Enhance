@@ -4,7 +4,8 @@ import java.util.Map;
 
 public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attackMs, int releaseMs,
                                boolean holdPaused, MediaWaveBands bands, boolean mixCompatibility, boolean legacyPrivate,
-                               int bluetoothDelayMs, int wiredDelayMs, int speakerDelayMs, Appearance appearance) {
+                               int bluetoothDelayMs, int wiredDelayMs, int speakerDelayMs, Appearance appearance,
+                               boolean restOnFailure) {
     public record Appearance(int count, int widthTenths, int gapTenths, boolean albumTint,
                              boolean spring, int springMs, int dampingPercent) {
         public static final int MAX_COUNT = MediaWaveBands.MAX_COLUMNS;
@@ -30,6 +31,7 @@ public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attac
     }
     public static final String MIX_COMPATIBILITY_KEY = "wave_mix_compatibility";
     public static final String LEGACY_PRIVATE_KEY = "wave_legacy_private";
+    public static final String REST_ON_FAILURE_KEY = "wave_rest_on_failure";
     public static final String BLUETOOTH_DELAY_KEY = "wave_bluetooth_delay_ms";
     public static final String WIRED_DELAY_KEY = "wave_wired_delay_ms";
     public static final String SPEAKER_DELAY_KEY = "wave_speaker_delay_ms";
@@ -57,7 +59,7 @@ public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attac
     public MediaWaveOptions(int intervalMs, int sensitivityPercent, int attackMs, int releaseMs,
                             boolean holdPaused, MediaWaveBands bands) {
         this(intervalMs, sensitivityPercent, attackMs, releaseMs, holdPaused, bands, false, false,
-                DEFAULT_BLUETOOTH_DELAY_MS, 0, 0, Appearance.DEFAULTS);
+                DEFAULT_BLUETOOTH_DELAY_MS, 0, 0, Appearance.DEFAULTS, true);
     }
 
     public MediaWaveOptions {
@@ -85,7 +87,8 @@ public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attac
                 Boolean.TRUE.equals(values.get(MIX_COMPATIBILITY_KEY)), Boolean.TRUE.equals(values.get(LEGACY_PRIVATE_KEY)),
                 number(values, BLUETOOTH_DELAY_KEY, DEFAULTS.bluetoothDelayMs()),
                 number(values, WIRED_DELAY_KEY, DEFAULTS.wiredDelayMs()),
-                number(values, SPEAKER_DELAY_KEY, DEFAULTS.speakerDelayMs()), appearance);
+                number(values, SPEAKER_DELAY_KEY, DEFAULTS.speakerDelayMs()), appearance,
+                !Boolean.FALSE.equals(values.get(REST_ON_FAILURE_KEY)));
     }
 
     int displayDelayMs(MediaWaveOutput output) {

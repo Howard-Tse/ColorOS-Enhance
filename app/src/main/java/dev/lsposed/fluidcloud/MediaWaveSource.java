@@ -46,6 +46,15 @@ final class MediaWaveSource {
 
     Context context(Object owner) { return (Context) Reflect.get(context, owner); }
 
+    String playerId(Object player) {
+        return data.isInstance(player) ? (String) Reflect.call(playerId, player) : null;
+    }
+
+    boolean singlePlayer(Object owner) {
+        return owner != null && (mediaList == null || Reflect.get(mediaList, owner) instanceof List<?> list
+                && list.size() == 1);
+    }
+
     Object selected(Object owner) {
         Object entries;
         if (legacyUpdate != null) {

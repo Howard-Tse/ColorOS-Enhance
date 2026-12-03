@@ -22,15 +22,14 @@ final class IconOrderPlan {
         List<Cell> sorted=new ArrayList<>();
         for(String slot:slots)for(Cell cell:cells)if(slot.equals(cell.slot)&&Float.isFinite(cell.width)&&cell.width>0)sorted.add(cell);
         float cursor=left?start:end,occupied=0;
-        boolean rightOverflow=false;
+        boolean overflow=false;
         for(int i=0;i<sorted.size();i++){
             Cell cell=sorted.get(left?i:sorted.size()-1-i);
             float x=left?cursor:cursor-cell.width;
             float reserved=cell.shadeOnly?0:cell.width;
-            if(!cell.shadeOnly && (rightOverflow || occupied+reserved>end-start+.01f)) {
-                // Native right-side overflow stops at the first icon that won't fit.
-                // A smaller icon closer to the capsule must not jump past it.
-                rightOverflow=!left;
+            if(!cell.shadeOnly && (overflow || occupied+reserved>end-start+.01f)) {
+                // Keep the configured order even when a later icon is narrower.
+                overflow=true;
                 continue;
             }
             out.put(cell.id,new Position(x,0,left));cursor+=left?cell.width:-cell.width;

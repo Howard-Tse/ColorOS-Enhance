@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance;
 
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
 import java.util.Map;
@@ -13,7 +15,7 @@ public final class SettingsCoordinator {
             "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
             "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint",
             "wave_spring", "wave_spring_ms", "wave_spring_damping",
-            MediaWaveOptions.MIX_COMPATIBILITY_KEY, MediaWaveOptions.LEGACY_PRIVATE_KEY,
+            MediaWaveOptions.MIX_COMPATIBILITY_KEY, MediaWaveOptions.LEGACY_PRIVATE_KEY, MediaWaveOptions.REST_ON_FAILURE_KEY,
             MediaWaveOptions.BLUETOOTH_DELAY_KEY, MediaWaveOptions.WIRED_DELAY_KEY, MediaWaveOptions.SPEAKER_DELAY_KEY);
     public interface Source { Object identity(); PreferenceSession.Store open(String group); }
     public record State(long revision, Map<String,Object> values, boolean writable) {}
@@ -51,6 +53,8 @@ public final class SettingsCoordinator {
     }
     public synchronized Result write(String group,String key,Object value,long expectedRevision) {
         if (!validValue(group,key,value)) return new Result("invalid",null);
+        if (NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key))
+            value = NavigationAppearance.normalizeColor((String) value);
         PreferenceSession session = session(group);
         if (session == null) return new Result("unavailable",null);
         int columns = "cloud".equals(group) ? MediaWaveBands.countForKey(key) : 0;
@@ -103,6 +107,8 @@ public final class SettingsCoordinator {
         SettingsCatalog.Group catalog = SettingsCatalog.find(group);
         if (catalog == null || key == null) return false;
         if ("icons".equals(group)) return dev.howard.colorosenhance.icons.StatusIconConfig.validValue(key,value);
+        if (NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key))
+            return value instanceof String text && NavigationAppearance.normalizeColor(text) != null;
         if ("enabled".equals(key)) return value instanceof Boolean;
         int columns = "cloud".equals(group) ? MediaWaveBands.countForKey(key) : 0;
         if (columns > 0) {

@@ -284,12 +284,18 @@ final class CameraCardExpansion {
                     return result;
                 }));
             pending.add(module.hook(instant.draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (!failed && Looper.myLooper() == Looper.getMainLooper())
-                    safe(() -> { instant.update((ViewGroup) chain.getThisObject(), enabled());
-                        trace(cards, "instantDraw", chain.getThisObject()); });
-                return chain.proceed();
+                ViewGroup container = (ViewGroup) chain.getThisObject();
+                boolean onMain = Looper.myLooper() == Looper.getMainLooper();
+                if (!failed && onMain) safe(() -> {
+                    instant.update(container, enabled());
+                    trace(cards, "instantDraw", container);
+                });
+                Object result = chain.proceed();
+                if (onMain) StatusBarCapsuleBounds.instant(container, instant.collapsedView(container));
+                return result;
             }));
             pending.add(module.hook(instant.detach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                StatusBarCapsuleBounds.instant((ViewGroup) chain.getThisObject(), null);
                 safe(() -> instant.detached((ViewGroup) chain.getThisObject()));
                 return chain.proceed();
             }));

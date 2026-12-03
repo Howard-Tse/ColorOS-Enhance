@@ -1,0 +1,171 @@
+package dev.howard.colorosenhance.navigation
+
+import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.toColorInt
+import dev.howard.colorosenhance.LocalMaterialSettings
+import dev.howard.colorosenhance.SettingsColors
+import dev.howard.colorosenhance.Text
+import dev.howard.colorosenhance.TextButton
+import dev.howard.colorosenhance.TextField
+import dev.howard.colorosenhance.WindowDialog
+import java.util.Locale
+import top.yukonga.miuix.kmp.basic.HsvHueSlider
+import top.yukonga.miuix.kmp.basic.HsvSaturationSlider
+import top.yukonga.miuix.kmp.basic.HsvValueSlider
+import top.yukonga.miuix.kmp.basic.SliderDefaults.SliderHapticEffect
+
+private const val HUE_DEGREES = 360f
+
+@Composable
+internal fun NavigationColorDialog(
+    option: NavigationAppearance.ColorOption,
+    initial: String,
+    dismiss: () -> Unit,
+    save: (String) -> Unit,
+) {
+    val darkBackground = option.key() == NavigationAppearance.DARK_BACKGROUND
+    val systemPreview = if (darkBackground) "#FFFFFF" else "#000000"
+    val defaultColor = remember(systemPreview) { HandleHsv.fromHex(systemPreview) }
+    var input by remember(initial, option) { mutableStateOf(initial) }
+    var color by remember(initial, option) {
+        mutableStateOf(if (initial.isEmpty()) defaultColor else HandleHsv.fromHex(initial))
+    }
+    val valid = NavigationAppearance.normalizeColor(input)
+
+    WindowDialog(true, option.title(), dismiss) {
+        Column(
+            Modifier.imePadding().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier.fillMaxWidth().height(34.dp).background(
+                    if (darkBackground) Color(0xff202124) else Color(0xfff3f4f6),
+                    RoundedCornerShape(12.dp),
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.width(102.dp).height(4.dp)
+                    .background(Color(color.argb()), RoundedCornerShape(50)))
+            }
+            HandleColorSliders(color) {
+                color = it
+                input = String.format(Locale.ROOT, "#%06X", it.argb() and 0x00ffffff)
+            }
+            TextField(
+                value = input,
+                onValueChange = { value ->
+                    input = value
+                    NavigationAppearance.normalizeColor(value)?.let {
+                        color = if (it.isEmpty()) defaultColor else HandleHsv.fromHex(it)
+                    }
+                },
+                label = "#RRGGBB",
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (valid == null) {
+                Text("请输入六位十六进制色值", fontSize = 12.sp, color = SettingsColors.error)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton("跟随系统", {
+                    input = ""
+                    color = defaultColor
+                }, Modifier.weight(1.5f), enabled = valid != "")
+                TextButton("取消", dismiss, Modifier.weight(1f))
+                TextButton("保存", {
+                    if (valid != null) {
+                        dismiss()
+                        save(valid)
+                    }
+                }, Modifier.weight(1f), enabled = valid != null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HandleColorSliders(color: HandleHsv, change: (HandleHsv) -> Unit) {
+    val material = LocalMaterialSettings.current
+    val haptics = SliderHapticEffect.Edge
+    // Miuix displays the hue in degrees and reports the slider position as a fraction.
+    val changeHue: (Float) -> Unit = { change(color.withHueFraction(it)) }
+    Column {
+        Text("色相", fontSize = 12.sp)
+        if (material) {
+            MaterialColorSlider(color.hueFraction, 0f..1f, Color(HandleHsv(color.hue, 1f, 1f).argb()), changeHue)
+        } else HsvHueSlider(color.hue, changeHue, haptics)
+
+        Text("饱和度", fontSize = 12.sp)
+        if (material) {
+            MaterialColorSlider(color.saturation, 0f..1f, Color(color.copy(value = 1f).argb())) {
+                change(color.copy(saturation = it))
+            }
+        } else HsvSaturationSlider(color.hue, color.saturation, { change(color.copy(saturation = it)) }, haptics)
+
+        Text("亮度", fontSize = 12.sp)
+        if (material) {
+            MaterialColorSlider(color.value, 0f..1f, Color(color.argb())) {
+                change(color.copy(value = it))
+            }
+        } else HsvValueSlider(color.hue, color.saturation, color.value, { change(color.copy(value = it)) }, haptics)
+    }
+}
+
+@Composable
+private fun MaterialColorSlider(value: Float, range: ClosedFloatingPointRange<Float>, tint: Color,
+                                change: (Float) -> Unit) {
+    Slider(value, change, Modifier.fillMaxWidth(), valueRange = range,
+        colors = SliderDefaults.colors(activeTrackColor = tint))
+}
+
+internal data class HandleHsv(val hue: Float, val saturation: Float, val value: Float) {
+    val hueFraction: Float get() = hue / HUE_DEGREES
+
+    fun withHueFraction(fraction: Float): HandleHsv = copy(
+        hue = fraction * HUE_DEGREES,
+        // Make a picked hue visible when starting from an achromatic color.
+        saturation = if (saturation == 0f || value == 0f) 1f else saturation,
+        value = if (value == 0f) 1f else value,
+    )
+
+    fun argb(): Int = AndroidColor.HSVToColor(floatArrayOf(hue % HUE_DEGREES, saturation, value))
+
+    companion object {
+        fun fromHex(hex: String): HandleHsv {
+            val hsv = FloatArray(3)
+            AndroidColor.colorToHSV(hex.toColorInt(), hsv)
+            return HandleHsv(hsv[0], hsv[1], hsv[2])
+        }
+    }
+}

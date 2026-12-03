@@ -24,11 +24,11 @@ public class IconOrderPlanTest {
         assertEquals(-30,plan.get(1).compactDx(),0);assertEquals(40,plan.get(2).compactDx(),0);
         assertEquals(0,plan.get(0).compactDx(),0);assertEquals(0,plan.get(3).compactDx(),0);
     }
-    @Test public void overflowNeverPlacesIconsAcrossTheCameraAndAvailableOuterItemsRemainVisible(){
+    @Test public void overflowCannotSkipAConfiguredHigherPriorityIconOnEitherSide(){
         var tiny=new IconOrderPlan.Bounds(20,80,920,980);
         var plan=IconOrderPlan.create(new IconOrder(List.of("clock","wifi"),List.of("mobile","battery")),
                 List.of(cell(0,"clock",70,false),cell(1,"wifi",30,false),cell(2,"mobile",40,false),cell(3,"battery",50,false)),tiny);
-        assertFalse(plan.containsKey(0));assertTrue(plan.containsKey(1));assertFalse(plan.containsKey(2));assertTrue(plan.containsKey(3));
+        assertEquals(Set.of(3), plan.keySet());
         for(var position:plan.values())assertTrue(position.left()>=920||position.left()<80);
     }
     @Test public void malformedMeasurementsCannotEmitNonFiniteCoordinates(){

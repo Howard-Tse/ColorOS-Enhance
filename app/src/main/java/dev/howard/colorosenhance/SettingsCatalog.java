@@ -1,5 +1,8 @@
 package dev.howard.colorosenhance;
 
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import dev.lsposed.fluidcloud.CapsulePosition;
@@ -67,6 +70,7 @@ public final class SettingsCatalog {
     }
     public record Group(String key, String title, String summary, List<Item> items) { }
     public static String masterTitle(Group group) {
+        if (dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP.equals(group.key())) return "上滑时跟随应用";
         return "启用" + group.title() + (List.of("aod", "cloud", "battery", "icons", "control_center").contains(group.key()) ? "增强" : "");
     }
     private static Item flag(String section,String key,String title,String description) {
@@ -78,6 +82,11 @@ public final class SettingsCatalog {
     private static Item value(String section,String key,String title,String description,String valueKey,
                               int valueDefault,int min,int max,int step,int divisor,String unit) {
         return new Item(section,key,title,description,false,valueKey,valueDefault,min,max,step,divisor,unit,null,null);
+    }
+    private static Item navigationNumber(String key, String title, String description, int initial,
+                                         int min, int max, int step, int divisor, String unit) {
+        return new Item(NavigationAppearance.SECTION,key,title,description,false,key,initial,min,max,step,divisor,unit,
+                new Visibility(NavigationAppearance.ENABLED,true),null);
     }
     private static List<Item> cloudItems() {
         List<Item> items = new ArrayList<>();
@@ -94,7 +103,7 @@ public final class SettingsCatalog {
         items.add(flag("媒体","media_card_in_shade","在通知中心显示媒体卡片",
                 "媒体流体云存在时，也在通知中心显示系统媒体卡片。锁屏按系统处理。"));
         items.add(flag("媒体","realtime_media_wave","媒体实时律动",
-                "播放且胶囊可见时持续采样并计算频谱，可能增加耗电。遇到音效冲突、硬件卸载或无法安全采集时使用原厂动画。更新后需重启系统界面。"));
+                "播放且胶囊可见时采样并计算频谱，可能增加耗电。无法安全采集时暂停律动，显示方式可在频段设置中调整。更新模块后需重载系统界面。"));
         MediaWaveOptions defaults = MediaWaveOptions.DEFAULTS;
         items.add(new Item("媒体实时律动参数",MediaWaveOptions.MIX_COMPATIBILITY_KEY,"音效兼容采样",
                 "遇到音效冲突时尝试采集系统输出混音。柱高可能受其他应用声音影响，也可能影响硬件卸载并增加耗电。",false,
@@ -122,6 +131,9 @@ public final class SettingsCatalog {
         items.add(new Item("媒体实时律动参数","wave_hold_paused","暂停时保留最后柱高",
                 "开启后冻结暂停那一刻的柱高。关闭时平滑回落。暂停后会释放声音采集器。",false,
                 null,0,0,0,1,1,"",new Visibility("realtime_media_wave",true),null));
+        items.add(new Item("媒体实时律动参数",MediaWaveOptions.REST_ON_FAILURE_KEY,"采样异常时保留律动样式",
+                "采样中断或不可用时，柱子平滑回落，胶囊保持当前宽度。采样恢复后继续律动。关闭后，采样失败时使用原厂动画。",
+                defaults.restOnFailure(),null,0,0,0,1,1,"",new Visibility("realtime_media_wave",true),null));
         var look = MediaWaveOptions.Appearance.DEFAULTS;
         items.add(waveNumber("wave_bar_count", "柱子数量", "更多柱子会细分自定义频段。胶囊宽度会随柱数调整。",
                 look.count(), 6, MediaWaveOptions.Appearance.MAX_COUNT, 1, "根"));
@@ -295,6 +307,25 @@ public final class SettingsCatalog {
         )),
         new Group("icons", "状态栏图标", "时钟、图标布局与显示规则",
                 dev.howard.colorosenhance.icons.StatusIconCatalog.appearanceItems()),
+        new Group(NavigationFollowModule.GROUP, "导航小横条",
+                "手势上滑返回桌面或进入最近任务时，小横条跟随应用窗口。首次加载需勾选 LSPosed 的「系统框架」和「系统界面」作用域，再重启手机。",
+                List.of(
+                    new Item("应用转场", NavigationFollowModule.OVERVIEW_IOS, "最近任务采用 iOS 样式",
+                            "开启后，小横条随应用收尾淡出，并在最近任务中隐藏。关闭时使用 Android 样式，在屏幕底部渐显。",
+                            false, null, 0, 0, 0, 1, 1, "", new Visibility("enabled", true), null),
+                    flag("应用转场", NavigationFollowModule.HIDE_HOME_HANDLE, "桌面隐藏小横条",
+                            "仅隐藏桌面的小横条，底部手势仍可使用。"),
+                    flag(NavigationAppearance.SECTION,NavigationAppearance.ENABLED,"自定义小横条外观",
+                            "调节手势导航小横条的尺寸、位置和颜色。由系统界面作用域加载，可独立使用。"),
+                    navigationNumber(NavigationAppearance.LENGTH,"长度","100% 使用系统长度。",
+                            NavigationAppearance.DEFAULT_PERCENT,NavigationAppearance.MIN_PERCENT,NavigationAppearance.LENGTH_MAX,
+                            NavigationAppearance.PERCENT_STEP,1,"%"),
+                    navigationNumber(NavigationAppearance.THICKNESS,"粗细","100% 使用系统粗细。",
+                            NavigationAppearance.DEFAULT_PERCENT,NavigationAppearance.MIN_PERCENT,NavigationAppearance.THICKNESS_MAX,
+                            NavigationAppearance.PERCENT_STEP,1,"%"),
+                    navigationNumber(NavigationAppearance.BOTTOM,"纵向偏移","0 dp 使用系统位置，正值向上。",
+                            0,NavigationAppearance.MIN_BOTTOM,NavigationAppearance.MAX_BOTTOM,NavigationAppearance.BOTTOM_STEP,10,"dp")
+                )),
         new Group("control_center", "控制中心", "磁贴纵向展开、整页滚动与横屏分页过渡", List.of(
             flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","把下方分页磁贴接成连续行，上下滑动整个控制中心；滚动到底后再次上滑，或从屏幕底部上滑可收起。进入编辑时暂时恢复原厂布局。"),
             flag("磁贴布局","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),

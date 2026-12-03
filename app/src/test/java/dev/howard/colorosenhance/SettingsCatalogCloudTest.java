@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance;
 
+import dev.lsposed.fluidcloud.MediaWaveOptions;
 import org.junit.Test;
 
 import java.util.List;
@@ -51,7 +52,7 @@ public class SettingsCatalogCloudTest {
         SettingsCatalog.Group cloud = SettingsCatalog.find("cloud");
         assertNotNull(cloud);
         assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
-                "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
+                MediaWaveOptions.REST_ON_FAILURE_KEY, "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
                 "capsule_size_enabled", "capsule_height_percent",
                 "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats", "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
@@ -64,7 +65,7 @@ public class SettingsCatalogCloudTest {
                 "landscape_follow_portrait", "landscape_fullscreen", "landscape_fullscreen_animation", "landscape_recents", "landscape_recents_shrink",
                 "landscape_shade_keep", "landscape_shade_collapse_on_open", "landscape_other_keep", "landscape_other_animation"),
                 cloud.items().stream().map(SettingsCatalog.Item::key).toList());
-        assertEquals(List.of("capsule_keep_during_launch"),
+        assertEquals(List.of(MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_keep_during_launch"),
                 cloud.items().stream().filter(SettingsCatalog.Item::defaultFlag).map(SettingsCatalog.Item::key).toList());
     }
 

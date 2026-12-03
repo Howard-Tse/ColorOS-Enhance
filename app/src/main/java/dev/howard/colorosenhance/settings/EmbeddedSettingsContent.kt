@@ -51,6 +51,8 @@ import dev.howard.colorosenhance.SettingsTheme
 import dev.howard.colorosenhance.Slider
 import dev.howard.colorosenhance.SwitchPreference
 import dev.howard.colorosenhance.Text
+import dev.howard.colorosenhance.navigation.NavigationAppearance
+import dev.howard.colorosenhance.navigation.NavigationColorDialog
 import dev.howard.colorosenhance.notifications.NotificationApplicationDetail
 import dev.howard.colorosenhance.notifications.NotificationApplicationList
 import dev.howard.colorosenhance.notifications.NotificationSelectionDialog
@@ -86,10 +88,14 @@ internal class EmbeddedSettingsContent private constructor(
 
     private data class OrderEditor(val current: IconOrder, val slots: List<String>, val revision: Long,
                                    val writable: Boolean, val save: java.util.function.Consumer<String>)
+    private data class HandleColor(val option: NavigationAppearance.ColorOption, val value: String,
+                                   val save: java.util.function.Consumer<String>)
+
     private var orderEditor by mutableStateOf<OrderEditor?>(null)
     private var groups by mutableStateOf<List<Group>>(emptyList())
     private var appPicker by mutableStateOf<AppPicker?>(null)
     private var selection by mutableStateOf<Pair<NotificationCloudRules, java.util.function.Consumer<String>>?>(null)
+    private var handleColor by mutableStateOf<HandleColor?>(null)
     private var style by mutableStateOf(SettingsPresentation.MIUIX)
     private var systemAccent by mutableStateOf(true)
     private var accent by mutableIntStateOf(0)
@@ -110,6 +116,11 @@ internal class EmbeddedSettingsContent private constructor(
         selection = rules to save
     }
 
+    fun editNavigationColor(option: NavigationAppearance.ColorOption, value: String,
+                            save: java.util.function.Consumer<String>) {
+        handleColor = HandleColor(option, value, save)
+    }
+
     fun renderOrder(style: String, systemAccent: Boolean, accent: Int, current: IconOrder, slots: List<String>,
                     revision: Long, writable: Boolean, save: java.util.function.Consumer<String>) {
         this.style = style
@@ -120,6 +131,7 @@ internal class EmbeddedSettingsContent private constructor(
 
     fun clearDialog() {
         selection = null
+        handleColor = null
         pendingRestart = null
     }
 
@@ -203,6 +215,9 @@ internal class EmbeddedSettingsContent private constructor(
 
                 selection?.let { (rules, save) ->
                     NotificationSelectionDialog(rules, close = ::clearDialog, save = save::accept)
+                }
+                handleColor?.let { (option, value, save) ->
+                    NavigationColorDialog(option, value, { handleColor = null }, save::accept)
                 }
                 pendingRestart?.let { action ->
                     WindowDialog(true, action.menuTitle(), { pendingRestart = null }, action.confirmation()) {

@@ -81,6 +81,21 @@ public class PresentationWindowTest {
         assertEquals(Color.GREEN,draw().getPixel(65,35));assertEquals(0,nativeAlpha(),0);
         frames.commit();assertEquals(Color.TRANSPARENT,draw().getPixel(65,35));assertEquals(1,nativeAlpha(),0);
     }
+    @Test public void instantCapsuleReservesItsDrawnPixelsAlongsideTheOrdinaryCapsule() {
+        RectF bounds = new RectF();
+        int[] location = new int[2];
+        var statusBar = new View(activity.get());
+        root.addView(statusBar);
+        statusBar.layout(0, 0, 500, 70);
+        pill.setBackgroundColor(Color.BLACK);
+        pill.getBackground().setBounds(4, 0, 56, 30);
+        assertFalse(StatusBarCapsuleBounds.readInstant(statusBar, bounds, location));
+        StatusBarCapsuleBounds.instant(body, pill);
+        assertTrue(StatusBarCapsuleBounds.readInstant(statusBar, bounds, location));
+        assertEquals(new RectF(64, 30, 116, 60), bounds);
+        StatusBarCapsuleBounds.instant(body, null);
+        assertFalse(StatusBarCapsuleBounds.readInstant(statusBar, bounds, location));
+    }
     @Test public void nativeWrapperVisibilityAlphaAndScaleDoNotReanimateOwnedPixels(){
         show();host.setVisibility(View.INVISIBLE);host.setAlpha(0);host.setScaleX(.2f);host.setScaleY(.2f);window.prepare();
         assertEquals(Color.GREEN,draw().getPixel(65,35));assertTrue(touch(MotionEvent.ACTION_DOWN,80,45));touch(MotionEvent.ACTION_CANCEL,80,45);
@@ -134,6 +149,11 @@ public class PresentationWindowTest {
         assertTrue(window.hasLockHandoff());
         allowed = false;
         window.release();
+        RectF footprint = new RectF();
+        int[] location = new int[2];
+        assertTrue(StatusBarCapsuleBounds.isLockExit(root));
+        assertTrue(StatusBarCapsuleBounds.read(root, footprint, location));
+        assertEquals(new RectF(60, 30, 120, 60), footprint);
         assertFalse(surface.isLayoutRequested());
         assertEquals(MotionEvent.ACTION_CANCEL, host.action);
         assertFalse(touch(MotionEvent.ACTION_DOWN, 80, 45));
@@ -146,7 +166,12 @@ public class PresentationWindowTest {
         Bitmap midway = draw();
         assertEquals(Color.TRANSPARENT, midway.getPixel(65, 45));
         assertEquals(255, Color.alpha(midway.getPixel(90, 45)));
+        animator.setCurrentPlayTime(animator.getDuration() * 3 / 4);
+        assertTrue(StatusBarCapsuleBounds.read(root, footprint, location));
+        assertEquals(new RectF(75, 30, 105, 60), footprint);
         animator.end();
+        assertFalse(StatusBarCapsuleBounds.isLockExit(root));
+        assertFalse(StatusBarCapsuleBounds.read(root, footprint, location));
         assertEquals(View.INVISIBLE, surface.getVisibility());
         // Even after the animation ends, do not reveal a still-visible stock capsule.
         window.restoreHiddenLockSource();

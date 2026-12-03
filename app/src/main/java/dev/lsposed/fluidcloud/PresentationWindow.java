@@ -157,6 +157,7 @@ final class PresentationWindow {
         LockExit exit = new LockExit(bounds, endX, corners.get(), displayVisible);
         lockExit = exit;
         lockSourceHeld = true;
+        statusBarBounds.update(source.host, view, bounds, true);
         view.postDelayed(lockHandoffTimeout, LOCK_HANDOFF_LIMIT_MS);
         if (view.isHardwareAccelerated()) view.getViewTreeObserver().registerFrameCommitCallback(exit.firstCommit);
         Log.i(LOCK_EXIT_LOG, "start " + signal + " engine=" + exit.engine());
@@ -177,6 +178,7 @@ final class PresentationWindow {
         }
         try { exit.cancel(); }
         finally {
+            publishCapsuleBounds();
             if (!lockSourceHeld) view.removeCallbacks(lockHandoffTimeout);
             updateVisibility();
             view.invalidate();
@@ -238,11 +240,7 @@ final class PresentationWindow {
     }
     private void updateGeometry(){
         geometry=resolveGeometry();
-        // A recoverable blank slot retains its swipe area, with no visible capsule.
-        boolean occupiesBar = rendered == CloudPresentationCoordinator.Owner.MODULE && geometry != null
-                && accepts.test(frame.ticket()) && source.host.isAttachedToWindow()
-                && (source.hasVisibleCapsules() || frame.collapsing());
-        statusBarBounds.update(source.host, view, occupiesBar ? geometry.bounds() : null);
+        publishCapsuleBounds();
         boolean inputAvailable = frame != null && (!frame.collapsing() || frame.pose() == null
                 || frame.pose().body() > 0 && source.hasVisibleCapsules());
         if(lockExit==null && rendered==CloudPresentationCoordinator.Owner.MODULE && geometry!=null && inputAvailable && accepts.test(frame.ticket())){
@@ -265,6 +263,14 @@ final class PresentationWindow {
             previousTouch.set(touch);touch.setEmpty();
         }
         if(!previousTouch.equals(touch)){view.invalidate();var surface=view.getRootSurfaceControl();if(surface!=null)surface.setTouchableRegion(new Region(touch));}
+    }
+    private void publishCapsuleBounds() {
+        if (lockExit != null) return; // The outgoing shell owns the footprint after the provider is released.
+        // A recoverable blank slot retains its swipe area, with no visible capsule.
+        boolean occupiesBar = rendered == CloudPresentationCoordinator.Owner.MODULE && geometry != null
+                && accepts.test(frame.ticket()) && source.host.isAttachedToWindow()
+                && (source.hasVisibleCapsules() || frame.collapsing());
+        statusBarBounds.update(source.host, view, occupiesBar ? geometry.bounds() : null);
     }
     private CapsulePresentationGeometry.Geometry resolveGeometry(){
         if(frame==null || CapsuleMotion.HIDDEN.equals(frame.pose()))return null;
@@ -372,7 +378,7 @@ final class PresentationWindow {
         if(disposed)return;
         transferEpoch++;pending=false;ready=null;rendered=desired=CloudPresentationCoordinator.Owner.NATIVE;
         frame=null;geometry=null;maskedGeometry=null;touch.setEmpty();rawTouch.setEmpty();
-        statusBarBounds.update(source.host, view, null);
+        publishCapsuleBounds();
         clearCapsuleGeometry();
         Throwable error=null;
         try{source.cancelTouch();}catch(RuntimeException|LinkageError failure){error=failure;}
@@ -423,14 +429,17 @@ final class PresentationWindow {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path outline = new Path();
         final RectF bounds = new RectF();
+        final long dotDelay;
         LockExitRenderAnimation hardware;
         final long startedAt = SystemClock.uptimeMillis();
         float progress;
         int draws;
-        boolean submitted, awaitingTailCommit, tailSubmitted;
+        boolean submitted, awaitingTailCommit, tailSubmitted, dotPublished;
+        final Runnable publishDot = this::publishDotBounds;
         final Runnable firstCommit = () -> {
             if (lockExit != this || draws == 0) return;
             submitted = true;
+            scheduleHardwareDot();
             Log.i(LOCK_EXIT_LOG, "submitted frame elapsedMs=" + (SystemClock.uptimeMillis() - startedAt));
         };
         final Runnable tailCommit = () -> {
@@ -447,6 +456,7 @@ final class PresentationWindow {
             motion = LockExitMotion.from(start, endX, radius);
             paint.setColor(Color.BLACK);
             long duration = Math.max(1, Math.round(LOCK_EXIT_MS / Math.max(1f, ValueAnimator.getDurationScale())));
+            dotDelay = (long) Math.ceil(duration * ValueAnimator.getDurationScale() * LockExitMotion.DOT_START);
             if (hardwareLockExitAvailable && view.isHardwareAccelerated() && !style.continuous()) {
                 try {
                     hardware = new LockExitRenderAnimation(motion, paint, duration, () -> {
@@ -464,6 +474,7 @@ final class PresentationWindow {
                 try {
                     if (!displayVisible.getAsBoolean()) { endLockExit("display-not-on"); return; }
                     progress = value.getAnimatedFraction();
+                    if (progress >= LockExitMotion.DOT_START) publishDotBounds();
                     view.invalidate();
                 } catch (RuntimeException | LinkageError error) { fail(error); }
             });
@@ -474,8 +485,22 @@ final class PresentationWindow {
 
         String engine() { return hardware == null ? "ui-thread" : "render-thread"; }
 
+        private void scheduleHardwareDot() {
+            // Start the delay at the first committed hardware frame. Keep the
+            // status bar clear of the shell until it has reached the camera.
+            if (hardware != null) view.postDelayed(publishDot, dotDelay);
+        }
+
+        private void publishDotBounds() {
+            if (lockExit != this || dotPublished || !displayVisible.getAsBoolean()) return;
+            dotPublished = true;
+            var dot = motion.dot();
+            statusBarBounds.update(source.host, view, new RectF(dot.left(), dot.top(), dot.right(), dot.bottom()), true);
+        }
+
         void completed() {
             if (lockExit != this || awaitingTailCommit) return;
+            publishDotBounds();
             ViewTreeObserver observer = view.getViewTreeObserver();
             if (view.isHardwareAccelerated() && observer.isAlive() && displayVisible.getAsBoolean()) {
                 // Animator completion can precede the final buffer. Record
@@ -494,6 +519,7 @@ final class PresentationWindow {
         }
 
         void cancel() {
+            view.removeCallbacks(publishDot);
             try { if (hardware != null) hardware.cancel(); }
             finally { animator.cancel(); }
         }
@@ -509,6 +535,7 @@ final class PresentationWindow {
                 // The old listener must not end the replacement animation.
                 LockExitRenderAnimation previous = hardware;
                 hardware = null;
+                view.removeCallbacks(publishDot);
                 previous.cancel();
                 if (lockExit != this) return;
                 animator.start();

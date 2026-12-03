@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance;
 
+import dev.lsposed.fluidcloud.MediaWaveOptions;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +29,7 @@ public final class SettingsPresentation {
             Map.entry("wave_attack_ms", "关闭弹簧动效时使用。"),
             Map.entry("wave_release_ms", "关闭弹簧动效时使用。"),
             Map.entry("wave_hold_paused", "暂停时冻结柱子的高度。"),
+            Map.entry(MediaWaveOptions.REST_ON_FAILURE_KEY, "采样中断时柱子回落，保留实时律动的样式和宽度。"),
             Map.entry("capsule_size_enabled", "100% 使用系统尺寸。"),
             Map.entry("camera_card_expansion", "从摄像头处展开和收起卡片。"),
             Map.entry("capsule_on_top", "胶囊显示在展开的卡片上方。"),
@@ -75,6 +77,7 @@ public final class SettingsPresentation {
         if (!"cloud_media".equals(route) || "媒体".equals(item.section())) return 0;
         return switch (item.key()) {
             case "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+                    MediaWaveOptions.REST_ON_FAILURE_KEY,
                     "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint",
                     "wave_spring", "wave_spring_ms", "wave_spring_damping" -> 1;
             default -> 2;

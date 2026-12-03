@@ -1,4 +1,7 @@
 package dev.howard.colorosenhance.settings;
+
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import android.content.Context;
 import android.content.Intent;
 import android.app.Activity;
@@ -214,6 +217,11 @@ final class NativeSettingsPage {
                 Object waveParameters = itemCategories.get("section_媒体实时律动参数:1");
                 jump(waveParameters, MediaWaveBands.KEY, SettingsCatalog.WAVE_BANDS_TITLE, this::editWaveBands);
                 jump(waveParameters, "reset_wave", SettingsCatalog.WAVE_RESET_TITLE, this::resetWave);
+            }
+            if (NavigationFollowModule.GROUP.equals(pageRoute)) {
+                Object appearance = itemCategories.get("section_" + NavigationAppearance.SECTION);
+                for (var option : NavigationAppearance.COLORS)
+                    jump(appearance, option.key(), option.title(), () -> editNavigationColor(option));
             }
             if ("cloud_notifications".equals(pageRoute)) buildNotificationOptions();
             if ("icons_order".equals(pageRoute)) jump(information, "edit_order_fallback", "编辑图标顺序", this::editIconOrder);
@@ -695,6 +703,14 @@ final class NativeSettingsPage {
         if (states.get(group).getLong("revision") != revision) { message(explain("conflict")); return; }
         put(group, key, value);
     }
+    private void editNavigationColor(NavigationAppearance.ColorOption option) {
+        if (!writable(route) || !flag(route, NavigationAppearance.ENABLED, false)) return;
+        long revision = states.get(route).getLong("revision");
+        String value = NavigationAppearance.storedColor(valueMap(route), option.key());
+        java.util.function.Consumer<String> save = color -> putChoice(route, option.key(), color, revision);
+        if (embedded != null) embedded.editNavigationColor(option, value, save);
+        else dialogs.handleColor(option, value, save);
+    }
     private void editIconOrder(){
         if(!writable("icons"))return;
         if(embedded!=null && !"icons_order".equals(pageRoute)){open("icons_order");return;}
@@ -917,6 +933,16 @@ final class NativeSettingsPage {
             else {
                 boolean writable=displayedWritable(route);
                 checked("enabled",flag(route,"enabled",false)); enabled("enabled",writable);
+                if (NavigationFollowModule.GROUP.equals(pageRoute)) {
+                    boolean appearance = flag(route, NavigationAppearance.ENABLED, false);
+                    Map<String,Object> values = valueMap(route);
+                    for (var option : NavigationAppearance.COLORS) {
+                        visible(option.key(), appearance);
+                        enabled(option.key(), writable && appearance);
+                        summary(controls.get(option.key()), NavigationAppearance.colorLabel(
+                                NavigationAppearance.storedColor(values, option.key())));
+                    }
+                }
                 if("installer".equals(route)) {
                     enabled("target_package",writable);
                     Bundle stateBundle=states.get(route);

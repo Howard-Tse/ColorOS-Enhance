@@ -21,6 +21,12 @@ public class MediaWaveOptionsTest {
         assertEquals(1000, opposite.attackMs());
         assertEquals(10, opposite.releaseMs());
     }
+    @Test public void captureFailureKeepsTheWaveByDefaultAndCanRestoreOemAnimation() {
+        assertTrue(MediaWaveOptions.DEFAULTS.restOnFailure());
+        assertTrue(MediaWaveOptions.from(Map.of()).restOnFailure());
+        assertTrue(MediaWaveOptions.from(Map.of(MediaWaveOptions.REST_ON_FAILURE_KEY, "false")).restOnFailure());
+        assertFalse(MediaWaveOptions.from(Map.of(MediaWaveOptions.REST_ON_FAILURE_KEY, false)).restOnFailure());
+    }
     @Test public void explicitLegacyModeSuspendsMixedCaptureWithoutChangingTheDefault(){
         assertFalse(MediaWaveOptions.DEFAULTS.legacyPrivate());
         assertTrue(MediaWaveOptions.from(Map.of(MediaWaveOptions.MIX_COMPATIBILITY_KEY,true)).mixCompatibility());

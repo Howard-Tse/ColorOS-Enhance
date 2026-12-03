@@ -2,6 +2,7 @@ package dev.howard.colorosenhance;
 
 import static org.junit.Assert.*;
 import dev.lsposed.fluidcloud.MediaWaveBands;
+import dev.lsposed.fluidcloud.MediaWaveOptions;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
@@ -153,6 +154,7 @@ public class SettingsUiControllerTest {
                 "wave_mix_compatibility", true, "wave_bluetooth_delay_ms", 240,
                 "wave_wired_delay_ms", 35, "wave_speaker_delay_ms", 15));
         store.values.put(MediaWaveBands.keyFor(36), MediaWaveBands.DEFAULTS.expandedTo(36).encode());
+        store.values.put(MediaWaveOptions.REST_ON_FAILURE_KEY, false);
         long stale = f.ui.state("cloud").revision();
         assertEquals("ok", f.ui.toggle("cloud", "hide_capsule_arrows", false));
         assertEquals("conflict", f.ui.resetWave(stale));

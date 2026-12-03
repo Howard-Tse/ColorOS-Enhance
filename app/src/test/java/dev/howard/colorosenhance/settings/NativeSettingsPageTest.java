@@ -456,7 +456,7 @@ public class NativeSettingsPageTest {
         assertTrue(f.host.screen.findPreference("status").getSummary().toString().contains("未确认"));
     }
     @Test public void groupResetIsOnlyShownForGroupsWithSeveralNumericSettings()throws Exception{
-        for(String route:List.of("battery","aod")){
+        for(String route:List.of("battery","aod","navigation")){
             Fixture fixture=new Fixture(route);
             fixture.page.start();
             assertNotNull(route,fixture.host.screen.findPreference("reset"));
@@ -466,6 +466,61 @@ public class NativeSettingsPageTest {
             fixture.page.start();
             assertNull(route,fixture.host.screen.findPreference("reset"));
         }
+    }
+    @Test public void navigationFollowDefaultsOffAndWritesOnlyItsOwnSwitch() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        f.backend.connected();
+        Bundle state = config(7, false);
+        state.getBundle("values").remove("enabled");
+        f.backend.reply("snapshot", state);
+        SwitchPreference follow = f.switchAt("enabled");
+        COUISwitchPreference ios = (COUISwitchPreference) f.switchAt("overview_ios_style");
+        COUISwitchPreference hideHome = (COUISwitchPreference) f.switchAt("hide_handle_on_home");
+        assertEquals("上滑时跟随应用", follow.getTitle().toString());
+        assertFalse(follow.isChecked());
+        assertFalse(ios.isVisible());
+        assertTrue(hideHome.isVisible());
+        assertFalse(hideHome.isChecked());
+        assertTrue(follow.getSummary().toString().contains("系统框架"));
+        follow.getOnPreferenceChangeListener().onPreferenceChange(follow, true);
+        Bundle request = f.backend.find("put").request;
+        assertEquals("navigation", request.getString("group"));
+        assertEquals("enabled", request.getString("key"));
+        assertEquals(7, request.getLong("revision"));
+        f.backend.reply("put", config(8, true));
+        assertTrue(follow.isChecked());
+        assertTrue(ios.isVisible());
+        assertFalse(ios.isChecked());
+        ios.getOnPreferenceChangeListener().onPreferenceChange(ios, true);
+        Bundle overview = f.backend.find("put").request;
+        assertEquals("navigation", overview.getString("group"));
+        assertEquals("overview_ios_style", overview.getString("key"));
+        assertEquals(8, overview.getLong("revision"));
+        Bundle updated = config(9, true);
+        updated.getBundle("values").putBoolean("overview_ios_style", true);
+        f.backend.reply("put", updated);
+        assertTrue(follow.isChecked());
+        assertTrue(ios.isChecked());
+        assertFalse(hideHome.isChecked());
+    }
+    @Test public void navigationAppearanceIsEditableIndependentlyAndShowsBothColors() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        f.backend.connected();
+        Bundle state = config(7, false);
+        state.getBundle("values").putBoolean("appearance_enabled", true);
+        state.getBundle("values").putString("handle_color_on_light", "#102030");
+        f.backend.reply("snapshot", state);
+        assertFalse(f.switchAt("enabled").isChecked());
+        assertTrue(f.switchAt("appearance_enabled").isChecked());
+        var dark = (com.oplus.settings.widget.preference.SettingsSimpleJumpPreference) f.host.screen.findPreference("handle_color_on_dark");
+        var light = (com.oplus.settings.widget.preference.SettingsSimpleJumpPreference) f.host.screen.findPreference("handle_color_on_light");
+        assertTrue(dark.isVisible() && dark.isEnabled());
+        assertTrue(light.isVisible() && light.isEnabled());
+        assertEquals("跟随系统", dark.getSummary());
+        assertEquals("#102030", light.getSummary());
+        assertTrue(f.host.screen.findPreference("handle_length_percent").isEnabled());
     }
     @Test public void resetConfirmationCannotOverwriteAChangeFromAnotherFrontend()throws Exception{
         Fixture f=new Fixture("battery");f.page.start();f.backend.connected();f.backend.reply("snapshot",config(7,true));
@@ -498,7 +553,7 @@ public class NativeSettingsPageTest {
     }
     @Test public void homeUsesNativeRoutesAndKeepsEntryToggleSeparate() throws Exception {
         Fixture f=new Fixture("home"); f.page.start(); f.backend.connected();
-        assertEquals(Set.of("battery","icons","aod","cloud","control_center","sim","installer","integration"),f.backend.requestedGroups());
+        assertEquals(Set.of("battery","icons","aod","cloud","control_center","navigation","sim","installer","integration"),f.backend.requestedGroups());
         assertNotNull(f.host.screen.findPreference("open_control_center"));
         assertNull(f.host.screen.findPreference("open_memory"));
         Preference sim=f.host.screen.findPreference("open_sim");

@@ -2,6 +2,7 @@ package dev.lsposed.fluidcloud;
 
 import java.util.ArrayDeque;
 import java.util.function.BiConsumer;
+import java.util.function.LongConsumer;
 import java.util.function.ToIntFunction;
 
 /** One serialized worker and effect, bounded user capture interval; no UI-thread audio calls. */
@@ -53,6 +54,7 @@ final class MediaWaveCapture {
     private final BiConsumer<Long,String> fallback;
     private final java.util.function.Consumer<Throwable> failure;
     private final ToIntFunction<Request> displayDelay;
+    private final LongConsumer interrupted;
     private final ArrayDeque<DelayedLevels> delayed=new ArrayDeque<>();
     private volatile long generation;
     private Request requested,failed;
@@ -66,6 +68,7 @@ final class MediaWaveCapture {
     private Runnable pending;
     private Runnable delivery;
     private int queuedDelay;
+    private boolean presenting;
     private volatile int intervalMs = MediaWaveOptions.DEFAULTS.intervalMs();
     void interval(int value) {
         intervalMs = Math.max(MediaWaveOptions.INTERVAL_MIN_MS, Math.min(MediaWaveOptions.INTERVAL_MAX_MS, value));
@@ -80,8 +83,13 @@ final class MediaWaveCapture {
     MediaWaveCapture(Scheduler worker,Backend backend,BiConsumer<Long,MediaWaveLevels> output,
                      BiConsumer<Long,String> fallback,java.util.function.Consumer<Throwable> failure,
                      ToIntFunction<Request> displayDelay){
+        this(worker,backend,output,fallback,failure,displayDelay,ticket->{});
+    }
+    MediaWaveCapture(Scheduler worker,Backend backend,BiConsumer<Long,MediaWaveLevels> output,
+                     BiConsumer<Long,String> fallback,java.util.function.Consumer<Throwable> failure,
+                     ToIntFunction<Request> displayDelay,LongConsumer interrupted){
         this.worker=worker;this.backend=backend;this.output=output;this.fallback=fallback;
-        this.failure=failure;this.displayDelay=displayDelay;
+        this.failure=failure;this.displayDelay=displayDelay;this.interrupted=interrupted;
     }
     // Called on main. Invalidate an in-flight route check before posting its cancellation.
     long request(Request next){
@@ -91,7 +99,7 @@ final class MediaWaveCapture {
     long generation(){return generation;}
     private void begin(long ticket,Request next){
         if(ticket!=generation)return;
-        stop();requested=next;
+        stop();requested=next;presenting=false;
         if(next==null)return;
         if(next.equals(failed)){notifyFallback(ticket,"unavailable");return;}
         if(!next.equals(budgetKey)){budgetKey=next;retries=0;}
@@ -107,11 +115,10 @@ final class MediaWaveCapture {
                 return;
             }
             if(route==Route.UNSAFE || route==Route.EFFECT_BUSY){
-                // Give a departing visualizer one read-only recheck before changing
-                // the drawing. A persistent conflict or unsafe route still falls back.
+                // The retry never opens an unapproved effect. Leave the renderer
+                // at rest during this finite startup window to keep capsule geometry.
                 String reason=route==Route.UNSAFE?"unsafe audio route":"audio effect release pending";
                 stop();
-                if (route == Route.UNSAFE || retries > 0) notifyFallback(ticket,reason);
                 retry(ticket,next,reason);return;
             }
             if(!route.canOpen()){retry(ticket,next,"audio route not ready");return;}
@@ -150,6 +157,10 @@ final class MediaWaveCapture {
         }catch(NotReady error){
             // Do not re-enable a shared effect in place. Release this handle, recheck
             // the actual route, and use the same finite budget as startup readiness.
+            if(ticket==generation && presenting){
+                presenting=false;
+                interrupted.accept(ticket);
+            }
             stop();retry(ticket,requested,"audio data not ready: "+error.getMessage());
         }catch(Exception|LinkageError error){failure.accept(error);fail(ticket,"audio data unavailable");}
     }
@@ -188,6 +199,7 @@ final class MediaWaveCapture {
         if(ticket!=generation)return;
         // Permit another fallback after custom output has actually resumed.
         fallbackTicket=0;
+        presenting=true;
         output.accept(ticket,levels);
     }
     private void clearPresentation(){

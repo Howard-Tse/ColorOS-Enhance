@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
 import dev.howard.colorosenhance.SettingsCatalog;
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.ui.WaveBandAxisView;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import java.math.BigDecimal;
@@ -39,6 +40,22 @@ final class NativeDialogs {
                 clear(); save.accept(value);
             });
         } catch(ReflectiveOperationException | RuntimeException failure) { failed(); }
+    }
+    void handleColor(NavigationAppearance.ColorOption option, String current, Consumer<String> save) {
+        clear();
+        try {
+            EditText input = input(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setHint("#RRGGBB");
+            input.setText(current);
+            input.selectAll();
+            show(option.title(), NavigationAppearance.COLOR_HELP, container(input), () -> {
+                String color = NavigationAppearance.normalizeColor(input.getText().toString());
+                if (color == null) { input.setError("请输入六位十六进制色值。"); return; }
+                clear();
+                save.accept(color);
+            });
+        } catch (ReflectiveOperationException | RuntimeException failure) { failed(); }
     }
     void waveBands(MediaWaveBands bands, Consumer<String> save) {
         clear();

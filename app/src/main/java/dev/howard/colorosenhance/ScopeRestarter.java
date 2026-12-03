@@ -28,7 +28,7 @@ public final class ScopeRestarter {
             String feature = route == null ? "" : SettingsLayout.group(route);
             if (feature == null) return null;
             return switch (feature) {
-                case "cloud", "battery", "icons", "control_center" -> SYSTEM_UI;
+                case "cloud", "battery", "icons", "control_center", "navigation" -> SYSTEM_UI;
                 case "aod" -> AOD;
                 case "sim" -> PHONE;
                 case "integration" -> SETTINGS;

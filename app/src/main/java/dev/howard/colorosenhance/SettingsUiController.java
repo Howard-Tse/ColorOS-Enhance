@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance;
 
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import java.util.Map;
 import java.util.Objects;
 
@@ -42,6 +44,8 @@ public final class SettingsUiController {
         String rejection=preflight(current,revision);if(rejection!=null)return rejection;
         if("icons".equals(group) && "bluetooth_mode".equals(key)
                 && !Boolean.TRUE.equals(current.values().get("enabled")))return "invalid";
+        if(NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key)
+                && !Boolean.TRUE.equals(current.values().get(NavigationAppearance.ENABLED)))return "invalid";
         if(value instanceof Boolean && !canEditFlag(group,key,current.values()))return "invalid";
         SettingsCatalog.Group catalog=SettingsCatalog.find(group);
         if(value instanceof Integer && catalog!=null){

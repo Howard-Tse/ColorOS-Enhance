@@ -68,6 +68,9 @@ import dev.howard.colorosenhance.icons.IconOrderContent
 import dev.howard.colorosenhance.icons.StatusIconCatalog
 import dev.howard.colorosenhance.icons.StatusIconConfig
 import dev.howard.colorosenhance.installer.InstallerChoices
+import dev.howard.colorosenhance.navigation.NavigationAppearance
+import dev.howard.colorosenhance.navigation.NavigationColorDialog
+import dev.howard.colorosenhance.navigation.NavigationFollowModule
 import dev.howard.colorosenhance.settings.NativeNumberInput
 import dev.howard.colorosenhance.ui.WaveBandAxisView
 import dev.lsposed.fluidcloud.MediaWaveBands
@@ -88,6 +91,7 @@ object MiuixSettings {
 
 private sealed interface SettingsModal {
     data class Number(val group: String, val item: SettingsCatalog.Item, val revision: Long, val value: Int) : SettingsModal
+    data class HandleColor(val option: NavigationAppearance.ColorOption, val revision: Long, val value: String) : SettingsModal
     data class Bands(val revision: Long, val bands: MediaWaveBands) : SettingsModal
     data class Confirm(val title: String, val message: String, val confirm: () -> Unit) : SettingsModal
     data class Notifications(val revision: Long, val rules: dev.howard.colorosenhance.notifications.NotificationCloudRules) : SettingsModal
@@ -256,6 +260,9 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
         when (val current = modal) {
             null -> Unit
             is SettingsModal.Number -> NumberDialog(current, controller, { modal = null }, ::feedback)
+            is SettingsModal.HandleColor -> NavigationColorDialog(current.option, current.value, { modal = null }) {
+                feedback(controller.put(NavigationFollowModule.GROUP, current.option.key(), it, current.revision))
+            }
             is SettingsModal.Bands -> WaveBandsDialog(current, controller, { modal = null }, ::feedback)
             is SettingsModal.Confirm -> WindowDialog(show = true, title = current.title, summary = current.message, onDismissRequest = { modal = null }) {
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -610,6 +617,18 @@ private fun FeatureSection(page: SettingsLayout.Page, items: List<SettingsCatalo
                            onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         items.forEach { item -> key(item.key()) { SettingItem(page.group(), item, state, controller, onModal, onStatus) } }
+        if (page.route() == NavigationFollowModule.GROUP && items.any { it.key() == NavigationAppearance.ENABLED } &&
+            state.values()[NavigationAppearance.ENABLED] == true) {
+            for (option in NavigationAppearance.COLORS) {
+                val current = NavigationAppearance.storedColor(state.values(), option.key())
+                BasicComponent(title = option.title(), summary = NavigationAppearance.colorLabel(current),
+                    enabled = state.writable(), modifier = Modifier.testTag(option.key()), onClick = {
+                        val latest = controller.state(page.group())
+                        onModal(SettingsModal.HandleColor(option, latest.revision(),
+                            NavigationAppearance.storedColor(latest.values(), option.key())))
+                    })
+            }
+        }
         if (showBands) {
             val editable = state.writable() && SettingsCatalog.controlEnabled("cloud", MediaWaveBands.KEY, state.values())
             BasicComponent(title = SettingsCatalog.WAVE_BANDS_TITLE,

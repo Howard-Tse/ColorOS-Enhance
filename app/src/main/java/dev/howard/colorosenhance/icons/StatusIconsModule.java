@@ -5,6 +5,7 @@ import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -61,6 +62,8 @@ public final class StatusIconsModule extends XposedModule {
             warn("通知溢出数量", unavailable);
         }
         installNativeClockSize(loader);
+        if (ordering != null) NativeStatusClockBounds.install(this, loader, ordering,
+                () -> config.placesSystemIcons() || config.homeAppearance().adjustsLeftBoundaries());
         installSeamless(loader);
         if(shadeOrdering!=null)installShadeOrdering(loader);
         installKeyguardFraction(loader);
@@ -98,6 +101,12 @@ public final class StatusIconsModule extends XposedModule {
             Method setX=IconReflection.method(state,"setXTranslation",float.class);
             Method setAlpha=IconReflection.alphaSetter(state);
             var visible=state.getDeclaredField("visibleState");visible.setAccessible(true);
+            java.lang.reflect.Field independentAlpha;
+            try {
+                independentAlpha = state.getDeclaredField("allowIndependentAlphaAnimation");
+                independentAlpha.setAccessible(true);
+            } catch (NoSuchFieldException older) { independentAlpha = null; }
+            var occlusionFade = independentAlpha;
             var adapter=new HomeIconOrder(()->config,update,error->warn("自定义图标排序",error));
             hook(apply).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 if(config.placesSystemIcons()&&chain.getArg(0) instanceof View view){
@@ -110,6 +119,9 @@ public final class StatusIconsModule extends XposedModule {
                                 // OEM uses positions in this right-side container to size the
                                 // notification area. Put left-side positions in drawing only.
                                 if(!target.drawOnly())setX.invoke(chain.getThisObject(),target.x());
+                                // A left glyph uses the left budget, so a fade requested
+                                // for its source coordinates on the right no longer applies.
+                                if(target.drawOnly() && occlusionFade!=null)occlusionFade.setBoolean(chain.getThisObject(),false);
                                 IconReflection.applyOrderAlpha(setAlpha,chain.getThisObject());
                             }
                         }
@@ -119,8 +131,30 @@ public final class StatusIconsModule extends XposedModule {
             });
             deoptimize(update);ordering=adapter;visibility.ordering(adapter);
             installNotificationOverflow(loader, adapter);
+            installTintRegions(loader, adapter);
             log(Log.INFO,"StatusIcons","保留原生索引的左右排序接口已加载");
         }catch(ReflectiveOperationException|RuntimeException error){warn("左右图标排序接口",error);}
+    }
+    private void installTintRegions(ClassLoader loader, HomeIconOrder adapter) {
+        try {
+            Class<?> dispatcher = Class.forName("com.android.systemui.plugins.DarkIconDispatcher", false, loader);
+            Method inArea = IconReflection.method(dispatcher, "isInArea", Rect.class, View.class);
+            Method inAreas = IconReflection.method(dispatcher, "isInAreas", Collection.class, View.class);
+            if (inArea.getReturnType() != boolean.class) return;
+            deoptimize(inAreas);
+            hook(inArea).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (!config.placesSystemIcons() || Looper.myLooper() != main.getLooper()
+                        || !(chain.getArg(0) instanceof Rect region) || region.isEmpty()
+                        || !(chain.getArg(1) instanceof View icon)) return chain.proceed();
+                int dx = adapter.tintOffset(icon);
+                if (dx == 0) return chain.proceed();
+                Rect translated = new Rect(region);
+                translated.offset(-dx, 0);
+                return chain.proceed(new Object[]{translated, icon});
+            });
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            warn("左侧图标取色区域", unavailable);
+        }
     }
     private void installNotificationOverflow(ClassLoader loader, HomeIconOrder adapter) {
         try {
@@ -140,8 +174,32 @@ public final class StatusIconsModule extends XposedModule {
                         ? adapter.notificationWidth(group, nativeWidth) : nativeWidth;
             });
             adapter.notificationReflow(update);
+            installNotificationDot(loader, adapter);
         } catch (ReflectiveOperationException | RuntimeException unavailable) {
             warn("通知图标原生溢出", unavailable);
+        }
+    }
+    private void installNotificationDot(ClassLoader loader, HomeIconOrder adapter) {
+        try {
+            Class<?> icon = Class.forName("com.android.systemui.statusbar.StatusBarIconView", false, loader);
+            var radius = icon.getDeclaredField("mStaticDotRadius");
+            var iconAmount = icon.getDeclaredField("mIconAppearAmount");
+            radius.setAccessible(true);
+            iconAmount.setAccessible(true);
+            adapter.notificationDot(IconReflection.method(icon, "getVisibleState"), radius);
+            hook(IconReflection.method(icon, "onDraw", Canvas.class))
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                        View child = (View) chain.getThisObject();
+                        if (!(child.getParent() instanceof ViewGroup parent) || adapter.notificationGlyphFits(parent, child))
+                            return chain.proceed();
+                        // An overflow dot or number can fit even while its old app glyph is fading out.
+                        float before = iconAmount.getFloat(child);
+                        iconAmount.setFloat(child, 0);
+                        try { return chain.proceed(); }
+                        finally { iconAmount.setFloat(child, before); }
+                    });
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            warn("通知溢出图标边界", unavailable);
         }
     }
 
@@ -221,6 +279,7 @@ public final class StatusIconsModule extends XposedModule {
         String name=(String)slot.invoke(view);
         visibility.icon(view,name,visible,blocked);
         if(shadeOrdering!=null)shadeOrdering.icon(view,name,visible,blocked);
+        installOrderedTint(view.getClass());
         slotMethods.put(view.getClass(), slot);
         if (!hooked.add(visible)) return;
         hook(visible).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -235,6 +294,29 @@ public final class StatusIconsModule extends XposedModule {
                 return visibility.visible(icon, slotName, true);
             } catch (ReflectiveOperationException | RuntimeException unavailable) { warn("图标可见性", unavailable); return result; }
         });
+    }
+    private void installOrderedTint(Class<?> type) {
+        Method dark = IconReflection.optional(type, "onDarkChanged", ArrayList.class, float.class, int.class);
+        if (dark != null && hooked.add(dark)) {
+            hook(dark).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                orderedTintChanged((View) chain.getThisObject());
+                return result;
+            });
+        }
+        Method color = IconReflection.optional(type, "setStaticDrawableColor", int.class);
+        if (color != null && hooked.add(color)) {
+            hook(color).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                orderedTintChanged((View) chain.getThisObject());
+                return result;
+            });
+        }
+    }
+    private void orderedTintChanged(View icon) {
+        if (!config.placesSystemIcons() || Looper.myLooper() != main.getLooper()) return;
+        if (ordering != null && ordering.onLeft(icon)) ordering.invalidateRoot(icon);
+        if (shadeOrdering != null) shadeOrdering.pixelsChanged(icon);
     }
     private void installSeamless(ClassLoader loader) {
         var installed=new ArrayList<XposedInterface.HookHandle>();
@@ -369,6 +451,11 @@ public final class StatusIconsModule extends XposedModule {
         boolean notifications = installShadeRow(loader,"com.oplus.systemui.separate.OplusSimpleQSFakeController",false);
         boolean controls = installShadeRow(loader,"com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController",true);
         ordering.rootDrawing(notifications && controls);
+        if (notifications && controls) try {
+            NativeShadeSwitch.install(this, loader, shadeOrdering);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Alternate firmware can still use the two panels' presentation state.
+        }
     }
     private boolean installShadeRow(ClassLoader loader,String className,boolean controls) {
         String surface=controls?"控制中心":"通知中心";

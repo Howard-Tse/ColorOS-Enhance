@@ -81,7 +81,7 @@ private fun status(app: EnhanceApplication): ModuleStatus {
         val default = point == DiagnosticPoint.SETTINGS || point == DiagnosticPoint.TOKEN_FADE
         val flag = values?.get(point.key) as? Boolean ?: default
         val configured = values?.let {
-            if (point.group == "integration" || point.key == "enabled") flag
+            if (point.group == "integration" || point.key == "enabled" || point == DiagnosticPoint.NAVIGATION_APPEARANCE) flag
             else flag && it["enabled"] == true && (point.key == "notification_cloud_enabled" ||
                 SettingsCatalog.controlEnabled(point.group, point.key, it))
         }
@@ -121,7 +121,8 @@ private fun status(app: EnhanceApplication): ModuleStatus {
                 if (item.valueOnly() || item.key() == "landscape_follow_portrait" || item.key().startsWith("wave_")) continue
                 if (values != null && !item.visible(values)) continue
                 val points = bySetting[page.group() to item.key()].orEmpty()
-                val enabled = values?.let { it["enabled"] == true && SettingsCatalog.controlEnabled(page.group(), item.key(), it)
+                val enabled = values?.let { (it["enabled"] == true || points.any { point -> point.point == DiagnosticPoint.NAVIGATION_APPEARANCE })
+                    && SettingsCatalog.controlEnabled(page.group(), item.key(), it)
                     && (it[item.key()] as? Boolean ?: item.defaultFlag()) }
                 add(FeatureStatus(route, item.key(), item.title(), StatusLamp.summarize(enabled, points.map { it.lamp }), points,
                     SettingsPresentation.itemTab(route, item), item.section()))
