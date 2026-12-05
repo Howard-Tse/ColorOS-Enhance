@@ -7,7 +7,9 @@ import android.preference.*;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
 import com.coui.appcompat.preference.COUISwitchPreference;
+import com.oplus.settings.widget.preference.SettingsPreferenceCategory;
 import dev.howard.colorosenhance.SettingsCatalog;
+import dev.howard.colorosenhance.SettingsPresentation;
 import dev.howard.colorosenhance.bridge.SettingsBridgeClient;
 import dev.howard.colorosenhance.ui.WaveBandAxisView;
 import dev.lsposed.fluidcloud.MediaWaveBands;
@@ -467,6 +469,32 @@ public class NativeSettingsPageTest {
             assertNull(route,fixture.host.screen.findPreference("reset"));
         }
     }
+    @Test public void navigationTabsReplaceContentInTheSameScreen() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        var screen = f.host.screen;
+        var header = screen.findPreference("feature_tabs");
+        var master = (SettingsPreferenceCategory) screen.findPreference("coloros.master");
+        var scenes = (SettingsPreferenceCategory) screen.findPreference("coloros.section_显示场景:1");
+        var appearance = (SettingsPreferenceCategory) screen.findPreference("coloros.section_小横条外观:2");
+        assertEquals("coloros.feature_tabs", screen.getPreference(1).getKey());
+        assertEquals("应用转场", header.getSummary());
+        assertTrue(master.isVisible());
+        assertFalse(scenes.isVisible());
+        assertFalse(appearance.isVisible());
+        f.page.selectTab(SettingsPresentation.NAVIGATION_VISIBILITY_TAB);
+        assertEquals("显示场景", header.getSummary());
+        assertFalse(master.isVisible());
+        assertTrue(scenes.isVisible());
+        assertFalse(appearance.isVisible());
+        f.page.selectTab(SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
+        assertEquals("外观与布局", header.getSummary());
+        assertFalse(master.isVisible());
+        assertFalse(scenes.isVisible());
+        assertTrue(appearance.isVisible());
+        assertSame(screen, f.host.screen);
+        assertNull(Shadows.shadowOf(f.host.context).getNextStartedActivity());
+    }
     @Test public void navigationFollowDefaultsOffAndWritesOnlyItsOwnSwitch() throws Exception {
         Fixture f = new Fixture("navigation");
         f.page.start();
@@ -475,13 +503,8 @@ public class NativeSettingsPageTest {
         state.getBundle("values").remove("enabled");
         f.backend.reply("snapshot", state);
         SwitchPreference follow = f.switchAt("enabled");
-        COUISwitchPreference ios = (COUISwitchPreference) f.switchAt("overview_ios_style");
-        COUISwitchPreference hideHome = (COUISwitchPreference) f.switchAt("hide_handle_on_home");
         assertEquals("上滑时跟随应用", follow.getTitle().toString());
         assertFalse(follow.isChecked());
-        assertFalse(ios.isVisible());
-        assertTrue(hideHome.isVisible());
-        assertFalse(hideHome.isChecked());
         assertTrue(follow.getSummary().toString().contains("系统框架"));
         follow.getOnPreferenceChangeListener().onPreferenceChange(follow, true);
         Bundle request = f.backend.find("put").request;
@@ -490,7 +513,24 @@ public class NativeSettingsPageTest {
         assertEquals(7, request.getLong("revision"));
         f.backend.reply("put", config(8, true));
         assertTrue(follow.isChecked());
+    }
+    @Test public void displayScenesKeepIndependentSwitchesAndShowTheRecentsDependency() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        f.backend.connected();
+        f.backend.reply("snapshot", config(7, false));
+        f.page.selectTab(SettingsPresentation.NAVIGATION_VISIBILITY_TAB);
+        COUISwitchPreference ios = (COUISwitchPreference) f.switchAt("overview_ios_style");
+        COUISwitchPreference hideHome = (COUISwitchPreference) f.switchAt("hide_handle_on_home");
+        assertTrue(hideHome.isVisible() && hideHome.isEnabled());
+        assertFalse(hideHome.isChecked());
+        assertFalse(f.switchAt("show_handle_on_lockscreen").isChecked());
         assertTrue(ios.isVisible());
+        assertFalse(ios.isEnabled());
+        f.backend.listener.onChanged();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        f.backend.reply("snapshot", config(8, true));
+        assertTrue(ios.isEnabled());
         assertFalse(ios.isChecked());
         ios.getOnPreferenceChangeListener().onPreferenceChange(ios, true);
         Bundle overview = f.backend.find("put").request;
@@ -500,10 +540,56 @@ public class NativeSettingsPageTest {
         Bundle updated = config(9, true);
         updated.getBundle("values").putBoolean("overview_ios_style", true);
         f.backend.reply("put", updated);
-        assertTrue(follow.isChecked());
         assertTrue(ios.isChecked());
+        assertEquals("最近任务隐藏小横条", ios.getTitle().toString());
         assertFalse(hideHome.isChecked());
     }
+    @Test public void navigationOpacityHasItsOwnSwitchAndBothValues() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        f.backend.connected();
+        Bundle state = config(7, false);
+        state.getBundle("values").putBoolean("handle_opacity_enabled", true);
+        f.backend.reply("snapshot", state);
+        f.page.selectTab(SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
+        assertFalse(f.switchAt("appearance_enabled").isChecked());
+        assertTrue(f.switchAt("handle_opacity_enabled").isChecked());
+        assertTrue(f.switchAt("handle_opacity_animation").isChecked());
+        for (String key : java.util.List.of("handle_idle_opacity_percent", "handle_active_opacity_percent",
+                "handle_idle_delay_tenths_seconds")) {
+            var value = (com.coui.appcompat.preference.COUIPreference) f.host.screen.findPreference(key);
+            assertTrue(value.isVisible() && value.isEnabled());
+        }
+    }
+
+    @Test public void navigationTransitionSwitchAndWidthRowsRespectBothDependencies() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        f.backend.connected();
+        Bundle initial = config(7, false);
+        initial.getBundle("values").putBoolean("transition_optimizations", true);
+        f.backend.reply("snapshot", initial);
+        var optimize = (COUISwitchPreference) f.switchAt("transition_optimizations");
+        var width = (com.coui.appcompat.preference.COUIPreference) f.host.screen.findPreference("handle_open_width_start");
+        assertTrue(optimize.isVisible());
+        assertFalse(optimize.isEnabled());
+        assertFalse(width.isVisible());
+
+        SwitchPreference follow = f.switchAt("enabled");
+        follow.getOnPreferenceChangeListener().onPreferenceChange(follow, true);
+        Bundle enabled = config(8, true);
+        enabled.getBundle("values").putBoolean("transition_optimizations", true);
+        f.backend.reply("put", enabled);
+        assertTrue(optimize.isEnabled());
+        assertTrue(width.isVisible() && width.isEnabled());
+
+        optimize.getOnPreferenceChangeListener().onPreferenceChange(optimize, false);
+        assertEquals("transition_optimizations", f.backend.find("put").request.getString("key"));
+        f.backend.reply("put", config(9, true));
+        assertFalse(optimize.isChecked());
+        assertFalse(width.isVisible());
+    }
+
     @Test public void navigationAppearanceIsEditableIndependentlyAndShowsBothColors() throws Exception {
         Fixture f = new Fixture("navigation");
         f.page.start();
@@ -512,7 +598,7 @@ public class NativeSettingsPageTest {
         state.getBundle("values").putBoolean("appearance_enabled", true);
         state.getBundle("values").putString("handle_color_on_light", "#102030");
         f.backend.reply("snapshot", state);
-        assertFalse(f.switchAt("enabled").isChecked());
+        f.page.selectTab(SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
         assertTrue(f.switchAt("appearance_enabled").isChecked());
         var dark = (com.oplus.settings.widget.preference.SettingsSimpleJumpPreference) f.host.screen.findPreference("handle_color_on_dark");
         var light = (com.oplus.settings.widget.preference.SettingsSimpleJumpPreference) f.host.screen.findPreference("handle_color_on_light");
@@ -672,12 +758,19 @@ public class NativeSettingsPageTest {
         }
     }
     @Test public void simStatusKeepsToggleOffUntilControllerConfirmsAndStopsRefreshLoop() throws Exception {
-        Fixture f=new Fixture("sim_slots"); f.page.start(); f.backend.connected();
+        Fixture f=new Fixture("sim"); f.page.start(); f.backend.connected();
+        f.backend.replyGroup("sim", config(1, true));
+        assertTrue(f.switchAt("enabled").isChecked());
+        assertNotNull(f.host.screen.findPreference("slot0.status"));
+        assertNotNull(f.host.screen.findPreference("slot1.status"));
+        assertNull(f.host.screen.findPreference("open_sim_slots"));
+        assertEquals("配置 PIN", f.host.screen.findPreference("slot0.save").getTitle());
         assertTrue(f.backend.find("sim_status").request.getBoolean("refresh"));
         Bundle status=new Bundle(); status.putString("status","ok");
         Bundle slot=new Bundle(); slot.putBoolean("can_toggle",true); slot.putBoolean("can_clear",true); slot.putString("summary","已保存");
         status.putBundle("slot0",slot); status.putBundle("slot1",new Bundle(slot));
         f.backend.reply("sim_status",status);
+        assertEquals("修改 PIN", f.host.screen.findPreference("slot0.save").getTitle());
         SwitchPreference toggle=f.switchAt("slot0.enabled"); assertTrue(toggle.isEnabled());
         assertFalse(toggle.getOnPreferenceChangeListener().onPreferenceChange(toggle,true)); assertFalse(toggle.isChecked());
         assertTrue("A fast operation on slot 1 must not dim slot 2",f.switchAt("slot1.enabled").isEnabled());

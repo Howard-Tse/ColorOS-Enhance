@@ -38,7 +38,7 @@ public final class AutoUnlockCoordinatorTest {
     @org.junit.Before public void enableFeature() { coordinator.setFeatureEnabled(true); }
 
     @Test
-    public void diagnosticsDistinguishBootCompletedFromAlreadyAttemptedWithoutLeakingSecrets() {
+    public void diagnosticsDistinguishBootEligibilityFromAlreadyAttemptedWithoutLeakingSecrets() {
         List<String> events = new ArrayList<>();
         AutoUnlockCoordinator subject = new AutoUnlockCoordinator(repository, boot, scheduler,
                 (slot, count, event) -> events.add(event), pendingSource);
@@ -48,9 +48,12 @@ public final class AutoUnlockCoordinatorTest {
         assertEquals("", subject.maybeProvidePin(0, ICCID_1, ""));
         assertEquals(List.of("SKIP_ALREADY_ATTEMPTED_THIS_BOOT"), events);
         events.clear();
-        boot.completed = true;
+        repository.save(SlotRecord.armed(0, ICCID_1, "1234"));
+        boot.startup = BootEnvironment.StartupCard.NOT_STARTUP_CARD;
         assertEquals("", subject.maybeProvidePin(0, ICCID_1, ""));
-        assertEquals(List.of("SKIP_BOOT_COMPLETED"), events);
+        boot.startup = BootEnvironment.StartupCard.UNAVAILABLE;
+        assertEquals("", subject.maybeProvidePin(0, ICCID_1, ""));
+        assertEquals(List.of("SKIP_NOT_STARTUP_CARD", "SKIP_BOOT_CARD_STATE_UNAVAILABLE"), events);
         assertEquals(0, pendingSource.claimCalls.get());
         assertEquals(SlotState.ARMED, repository.load(0).orElseThrow().state());
     }
@@ -73,7 +76,7 @@ public final class AutoUnlockCoordinatorTest {
                 (slot, count, event) -> { throw new IllegalStateException("sink unavailable"); },
                 pendingSource);
         subject.setFeatureEnabled(true);
-        boot.completed = true;
+        boot.startup = BootEnvironment.StartupCard.NOT_STARTUP_CARD;
         assertEquals("", subject.maybeProvidePin(0, ICCID_1, ""));
         assertEquals(0, pendingSource.claimCalls.get());
     }
@@ -138,9 +141,9 @@ public final class AutoUnlockCoordinatorTest {
     }
 
     @Test
-    public void refusesAfterBootCompleted() {
+    public void refusesUnverifiedStartupCard() {
         repository.save(SlotRecord.armed(0, ICCID_1, "1234"));
-        boot.completed = true;
+        boot.startup = BootEnvironment.StartupCard.NOT_STARTUP_CARD;
 
         assertEquals("", coordinator.maybeProvidePin(0, ICCID_1, ""));
         assertEquals(SlotState.ARMED, repository.load(0).orElseThrow().state());
@@ -688,7 +691,7 @@ public final class AutoUnlockCoordinatorTest {
 
     private static final class MutableBootEnvironment implements BootEnvironment {
         int count = 42;
-        boolean completed;
+        StartupCard startup = StartupCard.ELIGIBLE;
 
         @Override
         public int bootCount() {
@@ -696,8 +699,8 @@ public final class AutoUnlockCoordinatorTest {
         }
 
         @Override
-        public boolean bootCompleted() {
-            return completed;
+        public StartupCard claimStartupCard(int slotId, String iccid) {
+            return startup;
         }
     }
 

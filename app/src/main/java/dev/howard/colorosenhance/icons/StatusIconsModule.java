@@ -54,6 +54,7 @@ public final class StatusIconsModule extends XposedModule {
         } catch (RuntimeException unavailable) { warn("配置通道", unavailable); DiagnosticReporter.report(DiagnosticPoint.ICONS, DiagnosticPoint.State.UNSUPPORTED); return; }
         ClassLoader loader = param.getClassLoader();
         installOrdering(loader);
+        if (ordering != null) installRightPrivacyFade(loader);
         try {
             notificationOverflow = NativeNotificationOverflow.install(this, loader,
                     () -> config.showsOverflowCount(), row -> ordering == null ? 1 : ordering.notificationScale(row),
@@ -135,6 +136,38 @@ public final class StatusIconsModule extends XposedModule {
             log(Log.INFO,"StatusIcons","保留原生索引的左右排序接口已加载");
         }catch(ReflectiveOperationException|RuntimeException error){warn("左右图标排序接口",error);}
     }
+    private void installRightPrivacyFade(ClassLoader loader) {
+        try {
+            Class<?> binder = Class.forName(
+                    "com.oplus.systemui.statusbar.pipeline.shared.ui.binder.OplusHomeStatusBarViewBinderImpl", false, loader);
+            Class<?> ref = Class.forName("kotlin.jvm.internal.Ref$ObjectRef", false, loader);
+            var element = ref.getField("element");
+            Method alpha = null;
+            for (Method candidate : binder.getDeclaredMethods()) {
+                if (java.lang.reflect.Modifier.isStatic(candidate.getModifiers())
+                        && candidate.getReturnType().getName().equals("kotlin.Unit")
+                        && Arrays.equals(candidate.getParameterTypes(), new Class<?>[]{ref, View.class, binder, float.class})) {
+                    if (alpha != null) return;
+                    alpha = candidate;
+                }
+            }
+            if (alpha == null) return;
+            alpha.setAccessible(true);
+            hook(alpha).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (Looper.myLooper() == main.getLooper() && element.get(chain.getArg(0)) instanceof View target
+                        && target != chain.getArg(1)) {
+                    // Only the privacy event's right-side fade. A fullscreen event
+                    // fades the shared contents and still applies to both sides.
+                    ordering.privacyEventAlpha(target, (float) chain.getArg(3));
+                }
+                return result;
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Firmware without this split event keeps its original alpha path.
+        }
+    }
+
     private void installTintRegions(ClassLoader loader, HomeIconOrder adapter) {
         try {
             Class<?> dispatcher = Class.forName("com.android.systemui.plugins.DarkIconDispatcher", false, loader);
@@ -451,6 +484,9 @@ public final class StatusIconsModule extends XposedModule {
         boolean notifications = installShadeRow(loader,"com.oplus.systemui.separate.OplusSimpleQSFakeController",false);
         boolean controls = installShadeRow(loader,"com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController",true);
         ordering.rootDrawing(notifications && controls);
+        DiagnosticReporter.report(DiagnosticPoint.ICON_SHADE_HANDOFF,
+                notifications && controls ? DiagnosticPoint.State.INSTALLED
+                        : notifications || controls ? DiagnosticPoint.State.PARTIAL : DiagnosticPoint.State.UNSUPPORTED);
         if (notifications && controls) try {
             NativeShadeSwitch.install(this, loader, shadeOrdering);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
@@ -471,13 +507,18 @@ public final class StatusIconsModule extends XposedModule {
                     View right=(View)IconReflection.field(controller,controls?"statusIconsView":"oplusStatusBarIconContainer");
                     View carrier=controls?controlCarrier(controller)
                             :(View)IconReflection.call(IconReflection.field(controller,"oplusQSSimpleHeader"),"getNITZContainer");
-                    View mirror=panelMirror(controller,controls,fake);
+                    View mirror=panelMirror(controller,controls?"fakeStatusIconContainer":"fakeStatusBarIconsContainer",fake);
                     if(right!=null && carrier!=null && mirror!=null){
                         BooleanSupplier keyguardVisible = controls ? controlKeyguardVisibility(controller) : () -> false;
-                        shadeOrdering.register(right,carrier,mirror,source,controls,keyguardVisible);
+                        var notifications = panelNotificationMirror(controller, controls, source.getDeclaringClass());
+                        shadeOrdering.register(right,carrier,mirror,notifications,source,controls,keyguardVisible);
                         if(controls)controlMirrors.put(controller,new java.lang.ref.WeakReference<>(mirror));
-                    }
-                }catch(ReflectiveOperationException|RuntimeException error){warn(surface+"图标容器",error);}
+                    } else DiagnosticReporter.detail(DiagnosticPoint.ICON_SHADE_HANDOFF, DiagnosticPoint.State.PARTIAL,
+                            controls ? "controls: native row unavailable" : "notifications: native row unavailable");
+                }catch(ReflectiveOperationException|RuntimeException error){
+                    warn(surface+"图标容器",error);
+                    DiagnosticReporter.failure(DiagnosticPoint.ICON_SHADE_HANDOFF, error);
+                }
                 return result;
             });
             if(controls){
@@ -531,8 +572,21 @@ public final class StatusIconsModule extends XposedModule {
         };
     }
 
-    private static View panelMirror(Object controller,boolean controls,Class<?> mirrorType)throws ReflectiveOperationException {
-        Object container=IconReflection.field(controller,controls?"fakeStatusIconContainer":"fakeStatusBarIconsContainer");
+    private static ShadeIconOrder.NotificationMirror panelNotificationMirror(
+            Object controller, boolean controls, Class<?> mirrorType) {
+        try {
+            View mirror = panelMirror(controller,
+                    controls ? "fakeNotificationIconContainer" : "fakeNotificationContainer", mirrorType);
+            if (mirror != null && IconReflection.call(mirror, "getOffsetX") instanceof Number inset)
+                return new ShadeIconOrder.NotificationMirror(mirror, inset.intValue());
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            // Older controllers can still use their system-icon mirror.
+        }
+        return null;
+    }
+
+    private static View panelMirror(Object controller,String containerField,Class<?> mirrorType)throws ReflectiveOperationException {
+        Object container=IconReflection.field(controller,containerField);
         if(container instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
             View child=group.getChildAt(i);
             if(mirrorType.isInstance(child))return child;

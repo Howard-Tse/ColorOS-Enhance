@@ -20,7 +20,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -51,8 +50,6 @@ final class NativeMediaWave implements AutoCloseable {
     private final WeakHashMap<Drawable,Boolean> traced=new WeakHashMap<>();
     private final Set<Drawable> probedDrawables = Collections.newSetFromMap(new WeakHashMap<>());
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Bitmap contrastSource;
-    private final Map<Integer, Bitmap> contrastTextures = new HashMap<>();
     private boolean enabled,bootstrapDirty=true;
     NativeMediaWave(HookEntry module,View root,ClassLoader loader,MediaWaveFeature feature)throws ReflectiveOperationException{
         this.module=module;this.feature=feature;
@@ -270,8 +267,6 @@ final class NativeMediaWave implements AutoCloseable {
             });
         }else{
             visibilityWake.clear();
-            contrastSource = null;
-            contrastTextures.clear();
             try{restore();}finally{if(drawHook!=null){drawHook.unhook();drawHook=null;}}
         }
     }
@@ -456,20 +451,10 @@ final class NativeMediaWave implements AutoCloseable {
         }
         return known.get(json);
     }
-    private Bitmap artworkTexture(Bitmap source, int fillOpacity) {
-        if (source != contrastSource) {
-            contrastSource = source;
-            contrastTextures.clear();
-        }
-        return source == null ? null : contrastTextures.computeIfAbsent(fillOpacity,
-                alpha -> MediaWaveArtwork.brightenForBlack(source, alpha));
-    }
-
     private final class Binding implements View.OnLayoutChangeListener {
         final ImageView view;final Drawable original;final MediaWaveStyle style;
         boolean wasRunning;
         final float maximumHeight;
-        private final int steadyArtworkOpacity;
         private final MediaWaveViewWidth width;
         private final MediaWaveLevels rest;
         private Bitmap artwork;
@@ -478,13 +463,13 @@ final class NativeMediaWave implements AutoCloseable {
         private WeakReference<Bitmap> nativeArtworkSource = new WeakReference<>(null);
         private BitmapShader artworkShader;
         private final Rect artworkBounds = new Rect();
+        private float artworkSide;
         private final Matrix artworkTransform = new Matrix();
         private boolean resizeQueued;
         Binding(ImageView view,Drawable original,boolean running,MediaWaveStyle style){
             this.view=view;this.original=original;wasRunning=running;this.style=style;
             width = new MediaWaveViewWidth(view);
             rest = MediaWaveLevels.silent(feature.appearance().count());
-            steadyArtworkOpacity = style.bars().getFirst().alpha(Color.WHITE, 255);
             view.addOnLayoutChangeListener(this);
             float highest = 0;
             for (var bar : style.bars()) highest = Math.max(highest, bar.max());
@@ -538,7 +523,16 @@ final class NativeMediaWave implements AutoCloseable {
             int count = frozen == null ? look.count() : frozen.size();
             var base = style.bars().get(0);
             boolean currentPlayer = NativeMediaWaveIdentity.owns(bars, coverModel, feature::ownsPlayer);
-            BitmapShader cover = coverShader(bounds, presented, frozen != null, currentPlayer, artworkChangedPlayer);
+            float density = view.getResources().getDisplayMetrics().density;
+            float breath = look.spring() ? 1.145f : 1f;
+            float barWidth = density * look.widthTenths() / 10;
+            float gap = density * look.gapTenths() / 10;
+            float fullWidth = count * barWidth * breath + (count - 1) * gap;
+            float fit = Math.min(1, Math.max(1, bounds.width() - 2 * density) / fullWidth);
+            float tall = maximumHeight * bounds.height() / style.height();
+            float artworkWidth = (count * barWidth + (count - 1) * gap) * fit;
+            float side = MediaWaveArtwork.textureSide(artworkWidth, tall);
+            BitmapShader cover = coverShader(bounds, side, presented, frozen != null, currentPlayer, artworkChangedPlayer);
             paint.setShader(cover);
             int color;
             if (cover == null) {
@@ -550,17 +544,10 @@ final class NativeMediaWave implements AutoCloseable {
                 color = Color.WHITE;
             }
             paint.setColor(color);
-            paint.setAlpha(base.alpha(color, drawable.getAlpha()));
-            float density = view.getResources().getDisplayMetrics().density;
-            float breath = look.spring() ? 1.145f : 1f;
-            float barWidth = density * look.widthTenths() / 10;
-            float gap = density * look.gapTenths() / 10;
-            float fullWidth = count * barWidth * breath + (count - 1) * gap;
-            float fit = Math.min(1, Math.max(1, bounds.width() - 2 * density) / fullWidth);
+            paint.setAlpha(cover == null ? base.alpha(color, drawable.getAlpha()) : drawable.getAlpha());
             barWidth *= fit;
             float step = barWidth * breath + gap * fit;
             float first = bounds.exactCenterX() - step * (count - 1) / 2;
-            float tall = maximumHeight * bounds.height() / style.height();
             float shortBar = Math.min(tall, barWidth);
             for (int i=0;i<count;i++) {
                 float level = frozen != null ? frozen.at(i) : currentPlayer ? feature.level(i) : 0;
@@ -574,7 +561,7 @@ final class NativeMediaWave implements AutoCloseable {
             feature.waveformDrawn(frozen!=null);
         }
 
-        private BitmapShader coverShader(Rect bounds, NativeMediaWaveIdentity.Presentation presentation,
+        private BitmapShader coverShader(Rect bounds, float side, NativeMediaWaveIdentity.Presentation presentation,
                 boolean frozen, boolean currentPlayer, boolean changedPlayer) {
             if (changedPlayer) {
                 nativeArtworkSource.clear();
@@ -594,17 +581,16 @@ final class NativeMediaWave implements AutoCloseable {
             }
             if (current != artwork) {
                 artwork = current;
-                Bitmap texture = artworkTexture(current, steadyArtworkOpacity);
-                artworkShader = texture == null ? null
-                        : new BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                artworkShader = current == null ? null
+                        : new BitmapShader(current, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                 if (artworkShader != null) artworkShader.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
                 artworkBounds.setEmpty();
             }
-            if (artworkShader != null && !artworkBounds.equals(bounds)) {
+            if (artworkShader != null && (!artworkBounds.equals(bounds) || artworkSide != side)) {
                 artworkBounds.set(bounds);
-                artworkTransform.setScale(bounds.width() / (float) current.getWidth(),
-                        bounds.height() / (float) current.getHeight());
-                artworkTransform.postTranslate(bounds.left, bounds.top);
+                artworkSide = side;
+                artworkTransform.setScale(side / current.getWidth(), side / current.getHeight());
+                artworkTransform.postTranslate(bounds.exactCenterX() - side / 2, bounds.exactCenterY() - side / 2);
                 artworkShader.setLocalMatrix(artworkTransform);
             }
             return artworkShader;

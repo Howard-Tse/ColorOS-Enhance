@@ -16,7 +16,7 @@ public final class SimFeatureGateTest {
     };
     private final BootEnvironment boot = new BootEnvironment() {
         public int bootCount() { return 8; }
-        public boolean bootCompleted() { return false; }
+        public StartupCard claimStartupCard(int slotId, String iccid) { return StartupCard.ELIGIBLE; }
     };
     private int claims;
     private final PendingPinSource source = new PendingPinSource() {

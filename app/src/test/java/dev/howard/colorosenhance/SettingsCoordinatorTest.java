@@ -72,6 +72,42 @@ public class SettingsCoordinatorTest {
         assertFalse(coordinator.session("battery").flag("enabled",false));
     }
 
+    @Test public void navigationTransitionParametersRequireBothSwitchesAndRetainTheirValues() {
+        var group = dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP;
+        var optimize = dev.howard.colorosenhance.navigation.NavigationFollowModule.TRANSITION_OPTIMIZATIONS;
+        var start = dev.howard.colorosenhance.navigation.NavigationTransitionMotion.OPEN_START;
+        var width = SettingsCatalog.find(group).items().stream()
+                .filter(item -> start.equals(item.key())).findFirst().orElseThrow();
+        assertEquals("invalid", coordinator.write(group, optimize, true, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, "enabled", true, coordinator.read(group).revision()).status());
+        assertFalse(width.visible(coordinator.read(group).values()));
+        assertEquals("invalid", coordinator.write(group, start, 54, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, optimize, true, coordinator.read(group).revision()).status());
+        assertTrue(width.visible(coordinator.read(group).values()));
+        assertEquals("ok", coordinator.write(group, start, 54, coordinator.read(group).revision()).status());
+        assertEquals("invalid", coordinator.write(group, start, 95, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, optimize, false, coordinator.read(group).revision()).status());
+        assertFalse(width.visible(coordinator.read(group).values()));
+        assertEquals(54, coordinator.read(group).values().get(start));
+        assertEquals("ok", coordinator.write(group, optimize, true, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, "enabled", false, coordinator.read(group).revision()).status());
+        assertFalse(width.visible(coordinator.read(group).values()));
+        assertEquals(Boolean.TRUE, coordinator.read(group).values().get(optimize));
+        assertEquals("invalid", coordinator.write(group, start, 55, coordinator.read(group).revision()).status());
+    }
+
+    @Test public void transparentNavigationBackgroundIsOffByDefaultAndIndependentOfHandleSettings() {
+        var group = dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP;
+        var key = dev.howard.colorosenhance.navigation.NavigationFollowModule.TRANSPARENT_BACKGROUND;
+        var item = SettingsCatalog.find(group).items().stream()
+                .filter(option -> key.equals(option.key())).findFirst().orElseThrow();
+        assertFalse(item.defaultFlag());
+        assertTrue(item.visible(Map.of()));
+        assertTrue(SettingsCatalog.controlEnabled(group, key, Map.of()));
+        assertEquals("ok", coordinator.write(group, key, true, coordinator.read(group).revision()).status());
+        assertEquals(Map.of(key, true), source.store(group).data);
+    }
+
     private static class Source implements SettingsCoordinator.Source {
         Object identity = new Object(); final Map<String,Store> stores = new HashMap<>();
         public Object identity() { return identity; }

@@ -1,6 +1,8 @@
 package com.howard.simpinautounlock.hook;
 
 import android.util.Log;
+import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import io.github.libxposed.api.XposedModule;
 
 public final class SafeLog {
@@ -23,6 +25,13 @@ public final class SafeLog {
     }
 
     public static void coordinatorState(int slotId, int bootCount, String event) {
+        if (module != null && event.matches("[A-Z_]+(?:->[A-Z_]+:[A-Z_]+)?")) {
+            DiagnosticPoint.State state = event.endsWith(":RESULT_SUCCESS") ? DiagnosticPoint.State.ACTIVE
+                    : event.endsWith("_FAILED") || event.endsWith(":RESULT_FAILURE") ? DiagnosticPoint.State.FAILED
+                    : DiagnosticPoint.State.WAITING;
+            if (state == DiagnosticPoint.State.ACTIVE) DiagnosticReporter.report(DiagnosticPoint.SIM, state);
+            DiagnosticReporter.detail(DiagnosticPoint.SIM, state, "slot=" + slotId + " event=" + event);
+        }
         switch (event) {
             case "PENDING_IMPORTED",
                     "PENDING_ACKNOWLEDGED",
@@ -54,6 +63,8 @@ public final class SafeLog {
 
     public static void failure(String code) {
         log(Log.ERROR, "failure code=" + code);
+        if (module != null && code.matches("[A-Z_]+"))
+            DiagnosticReporter.detail(DiagnosticPoint.SIM, DiagnosticPoint.State.FAILED, "reason=" + code);
     }
 
     static void featureState(boolean enabled, boolean suppressPinFlash) {

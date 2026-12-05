@@ -29,7 +29,7 @@ public class SimManagementActivityTest {
             Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
             assertNotNull(next);
             assertEquals(dev.howard.colorosenhance.MainActivity.class.getName(), next.getComponent().getClassName());
-            assertEquals("sim_slots", next.getStringExtra("group"));
+            assertEquals("sim", next.getStringExtra("group"));
             assertEquals(Set.of("group"), next.getExtras().keySet());
             assertTrue(activity.isFinishing());
             assertNull(activity.findViewById(R.id.sim_slot_0));
@@ -49,7 +49,7 @@ public class SimManagementActivityTest {
         try (var host = Robolectric.buildActivity(MainActivity.class, incoming).create(restored)) {
             Intent next = Shadows.shadowOf(host.get()).getNextStartedActivity();
             assertNotNull(next);
-            assertEquals("sim_slots", next.getStringExtra("group"));
+            assertEquals("sim", next.getStringExtra("group"));
             assertEquals(Set.of("group"), next.getExtras().keySet());
             assertFalse(next.hasExtra("pin"));
             assertFalse(next.hasExtra("confirmation"));
@@ -79,7 +79,7 @@ public class SimManagementActivityTest {
         try (var second = Robolectric.buildActivity(MainActivity.class).create().start().resume()) {
             assertTrue(second.get().isFinishing());
             assertSame(controller, application.simManagement());
-            assertEquals("sim_slots", Shadows.shadowOf(second.get()).getNextStartedActivity().getStringExtra("group"));
+            assertEquals("sim", Shadows.shadowOf(second.get()).getNextStartedActivity().getStringExtra("group"));
         }
         assertEquals(PendingPinState.STAGED, application.repository.status(0).state());
         assertEquals(1, application.repository.writes);

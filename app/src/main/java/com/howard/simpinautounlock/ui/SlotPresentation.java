@@ -11,6 +11,10 @@ public record SlotPresentation(
         boolean toggleState,
         boolean clearEnabled,
         boolean pendingWarningVisible) {
+    public String pinActionTitle() { return pinActionTitle(clearEnabled); }
+
+    public static String pinActionTitle(boolean configured) { return configured ? "修改 PIN" : "配置 PIN"; }
+
     public static SlotPresentation create(
             SaveRoutingPolicy.Availability availability,
             SlotStatus phoneStatus,

@@ -29,30 +29,30 @@ public final class PinStorageHookInstaller {
                             slotId -> SafeLog.pinBoundary(
                                     slotId, PinStorageTraceEvent.GET_PIN_ENTERED),
                             chain::proceed,
-                            (slotId, originalObject) -> PinStorageResultPolicy.resolve(
-                                    originalObject,
-                                    event -> SafeLog.pinBoundary(slotId, event),
-                                    original -> {
-                                SafeLog.pinBoundary(
-                                        slotId,
-                                        PinStorageResultPolicy.runtimeEvent(
-                                                PhoneRuntime.current() != null));
-                                Context context = (Context) ReflectionAccess.field(
-                                        chain.getThisObject(), "mContext");
-                                PhoneRuntime runtime =
-                                        PhoneRuntime.initialize(
-                                                context, classLoader, pendingPinSource);
-                                SafeLog.pinBoundary(
-                                        slotId,
-                                        PinStorageTraceEvent.PHONE_RUNTIME_READY_FROM_GET_PIN);
+                            (slotId, originalObject) -> {
                                 String iccid = (String) chain.getArg(1);
-                                String pin = runtime.coordinator().maybeProvidePin(
-                                        slotId, iccid, original);
-                                if (!pin.isEmpty()) {
-                                    PinStateHookInstaller.onPinProvided(slotId, iccid);
+                                try {
+                                    return PinStorageResultPolicy.resolve(
+                                            originalObject,
+                                            event -> SafeLog.pinBoundary(slotId, event),
+                                            original -> {
+                                                SafeLog.pinBoundary(slotId, PinStorageResultPolicy.runtimeEvent(
+                                                        PhoneRuntime.current() != null));
+                                                Context context = (Context) ReflectionAccess.field(
+                                                        chain.getThisObject(), "mContext");
+                                                PhoneRuntime runtime = PhoneRuntime.initialize(
+                                                        context, classLoader, pendingPinSource);
+                                                SafeLog.pinBoundary(slotId,
+                                                        PinStorageTraceEvent.PHONE_RUNTIME_READY_FROM_GET_PIN);
+                                                String pin = runtime.coordinator().maybeProvidePin(slotId, iccid, original);
+                                                if (!pin.isEmpty()) PinStateHookInstaller.onPinProvided(slotId, iccid);
+                                                return pin;
+                                            });
+                                } finally {
+                                    SimBootLifecycle.finishRequest(slotId, iccid,
+                                            originalObject instanceof String original && !original.isEmpty());
                                 }
-                                return pin;
-                            }),
+                            },
                             ignored -> SafeLog.failure("PIN_INTERCEPT_FAILED")));
             installed = true;
             SafeLog.hookInstalled("get-pin");

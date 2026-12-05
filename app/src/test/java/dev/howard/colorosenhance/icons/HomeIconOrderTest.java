@@ -12,6 +12,37 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36)
 public class HomeIconOrderTest {
+    @Test public void relocatedGlyphIgnoresOnlyTheRightPrivacyFade() throws Exception {
+        try (var f = new Fixture()) {
+            View right = f.icons;
+            right.setAlpha(0);
+            f.wifi.setAlpha(.75f);
+            assertEquals(0, HomeIconOrder.nativeDrawAlpha(f.wifi, f.root, null), 0);
+            assertEquals(.75f, HomeIconOrder.nativeDrawAlpha(f.wifi, f.root, right), 0);
+            f.wifi.setVisibility(View.INVISIBLE);
+            assertEquals(0, HomeIconOrder.nativeDrawAlpha(f.wifi, f.root, right), 0);
+        }
+    }
+    @Test public void panelOverlayFollowsCarrierAlphaAndClippingDuringVerticalScroll() throws Exception {
+        try (var f = new Fixture()) {
+            var panel = new FrameLayout(f.activity.get());
+            var carrier = new TextView(f.activity.get());
+            var params = new FrameLayout.LayoutParams(120, 20);
+            params.topMargin = 40;
+            panel.addView(carrier, params);
+            f.activity.get().setContentView(panel);
+            panel.measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY));
+            panel.layout(0, 0, 300, 500);
+            carrier.setAlpha(.5f);
+            var rect = new android.graphics.Rect();
+            assertEquals(.5f, ShadeIconOrder.carrierAlpha(carrier, panel, rect), 0);
+            panel.scrollTo(0, 70);
+            assertEquals(0, ShadeIconOrder.carrierAlpha(carrier, panel, rect), 0);
+            panel.scrollTo(0, 0);
+            assertEquals(.5f, ShadeIconOrder.carrierAlpha(carrier, panel, rect), 0);
+        }
+    }
     @Test public void crossSideLayoutPreservesNativeHolderIndicesAndParentsThenRestoresOwnedChanges()throws Exception{
         try(var f=new Fixture()){
             var order=new IconOrder(List.of("wifi","clock"),List.of("battery","mobile"));
@@ -579,7 +610,7 @@ public class HomeIconOrderTest {
             shade.group(icons,new NativeIconPolicy(List.of(),true));
             for(var icon:List.of(wifi,mobile))shade.icon(icon,icon.slot,
                     NativeIcon.class.getMethod("isIconVisible"),NativeIcon.class.getMethod("isIconBlocked"));
-            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),false,() -> false);
+            shade.register(right,carrier,mirror,null,Mirror.class.getMethod("getMView"),false,() -> false);
             int[] coordinates=new int[2];
             f.wifi.getLocationOnScreen(coordinates);
             float homeX=coordinates[0]+f.adapter.offset(f.wifi,0);
@@ -621,7 +652,7 @@ public class HomeIconOrderTest {
             var overflowFrame = android.graphics.Bitmap.createBitmap(1000, 80, android.graphics.Bitmap.Config.ARGB_8888);
             var overflowCanvas = new android.graphics.Canvas(overflowFrame);
             for (boolean controls : new boolean[]{false, true}) {
-                shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),controls,() -> false);
+                shade.register(right,carrier,mirror,null,Mirror.class.getMethod("getMView"),controls,() -> false);
                 for (float fraction : new float[]{.12f, .68f, .3f}) {
                     float translationX = 25 * fraction;
                     carrier.setTranslationX(translationX);
@@ -651,7 +682,7 @@ public class HomeIconOrderTest {
             // counterpart can be drawn. The unlocked control center still uses that source.
             f.notifications.layout(70, 0, 70, 40);
             var keyguard = new java.util.concurrent.atomic.AtomicBoolean(true);
-            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),true,keyguard::get);
+            shade.register(right,carrier,mirror,null,Mirror.class.getMethod("getMView"),true,keyguard::get);
             for (float fraction : new float[]{.04f, .68f, 1f, .3f, .04f}) {
                 carrier.setTranslationX(30 * fraction);
                 carrier.setTransitionAlpha(fraction);
@@ -688,12 +719,73 @@ public class HomeIconOrderTest {
             try { assertNotNull(shade.offset(f.wifi)); }
             finally { shade.exitMirror(unlockedMirror); }
 
+            panel.scrollTo(0, 200);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            var scrolledMirror = shade.enterMirror(mirror);
+            try {
+                assertTrue(shade.suppressed(f.wifi));
+                assertNull(shade.offset(f.wifi));
+            } finally { shade.exitMirror(scrolledMirror); }
+            overflowFrame.eraseColor(android.graphics.Color.TRANSPARENT);
+            panel.draw(overflowCanvas);
+            assertEquals(0, android.graphics.Color.alpha(overflowFrame.getPixel(Math.round(afterCarrier) + 5, 60)));
+
+            // Closing can reset the scroll position before the next frame.
+            // Keep the left slot with the carrier and skip the HOME mirror.
+            f.wifi.setBackgroundColor(android.graphics.Color.WHITE);
+            panel.scrollTo(0, 0);
+            carrier.setTranslationX(0);
+            carrier.setTransitionAlpha(.25f);
+            shade.controlsFraction(mirror, .6f);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            float closingX = afterCarrier + carrier.getTranslationX();
+            assertEquals(closingX, nativeX + shade.offset(wifi), .01f);
+            var closingMirror = shade.enterMirror(mirror);
+            try {
+                assertTrue(shade.suppressed(f.wifi));
+                assertNull(shade.offset(f.wifi));
+                assertNotNull(shade.offset(f.mobile));
+            } finally { shade.exitMirror(closingMirror); }
+            overflowFrame.eraseColor(android.graphics.Color.TRANSPARENT);
+            panel.draw(overflowCanvas);
+            assertEquals(64, android.graphics.Color.alpha(overflowFrame.getPixel(Math.round(closingX) + 5, 60)));
+            assertEquals(0, android.graphics.Color.alpha(overflowFrame.getPixel(Math.round(homeX) + 5, 6)));
+
+            carrier.setTransitionAlpha(0);
+            right.setVisibility(View.INVISIBLE);
+            shade.controlsFraction(mirror, 0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            overflowFrame.eraseColor(android.graphics.Color.TRANSPARENT);
+            panel.draw(overflowCanvas);
+            assertEquals(0, android.graphics.Color.alpha(overflowFrame.getPixel(Math.round(homeX) + 5, 6)));
+            assertFalse(shade.suppressed(f.wifi));
+
+            carrier.setTransitionAlpha(1);
+            right.setVisibility(View.VISIBLE);
+            shade.controlsFraction(mirror, .6f);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            var returnedMirror = shade.enterMirror(mirror);
+            try { assertNotNull(shade.offset(f.wifi)); }
+            finally { shade.exitMirror(returnedMirror); }
+
+            // Scrolling back into view before dismissing restores the normal handoff.
+            shade.controlsFraction(mirror, 1);
+            panel.scrollTo(0, 200);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            panel.scrollTo(0, 0);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            shade.controlsFraction(mirror, .6f);
+            panel.getViewTreeObserver().dispatchOnPreDraw();
+            var visibleCarrierMirror = shade.enterMirror(mirror);
+            try { assertNotNull(shade.offset(f.wifi)); }
+            finally { shade.exitMirror(visibleCarrierMirror); }
+
             carrier.setTranslationX(0);
             carrier.setTranslationY(0);
             carrier.setTransitionAlpha(1);
             right.setTranslationY(0);
             right.setAlpha(1);
-            shade.register(right,carrier,mirror,Mirror.class.getMethod("getMView"),false,() -> false);
+            shade.register(right,carrier,mirror,null,Mirror.class.getMethod("getMView"),false,() -> false);
 
             // Clearing the notifications can shrink the row and hide the shade
             // mirror before the separate status bar has rendered its next frame.
@@ -735,8 +827,7 @@ public class HomeIconOrderTest {
             f.right.setAlpha(1f);
             right.setVisibility(View.VISIBLE);
             mirror.setAlpha(1f);
-            // A HOME-only slot (such as location) follows the left mirror and
-            // remains absent when there is no corresponding open-shade icon.
+            // An icon without a panel counterpart remains absent in the open shade.
             wifi.blocked = true;
             shade.nativeChanged(wifi);
             shade.notificationFraction(.4f);
@@ -762,6 +853,99 @@ public class HomeIconOrderTest {
             assertNull(shade.offset(wifi));
             assertFalse(shade.suppressed(wifi));
             assertTrue(right.getClipChildren());
+        }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void statusBarOnlyIconMovesWithNotificationsAndKeepsItsOwnFade() throws Exception {
+        try (var f = new Fixture()) {
+            var context = f.activity.get();
+            var location = new NativeIcon(context, "location");
+            f.icons.addView(location);
+            location.layout(70, 10, 100, 22);
+            location.setBackgroundColor(android.graphics.Color.WHITE);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi", "location"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+
+            var panel = new FrameLayout(context);
+            var right = new NativeGroup(context);
+            var wifi = new NativeIcon(context, "wifi");
+            var blockedLocation = new NativeIcon(context, "location");
+            var carrier = new TextView(context);
+            var mirror = new Mirror(context, f.icons);
+            var notifications = new Mirror(context, f.notifications);
+            panel.addView(carrier);
+            panel.addView(right);
+            panel.addView(mirror);
+            panel.addView(notifications);
+            right.addView(wifi);
+            right.addView(blockedLocation);
+            f.root.addView(panel);
+            panel.layout(0, 0, 1000, 100);
+            carrier.setText("Carrier");
+            carrier.measure(View.MeasureSpec.makeMeasureSpec(260, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY));
+            carrier.layout(320, 40, 580, 80);
+            right.layout(600, 40, 980, 80);
+            wifi.layout(310, 0, 340, 40);
+            blockedLocation.layout(340, 0, 370, 40);
+            mirror.layout(500, 0, 920, 40);
+
+            var shade = new ShadeIconOrder(() -> StatusIconConfig.from(f.prefs), f.adapter, view -> 1f, f.failures::add);
+            shade.group(right, new NativeIconPolicy(List.of(Set.of("location")), true));
+            for (var icon : List.of(wifi, blockedLocation)) shade.icon(icon, icon.slot,
+                    NativeIcon.class.getMethod("isIconVisible"), NativeIcon.class.getMethod("isIconBlocked"));
+            int[] coordinates = new int[2];
+            int[] panelOrigin = new int[2];
+            panel.getLocationOnScreen(panelOrigin);
+            f.notifications.getLocationOnScreen(coordinates);
+            int inset = 30;
+            int mirrorLeft = coordinates[0] - panelOrigin[0] - inset;
+            int mirrorTop = coordinates[1] - panelOrigin[1];
+            notifications.layout(mirrorLeft, mirrorTop, mirrorLeft + 240, mirrorTop + 40);
+            notifications.setTransitionAlpha(.4f);
+            var notificationMotion = new ShadeIconOrder.NotificationMirror(notifications, inset);
+            location.getLocationOnScreen(coordinates);
+            int homeX = Math.round(coordinates[0] + f.adapter.shadeDepartureOffset(location, 0)) - panelOrigin[0] + 10;
+            int homeY = coordinates[1] - panelOrigin[1] + 4;
+            var bitmap = android.graphics.Bitmap.createBitmap(1000, 100, android.graphics.Bitmap.Config.ARGB_8888);
+            var canvas = new android.graphics.Canvas(bitmap);
+            try {
+                for (boolean controls : new boolean[]{false, true}) {
+                    shade.register(right, carrier, mirror, notificationMotion,
+                            Mirror.class.getMethod("getMView"), controls, () -> false);
+                    for (float fraction : new float[]{.16f, .67f, .31f, 1f, .36f, .12f, .06f, 0f}) {
+                        float nativeOpacity = fraction == 0 || fraction == 1 ? 0 : .8f - fraction;
+                        int rightDrop = Math.round(72 * fraction);
+                        int leftDrop = Math.round((controls ? 34 : 24) * fraction);
+                        int leftSlide = Math.round(64 * fraction);
+                        mirror.setTransitionAlpha(nativeOpacity);
+                        mirror.setTranslationY(rightDrop);
+                        mirror.setTranslationX(-90 * fraction);
+                        notifications.setTranslationX(leftSlide);
+                        notifications.setTranslationY(leftDrop);
+                        carrier.setTranslationX(80 * fraction);
+                        carrier.setTranslationY(20 * fraction);
+                        if (controls) shade.controlsFraction(mirror, fraction);
+                        else shade.notificationFraction(fraction);
+                        panel.getViewTreeObserver().dispatchOnPreDraw();
+
+                        bitmap.eraseColor(android.graphics.Color.TRANSPARENT);
+                        panel.draw(canvas);
+                        assertEquals(Math.round(nativeOpacity * 255),
+                                android.graphics.Color.alpha(bitmap.getPixel(homeX + leftSlide, homeY + leftDrop)));
+                        if (rightDrop - leftDrop > 8)
+                            assertEquals(0, android.graphics.Color.alpha(bitmap.getPixel(homeX, homeY + rightDrop)));
+                        if (leftSlide > 10)
+                            assertEquals(0, android.graphics.Color.alpha(bitmap.getPixel(homeX, homeY + leftDrop)));
+                        assertNull(shade.offset(blockedLocation));
+                    }
+                }
+            } finally {
+                bitmap.recycle();
+            }
+            assertTrue(f.failures.isEmpty());
         }
     }
 
@@ -819,7 +1003,7 @@ public class HomeIconOrderTest {
             shade.group(right, new NativeIconPolicy(List.of(), true));
             for (var icon : List.of(wifi, mobile)) shade.icon(icon, icon.slot,
                     NativeIcon.class.getMethod("isIconVisible"), NativeIcon.class.getMethod("isIconBlocked"));
-            shade.register(right, carrier, mirror, Mirror.class.getMethod("getMView"), true, () -> false);
+            shade.register(right, carrier, mirror, null, Mirror.class.getMethod("getMView"), true, () -> false);
             shade.controlsFraction(mirror, 0);
             var switching = new java.util.concurrent.atomic.AtomicBoolean(true);
             shade.nativeSwitch(switching::get);
@@ -845,6 +1029,73 @@ public class HomeIconOrderTest {
             assertFalse(shade.suppressed(wifi));
             assertTrue(f.failures.isEmpty());
         }
+    }
+
+    @Test public void controlCenterRightIconsShareOnePathAndKeepTheirPanelAnchorWhenSwitching() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+
+            FrameLayout panel = new FrameLayout(f.activity.get());
+            FrameLayout right = new FrameLayout(f.activity.get());
+            NativeGroup icons = new NativeGroup(f.activity.get());
+            NativeIcon mobile = new NativeIcon(f.activity.get(), "mobile");
+            TextView carrier = new TextView(f.activity.get());
+            Mirror mirror = new Mirror(f.activity.get(), f.icons);
+            panel.addView(carrier);
+            panel.addView(right);
+            panel.addView(mirror);
+            right.addView(icons);
+            icons.addView(mobile);
+            f.root.addView(panel);
+            panel.layout(0, 0, 1000, 80);
+            carrier.layout(20, 0, 280, 40);
+            right.layout(550, 0, 880, 40);
+            icons.layout(0, 0, 330, 40);
+            mobile.layout(290, 0, 330, 40);
+            mirror.layout(480, 0, 900, 40);
+
+            var shade = new ShadeIconOrder(() -> StatusIconConfig.from(f.prefs), f.adapter, view -> 1f, f.failures::add);
+            shade.group(icons, new NativeIconPolicy(List.of(), true));
+            shade.icon(mobile, mobile.slot,
+                    NativeIcon.class.getMethod("isIconVisible"), NativeIcon.class.getMethod("isIconBlocked"));
+            shade.register(right, carrier, mirror, null, Mirror.class.getMethod("getMView"), true, () -> false);
+            var switching = new java.util.concurrent.atomic.AtomicBoolean();
+            shade.nativeSwitch(switching::get);
+            int[] xy = new int[2];
+            f.mobile.getLocationOnScreen(xy);
+            float homeX = xy[0] + f.adapter.offset(f.mobile, 0);
+            mobile.getLocationOnScreen(xy);
+            float panelX = xy[0];
+            for (boolean betweenPanels : new boolean[]{false, true}) {
+                switching.set(betweenPanels);
+                for (float fraction : new float[]{.25f, .5f, 1, .5f, .25f}) {
+                    // OEM moves the two copies toward each other as the panel opens.
+                    right.setTranslationX(96 * (1 - fraction));
+                    mirror.setTranslationX(-96 * fraction);
+                    shade.controlsFraction(mirror, fraction);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    float expected = betweenPanels ? panelX : ShadeIconOrder.interpolate(homeX, panelX, fraction);
+                    mobile.getLocationOnScreen(xy);
+                    assertEquals(expected, xy[0] + shade.offset(mobile), .01f);
+                    var scope = shade.enterMirror(mirror);
+                    try {
+                        mirror.getLocationOnScreen(xy);
+                        float mirrorX = xy[0] + mirror.getWidth() - f.icons.getWidth() + f.mobile.getX();
+                        assertEquals(expected, mirrorX + shade.offset(f.mobile), .01f);
+                    } finally { shade.exitMirror(scope); }
+                }
+            }
+            assertTrue(f.failures.isEmpty());
+        }
+    }
+
+    @Test public void subpixelRoundingAtTheIconGroupEdgeKeepsDrawingInTheNativeRow() {
+        assertFalse(ShadeIconOrder.outsideIconGroup(943.6f, 56f, 764.8f, 234f));
+        assertFalse(ShadeIconOrder.outsideIconGroup(764.35f, 56f, 764.8f, 234f));
+        assertTrue(ShadeIconOrder.outsideIconGroup(946f, 56f, 764.8f, 234f));
+        assertTrue(ShadeIconOrder.outsideIconGroup(762f, 56f, 764.8f, 234f));
     }
 
     private static void assertPanelPixel(View view, int x, int y, boolean visible) {

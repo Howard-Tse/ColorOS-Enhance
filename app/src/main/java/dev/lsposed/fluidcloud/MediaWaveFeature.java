@@ -108,9 +108,8 @@ final class MediaWaveFeature {
     };
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent intent){
-            screenReady=Intent.ACTION_USER_PRESENT.equals(intent.getAction())
-                    || !Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) && unlocked();
-            refresh(); // release the effect promptly on screen-off
+            screenState(Intent.ACTION_USER_PRESENT.equals(intent.getAction())
+                    || !Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) && unlocked());
         }
     };
     MediaWaveFeature(HookEntry module,ClassLoader loader)throws ReflectiveOperationException{
@@ -211,8 +210,37 @@ final class MediaWaveFeature {
         if(previous!=null){previous.bluetooth.close();previous.loop.request(null);previous.thread.quitSafely();}
     }
     private boolean unlocked(){
-        PowerManager power=context.getSystemService(PowerManager.class);KeyguardManager keyguard=context.getSystemService(KeyguardManager.class);
-        return power!=null && keyguard!=null && power.isInteractive() && !keyguard.isKeyguardLocked();
+        KeyguardManager keyguard=context.getSystemService(KeyguardManager.class);
+        return keyguard!=null && !keyguard.isKeyguardLocked() && interactive();
+    }
+    private boolean interactive() {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        return power != null && power.isInteractive();
+    }
+    void installKeyguardObserver(ClassLoader loader) {
+        try {
+            Class<?> keyguard = Reflect.type(loader, "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl");
+            Method update = Reflect.method(keyguard, "notifyKeyguardState", void.class, boolean.class, boolean.class);
+            module.hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (enabled && context != null && Looper.myLooper() == main.getLooper()) {
+                    boolean showing = (boolean) chain.getArg(0);
+                    boolean ready = !showing && interactive();
+                    if (screenReady != ready) screenState(ready);
+                }
+                return result;
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Firmware without this callback still sends the screen broadcasts.
+        }
+    }
+    private void screenState(boolean ready) {
+        boolean changed = ready != screenReady;
+        screenReady = ready;
+        lastScreenCheck = SystemClock.uptimeMillis();
+        if (changed && !ready && retainsIdleWave() && !options.holdPaused()) envelope.reset();
+        refresh();
+        if (changed) for (var plugin : plugins) plugin.invalidate();
     }
     private void checkScreen(boolean immediate){
         // A SystemUI restart can miss USER_PRESENT even though keyguard has gone away.
@@ -614,7 +642,9 @@ final class MediaWaveFeature {
     boolean rendering(){return rendering;}
     boolean retainsIdleWave(){return options.restOnFailure();}
     boolean canPrepare(){
-        if(enabled && screenReady && !blocked && !ended && retainsIdleWave())return true;
+        // The native unlock transition can draw before the screen/media callbacks.
+        // A known waveform can render at rest while capture still waits for unlock.
+        if(enabled && !blocked && !ended && retainsIdleWave())return true;
         return enabled && listening && screenReady && selected!=null && uid>=0
                 && (playing || resting || continuity.custom()) && !ended && !blocked && !continuity.failed();
     }
@@ -628,7 +658,7 @@ final class MediaWaveFeature {
     private int frameInterval() { return options.appearance().spring() ? 16 : MediaWaveEnvelope.FRAME_MS; }
     MediaWaveOptions.Appearance appearance() { return options.appearance(); }
     Bitmap artwork() { return artwork.displayed(); }
-    float level(int index){return envelope.at(index);}
+    float level(int index){return screenReady ? envelope.at(index) : 0;}
     void waveformDrawn(boolean tail){if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))trace.draw(SystemClock.uptimeMillis(),tail);}
     boolean visible(View view){return screenReady && module.mediaWaveVisible(view);}
     void pixels(View view){module.mediaWavePixels(view);}

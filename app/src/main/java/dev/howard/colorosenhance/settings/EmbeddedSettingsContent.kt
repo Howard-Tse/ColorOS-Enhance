@@ -48,6 +48,7 @@ import dev.howard.colorosenhance.icons.IconOrder
 import dev.howard.colorosenhance.icons.IconOrderContent
 import dev.howard.colorosenhance.SettingsProgress
 import dev.howard.colorosenhance.SettingsTheme
+import dev.howard.colorosenhance.SimPinDialog
 import dev.howard.colorosenhance.Slider
 import dev.howard.colorosenhance.SwitchPreference
 import dev.howard.colorosenhance.Text
@@ -90,12 +91,15 @@ internal class EmbeddedSettingsContent private constructor(
                                    val writable: Boolean, val save: java.util.function.Consumer<String>)
     private data class HandleColor(val option: NavigationAppearance.ColorOption, val value: String,
                                    val save: java.util.function.Consumer<String>)
+    private data class PinEditor(val slot: Int, val action: String,
+                                val save: java.util.function.BiConsumer<String, String>)
 
     private var orderEditor by mutableStateOf<OrderEditor?>(null)
     private var groups by mutableStateOf<List<Group>>(emptyList())
     private var appPicker by mutableStateOf<AppPicker?>(null)
     private var selection by mutableStateOf<Pair<NotificationCloudRules, java.util.function.Consumer<String>>?>(null)
     private var handleColor by mutableStateOf<HandleColor?>(null)
+    private var pinEditor by mutableStateOf<PinEditor?>(null)
     private var style by mutableStateOf(SettingsPresentation.MIUIX)
     private var systemAccent by mutableStateOf(true)
     private var accent by mutableIntStateOf(0)
@@ -121,6 +125,10 @@ internal class EmbeddedSettingsContent private constructor(
         handleColor = HandleColor(option, value, save)
     }
 
+    fun editSimPin(slot: Int, action: String, save: java.util.function.BiConsumer<String, String>) {
+        pinEditor = PinEditor(slot, action, save)
+    }
+
     fun renderOrder(style: String, systemAccent: Boolean, accent: Int, current: IconOrder, slots: List<String>,
                     revision: Long, writable: Boolean, save: java.util.function.Consumer<String>) {
         this.style = style
@@ -132,6 +140,7 @@ internal class EmbeddedSettingsContent private constructor(
     fun clearDialog() {
         selection = null
         handleColor = null
+        pinEditor = null
         pendingRestart = null
     }
 
@@ -218,6 +227,9 @@ internal class EmbeddedSettingsContent private constructor(
                 }
                 handleColor?.let { (option, value, save) ->
                     NavigationColorDialog(option, value, { handleColor = null }, save::accept)
+                }
+                pinEditor?.let { (slot, action, save) ->
+                    SimPinDialog(slot, action, { pinEditor = null }, onSave = save::accept)
                 }
                 pendingRestart?.let { action ->
                     WindowDialog(true, action.menuTitle(), { pendingRestart = null }, action.confirmation()) {

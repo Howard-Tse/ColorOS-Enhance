@@ -24,7 +24,6 @@ public final class ScopeRestarter {
             return page == null ? List.of(REBOOT, ALL) : List.of(REBOOT, page, ALL);
         }
         public static Action forPage(String route) {
-            if ("sim_slots".equals(route)) return PHONE;
             String feature = route == null ? "" : SettingsLayout.group(route);
             if (feature == null) return null;
             return switch (feature) {

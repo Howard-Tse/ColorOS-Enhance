@@ -13,7 +13,8 @@ import java.util.function.Function;
 
 final class DiagnosticEnvironment {
     private static final List<String> PACKAGES = List.of("android", "com.android.systemui", "com.oplus.systemui.plugins",
-            SeedlingSdkDiagnostics.PACKAGE, "com.android.settings", "com.heytap.colorfulengine", "com.android.phone");
+            SeedlingSdkDiagnostics.PACKAGE, "com.android.settings", "com.android.launcher",
+            "com.heytap.colorfulengine", "com.android.phone");
     private static final String COLOR_OS = "ro.build.version.oplusrom";
     private static final String COLOR_OS_LEGACY = "ro.build.version.opporom";
     private static final String OTA = "ro.build.version.ota";

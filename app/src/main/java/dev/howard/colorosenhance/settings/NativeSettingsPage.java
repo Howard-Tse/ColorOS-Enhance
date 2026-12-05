@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.settings;
 
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import com.howard.simpinautounlock.ui.SlotPresentation;
 import android.content.Context;
 import android.content.Intent;
 import android.app.Activity;
@@ -21,6 +22,7 @@ import dev.howard.colorosenhance.EnhanceApplication;
 import dev.howard.colorosenhance.bridge.SettingsBridgeClient;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.lang.ref.WeakReference;
@@ -33,6 +35,7 @@ final class NativeSettingsPage {
     private static final String JUMP="com.oplus.settings.widget.preference.SettingsSimpleJumpPreference";
     private static final String SWITCH="com.coui.appcompat.preference.COUISwitchPreference";
     private static final String NUMBER="com.coui.appcompat.preference.COUIPreference";
+    private static final String SIM_CARDS = "sim_credentials";
     private final Object fragment;
     private final HostReflection host;
     private final String route;
@@ -100,8 +103,8 @@ final class NativeSettingsPage {
     }
     NativeSettingsPage(Object fragment,HostReflection host,String route,Factory factory) throws ReflectiveOperationException {
         if(!SettingsLayout.known(route))throw new IllegalArgumentException("Unknown page");
-        this.fragment=fragment; this.host=host; this.pageRoute=route;
-        this.route="sim_slots".equals(route)?route:SettingsLayout.group(route); this.factory=factory;
+        this.fragment=fragment; this.host=host; this.pageRoute=SettingsLayout.canonicalRoute(route);
+        this.route=SettingsLayout.group(pageRoute); this.factory=factory;
         context=(Context)host.call(fragment,"getContext");
         notificationApp = "cloud_notification_apps".equals(route) ? readNotificationApp() : null;
         dialogs=new NativeDialogs(context,host,this::message);
@@ -145,34 +148,12 @@ final class NativeSettingsPage {
             host.call(updates,"setSummary","当前版本 "+dev.howard.colorosenhance.BuildConfig.VERSION_NAME+" · 手动检查与版本选项");
             Object repository=jump(about,"github_repository","GitHub 仓库",()->dev.howard.colorosenhance.updates.UpdateLinks.repository(context));
             host.call(repository,"setSummary","源码、使用说明与问题反馈");
-        } else if("sim_slots".equals(route)) {
-            for(int slot=0;slot<2;slot++) {
-                final int id=slot;
-                Object category=category("slot"+slot,"卡槽 "+(slot+1));
-                Object state=jump(category,"slot"+slot+".status","卡槽状态",()->refresh(true));
-                host.call(state,"setSummary","正在读取…");
-                toggle(category,"slot"+slot+".enabled","自动解锁（已确认状态）",null,value->{
-                    Bundle request=command("sim_toggle"); request.putInt("slot",id); request.putBoolean("enabled",value); simAction(request);
-                });
-                jump(category,"slot"+slot+".save","保存或更新 PIN",()->dialogs.pin(id,(pin,confirmation)->{
-                    Bundle request=command("sim_save"); request.putInt("slot",id);
-                    request.putString("pin",pin); request.putString("confirmation",confirmation);
-                    try { simAction(request); } finally { request.remove("pin"); request.remove("confirmation"); }
-                }));
-                jump(category,"slot"+slot+".clear","清除此卡配置",()->dialogs.confirm("清除此卡配置", "将删除卡槽 "+(id+1)+" 的已保存 PIN 和暂存配置。",()->{
-                    Bundle request=command("sim_clear"); request.putInt("slot",id); simAction(request);
-                }));
-            }
-            Object management=category("management",null);
-            jump(management,"sim_clear_all","清除所有卡槽配置",()->dialogs.confirm("清除所有卡槽配置","将删除两个卡槽的已保存 PIN 和暂存配置。",()->simAction(command("sim_clear_all"))));
+            jump(about,"coolapk_feedback","酷安反馈",()->dev.howard.colorosenhance.updates.UpdateLinks.coolapkFeedback(context));
         } else {
             SettingsCatalog.Group group=SettingsCatalog.find(route,context);
             if(group==null) throw new IllegalArgumentException("Unknown page");
-            Object master=null;
-            if(pageRoute.equals(route)){
-                master=category("master",null);
-                toggle(master,"enabled",SettingsCatalog.masterTitle(group),group.summary(),value->put(route,"enabled",value));
-            }
+            boolean navigationPage = NavigationFollowModule.GROUP.equals(pageRoute);
+            if (pageRoute.equals(route) && !navigationPage) buildMaster(group);
             if (!scenePage) buildSubpages(List.of());
             if ("installer".equals(route))
                 choice(category("installer_target","安装器"), "target_package", "选择安装器", this::installerChoice,
@@ -188,6 +169,7 @@ final class NativeSettingsPage {
             }
             if (!tabs.isEmpty()) choice(category("feature_tabs", null), "feature_tabs", "设置分类",
                     () -> new EmbeddedSettingsContent.Choice(tabs, selectedTab, this::selectTab), null);
+            if (navigationPage) tabCategories.put(buildMaster(group), SettingsPresentation.NAVIGATION_TRANSITION_TAB);
             Map<String, Object> itemCategories = new LinkedHashMap<>();
             for(SettingsCatalog.Item item:pageItems) {
                 if (SettingsLayout.isSceneSetupItem(item) || SettingsPresentation.pinned(item.key())) continue;
@@ -218,8 +200,9 @@ final class NativeSettingsPage {
                 jump(waveParameters, MediaWaveBands.KEY, SettingsCatalog.WAVE_BANDS_TITLE, this::editWaveBands);
                 jump(waveParameters, "reset_wave", SettingsCatalog.WAVE_RESET_TITLE, this::resetWave);
             }
-            if (NavigationFollowModule.GROUP.equals(pageRoute)) {
-                Object appearance = itemCategories.get("section_" + NavigationAppearance.SECTION);
+            if (navigationPage) {
+                Object appearance = itemCategories.get("section_" + NavigationAppearance.SECTION + ":"
+                        + SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
                 for (var option : NavigationAppearance.COLORS)
                     jump(appearance, option.key(), option.title(), () -> editNavigationColor(option));
             }
@@ -227,9 +210,10 @@ final class NativeSettingsPage {
             if ("icons_order".equals(pageRoute)) jump(information, "edit_order_fallback", "编辑图标顺序", this::editIconOrder);
             if ("cloud_notification_apps".equals(pageRoute)) jump(information, "notification_apps_fallback",
                     "在独立应用打开逐应用设置", this::openStandaloneNotificationApps);
+            if ("sim".equals(route)) buildSimCards();
             Object management=null;
             boolean groupReset=SettingsLayout.showGroupReset(pageRoute);
-            if(groupReset || Set.of("icons","icons_visibility","sim","installer").contains(pageRoute))
+            if(groupReset || Set.of("icons","icons_visibility","installer").contains(pageRoute))
                 management=category("management",null);
             if("installer".equals(route)) {
                 Object help=jump(management,"installer_help","使用说明",()->{});
@@ -241,11 +225,55 @@ final class NativeSettingsPage {
                 host.call(help,"setSummary","仅下拉后显示可逐项设置，包含时钟和电池，不影响应用通知小图标。蓝牙规则可与下拉开关同时使用；仅在系统当前需要显示时出现。锁屏默认沿用隐藏规则，可单独关闭；锁屏大时钟与息屏保持系统处理。更新模块后重启系统界面加载，之后可即时调整。");
                 host.call(help,"setSelectable",false);
             }
-            if("sim".equals(route)) jump(management,"sim_slots","管理卡槽与 PIN",()->open("sim_slots"));
-            else if(groupReset) jump(management,"reset","恢复本组默认设置",()->confirmReset(route));
+            if(groupReset) jump(management,"reset","恢复本组默认设置",()->confirmReset(route));
         }
         host.call(fragment,"setPreferenceScreen",screen);
         render();
+    }
+    private void buildSimCards() throws ReflectiveOperationException {
+        for (int slot = 0; slot < 2; slot++) {
+            final int id = slot;
+            String key = "slot" + id;
+            String title = "卡槽 " + (id + 1);
+            Object card = category(key, title);
+            Object state = jump(card, key + ".status", "当前状态", () -> refresh(true));
+            host.call(state, "setSummary", "正在读取…");
+            toggle(card, key + ".enabled", "开机自动解锁此 SIM", null, value -> {
+                Bundle request = command("sim_toggle");
+                request.putInt("slot", id);
+                request.putBoolean("enabled", value);
+                simAction(request);
+            });
+            jump(card, key + ".save", "配置 PIN", () -> editSimPin(id));
+            jump(card, key + ".clear", "清除此卡槽的 PIN 配置", () ->
+                    dialogs.confirm("清除" + title + "的 PIN 配置", "将删除此卡槽已保存的 PIN 和暂存配置。", () -> {
+                        Bundle request = command("sim_clear");
+                        request.putInt("slot", id);
+                        simAction(request);
+                    }));
+        }
+        jump(category("sim_management", null), "sim_clear_all", "清除所有卡槽配置", () ->
+                dialogs.confirm("清除所有卡槽配置", "将删除两个卡槽已保存的 PIN 和暂存配置。",
+                        () -> simAction(command("sim_clear_all"))));
+    }
+    private void editSimPin(int slot) {
+        Bundle data = simState == null ? null : simState.getBundle("slot" + slot);
+        String action = SlotPresentation.pinActionTitle(data != null && data.getBoolean("can_clear"));
+        BiConsumer<String, String> save = (pin, confirmation) -> {
+            Bundle request = command("sim_save");
+            request.putInt("slot", slot);
+            request.putString("pin", pin);
+            request.putString("confirmation", confirmation);
+            try { simAction(request); } finally { request.remove("pin"); request.remove("confirmation"); }
+        };
+        if (embedded != null) embedded.editSimPin(slot, action, save);
+        else dialogs.pin(slot, action, save);
+    }
+    private Object buildMaster(SettingsCatalog.Group group) throws ReflectiveOperationException {
+        Object master = category("master", null);
+        toggle(master, "enabled", SettingsCatalog.masterTitle(group), SettingsLayout.masterSummary(group),
+                value -> put(route, "enabled", value));
+        return master;
     }
     private void buildSubpages(List<SettingsCatalog.Item> sceneSetup) throws ReflectiveOperationException {
         Object pages = sceneSetup.isEmpty() ? null : category("pages", null);
@@ -253,7 +281,7 @@ final class NativeSettingsPage {
             toggle(pages, item.key(), item.title(), item.description(), value -> put(route, item.key(), value));
         }
         for (var child : SettingsLayout.children(pageRoute)) {
-            if (child.route().equals("sim_slots") || child.route().equals("cloud_notification_apps") || child.route().equals("icons_order")) continue;
+            if (child.route().equals("cloud_notification_apps") || child.route().equals("icons_order")) continue;
             if (pages == null) pages = category("pages", "功能分类");
             jump(pages, "open_" + child.route(), child.title(), () -> open(child.route()));
         }
@@ -425,8 +453,8 @@ final class NativeSettingsPage {
     }
     private void refresh(boolean requestPhoneStatus) {
         if(!connected()) return;
-        if("sim_slots".equals(route)) readSim(requestPhoneStatus);
-        else for(String group:groups()) read(group);
+        for(String group:groups()) read(group);
+        if("sim".equals(route)) readSim(requestPhoneStatus);
         if("home".equals(route) || restartFromPage) readManagement();
         if ("installer".equals(pageRoute) && hostList != null) loadInstallers(false);
     }
@@ -447,7 +475,7 @@ final class NativeSettingsPage {
             if(readAgain.remove("management")) readManagement();
         });
     }
-    private void selectTab(int index) {
+    void selectTab(int index) {
         if (index < 0 || index >= SettingsPresentation.tabs(pageRoute).size() || selectedTab == index) return;
         selectedTab = index;
         render();
@@ -875,17 +903,17 @@ final class NativeSettingsPage {
         if(route.equals(group))numberPreviews.clear();
     }
     private void readSim(boolean phone) {
-        if(!reading.add("sim_slots")) { readAgain.add("sim_slots"); return; }
+        if(!reading.add(SIM_CARDS)) { readAgain.add(SIM_CARDS); return; }
         Bundle request=command("sim_status"); request.putBoolean("refresh",phone);
         send(request,response->{
-            reading.remove("sim_slots"); receiveSim(response); render();
-            if(readAgain.remove("sim_slots")) readSim(false);
+            reading.remove(SIM_CARDS); receiveSim(response); render();
+            if(readAgain.remove(SIM_CARDS)) readSim(false);
         });
     }
     private void simAction(Bundle request) {
-        if(!connected() || !simLoaded || busy.contains("sim_slots")) return;
-        beginBusy("sim_slots","正在处理…");
-        send(request,response->{ finishBusy("sim_slots"); receiveSim(response); render(); });
+        if(!connected() || !simLoaded || busy.contains(SIM_CARDS)) return;
+        beginBusy(SIM_CARDS,"正在处理…");
+        send(request,response->{ finishBusy(SIM_CARDS); receiveSim(response); render(); });
     }
     private void receiveSim(Bundle response) {
         String status=response.getString("status","failed");
@@ -929,10 +957,10 @@ final class NativeSettingsPage {
                 enabled("restart_scopes",managementReady && !managementState.getBoolean("restarting"));
                 summary(controls.get("restart_scopes"),managementState==null?readNotices.getOrDefault("management","正在读取…"):
                         managementState.getString("restart_message","").isEmpty()?"系统界面、电话服务和设置 · 需要 root":managementState.getString("restart_message"));
-            } else if("sim_slots".equals(route)) renderSim();
-            else {
+            } else {
                 boolean writable=displayedWritable(route);
                 checked("enabled",flag(route,"enabled",false)); enabled("enabled",writable);
+                if ("sim".equals(route)) renderSim();
                 if (NavigationFollowModule.GROUP.equals(pageRoute)) {
                     boolean appearance = flag(route, NavigationAppearance.ENABLED, false);
                     Map<String,Object> values = valueMap(route);
@@ -1009,7 +1037,7 @@ final class NativeSettingsPage {
         } catch(ReflectiveOperationException | RuntimeException failure) { Toast.makeText(context,"此系统版本的设置控件不可用，请使用独立应用。",Toast.LENGTH_LONG).show(); }
     }
     private void renderSim() throws ReflectiveOperationException {
-        boolean available=connected() && simLoaded && !visibleBusy.contains("sim_slots");
+        boolean available=connected() && simLoaded && !visibleBusy.contains(SIM_CARDS);
         boolean anyClear=false,anyBusy=false;
         for(int slot=0;slot<2;slot++) {
             Bundle data=simState==null ? null : simState.getBundle("slot"+slot);
@@ -1021,6 +1049,8 @@ final class NativeSettingsPage {
             summary(controls.get("slot"+slot+".status"),summary);
             checked("slot"+slot+".enabled",data!=null && data.getBoolean("enabled"));
             enabled("slot"+slot+".enabled",available && !busy && data!=null && data.getBoolean("can_toggle"));
+            host.call(controls.get("slot"+slot+".save"), "setTitle",
+                    SlotPresentation.pinActionTitle(data != null && data.getBoolean("can_clear")));
             enabled("slot"+slot+".save",available && !busy);
             boolean canClear=data!=null && data.getBoolean("can_clear"); anyClear|=canClear;
             enabled("slot"+slot+".clear",available && !busy && canClear);

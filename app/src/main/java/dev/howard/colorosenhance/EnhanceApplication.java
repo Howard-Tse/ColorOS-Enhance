@@ -31,16 +31,24 @@ public final class EnhanceApplication extends ModuleApplication {
     boolean restarting;
     SystemUiRestarter.Result restartResult;
     private long managementRevision;
+    private ScopeRequestController scopeRequest;
     private final ScopeRestartController scopeRestart=new ScopeRestartController(
             task->new Thread(task,"coloros-scope-restart").start(),main::post,this::runScopeRestart,this::managementChanged);
     public static final String RESTART_CONFIRMATION="将依次重启系统界面、电话服务和设置。状态栏与锁屏会短暂重新加载，电话和移动网络可能暂时中断；请先结束通话。设置将关闭后重新打开。\n\n首次执行需在 KernelSU 中允许 ColorOS 增强的 root 权限。此操作不会重启手机，不能代替 SIM PIN 的完整开机验证，也不能加载系统框架中的安装器替换功能。";
     @Override public void onCreate() {
+        scopeRequest = new ScopeRequestController(main, getPackageManager(), this::managementChanged);
         super.onCreate();
         DynamicColors.applyToActivitiesIfAvailable(this, new DynamicColorsOptions.Builder()
                 .setPrecondition((activity, overlay) -> usesSystemAccent()).build());
         registerActivityLifecycleCallbacks(new dev.howard.colorosenhance.updates.UpdateAppLifecycle(main,launchUpdates));
     }
-    @Override protected void onFrameworkServiceChanged(XposedService service) { settings.refresh(); notifyViews(); migration.frameworkChanged(); }
+    @Override protected void onFrameworkServiceChanged(XposedService service) {
+        settings.refresh();
+        notifyViews();
+        migration.frameworkChanged();
+        if (scopeRequest != null) main.post(() -> scopeRequest.serviceChanged(service));
+    }
+    public void requestScopes() { scopeRequest.request(frameworkService()); }
     public dev.howard.colorosenhance.migration.MigrationController migration(){return migration;}
     public dev.howard.colorosenhance.updates.LaunchUpdateCheck launchUpdates(){return launchUpdates;}
     public boolean prefersPrereleases() { return updatePreferences().getBoolean(PREFER_PRERELEASES, false); }
@@ -107,6 +115,9 @@ public final class EnhanceApplication extends ModuleApplication {
         state.putLong("management_revision",managementRevision);
         state.putBoolean("launcher_visible",new LauncherVisibility(this).visible());
         state.putBoolean("restarting",anyRestarting());
+        state.putBoolean("scope_request_available", frameworkService() != null);
+        state.putBoolean("scope_request_running", scopeRequest.running());
+        state.putString("scope_request_message", scopeRequest.message());
         state.putString("restart_message",scopeRestart.running()?"正在等待 root 授权与作用域进程重新加载…":
                 scopeRestart.result()==null?"":scopeRestart.result().message());
         return state;

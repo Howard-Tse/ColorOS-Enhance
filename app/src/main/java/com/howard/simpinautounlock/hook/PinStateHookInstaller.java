@@ -51,6 +51,7 @@ public final class PinStateHookInstaller {
                             Object profile = chain.getThisObject();
                             int slotId = phoneId.getInt(profile);
                             String state = ((Enum<?>) chain.getArg(0)).name();
+                            SimBootLifecycle.observeProfileState(slotId, state);
                             if (!"PIN_REQUIRED".equals(state)) {
                                 GATE.onStateChanged(slotId, state);
                                 if ("READY".equals(state) || "LOADED".equals(state)) {

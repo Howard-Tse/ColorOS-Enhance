@@ -10,6 +10,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.*;
 import dev.howard.colorosenhance.SettingsCatalog;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
@@ -138,20 +139,22 @@ final class NativeDialogs {
         for (EditText boundary : boundaries) encoded.add(boundary.getText());
         return MediaWaveBands.parse(encoded.toString());
     }
-    void pin(int slot,BiConsumer<String,String> save) {
+    void pin(int slot,String action,BiConsumer<String,String> save) {
         clear();
         try {
             int type=InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD;
             EditText pin=input(type),confirmation=input(type);
+            pin.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            confirmation.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
             pin.setHint("SIM PIN（4–8 位数字）"); confirmation.setHint("再次输入 PIN");
             pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
             confirmation.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
-            show("卡槽 "+(slot+1)+" · 保存 PIN","请输入此 SIM 卡当前使用的 PIN。",container(pin,confirmation),()-> {
+            show("卡槽 "+(slot+1)+" · "+action,"请输入此 SIM 卡当前使用的 PIN。",container(pin,confirmation),()-> {
                 String first=pin.getText().toString(),second=confirmation.getText().toString();
                 if(!first.matches("[0-9]{4,8}")) { pin.setError("请输入 4–8 位数字"); return; }
                 if(!first.equals(second)) { confirmation.setError("两次输入不一致"); return; }
                 clear(); save.accept(first,second);
-            });
+            }, null, true);
         } catch(ReflectiveOperationException | RuntimeException failure) { failed(); }
     }
     void confirm(String title,String message,Runnable action) {
@@ -239,6 +242,9 @@ final class NativeDialogs {
         show(title, message, view, positive, null);
     }
     private void show(String title,String message,View view,Runnable positive,Runnable reset) throws ReflectiveOperationException {
+        show(title, message, view, positive, reset, false);
+    }
+    private void show(String title,String message,View view,Runnable positive,Runnable reset,boolean secure) throws ReflectiveOperationException {
         Object builder=host.create("com.coui.appcompat.dialog.COUIAlertDialogBuilder",context);
         host.call(builder,"setTitle",title); host.call(builder,"setMessage",message);
         if(view!=null) host.call(builder,"setView",view);
@@ -246,6 +252,11 @@ final class NativeDialogs {
         host.call(builder,"setPositiveButton","确定",(DialogInterface.OnClickListener)(dialog,which)->{});
         if(reset!=null)host.call(builder,"setNeutralButton","恢复默认",(DialogInterface.OnClickListener)(dialog,which)->{});
         Dialog dialog=(Dialog)host.call(builder,"create"); active=dialog;
+        if (secure) {
+            var window = dialog.getWindow();
+            if (window == null) throw new IllegalStateException("Missing PIN dialog window");
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         dialog.setOnDismissListener(ignored->{ if(active==dialog) { active=null; clearText(); } });
         dialog.show();
         Button button=(Button)host.call(dialog,"getButton",DialogInterface.BUTTON_POSITIVE);

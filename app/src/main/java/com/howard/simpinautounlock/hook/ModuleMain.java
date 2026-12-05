@@ -38,6 +38,7 @@ public final class ModuleMain extends XposedModule {
         initializeFeatureSettings();
         ClassLoader loader = param.getDefaultClassLoader();
         pendingPinSource = createRemotePendingPinSource();
+        SimBootLifecycle.install(this, loader);
         PinStateHookInstaller.install(this, loader);
         PinStorageHookInstaller.install(this, loader, pendingPinSource);
         PinResultHookInstaller.install(this, loader);

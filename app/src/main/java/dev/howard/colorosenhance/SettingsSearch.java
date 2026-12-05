@@ -1,6 +1,8 @@
 package dev.howard.colorosenhance;
 
 import android.content.Context;
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,6 +35,15 @@ public final class SettingsSearch {
         // Keep feature groups ahead of their options: PIN must first offer the SIM and slot pages.
         for(var page:pages.values())addMatch(results,new Result(page.route(),page.title(),page.summary()),needle);
         for(var action:ACTIONS)addMatch(results,action,needle);
+        var navigation = SettingsCatalog.find(NavigationFollowModule.GROUP);
+        var navigationTabs = SettingsPresentation.tabs(navigation.key());
+        for (int index = 0; index < navigationTabs.size(); index++)
+            addMatch(results,new Result(navigation.key(),navigationTabs.get(index),navigation.title(),index),needle);
+        addMatch(results,new Result(navigation.key(),SettingsCatalog.masterTitle(navigation),
+                "导航小横条 · 应用转场",SettingsPresentation.NAVIGATION_TRANSITION_TAB),needle);
+        for (var color : NavigationAppearance.COLORS)
+            addMatch(results,new Result(navigation.key(),color.title(),"导航小横条 · 外观与布局",
+                    SettingsPresentation.NAVIGATION_APPEARANCE_TAB),needle);
 
         var seen=new LinkedHashSet<ItemKey>();
         for(var page:pages.values()){

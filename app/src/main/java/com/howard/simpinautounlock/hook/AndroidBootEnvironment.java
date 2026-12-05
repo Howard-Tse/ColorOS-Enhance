@@ -6,6 +6,7 @@ import com.howard.simpinautounlock.core.BootEnvironment;
 import java.lang.reflect.Method;
 
 public final class AndroidBootEnvironment implements BootEnvironment {
+    enum Phase { STARTING, COMPLETED, UNAVAILABLE }
     private final Context context;
 
     public AndroidBootEnvironment(Context context) {
@@ -19,15 +20,20 @@ public final class AndroidBootEnvironment implements BootEnvironment {
     }
 
     @Override
-    public boolean bootCompleted() {
+    public StartupCard claimStartupCard(int slotId, String iccid) {
+        return SimBootLifecycle.claim(slotId, iccid);
+    }
+
+    static Phase phase() {
         try {
             Class<?> properties = Class.forName("android.os.SystemProperties");
             Method get = properties.getDeclaredMethod("get", String.class, String.class);
             get.setAccessible(true);
-            Object value = get.invoke(null, "sys.boot_completed", "0");
-            return "1".equals(value);
-        } catch (Throwable error) {
-            return true;
+            Object value = get.invoke(null, "sys.boot_completed", "");
+            if ("1".equals(value)) return Phase.COMPLETED;
+            return "".equals(value) || "0".equals(value) ? Phase.STARTING : Phase.UNAVAILABLE;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            return Phase.UNAVAILABLE;
         }
     }
 }

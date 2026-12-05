@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance;
 
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,9 @@ public final class SettingsPresentation {
     public static final String ACCENT = "accent";
     public static final String NAVIGATION_STYLE = "navigation_style";
     public static final String NAVIGATION_LABELS = "navigation_labels";
+    public static final int NAVIGATION_TRANSITION_TAB = 0;
+    public static final int NAVIGATION_VISIBILITY_TAB = 1;
+    public static final int NAVIGATION_APPEARANCE_TAB = 2;
     public static final List<String> ACCENTS = List.of("蓝色", "青色", "绿色", "紫色", "玫红", "橙色", "无强调色");
     public static final int NEUTRAL_ACCENT = ACCENTS.size() - 1;
     private static final int[] ACCENT_COLORS = {0xff2864d8, 0xff087d84, 0xff32734a, 0xff7954b8, 0xffa03972, 0xffb25717, 0xff666666};
@@ -62,11 +66,18 @@ public final class SettingsPresentation {
             case "cloud_media" -> List.of("媒体卡片", "频段设置", "采样延迟");
             case "cloud_notifications" -> List.of("转换规则", "卡片显示", "原通知");
             case "cloud_capsule" -> List.of("外观", "文字滚动", "交互");
+            case NavigationFollowModule.GROUP -> List.of("应用转场", "显示场景", "外观与布局");
             default -> List.of();
         };
     }
 
     public static int itemTab(String route, SettingsCatalog.Item item) {
+        if (NavigationFollowModule.GROUP.equals(route)) return switch (item.section()) {
+            case SettingsCatalog.NAVIGATION_TRANSITION_SECTION, SettingsCatalog.NAVIGATION_TIMING_SECTION ->
+                    NAVIGATION_TRANSITION_TAB;
+            case SettingsCatalog.NAVIGATION_VISIBILITY_SECTION -> NAVIGATION_VISIBILITY_TAB;
+            default -> NAVIGATION_APPEARANCE_TAB;
+        };
         if ("cloud_notifications".equals(route))
             return "notification_capsule_max_dp".equals(item.key()) ? 1 : 0;
         if ("cloud_capsule".equals(route)) return switch (item.section()) {

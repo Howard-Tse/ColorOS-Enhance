@@ -55,5 +55,8 @@ public final class MainActivity extends AppCompatActivity {
                 || phase==dev.howard.colorosenhance.migration.MigrationController.Phase.COMPLETE);
     }
     @Override protected void onSaveInstanceState(Bundle state){state.putString("group",selected);state.putInt("feature_tab",initialTab);state.putString(NOTIFICATION_APP,notificationApp);super.onSaveInstanceState(state);}
-    public static String normalizeRoute(String route){return SettingsLayout.known(route)?route:"home";}
+    public static String normalizeRoute(String route){
+        String target=SettingsLayout.canonicalRoute(route);
+        return SettingsLayout.known(target)?target:"home";
+    }
 }

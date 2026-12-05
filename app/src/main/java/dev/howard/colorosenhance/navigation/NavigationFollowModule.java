@@ -18,24 +18,32 @@ import java.util.HashSet;
 /** Lets WindowManager's recents transition carry the real navigation bar surface. */
 public final class NavigationFollowModule extends XposedModule {
     public static final String GROUP = "navigation";
+    public static final String TRANSITION_OPTIMIZATIONS = "transition_optimizations";
     public static final String OVERVIEW_IOS = "overview_ios_style";
     public static final String HIDE_HOME_HANDLE = "hide_handle_on_home";
+    public static final String SHOW_LOCKSCREEN_HANDLE = "show_handle_on_lockscreen";
+    public static final String TRANSPARENT_BACKGROUND = "transparent_background";
     private static final String SYSTEM_UI = "com.android.systemui";
-    private boolean systemServer, systemUi, initialized;
+    private static final String LAUNCHER = "com.android.launcher";
+    private boolean systemServer, systemUi, launcher, initialized;
     private volatile boolean enabled;
+    private volatile boolean transitionOptimizations;
     private volatile boolean iosOverview;
     private volatile boolean hideHomeHandle;
+    private volatile boolean showLockscreenHandle;
     private volatile boolean observed;
     private boolean reportedFailure;
     private SharedPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
     private NavigationRenderSurface renderSurface;
     private NativeNavigationOverview overview;
+    private NativeNavigationInsets insets;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         if (!PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
         systemServer = param.isSystemServer();
         systemUi = !systemServer && SYSTEM_UI.equals(param.getProcessName());
+        launcher = !systemServer && LAUNCHER.equals(param.getProcessName());
     }
 
     @Override public void onSystemServerStarting(SystemServerStartingParam param) {
@@ -45,10 +53,43 @@ public final class NavigationFollowModule extends XposedModule {
     }
 
     @Override public void onPackageReady(PackageReadyParam param) {
+        if (launcher && !initialized && param.isFirstPackage() && LAUNCHER.equals(param.getPackageName())) {
+            initialized = true;
+            install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_LAUNCHER);
+            return;
+        }
         if (!systemUi || initialized || !param.isFirstPackage() || !SYSTEM_UI.equals(param.getPackageName())) return;
         initialized = true;
         install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_HANDLE);
-        new NativeNavigationAppearance(this).install(param.getClassLoader());
+        if (new NativeNavigationAppearance(this).install(param.getClassLoader())) {
+            insets = new NativeNavigationInsets(this);
+            insets.install(param.getClassLoader());
+        } else DiagnosticReporter.report(DiagnosticPoint.NAVIGATION_INSET, DiagnosticPoint.State.UNSUPPORTED);
+        new NativeNavigationBackground(this).install(param.getClassLoader());
+    }
+
+    boolean canSampleHandle(View view) { return insets != null && insets.canSample(view); }
+
+    boolean isHandleSamplingStable(View view) {
+        return overview == null || overview.isHandleSamplingStable(view);
+    }
+
+    void observeHandleBounds(View view, NavigationAppearance.Shape shape) { insets.observeHandle(view, shape); }
+
+    boolean hasActiveHandleAppearance(View view) {
+        return overview != null && overview.hasActiveAppearance(view);
+    }
+
+    float handleToneIntensity(View view, float nativeIntensity) {
+        return overview == null ? nativeIntensity : overview.handleToneIntensity(view, nativeIntensity);
+    }
+
+    void observeHandleIntensity(View view, float intensity) {
+        if (overview != null) overview.observeHandleIntensity(view, intensity);
+    }
+
+    void observeRenderedHandleTone(View view, float intensity) {
+        if (overview != null) overview.observeRenderedHandleTone(view, intensity);
     }
 
     private void install(ClassLoader loader, DiagnosticPoint point) {
@@ -58,12 +99,17 @@ public final class NavigationFollowModule extends XposedModule {
             listener = (prefs, key) -> refresh(point);
             preferences.registerOnSharedPreferenceChangeListener(listener);
             if (systemServer) installWindowPolicy(loader, hooks);
+            else if (launcher) {
+                if (NavigationCardCrop.install(this, loader, hooks, true) == null)
+                    throw new NoSuchMethodException("Launcher animation crop interface");
+            }
             else installHandlePolicy(loader, hooks);
             refresh(point);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             hooks.forEach(HookHandle::unhook);
             if (preferences != null && listener != null) preferences.unregisterOnSharedPreferenceChangeListener(listener);
             enabled = false;
+            transitionOptimizations = false;
             DiagnosticReporter.report(point, DiagnosticPoint.State.UNSUPPORTED);
             DiagnosticReporter.failure(point, unavailable);
             log(Log.WARN, "COSNavigation", "Navigation follow interface unavailable", unavailable);
@@ -72,28 +118,40 @@ public final class NavigationFollowModule extends XposedModule {
 
     private void refresh(DiagnosticPoint point) {
         boolean next;
+        boolean optimize;
         boolean ios;
         boolean hideHome;
+        boolean showLockscreen;
         try {
             next = preferences.getBoolean("enabled", false);
+            optimize = next && preferences.getBoolean(TRANSITION_OPTIMIZATIONS, false);
             ios = preferences.getBoolean(OVERVIEW_IOS, false);
             hideHome = preferences.getBoolean(HIDE_HOME_HANDLE, false);
+            showLockscreen = preferences.getBoolean(SHOW_LOCKSCREEN_HANDLE, false);
         } catch (RuntimeException unavailable) {
             next = false;
+            optimize = false;
             ios = false;
             hideHome = false;
+            showLockscreen = false;
         }
         boolean changed = enabled != next;
-        boolean styleChanged = iosOverview != ios || hideHomeHandle != hideHome;
-        if (changed) observed = false;
+        boolean optimizationChanged = transitionOptimizations != optimize;
+        boolean styleChanged = iosOverview != ios || hideHomeHandle != hideHome
+                || showLockscreenHandle != showLockscreen;
+        if (launcher ? optimizationChanged : changed) observed = false;
         enabled = next;
+        transitionOptimizations = optimize;
         iosOverview = ios;
         hideHomeHandle = hideHome;
+        showLockscreenHandle = showLockscreen;
         if (changed && renderSurface != null) renderSurface.refresh();
-        if ((changed || styleChanged) && overview != null) overview.refresh();
+        if ((changed || optimizationChanged || styleChanged) && overview != null) overview.refresh();
         DiagnosticReporter.report(point, observed ? DiagnosticPoint.State.ACTIVE
-                : next ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
+                : (launcher ? optimize : next) ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
     }
+
+    boolean transitionOptimizationsEnabled() { return transitionOptimizations; }
 
     private void installWindowPolicy(ClassLoader loader, ArrayList<HookHandle> hooks) throws ReflectiveOperationException {
         Class<?> transition = Class.forName("com.android.server.wm.Transition", false, loader);
@@ -131,7 +189,8 @@ public final class NavigationFollowModule extends XposedModule {
             if (!enabled) return chain.proceed();
             Boolean previous = inRecents.get();
             inRecents.set(true);
-            var startFrame = handoff == null ? null : handoff.begin(chain.getThisObject(), chain.getArg(0));
+            var startFrame = handoff == null ? null : handoff.begin(chain.getThisObject(), chain.getArg(0),
+                    transitionOptimizationsEnabled() ? chain.getArg(1) : null);
             try { return chain.proceed(); }
             finally {
                 if (startFrame != null) handoff.end(startFrame);
@@ -158,7 +217,7 @@ public final class NavigationFollowModule extends XposedModule {
         if (hooks.isEmpty()) throw new NoSuchMethodException("ColorOS gesture handle animator");
         renderSurface = NavigationRenderSurface.install(this, loader, hooks, () -> enabled);
         overview = NativeNavigationOverview.install(this, loader, handle, hooks, () -> enabled, () -> iosOverview,
-                () -> hideHomeHandle);
+                () -> hideHomeHandle, () -> showLockscreenHandle, this::transitionOptimizationsEnabled);
         for (String anonymous : new String[]{"$1", "$2"}) {
             try {
                 Class<?> listenerType = Class.forName(handle.getName() + anonymous, false, loader);
@@ -210,8 +269,8 @@ public final class NavigationFollowModule extends XposedModule {
         }));
     }
 
-    private void observe(DiagnosticPoint point) {
-        if (!enabled || observed) return;
+    void observe(DiagnosticPoint point) {
+        if (!(launcher ? transitionOptimizationsEnabled() : enabled) || observed) return;
         observed = true;
         DiagnosticReporter.report(point, DiagnosticPoint.State.ACTIVE);
     }

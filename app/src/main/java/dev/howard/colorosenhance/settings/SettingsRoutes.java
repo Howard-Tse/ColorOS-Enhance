@@ -3,6 +3,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import java.util.Set;
 import dev.howard.colorosenhance.SettingsCatalog;
+import dev.howard.colorosenhance.SettingsLayout;
 public final class SettingsRoutes {
     public static final String FRAGMENT = "com.coui.appcompat.preference.COUIPreferenceFragment";
     public static final String MARKER = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".embedded";
@@ -25,6 +26,7 @@ public final class SettingsRoutes {
                 && dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg) ? pkg : null;
     }
     private static Intent intent(String route, String pkg, String label) {
+        route = SettingsLayout.canonicalRoute(route);
         if (!ROUTES.contains(route)) throw new IllegalArgumentException("Unknown settings page");
         Bundle args = new Bundle(); args.putBoolean(MARKER,true); args.putString(ROUTE,route);
         if (pkg != null) args.putString(SOURCE_APP, pkg);
@@ -47,13 +49,15 @@ public final class SettingsRoutes {
         try {
             if (arguments == null || !Boolean.TRUE.equals(arguments.get(MARKER))) return null;
             Object route = arguments.get(ROUTE);
-            return route instanceof String s && ROUTES.contains(s) ? s : null;
+            if (!(route instanceof String value)) return null;
+            String target = SettingsLayout.canonicalRoute(value);
+            return ROUTES.contains(target) ? target : null;
         } catch (RuntimeException error) { return null; }
     }
     public static String title(String route) {
         var page=dev.howard.colorosenhance.SettingsLayout.page(route);
         if(page!=null)return page.title();
         SettingsCatalog.Group group = SettingsCatalog.find(route);
-        return group != null ? group.title() : "sim_slots".equals(route) ? "管理卡槽与 PIN" : "ColorOS 增强";
+        return group != null ? group.title() : "ColorOS 增强";
     }
 }

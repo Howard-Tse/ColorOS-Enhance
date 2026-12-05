@@ -38,6 +38,7 @@ import dev.howard.colorosenhance.SettingsToolbar
 import dev.howard.colorosenhance.SwitchPreference
 import dev.howard.colorosenhance.Text
 import dev.howard.colorosenhance.MainActivity
+import dev.howard.colorosenhance.navigation.NavigationAppearance
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
 import dev.howard.colorosenhance.notifications.NotificationSettingsOptions
 import android.content.Intent
@@ -81,7 +82,10 @@ private fun status(app: EnhanceApplication): ModuleStatus {
         val default = point == DiagnosticPoint.SETTINGS || point == DiagnosticPoint.TOKEN_FADE
         val flag = values?.get(point.key) as? Boolean ?: default
         val configured = values?.let {
-            if (point.group == "integration" || point.key == "enabled" || point == DiagnosticPoint.NAVIGATION_APPEARANCE) flag
+            if (point == DiagnosticPoint.NAVIGATION_APPEARANCE)
+                flag || it[NavigationAppearance.OPACITY_ENABLED] == true
+            else if (point.group == "integration" || point.key == "enabled" ||
+                point == DiagnosticPoint.NAVIGATION_BACKGROUND || point == DiagnosticPoint.NAVIGATION_INSET) flag
             else flag && it["enabled"] == true && (point.key == "notification_cloud_enabled" ||
                 SettingsCatalog.controlEnabled(point.group, point.key, it))
         }
@@ -112,16 +116,21 @@ private fun status(app: EnhanceApplication): ModuleStatus {
             val snapshot = preferences[page.group()]?.takeIf { it.revision() >= 0 && it.writable() }
             val values = snapshot?.values()
             if (route == page.group()) {
-                val master = bySetting[route to "enabled"].orEmpty()
+                val master = bySetting[page.group() to "enabled"].orEmpty()
                 val enabled = values?.let { it["enabled"] == true }
-                add(FeatureStatus(route, "enabled", SettingsCatalog.masterTitle(SettingsCatalog.find(route, app)),
+                add(FeatureStatus(route, "enabled", SettingsCatalog.masterTitle(SettingsCatalog.find(page.group(), app)),
                     StatusLamp.summarize(enabled, master.map { it.lamp }), master))
             }
             for (item in SettingsLayout.items(app, route)) {
                 if (item.valueOnly() || item.key() == "landscape_follow_portrait" || item.key().startsWith("wave_")) continue
                 if (values != null && !item.visible(values)) continue
-                val points = bySetting[page.group() to item.key()].orEmpty()
-                val enabled = values?.let { (it["enabled"] == true || points.any { point -> point.point == DiagnosticPoint.NAVIGATION_APPEARANCE })
+                val key = if (page.group() == "navigation" && (item.key() == NavigationAppearance.OPACITY_ENABLED
+                        || item.key() == NavigationAppearance.OPACITY_ANIMATION))
+                    NavigationAppearance.ENABLED else item.key()
+                val points = bySetting[page.group() to key].orEmpty()
+                val independent = points.any { it.point == DiagnosticPoint.NAVIGATION_APPEARANCE ||
+                    it.point == DiagnosticPoint.NAVIGATION_BACKGROUND || it.point == DiagnosticPoint.NAVIGATION_INSET }
+                val enabled = values?.let { (it["enabled"] == true || independent)
                     && SettingsCatalog.controlEnabled(page.group(), item.key(), it)
                     && (it[item.key()] as? Boolean ?: item.defaultFlag()) }
                 add(FeatureStatus(route, item.key(), item.title(), StatusLamp.summarize(enabled, points.map { it.lamp }), points,
@@ -211,6 +220,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                     val now = System.currentTimeMillis()
                     val events = DiagnosticStore.get(app).recent(now, options.duration.toMillis())
                     val sdk = SeedlingSdkDiagnostics.request(app, options.interfaces)
+                    val grantedScopes = runCatching { app.frameworkService()?.scope?.toSet() }.getOrNull()
                     val report = buildString {
                         appendLine("ColorOS 增强 · 模块诊断")
                         appendLine("格式 3")
@@ -220,7 +230,13 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                         append(DiagnosticEnvironment.describe(app, sdk))
                         appendLine("\n关键 Hook 状态")
                         for (host in DiagnosticPoint.Scope.entries) {
-                            appendLine("${host.label} (${host.packageName}) · ${if (DiagnosticProvider.live(host)) "当前进程已报告" else "当前进程尚未确认"}")
+                            val permission = when (grantedScopes?.contains(host.requestName())) {
+                                true -> "已授权"
+                                false -> "未授权"
+                                null -> "授权未知"
+                            }
+                            val live = if (DiagnosticProvider.live(host)) "当前进程已报告" else "当前进程尚未确认"
+                            appendLine("${host.label} (${host.packageName}) · $permission · $live")
                             current.rows.filter { it.point.scope == host }.forEach {
                                 val configuration = when (it.configured) { true -> "开启"; false -> "关闭"; null -> "未确认" }
                                 appendLine("  ${it.point.name} ${it.point.label} · 配置$configuration · ${it.summary.replace('\n', ' ')}")

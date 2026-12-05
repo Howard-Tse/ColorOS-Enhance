@@ -1,15 +1,19 @@
 package dev.howard.colorosenhance.navigation;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import io.github.libxposed.api.XposedInterface;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -19,28 +23,124 @@ import java.util.WeakHashMap;
 /** Changes the existing handle view in its native window, including during recents. */
 final class NativeNavigationAppearance {
     private static final DiagnosticPoint POINT = DiagnosticPoint.NAVIGATION_APPEARANCE;
+    private static final long BRIGHTEN_MS = 140, DIM_MS = 240;
     private final NavigationFollowModule module;
     private SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<View, Handle> handles = new WeakHashMap<>();
     private final Paint paint = new Paint();
     private NavigationAppearance style = NavigationAppearance.from(Map.of());
-    private boolean observed, failed;
+    private boolean observed, failed, opacityEvents;
     private final Runnable reload = this::reload;
+    private record Snapshot(View view, float tone, boolean restingShape) { }
+    private static final ThreadLocal<Snapshot> snapshot = new ThreadLocal<>();
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
         main.removeCallbacks(reload);
         main.post(reload);
     };
-    private static final class Handle {
+    private final class Handle {
         final NavigationAppearance.Width width = new NavigationAppearance.Width();
-        float darkIntensity = Float.NaN;
+        final WeakReference<View> view;
+        final Runnable idle = () -> fadeTo(0f);
+        float darkIntensity = Float.NaN, activity = 1f;
+        private float fadeTarget;
+        ValueAnimator fade;
+        boolean initialized, touching;
+
+        Handle(View view) { this.view = new WeakReference<>(view); }
+
+        void interact() {
+            initialized = true;
+            main.removeCallbacks(idle);
+            fadeTo(1f);
+            if (!touching) main.postDelayed(idle, style.idleDelayMillis());
+        }
+
+        void resetOpacity() {
+            main.removeCallbacks(idle);
+            if (fade != null) fade.cancel();
+            fade = null;
+            activity = 1f;
+            touching = false;
+            initialized = false;
+        }
+
+        private void fadeTo(float target) {
+            View handle = view.get();
+            if (handle == null || !handle.isAttachedToWindow()) {
+                resetOpacity();
+                return;
+            }
+            if (fade != null) {
+                if (Float.compare(target, fadeTarget) == 0) return;
+                fade.cancel();
+                fade = null;
+            }
+            if (activity == target) return;
+            if (!style.animateOpacity() || !ValueAnimator.areAnimatorsEnabled()
+                    || style.idleOpacity() == style.activeOpacity()) {
+                activity = target;
+                handle.invalidate();
+                return;
+            }
+            fade = ValueAnimator.ofFloat(activity, target);
+            fadeTarget = target;
+            fade.setDuration(target > activity ? BRIGHTEN_MS : DIM_MS);
+            fade.addUpdateListener(frame -> {
+                activity = (float) frame.getAnimatedValue();
+                View current = view.get();
+                if (current != null) current.invalidate();
+                if (frame.getAnimatedFraction() >= 1f) fade = null;
+            });
+            fade.start();
+        }
+    }
+
+    private record FeedbackPaint(Field intensity, Field idle, Field brightLight, Field brightDark,
+                                 Field fadedLight, Field fadedDark) {
+        private static final ArgbEvaluator ARGB = new ArgbEvaluator();
+        static FeedbackPaint resolve(Class<?> type) {
+            try {
+                return new FeedbackPaint(NavigationFollowModule.field(type, "mLastIntensity", float.class),
+                        NavigationFollowModule.field(type, "mLastFadedColorState", boolean.class),
+                        NavigationFollowModule.field(type, "mBrightLightColor", int.class),
+                        NavigationFollowModule.field(type, "mBrightDarkColor", int.class),
+                        NavigationFollowModule.field(type, "mFadedLightColor", int.class),
+                        NavigationFollowModule.field(type, "mFadedDarkColor", int.class));
+            } catch (NoSuchFieldException unavailable) {
+                return null;
+            }
+        }
+
+        float nativeIntensity(View handle) throws IllegalAccessException {
+            return Math.clamp(intensity.getFloat(handle), 0f, 1f);
+        }
+
+        int color(View handle, NavigationAppearance style, int stock, boolean active, float activity, float dark)
+                throws IllegalAccessException {
+            int bright = (Integer) ARGB.evaluate(dark, brightLight.getInt(handle), brightDark.getInt(handle));
+            if (active) return style.activeColor(bright, dark);
+            if (Float.isFinite(activity)) return style.opacityAt(bright, dark, activity);
+            int faded = (Integer) ARGB.evaluate(dark, fadedLight.getInt(handle), fadedDark.getInt(handle));
+            return style.opacityColor(stock, bright, faded, idle.getBoolean(handle), dark);
+        }
     }
 
     NativeNavigationAppearance(NavigationFollowModule module) {
         this.module = module;
     }
 
-    void install(ClassLoader loader) {
+    static void drawTransitionSnapshot(View view, Canvas canvas, float tone, boolean restingShape) {
+        Snapshot previous = snapshot.get();
+        snapshot.set(new Snapshot(view, tone, restingShape));
+        try { view.draw(canvas); }
+        finally {
+            if (previous == null) snapshot.remove();
+            else snapshot.set(previous);
+        }
+    }
+
+    boolean install(ClassLoader loader) {
         var hooks = new ArrayList<XposedInterface.HookHandle>();
         try {
             prefs = module.getRemotePreferences(NavigationFollowModule.GROUP);
@@ -57,6 +157,8 @@ final class NativeNavigationAppearance {
             Field press = NavigationFollowModule.field(handle, "longPressAnimProgress", float.class);
             Field growth = NavigationFollowModule.field(handle, "mAdditionalHeightForAnimation", float.class);
             Field nativePaint = NavigationFollowModule.field(handle, "mPaint", Paint.class);
+            FeedbackPaint feedback = FeedbackPaint.resolve(handle);
+            installOpacityEvents(handle, hooks);
             hooks.add(module.hook(layout).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(chain -> {
                 Object result = chain.proceed();
                 applyWidth((View) chain.getThisObject(), false);
@@ -71,8 +173,9 @@ final class NativeNavigationAppearance {
                 Object result = chain.proceed();
                 View view = (View) chain.getThisObject();
                 if (Looper.myLooper() == main.getLooper()) {
-                    var state = handles.computeIfAbsent(view, unused -> new Handle());
+                    var state = handles.computeIfAbsent(view, Handle::new);
                     float intensity = (float) chain.getArg(0);
+                    module.observeHandleIntensity(view, intensity);
                     if (Float.compare(state.darkIntensity, intensity) != 0) {
                         state.darkIntensity = intensity;
                         if (!failed && style.enabled() && style.hasTint()) view.invalidate();
@@ -82,36 +185,139 @@ final class NativeNavigationAppearance {
             }));
             hooks.add(module.hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(chain -> {
                 View view = (View) chain.getThisObject();
-                if (!failed && style.changesDrawing() && view.getWidth() > 0 && view.getHeight() > 0) {
+                Snapshot capture = snapshot.get();
+                boolean snapshotDraw = capture != null && capture.view == view;
+                boolean observePaint = !snapshotDraw && !failed && view.isShown() && main.getLooper().isCurrentThread();
+                float nativeIntensity = Float.NaN;
+                if (observePaint && feedback != null) {
+                    try {
+                        nativeIntensity = feedback.nativeIntensity(view);
+                        module.observeHandleIntensity(view, nativeIntensity);
+                    }
+                    catch (IllegalAccessException error) { deferFailure(error); }
+                }
+                if (!snapshotDraw && !failed && main.getLooper().isCurrentThread() && module.canSampleHandle(view)) {
                     try {
                         int base = height.getInt(view);
-                        float pressed = base + growth.getFloat(view) * press.getFloat(view);
+                        if (base > 0 && press.getFloat(view) == 0f) {
+                            var shape = style.shape(view.getWidth(), view.getHeight(), base, base,
+                                    bottom.getInt(view), radius.getInt(view), view.getResources().getDisplayMetrics().density);
+                            module.observeHandleBounds(view, shape);
+                        }
+                    } catch (IllegalAccessException error) { deferFailure(error); }
+                }
+                boolean active = snapshotDraw || module.hasActiveHandleAppearance(view);
+                boolean activePaint = active && (feedback != null || style.opacityEnabled());
+                if (!failed && (style.changesDrawing() || activePaint) && view.getWidth() > 0 && view.getHeight() > 0) {
+                    try {
+                        int base = height.getInt(view);
+                        float pressed = snapshotDraw && capture.restingShape
+                                ? base : base + growth.getFloat(view) * press.getFloat(view);
                         if (base > 0 && Float.isFinite(pressed) && pressed > 0 && nativePaint.get(view) instanceof Paint stock) {
                             var shape = style.shape(view.getWidth(), view.getHeight(), base, pressed,
                                     bottom.getInt(view), radius.getInt(view), view.getResources().getDisplayMetrics().density);
                             paint.set(stock);
                             Handle state = handles.get(view);
-                            if (state != null && style.hasTint())
-                                paint.setColor(style.color(stock.getColor(), state.darkIntensity));
+                            float activity = Float.NaN;
+                            if (style.opacityEnabled() && opacityEvents && main.getLooper().isCurrentThread()) {
+                                state = handles.computeIfAbsent(view, Handle::new);
+                                if (!state.initialized && view.isAttachedToWindow()) state.interact();
+                                activity = state.activity;
+                            }
+                            float intensity = state == null ? Float.NaN : state.darkIntensity;
+                            if (snapshotDraw && Float.isFinite(capture.tone)) intensity = capture.tone;
+                            float renderedIntensity = Float.isFinite(nativeIntensity) ? nativeIntensity : intensity;
+                            int stockColor = stock.getColor();
+                            if (activePaint) {
+                                if (feedback == null) paint.setColor(style.activeColor(stockColor, intensity));
+                                else {
+                                    float dark = feedback.nativeIntensity(view);
+                                    if (!snapshotDraw) dark = module.handleToneIntensity(view, dark);
+                                    else if (Float.isFinite(capture.tone)) dark = capture.tone;
+                                    renderedIntensity = dark;
+                                    paint.setColor(feedback.color(view, style, stockColor, true, activity, dark));
+                                }
+                            } else if (style.opacityEnabled()) {
+                                paint.setColor(feedback == null
+                                        ? style.opacityAt(stockColor, intensity, Float.isFinite(activity) ? activity : 0f)
+                                        : feedback.color(view, style, stockColor, false, activity, feedback.nativeIntensity(view)));
+                            } else if (style.hasTint()) {
+                                paint.setColor(style.color(stockColor, intensity));
+                                renderedIntensity = intensity;
+                            }
                             ((Canvas) chain.getArg(0)).drawRoundRect(0, shape.top(), view.getWidth(), shape.bottom(),
                                     shape.radius(), shape.radius(), paint);
-                            observe();
+                            if (observePaint && paint.getAlpha() > 0)
+                                module.observeRenderedHandleTone(view, renderedIntensity);
+                            if (style.changesDrawing()) observe();
                             return null;
                         }
                     } catch (IllegalAccessException | RuntimeException | LinkageError error) { deferFailure(error); }
                 }
                 if (!failed && !observed && style.enabled() && view.isShown()) observe();
-                return chain.proceed();
+                Object result = chain.proceed();
+                if (!failed && observePaint) module.observeRenderedHandleTone(view, nativeIntensity);
+                return result;
             }));
             reload();
             prefs.registerOnSharedPreferenceChangeListener(listener);
+            return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             hooks.forEach(XposedInterface.HookHandle::unhook);
             failed = true;
             DiagnosticReporter.report(POINT, DiagnosticPoint.State.UNSUPPORTED);
             DiagnosticReporter.failure(POINT, error);
             module.log(Log.WARN, "COSNavigation", "Navigation appearance interface unavailable", error);
+            return false;
         }
+    }
+
+    private void installOpacityEvents(Class<?> handle, ArrayList<XposedInterface.HookHandle> hooks) {
+        try {
+            Method brighten = NavigationFollowModule.method(handle, "postBrightColorTask", void.class);
+            hooks.add(module.hook(brighten).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                onInteraction((View) chain.getThisObject(), -1);
+                return result;
+            }));
+            opacityEvents = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Native navigation brightness callback unavailable", unavailable);
+        }
+        try {
+            Method touch = NavigationFollowModule.method(handle, "handleValidTouchEvent", void.class, MotionEvent.class);
+            hooks.add(module.hook(touch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                int action = ((MotionEvent) chain.getArg(0)).getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP
+                        || action == MotionEvent.ACTION_CANCEL)
+                    onInteraction((View) chain.getThisObject(), action);
+                return chain.proceed();
+            }));
+            opacityEvents = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Firmware without this gesture callback still reports its native brighten event.
+        }
+        try {
+            Method detach = NavigationFollowModule.method(handle, "onDetachedFromWindow", void.class);
+            hooks.add(module.hook(detach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Handle state = handles.get((View) chain.getThisObject());
+                if (state != null) state.resetOpacity();
+                return chain.proceed();
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // The idle task also checks for a detached window before animating.
+        }
+    }
+
+    private void onInteraction(View view, int action) {
+        if (!main.getLooper().isCurrentThread()) {
+            main.post(() -> onInteraction(view, action));
+            return;
+        }
+        if (failed || !style.opacityEnabled() || !view.isAttachedToWindow()) return;
+        Handle handle = handles.computeIfAbsent(view, Handle::new);
+        if (action >= 0) handle.touching = action == MotionEvent.ACTION_DOWN;
+        handle.interact();
     }
 
     private void applyWidth(View view, boolean nativeLayout) {
@@ -119,7 +325,7 @@ final class NativeNavigationAppearance {
         try {
             var params = view.getLayoutParams();
             if (params == null || params.width <= 0) return;
-            var state = handles.computeIfAbsent(view, unused -> new Handle());
+            var state = handles.computeIfAbsent(view, Handle::new);
             int next = state.width.update(params.width, nativeLayout, style);
             if (params.width != next) {
                 params.width = next;
@@ -135,11 +341,14 @@ final class NativeNavigationAppearance {
         catch (RuntimeException unavailable) { next = NavigationAppearance.from(Map.of()); }
         if (!style.equals(next)) {
             observed = false;
+            if (style.opacityEnabled() != next.opacityEnabled() || style.idleDelayTenths() != next.idleDelayTenths()
+                    || style.animateOpacity() != next.animateOpacity()) handles.values().forEach(Handle::resetOpacity);
             style = next;
             repaint();
         }
-        DiagnosticReporter.report(POINT, observed ? DiagnosticPoint.State.ACTIVE
-                : style.enabled() ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
+        DiagnosticReporter.report(POINT, style.opacityEnabled() && !opacityEvents ? DiagnosticPoint.State.PARTIAL
+                : observed ? DiagnosticPoint.State.ACTIVE
+                : style.enabled() || style.opacityEnabled() ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
     }
 
     private void repaint() {
@@ -152,14 +361,19 @@ final class NativeNavigationAppearance {
     private void observe() {
         if (observed) return;
         observed = true;
-        DiagnosticReporter.report(POINT, DiagnosticPoint.State.ACTIVE);
+        if (style.opacityEnabled() && !opacityEvents) {
+            DiagnosticReporter.detail(POINT, DiagnosticPoint.State.PARTIAL, "OEM opacity timing fallback");
+        } else DiagnosticReporter.report(POINT, DiagnosticPoint.State.ACTIVE);
     }
 
     private void deferFailure(Throwable error) {
         if (failed) return;
         failed = true;
         style = NavigationAppearance.from(Map.of());
-        main.post(this::repaint);
+        main.post(() -> {
+            handles.values().forEach(Handle::resetOpacity);
+            repaint();
+        });
         DiagnosticReporter.report(POINT, DiagnosticPoint.State.FAILED);
         DiagnosticReporter.failure(POINT, error);
         module.log(Log.WARN, "COSNavigation", "Navigation appearance deferred to native behavior", error);

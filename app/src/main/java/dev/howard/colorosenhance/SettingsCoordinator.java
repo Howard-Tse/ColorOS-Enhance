@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
@@ -66,6 +67,18 @@ public final class SettingsCoordinator {
                     return new Result("invalid", read(group));
                 String encoded = MediaWaveBands.parse((String) value).encode();
                 return result(group, session.saveAtRevision(expectedRevision, key, encoded));
+            }
+        }
+        if (NavigationFollowModule.GROUP.equals(group)
+                && (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key) || NavigationTransitionMotion.isThreshold(key))) {
+            synchronized (session) {
+                if (session.available() && session.revision() == expectedRevision) {
+                    var values = session.snapshot();
+                    if (!SettingsCatalog.controlEnabled(group, key, values)
+                            || value instanceof Integer width && !NavigationTransitionMotion.validEdit(key, width, values))
+                        return new Result("invalid", read(group));
+                }
+                return result(group, session.saveAtRevision(expectedRevision, key, value));
             }
         }
         return result(group,session.saveAtRevision(expectedRevision,key,value));

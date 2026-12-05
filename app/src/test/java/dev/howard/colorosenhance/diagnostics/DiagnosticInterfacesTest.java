@@ -60,6 +60,25 @@ public final class DiagnosticInterfacesTest {
         assertEquals("", DiagnosticEnvironment.versions(key -> null).colorOs());
     }
 
+    @Test public void frameworkReportUsesOnlyKnownArchivesAndSymbols() throws Exception {
+        File system = files.newFolder("system");
+        File framework = Files.createDirectory(system.toPath().resolve("framework")).toFile();
+        var services = framework.toPath().resolve("services.jar");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(services))) {
+            zip.putNextEntry(new ZipEntry("classes.dex"));
+            zip.write(fixture("Lcom/android/server/wm/Transition;"));
+            zip.closeEntry();
+        }
+        var output = new StringWriter();
+        assertEquals(1, DiagnosticInterfaces.writeFramework(system, output));
+        String report = output.toString();
+        assertTrue(report.contains("[services.jar/classes.dex]"));
+        assertTrue(report.contains("Lcom/android/server/wm/Transition;->bind()V"));
+        assertTrue(report.contains("[framework.jar] Archive unavailable"));
+        assertFalse(report.contains("PRIVATE_LITERAL"));
+        assertFalse(report.contains(system.getAbsolutePath()));
+    }
+
     @Test public void loadedSeedlingArchiveProvidesVersionAndOptionalScopedReferences() throws Exception {
         File archive = files.newFile("loaded-sdk.apk");
         try (var zip = new ZipOutputStream(Files.newOutputStream(archive.toPath()))) {

@@ -10,6 +10,100 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, manifest = Config.NONE)
 public class NavigationAppearanceTest {
+    @Test public void windowFlagsAndOpaqueTaskColorsDescribeTheTargetBar() {
+        assertTrue(NavigationAppearance.lightNavigationBackground(16 | 8));
+        assertFalse(NavigationAppearance.lightNavigationBackground(8));
+        assertEquals(Boolean.TRUE, NavigationAppearance.lightOpaqueBackground(0xfff7f7f7));
+        assertEquals(Boolean.FALSE, NavigationAppearance.lightOpaqueBackground(0xff202020));
+        assertNull(NavigationAppearance.lightOpaqueBackground(0x80ffffff));
+    }
+
+    @Test public void cardProjectionUsesItsActualHeightAndKeepsTheBottomInset() {
+        var resting = new NavigationAppearance.Shape(2740, 2750, 5);
+        assertEquals(new NavigationAppearance.Shape(1370, 1375, 2.5f),
+                NavigationAppearance.projectToCard(resting, 2772, 1386, 0));
+        assertEquals(resting, NavigationAppearance.projectToCard(resting, 2772, 2772, 0));
+        assertEquals(new NavigationAppearance.Shape(1368.5f, 1373.5f, 2.5f),
+                NavigationAppearance.projectToCard(resting, 2772, 1386, -3));
+        assertEquals(new NavigationAppearance.Shape(2742, 2752, 5),
+                NavigationAppearance.projectToCard(resting, 2772, 2772, 2));
+    }
+
+    @Test public void handoffKeepsThePaintedToneAndThenReleasesToTheNativeSample() {
+        assertEquals(1f, NavigationAppearance.blendHandoffTone(1f, 0f, 1.2f), 0f);
+        assertEquals(.5f, NavigationAppearance.blendHandoffTone(1f, 0f, .5f), .001f);
+        assertEquals(.2f, NavigationAppearance.blendHandoffTone(1f, .2f, 0f), 0f);
+        assertEquals(.5f, NavigationAppearance.blendHandoffTone(0f, 1f, .5f), .001f);
+    }
+
+    @Test public void returningToTheOriginalAppExcludesHomeAndTaskSwitches() {
+        assertTrue(NavigationAppearance.restoresOriginalApp(false, 0));
+        assertFalse(NavigationAppearance.restoresOriginalApp(true, 0));
+        assertFalse(NavigationAppearance.restoresOriginalApp(false, 1));
+        assertFalse(NavigationAppearance.restoresOriginalApp(false, -1));
+    }
+
+    @Test public void handoffToneWaitsForAStableMatchFromTheRestoredWindow() {
+        var tone = new NavigationAppearance.HandoffTone(1f, 0, 1_000);
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 50, false, false, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 200, true, false, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(0f, 250, true, false, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 310, true, false, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 469, true, false, 160)));
+        assertEquals(1f, tone.stableTarget(1f, 470, true, false, 160), 0f);
+    }
+
+    @Test public void openingToneIgnoresTheInitialMatchAndWaitsThroughALateSampleChange() {
+        var tone = new NavigationAppearance.HandoffTone(1f, 200, 1_000);
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 0, true, true, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 160, true, true, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 200, true, true, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(.7f, 318, true, true, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 330, true, true, 160)));
+        assertTrue(Float.isNaN(tone.stableTarget(1f, 489, true, true, 160)));
+        assertEquals(1f, tone.stableTarget(1f, 490, true, true, 160), 0f);
+    }
+
+    @Test public void aStableTargetCanCorrectInBothDirectionsOnlyWithTheRightOwner() {
+        for (float initial : new float[]{0f, .5f, 1f}) {
+            float opposite = initial == 0f ? 1f : 0f;
+            var tone = new NavigationAppearance.HandoffTone(initial, 200, 1_000);
+            assertTrue(Float.isNaN(tone.stableTarget(opposite, 210, true, true, 160)));
+            assertTrue(Float.isNaN(tone.stableTarget(opposite, 350, true, false, 160)));
+            assertTrue(Float.isNaN(tone.stableTarget(opposite, 410, true, true, 160)));
+            assertTrue(Float.isNaN(tone.stableTarget(opposite, 569, true, true, 160)));
+            assertEquals(opposite, tone.stableTarget(opposite, 570, true, true, 160), 0f);
+        }
+    }
+
+    @Test public void movingAppSamplesAreIneligibleEvenWhenTheTaskAlreadyHasFocus() {
+        assertFalse(NavigationAppearance.sampledAfterLanding(440, 600, 120, 32));
+        assertFalse(NavigationAppearance.sampledAfterLanding(620, 600, 120, 32));
+        assertFalse(NavigationAppearance.sampledAfterLanding(663, 600, 632, 32));
+        assertTrue(NavigationAppearance.sampledAfterLanding(664, 600, 632, 32));
+    }
+
+    @Test public void aCurrentLightRequestCanRefineAGenericBlackThemeInEitherSystemMode() {
+        var guess = NavigationAppearance.openingToneFromTheme(false, false, null, false, null);
+        assertEquals(Boolean.FALSE, guess.light());
+        assertSame(guess, guess.withWindowRequest(false));
+        assertEquals(Boolean.TRUE, guess.withWindowRequest(true).light());
+        var qq = NavigationAppearance.openingToneFromTheme(false, false, null, false, true);
+        assertEquals(Boolean.TRUE, qq.light());
+        assertEquals(NavigationAppearance.ToneSource.TASK_HINT, qq.source());
+        var dark = NavigationAppearance.openingToneFromTheme(false, false, null, false, null);
+        assertEquals(Boolean.FALSE, dark.light());
+        assertEquals(NavigationAppearance.ToneSource.THEME_HINT, dark.source());
+    }
+
+    @Test public void launchKeepsTheVisiblePartOfAHandleExtendingBelowTheScreen() {
+        var display = new android.graphics.Point(1272, 2772);
+        var task = new android.graphics.Rect(0, 0, display.x, display.y);
+        assertEquals(new android.graphics.Rect(394, 2622, 877, 2772),
+                NativeNavigationLaunch.visibleHandleFrame(new android.graphics.Rect(394, 2622, 877, 2776), task, display));
+        assertNull(NativeNavigationLaunch.visibleHandleFrame(
+                new android.graphics.Rect(394, 2776, 877, 2910), task, display));
+    }
     @Test public void widthsUseEachNativeLayoutAndRestoreWithoutCompounding() {
         var width = new NavigationAppearance.Width();
         var wide = NavigationAppearance.from(Map.of(NavigationAppearance.ENABLED, true, NavigationAppearance.LENGTH, 150));
@@ -46,5 +140,114 @@ public class NavigationAppearanceTest {
         assertEquals("", NavigationAppearance.normalizeColor(" "));
         assertEquals("#AABB00", NavigationAppearance.normalizeColor(" aabb00 "));
         assertNull(NavigationAppearance.normalizeColor("#aabb"));
+    }
+
+    @Test public void opacityUsesTheNativeTransitionWithIndependentEndpoints() {
+        int bright = 0xdfffffff, faded = 0x7fffffff;
+        var style = NavigationAppearance.from(Map.of(NavigationAppearance.OPACITY_ENABLED, true,
+                NavigationAppearance.IDLE_OPACITY, 40, NavigationAppearance.ACTIVE_OPACITY, 100));
+        assertTrue(style.changesDrawing());
+        assertFalse(style.enabled());
+        assertEquals(0x66ffffff, style.opacityColor(faded, bright, faded, true, 0));
+        assertEquals(0xb3ffffff, style.opacityColor(0xafffffff, bright, faded, true, 0));
+        assertEquals(0xffffffff, style.opacityColor(bright, bright, faded, false, 0));
+        assertFalse(NavigationAppearance.from(Map.of()).changesDrawing());
+    }
+
+    @Test public void equalOpacitySettingsCancelNativeAlphaAndBrightnessChanges() {
+        var style = NavigationAppearance.from(Map.of(NavigationAppearance.OPACITY_ENABLED, true,
+                NavigationAppearance.IDLE_OPACITY, 80, NavigationAppearance.ACTIVE_OPACITY, 80));
+        int bright = 0xffffeeee, faded = 0x8faaaabb;
+        assertEquals(0xccffeeee, style.opacityColor(bright, bright, faded, false, 0));
+        assertEquals(0xccffeeee, style.opacityColor(faded, bright, faded, true, 0));
+    }
+
+    @Test public void hiddenIdleStillInterpolateThroughIntermediateAlpha() {
+        var style = NavigationAppearance.from(Map.of(NavigationAppearance.OPACITY_ENABLED, true,
+                NavigationAppearance.IDLE_OPACITY, 0, NavigationAppearance.ACTIVE_OPACITY, 100,
+                NavigationAppearance.IDLE_DELAY, 35));
+        assertEquals(3500L, style.idleDelayMillis());
+        assertTrue(style.animateOpacity());
+        assertEquals(0x00335566, style.opacityAt(0xff335566, 0f, 0f));
+        assertEquals(0x80335566, style.opacityAt(0xff335566, 0f, .5f));
+        assertEquals(0xff335566, style.opacityAt(0xff335566, 0f, 1f));
+    }
+
+    @Test public void opacityTimingDefaultsAndRejectsUnsupportedDelayValues() {
+        var style = NavigationAppearance.from(Map.of(NavigationAppearance.IDLE_DELAY, 3,
+                NavigationAppearance.OPACITY_ANIMATION, false));
+        assertEquals(2000L, style.idleDelayMillis());
+        assertFalse(style.animateOpacity());
+        assertTrue(NavigationAppearance.from(Map.of()).animateOpacity());
+    }
+
+    @Test public void aTransitionUsesActiveOpacityAndKeepsTheBackgroundTint() {
+        var style = NavigationAppearance.from(Map.of(NavigationAppearance.ENABLED, true,
+                NavigationAppearance.OPACITY_ENABLED, true, NavigationAppearance.IDLE_OPACITY, 35,
+                NavigationAppearance.ACTIVE_OPACITY, 80, NavigationAppearance.DARK_BACKGROUND, "#AABBCC"));
+        assertEquals(0xccaabbcc, style.activeColor(0xffffff, 0f));
+        var stock = NavigationAppearance.from(Map.of());
+        assertEquals(0xbfffffff, stock.activeColor(0xbfffffff, 0f));
+    }
+
+    @Test public void openingUsesOpaqueTargetContentAndLeavesMissingHintsUnknown() {
+        var light = NavigationAppearance.openingToneFromTheme(null, false, true, false, false);
+        var dark = NavigationAppearance.openingToneFromTheme(false, true, false, true, true);
+        assertEquals(Boolean.TRUE, light.light());
+        assertEquals(Boolean.FALSE, dark.light());
+        assertSame(dark, dark.withWindowRequest(true));
+        assertNull(NavigationAppearance.openingToneFromTheme(null, false, null, null, false).light());
+    }
+
+    @Test public void snapshotToneIgnoresTheIndicatorAndRejectsMixedFooterColors() {
+        int[] footer = new int[48];
+        java.util.Arrays.fill(footer, 0xffeeeeee);
+        java.util.Arrays.fill(footer, 9, 15, 0xff000000);
+        java.util.Arrays.fill(footer, 33, 39, 0xff000000);
+        assertEquals(Boolean.TRUE, NavigationAppearance.footerTone(footer));
+        java.util.Arrays.fill(footer, 24, 48, 0xff000000);
+        assertNull(NavigationAppearance.footerTone(footer));
+        java.util.Arrays.fill(footer, 0xff202020);
+        assertEquals(Boolean.FALSE, NavigationAppearance.footerTone(footer));
+    }
+
+    @Test public void liveFooterReadsOpaqueBackgroundAndRejectsAnUndrawnOrMixedLayer() {
+        int[] sample = new int[24];
+        assertNull(NavigationAppearance.renderedFooterTone(sample));
+        java.util.Arrays.fill(sample, 0xff202124);
+        assertEquals(Boolean.FALSE, NavigationAppearance.renderedFooterTone(sample));
+        java.util.Arrays.fill(sample, 0, 12, 0xfff8f8f8);
+        assertNull(NavigationAppearance.renderedFooterTone(sample));
+        java.util.Arrays.fill(sample, 12, 24, 0xfff8f8f8);
+        assertEquals(Boolean.TRUE, NavigationAppearance.renderedFooterTone(sample));
+    }
+
+    @Test public void liveFooterUsesTheHandleAreaInTaskCoordinates() {
+        var task = new android.graphics.Rect(0, 100, 1272, 2772);
+        var handle = new android.graphics.Rect(394, 2638, 877, 2780);
+        assertEquals(new android.graphics.Rect(394, 2608, 877, 2672),
+                NavigationLaunchFooterTone.region(handle, task));
+        assertTrue(NavigationLaunchFooterTone.region(new android.graphics.Rect(0, 0, 32, 32), task).isEmpty());
+    }
+
+    @Test public void focusConfirmationRequiresTheSameActivityAndTaskEvenWithinOneApp() {
+        var detail = new android.content.ComponentName("dev.example", "Detail");
+        var list = new android.content.ComponentName("dev.example", "List");
+        var focus = new NavigationHomeTask.Focus(false, 42, detail);
+        assertTrue(focus.matches(42, detail));
+        assertFalse(focus.matches(42, list));
+        assertFalse(focus.matches(43, detail));
+        assertFalse(new NavigationHomeTask.Focus(true, 42, detail).matches(42, detail));
+    }
+
+    @Test public void retainsThePaintedToneAcrossActivitiesWithinTheSameTask() {
+        var splash = new android.content.ComponentName("dev.example", "Splash");
+        var page = new android.content.ComponentName("dev.example", "Page");
+        var unrelated = new android.content.ComponentName("dev.other", "Page");
+        var focus = new NavigationHomeTask.Focus(false, 42, page);
+        assertTrue(focus.matchesTask(42, splash));
+        assertFalse(focus.matchesTask(43, splash));
+        assertFalse(focus.matchesTask(42, unrelated));
+        assertFalse(new NavigationHomeTask.Focus(true, 42, page).matchesTask(42, splash));
     }
 }

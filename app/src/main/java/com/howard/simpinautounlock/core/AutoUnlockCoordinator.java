@@ -62,10 +62,6 @@ public final class AutoUnlockCoordinator {
             traceSkip(slotId, -1, "SKIP_NATIVE_PIN_PRESENT");
             return original;
         }
-        if (bootEnvironment.bootCompleted()) {
-            traceSkip(slotId, -1, "SKIP_BOOT_COMPLETED");
-            return original;
-        }
         if (slotId < 0 || slotId > 1) {
             traceSkip(slotId, -1, "SKIP_INVALID_SLOT");
             return original;
@@ -84,6 +80,12 @@ public final class AutoUnlockCoordinator {
         SlotRecord record = repository.load(slotId).orElse(null);
         if (record != null && record.lastAttemptBootCount() == bootCount) {
             traceSkip(slotId, bootCount, "SKIP_ALREADY_ATTEMPTED_THIS_BOOT");
+            return original;
+        }
+        BootEnvironment.StartupCard startup = bootEnvironment.claimStartupCard(slotId, currentIccid);
+        if (startup != BootEnvironment.StartupCard.ELIGIBLE) {
+            traceSkip(slotId, bootCount, startup == BootEnvironment.StartupCard.UNAVAILABLE
+                    ? "SKIP_BOOT_CARD_STATE_UNAVAILABLE" : "SKIP_NOT_STARTUP_CARD");
             return original;
         }
 

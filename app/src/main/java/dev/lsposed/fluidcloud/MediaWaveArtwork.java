@@ -1,109 +1,87 @@
 package dev.lsposed.fluidcloud;
 
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Rect;
 
 /** Prepares a soft cover texture once per distinct artwork image. */
 final class MediaWaveArtwork {
-    private static final int SIZE = 24;
-    private static final int RADIUS = 3;
-    private static final float MIN_BLACK_LUMINANCE = .10f;
-    private static final float SHADOW_LIMIT = .25f;
+    private static final int SIZE = 96;
+    private static final int RADIUS = 12;
+    private static final int CHANNEL_FLOOR = 20;
 
     static Bitmap prepare(Bitmap source) {
         if (source == null || source.isRecycled()) return null;
-        Bitmap scaled = null, readable = null;
+        Bitmap crop = source, scaled = null, readable = null;
         try {
-            if (source.getConfig() == Bitmap.Config.HARDWARE) {
-                scaled = Bitmap.createScaledBitmap(source, SIZE, SIZE, true);
-                readable = scaled.getConfig() == Bitmap.Config.HARDWARE
-                        ? scaled.copy(Bitmap.Config.ARGB_8888, false) : scaled;
-                if (readable == null) return null;
-            } else {
-                readable = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
-                int side = Math.min(source.getWidth(), source.getHeight());
-                int left = (source.getWidth() - side) / 2, top = (source.getHeight() - side) / 2;
-                new Canvas(readable).drawBitmap(source, new Rect(left, top, left + side, top + side),
-                        new Rect(0, 0, SIZE, SIZE), new Paint(Paint.FILTER_BITMAP_FLAG));
-            }
+            int side = Math.min(source.getWidth(), source.getHeight());
+            int left = (source.getWidth() - side) / 2, top = (source.getHeight() - side) / 2;
+            if (source.getWidth() != source.getHeight()) crop = Bitmap.createBitmap(source, left, top, side, side);
+            // Resample the cropped image so bilinear filtering cannot pull colors
+            // back in from the part of a wide or tall cover that was discarded.
+            scaled = Bitmap.createScaledBitmap(crop, SIZE, SIZE, true);
+            readable = scaled.getConfig() == Bitmap.Config.HARDWARE
+                    ? scaled.copy(Bitmap.Config.ARGB_8888, false) : scaled;
+            if (readable == null) return null;
             int[] pixels = new int[SIZE * SIZE];
             readable.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE);
-            int[] blurred = new int[pixels.length];
-            for (int y = 0; y < SIZE; y++) for (int x = 0; x < SIZE; x++) {
-                int red = 0, green = 0, blue = 0, alpha = 0;
-                for (int dy = -RADIUS; dy <= RADIUS; dy++) {
-                    int row = Math.clamp(y + dy, 0, SIZE - 1) * SIZE;
-                    for (int dx = -RADIUS; dx <= RADIUS; dx++) {
-                        int pixel = pixels[row + Math.clamp(x + dx, 0, SIZE - 1)];
-                        int opacity = Color.alpha(pixel);
-                        alpha += opacity;
-                        red += Color.red(pixel) * opacity;
-                        green += Color.green(pixel) * opacity;
-                        blue += Color.blue(pixel) * opacity;
-                    }
-                }
-                blurred[y * SIZE + x] = alpha == 0 ? Color.DKGRAY
-                        : Color.rgb(lift(red / alpha), lift(green / alpha), lift(blue / alpha));
+            int[] scratch = new int[pixels.length];
+            for (int pass = 0; pass < 3; pass++) {
+                blur(pixels, scratch, 1);
+                blur(scratch, pixels, SIZE);
             }
-            return Bitmap.createBitmap(blurred, SIZE, SIZE, Bitmap.Config.ARGB_8888);
+            boolean visible = false;
+            for (int i = 0; i < pixels.length; i++) {
+                int color = pixels[i];
+                visible |= Color.alpha(color) != 0;
+                pixels[i] = Color.argb(Color.alpha(color), Math.max(CHANNEL_FLOOR, Color.red(color)),
+                        Math.max(CHANNEL_FLOOR, Color.green(color)), Math.max(CHANNEL_FLOOR, Color.blue(color)));
+            }
+            return visible ? Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888) : null;
+        } catch (RuntimeException unavailable) {
+            // Optional artwork can be invalidated while SystemUI is replacing a cover.
+            return null;
         } finally {
-            if (readable != null && readable != source && readable != scaled) readable.recycle();
-            if (scaled != null && scaled != source) scaled.recycle();
+            if (readable != null && readable != scaled) readable.recycle();
+            if (scaled != null && scaled != crop) scaled.recycle();
+            if (crop != source) crop.recycle();
         }
     }
 
-    /** Corrects the opaque texture using the steady-state fill over a black capsule. */
-    static Bitmap brightenForBlack(Bitmap artwork, int fillOpacity) {
-        if (fillOpacity <= 0) return artwork;
-        float[] displayedLight = new float[256];
-        for (int channel = 0; channel < displayedLight.length; channel++) {
-            int displayed = (channel * fillOpacity + 127) / 255;
-            displayedLight[channel] = Color.luminance(Color.rgb(displayed, displayed, displayed));
-        }
-
-        int width = artwork.getWidth(), height = artwork.getHeight();
-        int[] pixels = new int[width * height];
-        artwork.getPixels(pixels, 0, width, 0, 0, width, height);
-        boolean adjusted = false;
-        for (int i = 0; i < pixels.length; i++) {
-            int color = pixels[i];
-            float luminance = luminance(color, displayedLight);
-            if (luminance >= SHADOW_LIMIT) continue;
-            float shadow = 1 - luminance / SHADOW_LIMIT;
-            // A soft lift near black keeps the shadow gradient while leaving bright colors intact.
-            float target = Math.min(displayedLight[255], luminance + MIN_BLACK_LUMINANCE * shadow * shadow);
-            if (target <= luminance) continue;
-            int low = 0, high = 255;
-            while (low < high) {
-                int mix = (low + high) / 2;
-                if (luminance(mixWhite(color, mix), displayedLight) < target) low = mix + 1;
-                else high = mix;
+    private static void blur(int[] source, int[] result, int stride) {
+        for (int line = 0; line < SIZE; line++) {
+            int start = stride == 1 ? line * SIZE : line;
+            int red = 0, green = 0, blue = 0, alpha = 0, count = 0;
+            // Fill the first window, then add and remove only the pixels that
+            // change as it moves. The window is truncated at each edge.
+            for (int position = -RADIUS; position < SIZE; position++) {
+                int incoming = position + RADIUS;
+                if (incoming < SIZE) {
+                    int color = source[start + incoming * stride];
+                    red += Color.red(color);
+                    green += Color.green(color);
+                    blue += Color.blue(color);
+                    alpha += Color.alpha(color);
+                    count++;
+                }
+                int outgoing = position - RADIUS - 1;
+                if (outgoing >= 0) {
+                    int color = source[start + outgoing * stride];
+                    red -= Color.red(color);
+                    green -= Color.green(color);
+                    blue -= Color.blue(color);
+                    alpha -= Color.alpha(color);
+                    count--;
+                }
+                if (position >= 0) {
+                    result[start + position * stride] = Color.argb(alpha / count,
+                            red / count, green / count, blue / count);
+                }
             }
-            pixels[i] = mixWhite(color, low);
-            adjusted = true;
         }
-        return adjusted ? Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888) : artwork;
     }
 
-    private static float luminance(int color, float[] light) {
-        return .2126f * light[Color.red(color)] + .7152f * light[Color.green(color)]
-                + .0722f * light[Color.blue(color)];
+    static float textureSide(float clusterWidth, float maximumBarHeight) {
+        return Math.max(clusterWidth, maximumBarHeight) * 1.1f;
     }
 
-    private static int mixWhite(int color, int mix) {
-        return Color.rgb(mixWhiteChannel(Color.red(color), mix), mixWhiteChannel(Color.green(color), mix),
-                mixWhiteChannel(Color.blue(color), mix));
-    }
-
-    private static int mixWhiteChannel(int channel, int mix) {
-        return channel + ((255 - channel) * mix + 127) / 255;
-    }
-
-    private static int lift(int channel) {
-        // Keep dark artwork legible on the capsule's black background.
-        return 46 + channel * 209 / 255;
-    }
 }

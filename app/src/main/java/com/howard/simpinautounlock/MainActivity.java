@@ -9,7 +9,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         startActivity(new Intent(this, dev.howard.colorosenhance.MainActivity.class)
-                .putExtra("group", "sim_slots"));
+                .putExtra("group", "sim"));
         finish();
     }
 }

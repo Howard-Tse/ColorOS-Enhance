@@ -25,7 +25,7 @@ public class SettingsShellTest {
     @Test public void everyFeatureAndNestedSavedRouteRestoresToThatExactPage(){
         for(String route:SettingsLayout.routes())assertEquals(route,MainActivity.normalizeRoute(route));
         assertEquals("cloud_portrait",MainActivity.normalizeRoute("cloud_portrait"));
-        assertEquals("sim_slots",MainActivity.normalizeRoute("sim_slots"));
+        assertEquals("sim",MainActivity.normalizeRoute("sim_slots"));
     }
     @Test public void offlineFeatureStatesRemainReadableButNeverWritable(){
         var f=new SettingsUiControllerTest.Fixture();f.source=null;

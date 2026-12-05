@@ -83,6 +83,7 @@ public final class HookEntry extends XposedModule {
         try {
             MediaWaveFeature waves = new MediaWaveFeature(this, param.getClassLoader());
             waves.installLegacySource();
+            waves.installKeyguardObserver(param.getClassLoader());
             mediaWaves = waves;
             report(DiagnosticPoint.MEDIA_WAVE, DiagnosticPoint.State.INSTALLED);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {

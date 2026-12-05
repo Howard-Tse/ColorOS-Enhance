@@ -304,7 +304,7 @@ final class HomeIconOrder {
             var position = state.plan.get(source.id);
             View child = source.view.get();
             if (position == null || !position.onLeft() || child == null || !source.eligible) continue;
-            float alpha = nativeDrawAlpha(child, root) * policyAlpha.apply(child);
+            float alpha = nativeDrawAlpha(child, root, state.privacyFadeTarget()) * policyAlpha.apply(child);
             if (alpha < 1f / 255f) continue;
             float target = leftTarget(state, root,
                     position.left() + position.compactDx() * (1 - fraction) + source.leading);
@@ -326,14 +326,24 @@ final class HomeIconOrder {
         }
     }
 
-    private static float nativeDrawAlpha(View child, ViewGroup root) {
+    static float nativeDrawAlpha(View child, ViewGroup root, View rightPrivacyFade) {
         float alpha = 1;
         for (View part = child; part != root; part = part.getParent() instanceof View parent ? parent : null) {
             if (part == null || part.getVisibility() != View.VISIBLE) return 0;
-            alpha *= part.getAlpha() * part.getTransitionAlpha();
+            alpha *= part.getTransitionAlpha();
+            if (part != rightPrivacyFade) alpha *= part.getAlpha();
         }
         // The root's own visibility and alpha are applied by the framework.
         return alpha;
+    }
+
+    void privacyEventAlpha(View target, float alpha) {
+        for (State state : roots.values()) {
+            if (target != state.rightSide.get()) continue;
+            state.rightPrivacyFading = alpha < 1;
+            View root = state.root.get();
+            if (root != null && state.active) root.invalidate();
+        }
     }
 
     Float mirroredOffset(View view,float fraction){
@@ -387,6 +397,7 @@ final class HomeIconOrder {
         final RectF presentedCapsule = new RectF();
         final int[] statusBarLocation = new int[2];
         WeakReference<View> leftSide=new WeakReference<>(null),rightSide=new WeakReference<>(null);
+        boolean rightPrivacyFading;
         SideMotion leftMotion = new SideMotion(null), rightMotion = new SideMotion(null);
         float leftCoord, rightCoord;
         WeakReference<View> notifications=new WeakReference<>(null),clock=new WeakReference<>(null);
@@ -397,6 +408,7 @@ final class HomeIconOrder {
         int appliedNotificationSize = 100;
         boolean independentNotifications;
         State(ViewGroup root){this.root=new WeakReference<>(root);}
+        View privacyFadeTarget() { return rightPrivacyFading ? rightSide.get() : null; }
         void attach(){
             ViewGroup view=root.get();if(view==null||attached)return;attached=true;
             view.getViewTreeObserver().addOnPreDrawListener(this);view.getViewTreeObserver().addOnGlobalLayoutListener(this);dirty=true;
@@ -462,7 +474,7 @@ final class HomeIconOrder {
                     if (rootDrawing && notificationDrawing) {
                         var position = plan.get(source.id);
                         float alpha = child != null && source.eligible && position != null && position.onLeft()
-                                ? nativeDrawAlpha(child, view) : 0;
+                                ? nativeDrawAlpha(child, view, privacyFadeTarget()) : 0;
                         if (Float.compare(alpha, source.lastRootAlpha) != 0) {
                             source.lastRootAlpha = alpha;
                             rootAlphaChanged = true;
@@ -572,7 +584,10 @@ final class HomeIconOrder {
                 clockText = new WeakReference<>(nativeClock instanceof TextView text ? text
                         : clockView instanceof TextView text ? text : null);
                 nativeClockTextSize = clockBaseline.applyAsInt(clockText.get());
-                leftSide=new WeakReference<>(find(view,"status_bar_start_side_container"));rightSide=new WeakReference<>(find(view,"status_bar_end_side_container"));
+                leftSide=new WeakReference<>(find(view,"status_bar_start_side_container"));
+                View right = find(view,"status_bar_end_side_container");
+                if (right != rightSide.get()) rightPrivacyFading = false;
+                rightSide=new WeakReference<>(right);
                 leftMotion = new SideMotion(findType(leftSide.get(), "StartSideExceptHeadsUpLayout"));
                 rightMotion = new SideMotion(findType(rightSide.get(), "EndSideContentLayout"));
                 capsules.clear();

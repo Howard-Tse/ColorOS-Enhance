@@ -15,6 +15,7 @@
         <package android:name="${publicApplicationId}" />
         <package android:name="com.android.settings" />
         <package android:name="com.android.systemui" />
+        <package android:name="com.android.launcher" />
         <package android:name="com.oplus.systemui.plugins" />
         <package android:name="com.oplus.seedling.pluginapp" />
         <package android:name="com.android.phone" />

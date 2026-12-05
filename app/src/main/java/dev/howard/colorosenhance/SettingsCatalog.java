@@ -1,6 +1,8 @@
 package dev.howard.colorosenhance;
 
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationBottomInset;
+import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
@@ -58,6 +60,8 @@ public final class SettingsCatalog {
             if (key.startsWith("landscape_") && !key.equals("landscape_follow_portrait")
                     && Boolean.TRUE.equals(values.get("landscape_follow_portrait"))) return false;
             if (visibility == null) return true;
+            if (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(visibility.key()))
+                return NavigationTransitionMotion.enabled(values) == visibility.value();
             return Boolean.TRUE.equals(values.get(visibility.key())) == visibility.value();
         }
         public String summary(Map<String, ?> values) {
@@ -69,6 +73,12 @@ public final class SettingsCatalog {
         }
     }
     public record Group(String key, String title, String summary, List<Item> items) { }
+    static final String NAVIGATION_TRANSITION_SECTION = "应用动画";
+    static final String NAVIGATION_TIMING_SECTION = "开合时机";
+    static final String NAVIGATION_VISIBILITY_SECTION = "显示场景";
+    static final String NAVIGATION_OPACITY_SECTION = "交互与静止";
+    static final String NAVIGATION_LAYOUT_SECTION = "导航栏背景与留白";
+
     public static String masterTitle(Group group) {
         if (dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP.equals(group.key())) return "上滑时跟随应用";
         return "启用" + group.title() + (List.of("aod", "cloud", "battery", "icons", "control_center").contains(group.key()) ? "增强" : "");
@@ -87,6 +97,14 @@ public final class SettingsCatalog {
                                          int min, int max, int step, int divisor, String unit) {
         return new Item(NavigationAppearance.SECTION,key,title,description,false,key,initial,min,max,step,divisor,unit,
                 new Visibility(NavigationAppearance.ENABLED,true),null);
+    }
+    private static Item navigationOpacity(String key, String title, String description, int initial) {
+        return new Item(NAVIGATION_OPACITY_SECTION,key,title,description,false,key,initial,0,100,1,1,"%",
+                new Visibility(NavigationAppearance.OPACITY_ENABLED,true),null);
+    }
+    private static Item navigationThreshold(String key, String title, String description, int initial) {
+        return new Item(NAVIGATION_TIMING_SECTION, key, title, description, false, key, initial, 0, 100, 1, 1, "%",
+                new Visibility(NavigationFollowModule.TRANSITION_OPTIMIZATIONS, true), null);
     }
     private static List<Item> cloudItems() {
         List<Item> items = new ArrayList<>();
@@ -253,6 +271,11 @@ public final class SettingsCatalog {
     }
     public static boolean controlEnabled(String group,String key,Map<String,?> values) {
         if ("icons".equals(group)) return Boolean.TRUE.equals(values.get("enabled"));
+        if (NavigationFollowModule.GROUP.equals(group)) {
+            if (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key) || NavigationFollowModule.OVERVIEW_IOS.equals(key))
+                return Boolean.TRUE.equals(values.get("enabled"));
+            if (NavigationTransitionMotion.isThreshold(key)) return NavigationTransitionMotion.enabled(values);
+        }
         if (!"cloud".equals(group)) return true;
         if (!Boolean.TRUE.equals(values.get("enabled"))) return false;
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
@@ -308,15 +331,26 @@ public final class SettingsCatalog {
         new Group("icons", "状态栏图标", "时钟、图标布局与显示规则",
                 dev.howard.colorosenhance.icons.StatusIconCatalog.appearanceItems()),
         new Group(NavigationFollowModule.GROUP, "导航小横条",
-                "手势上滑返回桌面或进入最近任务时，小横条跟随应用窗口。首次加载需勾选 LSPosed 的「系统框架」和「系统界面」作用域，再重启手机。",
+                "应用转场、显示场景、外观与布局",
                 List.of(
-                    new Item("应用转场", NavigationFollowModule.OVERVIEW_IOS, "最近任务采用 iOS 样式",
-                            "开启后，小横条随应用收尾淡出，并在最近任务中隐藏。关闭时使用 Android 样式，在屏幕底部渐显。",
-                            false, null, 0, 0, 0, 1, 1, "", new Visibility("enabled", true), null),
-                    flag("应用转场", NavigationFollowModule.HIDE_HOME_HANDLE, "桌面隐藏小横条",
-                            "仅隐藏桌面的小横条，底部手势仍可使用。"),
+                    flag(NAVIGATION_TRANSITION_SECTION, NavigationFollowModule.TRANSITION_OPTIMIZATIONS, "优化应用转场",
+                            "小横条随应用卡片缩放，平滑衔接打开、退出和横滑切换。"),
+                    navigationThreshold(NavigationTransitionMotion.OPEN_START, "打开时开始淡入",
+                            "卡片达到全屏宽度的此比例时开始显示。", NavigationTransitionMotion.DEFAULT.openStart()),
+                    navigationThreshold(NavigationTransitionMotion.OPEN_END, "打开时完成淡入",
+                            "卡片达到此宽度时，小横条恢复交互态不透明度。", NavigationTransitionMotion.DEFAULT.openEnd()),
+                    navigationThreshold(NavigationTransitionMotion.CLOSE_START, "退出时开始淡出",
+                            "卡片缩到全屏宽度的此比例时开始淡出。", NavigationTransitionMotion.DEFAULT.closeStart()),
+                    navigationThreshold(NavigationTransitionMotion.CLOSE_END, "退出时完成淡出",
+                            "卡片缩到此宽度时，小横条完全淡出。", NavigationTransitionMotion.DEFAULT.closeEnd()),
+                    flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.HIDE_HOME_HANDLE, "桌面隐藏小横条",
+                            "隐藏桌面的小横条，底部手势仍可使用。"),
+                    flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.OVERVIEW_IOS, "最近任务隐藏小横条",
+                            "隐藏最近任务底部的小横条。需先在「应用转场」开启「上滑时跟随应用」。"),
+                    flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.SHOW_LOCKSCREEN_HANDLE, "锁屏界面显示小横条",
+                            "关闭时沿用系统的锁屏显示规则。"),
                     flag(NavigationAppearance.SECTION,NavigationAppearance.ENABLED,"自定义小横条外观",
-                            "调节手势导航小横条的尺寸、位置和颜色。由系统界面作用域加载，可独立使用。"),
+                            "调节小横条的尺寸、位置和颜色。"),
                     navigationNumber(NavigationAppearance.LENGTH,"长度","100% 使用系统长度。",
                             NavigationAppearance.DEFAULT_PERCENT,NavigationAppearance.MIN_PERCENT,NavigationAppearance.LENGTH_MAX,
                             NavigationAppearance.PERCENT_STEP,1,"%"),
@@ -324,7 +358,29 @@ public final class SettingsCatalog {
                             NavigationAppearance.DEFAULT_PERCENT,NavigationAppearance.MIN_PERCENT,NavigationAppearance.THICKNESS_MAX,
                             NavigationAppearance.PERCENT_STEP,1,"%"),
                     navigationNumber(NavigationAppearance.BOTTOM,"纵向偏移","0 dp 使用系统位置，正值向上。",
-                            0,NavigationAppearance.MIN_BOTTOM,NavigationAppearance.MAX_BOTTOM,NavigationAppearance.BOTTOM_STEP,10,"dp")
+                            0,NavigationAppearance.MIN_BOTTOM,NavigationAppearance.MAX_BOTTOM,NavigationAppearance.BOTTOM_STEP,10,"dp"),
+                    flag(NAVIGATION_OPACITY_SECTION,NavigationAppearance.OPACITY_ENABLED,"自定义小横条不透明度",
+                            "调节交互后和静止时的显示强度。将静止时设为 0% 可在闲置时隐藏。"),
+                    navigationOpacity(NavigationAppearance.IDLE_OPACITY,"静止时不透明度",
+                            "达到静止等待时间后使用。",NavigationAppearance.DEFAULT_IDLE_OPACITY),
+                    navigationOpacity(NavigationAppearance.ACTIVE_OPACITY,"交互后不透明度",
+                            "在操作小横条和应用转场时使用。",NavigationAppearance.DEFAULT_ACTIVE_OPACITY),
+                    new Item(NAVIGATION_OPACITY_SECTION, NavigationAppearance.IDLE_DELAY, "静止等待时间",
+                            "结束交互后，经过这段时间再进入静止状态。", false, NavigationAppearance.IDLE_DELAY,
+                            NavigationAppearance.DEFAULT_IDLE_DELAY, NavigationAppearance.MIN_IDLE_DELAY,
+                            NavigationAppearance.MAX_IDLE_DELAY, NavigationAppearance.IDLE_DELAY_STEP, 10, "秒",
+                            new Visibility(NavigationAppearance.OPACITY_ENABLED, true), null),
+                    new Item(NAVIGATION_OPACITY_SECTION, NavigationAppearance.OPACITY_ANIMATION, "不透明度渐变",
+                            "在交互和静止状态之间平滑过渡。", true, null, 0, 0, 0, 1, 1, "",
+                            new Visibility(NavigationAppearance.OPACITY_ENABLED, true), null),
+                    flag(NAVIGATION_LAYOUT_SECTION, NavigationFollowModule.TRANSPARENT_BACKGROUND, "透明导航栏背景",
+                            "手势导航时隐藏系统绘制的底色，露出下方的应用内容。"),
+                    flag(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.ENABLED, "自定义导航栏底部留白",
+                            "缩小系统为应用预留的底部空间。"),
+                    new Item(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.SIZE, "导航栏底部留白",
+                            "0 dp 取消系统预留，部分应用的底栏可能和小横条重叠。实际留白不会超过系统值。",
+                            false, NavigationBottomInset.SIZE, 0, 0, NavigationBottomInset.MAX_DP, 1, 1, "dp",
+                            new Visibility(NavigationBottomInset.ENABLED, true), null)
                 )),
         new Group("control_center", "控制中心", "磁贴纵向展开、整页滚动与横屏分页过渡", List.of(
             flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","把下方分页磁贴接成连续行，上下滑动整个控制中心；滚动到底后再次上滑，或从屏幕底部上滑可收起。进入编辑时暂时恢复原厂布局。"),

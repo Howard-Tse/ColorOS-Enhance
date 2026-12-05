@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import android.content.Context;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import java.util.List;
 import java.util.Set;
 
@@ -18,14 +19,17 @@ public final class SettingsLayout {
             new Page("cloud_landscape","cloud","横屏场景","独立配置，或沿用竖屏选择","cloud_scenes"),
             new Page("icons_appearance","icons","时钟与图标布局","调整时钟字体、位置与图标间距","icons"),
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
-            new Page("icons_visibility","icons","仅下拉后显示","逐项选择时钟、电池与系统图标","icons"),
-            new Page("sim_slots","sim","卡槽与 PIN","两张 SIM 卡分别管理","sim")
+            new Page("icons_visibility","icons","仅下拉后显示","逐项选择时钟、电池与系统图标","icons")
     );
     public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","navigation","aod");
     public static final List<String> HOME_GROUPS=List.of("cloud","control_center","icons","aod","battery","navigation");
     public static final List<String> SYSTEM_GROUPS=List.of("installer","sim");
     private SettingsLayout() { }
+    public static String canonicalRoute(String route) {
+        return "sim_slots".equals(route) ? "sim" : route;
+    }
     public static Page page(String route) {
+        route = canonicalRoute(route);
         for(Page page:PAGES)if(page.route().equals(route))return page;
         SettingsCatalog.Group group=SettingsCatalog.find(route);
         return group==null?null:new Page(route,route,group.title(),group.summary(),"home");
@@ -33,6 +37,11 @@ public final class SettingsLayout {
     public static boolean known(String route){return "home".equals(route)||page(route)!=null;}
     public static String group(String route){Page page=page(route);return page==null?route:page.group();}
     public static List<Page> children(String route){return PAGES.stream().filter(page->page.parent().equals(route)).toList();}
+    public static String masterSummary(SettingsCatalog.Group group) {
+        return NavigationFollowModule.GROUP.equals(group.key())
+                ? "首次使用需在 LSPosed 勾选系统框架、系统界面和系统桌面，并重启手机。"
+                : group.summary();
+    }
     public static boolean showGroupReset(String route) {
         if("cloud".equals(route))return false;
         SettingsCatalog.Group group=SettingsCatalog.find(route);
@@ -64,7 +73,7 @@ public final class SettingsLayout {
                     && dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) == null;
             case "icons_appearance" -> dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) != null;
             case "icons_visibility" -> section.equals("仅下拉后显示");
-            case "sim_slots", "icons_order" -> false;
+            case "icons_order" -> false;
             default -> true;
         };
     }

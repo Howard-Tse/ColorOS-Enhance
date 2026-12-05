@@ -1,7 +1,8 @@
 package dev.howard.colorosenhance.navigation;
 
-import android.util.Log;
+import android.os.Handler;
 import android.os.IBinder;
+import android.util.Log;
 import android.view.Display;
 import android.view.SurfaceControl;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
@@ -16,13 +17,17 @@ import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method
 /** Coordinates the real navigation surface with the recents transaction that carries it. */
 final class NativeNavigationHandoff {
     private static final String WM = "com.android.server.wm.";
+    private static final long ANIMATION_RECHECK_MS = 64;
+    private static final int MAX_ANIMATION_RECHECKS = 32;
     private final NavigationFollowModule module;
     private final Field transitionController, navAttached, windowToken, fadeDisplay;
     private final Method startTransaction, displayPolicy, navigationBar, displayId, asyncRotation;
     private final Method pendingTransaction, parent, surface;
+    private final NavigationCardCrop.Transport crop;
     private final ThreadLocal<Start> starting = new ThreadLocal<>();
     private final ThreadLocal<Attachment> restoring = new ThreadLocal<>();
     private final ThreadLocal<Boolean> launcherDetach = new ThreadLocal<>();
+    private final ArrayList<Carrier> carriers = new ArrayList<>();
     private FinishHandoff finishHandoff;
     // WindowManager reads and writes the native attachment flag under its global lock.
     private Attachment attached;
@@ -30,40 +35,104 @@ final class NativeNavigationHandoff {
 
     private static final class Attachment {
         final Object controller, token, display;
+        final Handler handler;
         Carrier carrier;
         boolean reparented;
 
-        Attachment(Object controller, Object token, Object display) {
+        Attachment(Object controller, Object token, Object display, Handler handler) {
             this.controller = controller;
             this.token = token;
             this.display = display;
+            this.handler = handler;
         }
     }
 
-    record Start(Attachment attachment, SurfaceControl.Transaction transaction,
+    record Start(Attachment attachment, Object info, SurfaceControl.Transaction transaction,
                  SurfaceControl.Transaction finish, SurfaceControl navSurface, SurfaceControl navParent,
                  Attachment replaced, Start previous) { }
 
     private record FinishHandoff(Method transaction, Method ime, Method visible,
-                                 Method layer, Method containerLayer) { }
+                                 Method layer, Method containerLayer, Field windowManager, Field windowLock,
+                                 Method animationLeash, Method scheduleAnimation, Field handler) { }
+
+    enum Commit { START, FINISH, RESTORE }
+
+    static final class CarrierCommits {
+        private boolean started, finished, restored;
+
+        void record(Commit commit) {
+            switch (commit) {
+                case START -> started = true;
+                case FINISH -> finished = true;
+                case RESTORE -> restored = true;
+            }
+        }
+
+        boolean ready() { return started && finished && restored; }
+    }
 
     private final class Carrier {
+        final Attachment owner;
         final SurfaceControl surface;
-        private boolean finished, restored;
+        final CarrierCommits commits = new CarrierCommits();
+        NavigationCardCrop.Registration cropRegistration;
 
-        Carrier(SurfaceControl surface) { this.surface = surface; }
-
-        synchronized void committed(boolean finish) {
-            if (finish) finished = true;
-            else restored = true;
-            if (!finished || !restored) return;
-            try (var cleanup = new SurfaceControl.Transaction()) {
-                // An early restore can leave the later finish transaction holding an empty carrier.
-                cleanup.reparent(surface, null).apply();
-            } catch (RuntimeException | LinkageError error) {
-                reportFailure(error);
-            } finally { surface.release(); }
+        Carrier(Attachment owner, SurfaceControl surface) {
+            this.owner = owner;
+            this.surface = surface;
         }
+
+        void listen(SurfaceControl.Transaction transaction, Commit commit) {
+            transaction.addTransactionCommittedListener(owner.handler::post, () -> cleanUp(owner, this, commit, 0));
+        }
+    }
+
+    private void cleanUp(Attachment owner, Carrier committed, Commit commit, int attempts) {
+        FinishHandoff api = finishHandoff;
+        if (api == null) return;
+        try {
+            Object wm = api.windowManager.get(owner.display);
+            synchronized (api.windowLock.get(wm)) {
+                if (committed != null) committed.commits.record(commit);
+                if (navAttached.getBoolean(owner.controller)) return;
+                var ready = new ArrayList<Carrier>();
+                Object navWindow = navigationBar.invoke(displayPolicy.invoke(owner.display));
+                Object navToken = navWindow == null ? null : windowToken.get(navWindow);
+                Attachment nativeOwner = null;
+                for (Carrier carrier : carriers) {
+                    if (carrier.owner.controller != owner.controller || carrier.owner.display != owner.display) continue;
+                    // An early detach can commit before its original start transaction.
+                    if (!carrier.commits.started || carrier.owner.token == navToken && !carrier.commits.ready()) return;
+                    if (!carrier.commits.ready()) continue;
+                    ready.add(carrier);
+                    if (carrier.owner.token == navToken) nativeOwner = carrier.owner;
+                }
+                if (ready.isEmpty()) return;
+                if (nativeOwner != null && (asyncRotation.invoke(owner.display) != null
+                        || api.animationLeash.invoke(navToken) != null)) {
+                    if (attempts < MAX_ANIMATION_RECHECKS)
+                        owner.handler.postDelayed(() -> cleanUp(owner, null, null, attempts + 1), ANIMATION_RECHECK_MS);
+                    return;
+                }
+                var transaction = (SurfaceControl.Transaction) pendingTransaction.invoke(owner.display);
+                if (nativeOwner != null) {
+                    var child = (SurfaceControl) surface.invoke(navToken);
+                    var target = originalSurface(nativeOwner);
+                    if (child == null || !child.isValid() || target == null || !target.isValid()) return;
+                    // A restore commit alone does not prove the token left its carrier.
+                    // Reparent the token and remove the carriers atomically.
+                    transaction.reparent(child, target).setLayer(child, (int) api.layer.invoke(navToken));
+                }
+                for (Carrier carrier : ready)
+                    if (carrier.surface.isValid()) transaction.reparent(carrier.surface, null);
+                api.scheduleAnimation.invoke(wm);
+                for (Carrier carrier : ready) {
+                    carriers.remove(carrier);
+                    if (carrier.cropRegistration != null) carrier.cropRegistration.clear();
+                    carrier.surface.release();
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) { reportFailure(error); }
     }
 
     private NativeNavigationHandoff(NavigationFollowModule module, ClassLoader loader, Class<?> transition,
@@ -86,6 +155,10 @@ final class NativeNavigationHandoff {
         pendingTransaction = method(container, "getPendingTransaction", SurfaceControl.Transaction.class);
         parent = method(container, "getParent", container);
         surface = method(container, "getSurfaceControl", SurfaceControl.class);
+        NavigationCardCrop.Transport transport;
+        try { transport = new NavigationCardCrop.Transport(loader); }
+        catch (ReflectiveOperationException | LinkageError unavailable) { transport = null; }
+        crop = transport;
     }
 
     static NativeNavigationHandoff install(NavigationFollowModule module, ClassLoader loader, Class<?> transition,
@@ -111,6 +184,8 @@ final class NativeNavigationHandoff {
                 finally {
                     if (previous == null) handoff.restoring.remove();
                     else handoff.restoring.set(previous);
+                    if (attachment.carrier == null && attachment.handler != null)
+                        attachment.handler.post(() -> handoff.cleanUp(attachment, null, null, 0));
                 }
             }));
             newHooks.add(module.hook(fade).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
@@ -154,9 +229,15 @@ final class NativeNavigationHandoff {
             Class<?> container = surface.getDeclaringClass();
             if (!container.isAssignableFrom(ime.getReturnType())) return;
             ime.setAccessible(true);
+            Class<?> wm = Class.forName(WM + "WindowManagerService", false, display.getClassLoader());
+            Class<?> lock = Class.forName(WM + "WindowManagerGlobalLock", false, display.getClassLoader());
             var api = new FinishHandoff(method(transition, "getFinishTransaction", SurfaceControl.Transaction.class),
                     ime, method(container, "isVisible", boolean.class), method(container, "getLastLayer", int.class),
-                    method(SurfaceControl.Builder.class, "setContainerLayer", SurfaceControl.Builder.class));
+                    method(SurfaceControl.Builder.class, "setContainerLayer", SurfaceControl.Builder.class),
+                    field(container, "mWmService", wm), field(wm, "mGlobalLock", lock),
+                    method(container, "getAnimationLeash", SurfaceControl.class),
+                    method(wm, "scheduleAnimationLocked", void.class),
+                    field(navAttached.getDeclaringClass(), "mHandler", Handler.class));
             Method reparent = method(SurfaceControl.Transaction.class, "reparent", SurfaceControl.Transaction.class,
                     SurfaceControl.class, SurfaceControl.class);
             hooks.add(module.hook(reparent).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
@@ -186,7 +267,7 @@ final class NativeNavigationHandoff {
         }
     }
 
-    Start begin(Object transition, Object display) {
+    Start begin(Object transition, Object display, Object info) {
         try {
             Object controller = transitionController.get(transition);
             boolean alreadyAttached = navAttached.getBoolean(controller);
@@ -202,9 +283,10 @@ final class NativeNavigationHandoff {
                 SurfaceControl.Transaction finish = finishHandoff == null ? null
                         : (SurfaceControl.Transaction) finishHandoff.transaction.invoke(transition);
                 SurfaceControl navSurface = finishHandoff == null ? null : (SurfaceControl) surface.invoke(token);
-                var attachment = new Attachment(controller, token, display);
+                Handler handler = finishHandoff == null ? null : (Handler) finishHandoff.handler.get(controller);
+                var attachment = new Attachment(controller, token, display, handler);
                 SurfaceControl navParent = navSurface == null ? null : originalSurface(attachment);
-                Start frame = new Start(attachment, transaction, finish, navSurface, navParent, attached, starting.get());
+                Start frame = new Start(attachment, info, transaction, finish, navSurface, navParent, attached, starting.get());
                 starting.set(frame);
                 return frame;
             }
@@ -214,7 +296,7 @@ final class NativeNavigationHandoff {
 
     private SurfaceControl stageFinishHandoff(Start start, SurfaceControl app, FinishHandoff api) {
         Attachment attachment = start.attachment;
-        if (start.finish == null || attachment.carrier != null || !app.isValid()) return null;
+        if (start.finish == null || attachment.handler == null || attachment.carrier != null || !app.isValid()) return null;
         SurfaceControl carrier = null;
         try {
             Object ime = api.ime.invoke(attachment.display);
@@ -229,9 +311,18 @@ final class NativeNavigationHandoff {
             // Only this transition's carrier moves at finish. The persistent navigation token
             // may already belong to a newer gesture when an older transition finishes.
             start.finish.reparent(carrier, target).setLayer(carrier, layer);
-            var lease = new Carrier(carrier);
-            start.finish.addTransactionCommittedListener(Runnable::run, () -> lease.committed(true));
+            var lease = new Carrier(attachment, carrier);
+            lease.listen(start.transaction, Commit.START);
+            lease.listen(start.finish, Commit.FINISH);
+            carriers.add(lease);
             attachment.carrier = lease;
+            if (crop != null && start.info != null) {
+                try {
+                    lease.cropRegistration = crop.attachToRecents(start.info, carrier);
+                    if (lease.cropRegistration != null) start.finish.setPosition(carrier, 0f, 0f);
+                }
+                catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { reportFailure(unavailable); }
+            }
             return carrier;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             if (carrier != null) carrier.release();
@@ -256,7 +347,7 @@ final class NativeNavigationHandoff {
         Carrier carrier = attachment.carrier;
         attachment.carrier = null;
         try {
-            transaction.addTransactionCommittedListener(Runnable::run, () -> carrier.committed(false));
+            carrier.listen(transaction, Commit.RESTORE);
         } catch (RuntimeException | LinkageError error) { reportFailure(error); }
     }
 

@@ -4,10 +4,17 @@ package dev.howard.colorosenhance.diagnostics;
 public enum DiagnosticPoint {
     BATTERY(Scope.UI, "battery", "enabled", "电池图标字重、字号与位置"),
     ICONS(Scope.UI, "icons", "enabled", "图标布局、排序与下拉显示"),
+    ICON_SHADE_HANDOFF(Scope.UI, "icons", "order_enabled", "通知中心与控制中心的图标衔接"),
     CONTROL_CENTER(Scope.UI, "control_center", "enabled", "磁贴布局、滑动与回弹"),
     NAVIGATION_FOLLOW(Scope.SYSTEM, "navigation", "enabled", "应用转场的导航栏跟随条件"),
+    NAVIGATION_LAUNCHER(Scope.LAUNCHER, "navigation", "transition_optimizations", "桌面转场中小横条跟随卡片底边"),
+    NAVIGATION_TRANSITION(Scope.UI, "navigation", "transition_optimizations", "系统界面小横条转场与取色"),
     NAVIGATION_HANDLE(Scope.UI, "navigation", "enabled", "小横条的独立上移动画"),
-    NAVIGATION_APPEARANCE(Scope.UI, "navigation", "appearance_enabled", "小横条尺寸、位置与颜色"),
+    NAVIGATION_APPEARANCE(Scope.UI, "navigation", "appearance_enabled", "小横条尺寸、位置、颜色与不透明度"),
+    NAVIGATION_BACKGROUND(Scope.UI, "navigation",
+            dev.howard.colorosenhance.navigation.NavigationFollowModule.TRANSPARENT_BACKGROUND, "导航栏背景绘制"),
+    NAVIGATION_INSET(Scope.UI, "navigation",
+            dev.howard.colorosenhance.navigation.NavigationBottomInset.ENABLED, "导航栏底部留白与横条取色"),
     AOD(Scope.UI, "aod", "enabled", "息屏显示与手势"),
     WALLPAPER(Scope.ENGINE, "aod", "dim_enabled", "多彩引擎背景压暗"),
     SCENES(Scope.UI, "cloud", "unbind_status_bar", "状态栏插件与场景交接"),
@@ -37,9 +44,10 @@ public enum DiagnosticPoint {
     public enum Scope {
         UI("系统界面", "com.android.systemui"), SYSTEM("系统框架", "android"),
         ENGINE("多彩引擎", "com.heytap.colorfulengine"), PHONE("电话", "com.android.phone"),
-        SETTINGS("设置", "com.android.settings");
+        SETTINGS("设置", "com.android.settings"), LAUNCHER("系统桌面", "com.android.launcher");
         public final String label, packageName;
         Scope(String label, String packageName) { this.label = label; this.packageName = packageName; }
+        public String requestName() { return this == SYSTEM ? "system" : packageName; }
     }
 
     public enum State {

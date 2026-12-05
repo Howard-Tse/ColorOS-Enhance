@@ -7,5 +7,6 @@ public final class PhoneCredentialStorage {
     public static final String PREFERENCES = "dev.howard.colorosenhance.sim";
     public static final String KEY_ALIAS = "dev.howard.colorosenhance.sim.aes.v1";
     public static final String CONSUMPTION = "dev.howard.colorosenhance.sim_pending_consumption";
+    public static final String BOOT_OBSERVATION = "dev.howard.colorosenhance.sim_boot_observation";
     private PhoneCredentialStorage() { }
 }

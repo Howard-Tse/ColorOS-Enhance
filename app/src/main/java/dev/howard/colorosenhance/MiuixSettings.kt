@@ -222,10 +222,6 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                                 }
                             }
                         }
-                    } else if (route == "sim_slots") {
-                        LazyColumn(modifier.imePadding(), contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 40.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
-                            item("sim_slots") { SimSettingsContent(app) }
-                        }
                     } else if (route == "icons_order") {
                         val state = remember(revisionSignal) { controller.state("icons") }
                         if (state.revision() < 0) Box(modifier, contentAlignment = Alignment.Center) { SettingsProgress() }
@@ -444,6 +440,19 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                 })
             }
         }
+        item("scope_title") { SectionHeading("LSPosed 作用域") }
+        item("scope_request") {
+            Card(Modifier.fillMaxWidth()) {
+                val scopeAvailable = management.getBoolean("scope_request_available")
+                val scopeRunning = management.getBoolean("scope_request_running")
+                BasicComponent(title = if (scopeRunning) "正在申请作用域…" else "一键申请作用域",
+                    summary = if (scopeAvailable) "补申请此设备还未授权的模块作用域，需要在 LSPosed 确认。"
+                        else "请在 LSPosed 启用本模块以连接服务。",
+                    enabled = scopeAvailable && !scopeRunning, onClick = app::requestScopes)
+                val message = management.getString("scope_request_message").orEmpty()
+                if (message.isNotBlank()) Text(message, Modifier.padding(16.dp), fontSize = 13.sp)
+            }
+        }
         item("apply_title") { SectionHeading("应用更改") }
         item("restart") {
             Card(Modifier.fillMaxWidth()) {
@@ -470,6 +479,7 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                 BasicComponent(title = "ColorOS 增强", summary = "${BuildConfig.VERSION_NAME} · ColorOS 16 / 17")
                 NavigationRow("检查更新", "当前版本 ${BuildConfig.VERSION_NAME} · 手动检查与版本选项", { dev.howard.colorosenhance.updates.UpdateLinks.check(activity) })
                 NavigationRow("GitHub 仓库", "源码、使用说明与问题反馈", { dev.howard.colorosenhance.updates.UpdateLinks.repository(activity) })
+                NavigationRow("酷安反馈", null, { dev.howard.colorosenhance.updates.UpdateLinks.coolapkFeedback(activity) })
                 NavigationRow("开源许可", "MIT · 第三方许可", { onModal(SettingsModal.Licenses) })
             }
         }
@@ -486,6 +496,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
     val visibleItems = allItems.filter { it.visible(state.values()) && (filter.isBlank() || (it.title() + it.description()).contains(filter, true)) }
     val sceneSetup = visibleItems.filter(SettingsLayout::isSceneSetupItem)
     val scenePage = page.route() == "cloud_scenes"
+    val navigationPage = page.route() == NavigationFollowModule.GROUP
     val tabs = SettingsPresentation.tabs(page.route())
     var selectedTab by rememberSaveable(page.route()) { mutableIntStateOf(initialTab.takeIf { it in tabs.indices } ?: 0) }
     val pinned = visibleItems.firstOrNull { SettingsPresentation.pinned(it.key()) }
@@ -494,17 +505,14 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
     }
     val sections = settings.groupBy { it.section() }
     val children = SettingsLayout.children(page.route()).filter {
-        it.route() != "sim_slots" && it.route() != "cloud_notification_apps" && it.route() != "icons_order"
+        it.route() != "cloud_notification_apps" && it.route() != "icons_order"
                 && (it.route() != "cloud_landscape" || state.values()["landscape_follow_portrait"] != true)
     }
     val listState = rememberLazyListState()
     val coroutine = rememberCoroutineScope()
     LazyColumn(modifier, state = listState, contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (page.route() == page.group()) item("master") {
-            Card(Modifier.fillMaxWidth()) {
-                SwitchPreference(state.values()["enabled"] == true, { onStatus(controller.toggle(page.group(), "enabled", it)) },
-                    SettingsCatalog.masterTitle(catalog), summary = catalog.summary(), enabled = state.writable(), modifier = Modifier.testTag("enabled"))
-            }
+        if (page.route() == page.group() && !navigationPage) item("master") {
+            FeatureMaster(catalog, state, controller, onStatus)
         }
         if (!state.writable()) item("readonly") {
             Text(if (state.revision() < 0) "配置服务未连接，当前仅供查看。" else "保存状态未确认，已暂停修改。请重新连接配置服务后重试。",
@@ -575,6 +583,8 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
         } else item("category_content") {
             SettingsTabTransition(selectedTab, { it }) { tab ->
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (navigationPage && tab == SettingsPresentation.NAVIGATION_TRANSITION_TAB)
+                        FeatureMaster(catalog, state, controller, onStatus)
                     val pageSections = settings.filter { SettingsPresentation.itemTab(page.route(), it) == tab }.groupBy { it.section() }
                     if (page.route() == "cloud_media" && tab != 0 && pageSections.isEmpty())
                         BasicComponent("开启媒体实时律动后可调整此分类")
@@ -591,8 +601,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
             }
         }
         if (page.route() == "sim") item("sim_management") {
-            Card(Modifier.fillMaxWidth()) { NavigationRow("卡槽与 PIN", null, { open("sim_slots") }) }
-            Text("只在手机上输入真实 PIN；每张卡每次开机最多自动尝试一次，失败时保留手动输入。", Modifier.padding(12.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary)
+            SimSettingsContent(activity.application as EnhanceApplication)
         }
         if (page.route() == "installer") item("installer_help") {
             BasicComponent(title = "安装器使用说明", summary = "首次使用需重启手机。", tip = SettingsCatalog.INSTALLER_HELP)
@@ -608,6 +617,16 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                 })
             }, Modifier.fillMaxWidth(), enabled = state.writable())
         }
+    }
+}
+
+@Composable
+private fun FeatureMaster(group: SettingsCatalog.Group, state: SettingsCoordinator.State,
+                          controller: SettingsUiController, onStatus: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        SwitchPreference(state.values()["enabled"] == true, { onStatus(controller.toggle(group.key(), "enabled", it)) },
+            SettingsCatalog.masterTitle(group), summary = SettingsLayout.masterSummary(group),
+            enabled = state.writable(), modifier = Modifier.testTag("enabled"))
     }
 }
 

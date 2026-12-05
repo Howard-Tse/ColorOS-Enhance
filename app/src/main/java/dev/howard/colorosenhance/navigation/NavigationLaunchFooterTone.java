@@ -1,0 +1,100 @@
+package dev.howard.colorosenhance.navigation;
+
+import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
+import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
+import android.view.SurfaceControl;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
+
+/** Reads a small region of the opening task, independently of Launcher and the desktop shape. */
+final class NavigationLaunchFooterTone {
+    private static final int FOOTER_HEIGHT_PX = 64;
+    private static final int OUTPUT_WIDTH = 24;
+    private static final int THROW_ON_PROTECTED_CONTENT = 2;
+    private final Constructor<?> builder;
+    private final Method crop, scale, includeRoot, secureLayers, protectedLayers, exclude, build;
+    private final Method capture, hasSecureLayers, buffer, colorSpace;
+    private final Object blockedContent;
+    private final AtomicBoolean running = new AtomicBoolean();
+
+    NavigationLaunchFooterTone(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> api;
+        boolean hasContentPolicies;
+        try {
+            api = Class.forName("android.window.ScreenCaptureInternal", false, loader);
+            hasContentPolicies = true;
+        } catch (ClassNotFoundException olderFirmware) {
+            api = Class.forName("android.window.ScreenCapture", false, loader);
+            hasContentPolicies = false;
+        }
+        Class<?> args = Class.forName(api.getName() + "$LayerCaptureArgs", false, loader);
+        Class<?> builderType = Class.forName(args.getName() + "$Builder", false, loader);
+        Class<?> result = Class.forName(api.getName() + "$ScreenshotHardwareBuffer", false, loader);
+        builder = builderType.getConstructor(SurfaceControl.class);
+        crop = builderType.getMethod("setSourceCrop", Rect.class);
+        scale = builderType.getMethod("setFrameScale", float.class);
+        includeRoot = builderType.getMethod("setChildrenOnly", boolean.class);
+        if (hasContentPolicies) {
+            secureLayers = builderType.getMethod("setSecureContentPolicy", int.class);
+            protectedLayers = builderType.getMethod("setProtectedContentPolicy", int.class);
+            blockedContent = THROW_ON_PROTECTED_CONTENT;
+        } else {
+            secureLayers = builderType.getMethod("setCaptureSecureLayers", boolean.class);
+            protectedLayers = builderType.getMethod("setAllowProtected", boolean.class);
+            blockedContent = false;
+        }
+        exclude = builderType.getMethod("setExcludeLayers", SurfaceControl[].class);
+        build = method(builderType, "build", args);
+        capture = method(api, "captureLayers", result, args);
+        hasSecureLayers = method(result, "containsSecureLayers", boolean.class);
+        buffer = method(result, "getHardwareBuffer", HardwareBuffer.class);
+        colorSpace = method(result, "getColorSpace", ColorSpace.class);
+    }
+
+    static Rect region(Rect handleFrame, Rect taskFrame) {
+        var area = new Rect(handleFrame);
+        if (!area.intersect(taskFrame)) return new Rect();
+        area.top = Math.max(area.top, area.bottom - FOOTER_HEIGHT_PX);
+        area.offset(-taskFrame.left, -taskFrame.top);
+        return area;
+    }
+
+    Boolean read(SurfaceControl task, Rect area, SurfaceControl movingHandle) {
+        if (area.width() < OUTPUT_WIDTH || area.height() < 16 || !task.isValid() || !running.compareAndSet(false, true))
+            return null;
+        try {
+            Object request = builder.newInstance(task);
+            crop.invoke(request, area);
+            scale.invoke(request, Math.min(1f, OUTPUT_WIDTH / (float) area.width()));
+            includeRoot.invoke(request, false);
+            secureLayers.invoke(request, blockedContent);
+            protectedLayers.invoke(request, blockedContent);
+            if (movingHandle.isValid()) exclude.invoke(request, (Object) new SurfaceControl[]{movingHandle});
+            Object captured = capture.invoke(null, build.invoke(request));
+            if (captured == null) return null;
+            try (HardwareBuffer result = (HardwareBuffer) buffer.invoke(captured)) {
+                if (result == null || (boolean) hasSecureLayers.invoke(captured)) return null;
+                Bitmap hardware = Bitmap.wrapHardwareBuffer(result, (ColorSpace) colorSpace.invoke(captured));
+                if (hardware == null) return null;
+                try {
+                    Bitmap pixels = hardware.copy(Bitmap.Config.ARGB_8888, false);
+                    if (pixels == null) return null;
+                    try {
+                        var colors = new int[pixels.getWidth() * pixels.getHeight()];
+                        pixels.getPixels(colors, 0, pixels.getWidth(), 0, 0, pixels.getWidth(), pixels.getHeight());
+                        return NavigationAppearance.renderedFooterTone(colors);
+                    } finally { pixels.recycle(); }
+                } finally { hardware.recycle(); }
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return null;
+        } finally {
+            running.set(false);
+        }
+    }
+}

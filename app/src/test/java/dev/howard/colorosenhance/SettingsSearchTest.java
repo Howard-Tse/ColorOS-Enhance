@@ -14,13 +14,12 @@ import org.robolectric.annotation.Config;
 public class SettingsSearchTest {
     private Context context(){return RuntimeEnvironment.getApplication();}
 
-    @Test public void pinFirstOffersTheMainFeatureAndSlotManagementInsteadOfOnlyTheFlashOption(){
+    @Test public void pinSearchLeadsToTheCombinedPageAndFlashOption(){
         var results=SettingsSearch.search(context(),"PIN");
-        assertTrue(results.size()>=3);
+        assertTrue(results.size()>=2);
         assertEquals("sim",results.get(0).route());
         assertEquals("SIM PIN 自动解锁",results.get(0).title());
-        assertEquals("sim_slots",results.get(1).route());
-        assertEquals("卡槽与 PIN",results.get(1).title());
+        assertFalse(results.stream().anyMatch(result->result.route().equals("sim_slots")));
         assertTrue(results.stream().anyMatch(result->result.title().equals("暂缓 PIN 页面闪现")));
     }
     @Test public void navigationActionsAreSearchableEvenThoughTheyAreNotPreferenceItems(){
@@ -69,5 +68,19 @@ public class SettingsSearchTest {
                 result.route().equals("cloud_media") && result.tab() == 1));
         assertTrue(SettingsSearch.search(context(), "禁止原通知横幅").stream().anyMatch(result ->
                 result.route().equals("cloud_notifications") && result.tab() == 2));
+    }
+    @Test public void navigationSearchSelectsTheTabContainingEachControl() {
+        assertTrue(SettingsSearch.search(context(), "上滑时跟随应用").stream().anyMatch(result ->
+                result.title().equals("上滑时跟随应用") && result.route().equals("navigation")
+                        && result.tab() == SettingsPresentation.NAVIGATION_TRANSITION_TAB));
+        assertTrue(SettingsSearch.search(context(), "最近任务隐藏小横条").stream().anyMatch(result ->
+                result.title().equals("最近任务隐藏小横条") && result.route().equals("navigation")
+                        && result.tab() == SettingsPresentation.NAVIGATION_VISIBILITY_TAB));
+        assertTrue(SettingsSearch.search(context(), "底部留白").stream().anyMatch(result ->
+                result.title().equals("导航栏底部留白") && result.route().equals("navigation")
+                        && result.tab() == SettingsPresentation.NAVIGATION_APPEARANCE_TAB));
+        assertTrue(SettingsSearch.search(context(), "深色背景颜色").stream().anyMatch(result ->
+                result.title().equals("深色背景颜色") && result.route().equals("navigation")
+                        && result.tab() == SettingsPresentation.NAVIGATION_APPEARANCE_TAB));
     }
 }

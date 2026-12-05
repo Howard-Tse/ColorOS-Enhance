@@ -37,25 +37,24 @@ public class MediaWaveArtworkTest {
         assertNull(transition.displayed());
     }
 
-    @Test public void aBlackCoverStaysReadableAtNativeOpacityAndCanStillFade() {
+    @Test public void blackArtworkUsesTheReferenceFloorAndStillFollowsDrawableFade() {
         var cover = Bitmap.createBitmap(new int[]{Color.BLACK}, 1, 1, Bitmap.Config.ARGB_8888);
-        Bitmap artwork = MediaWaveArtwork.prepare(cover);
-        Bitmap texture = MediaWaveArtwork.brightenForBlack(artwork, 204);
+        Bitmap texture = MediaWaveArtwork.prepare(cover);
         var surface = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
         var canvas = new Canvas(surface);
         var paint = new Paint();
         paint.setShader(new BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
 
         surface.eraseColor(Color.BLACK);
-        paint.setAlpha(204);
+        paint.setAlpha(255);
         canvas.drawRect(0, 0, 1, 1, paint);
-        float steady = Color.luminance(surface.getPixel(0, 0));
-        assertTrue(steady >= .10f);
+        int steady = Color.red(surface.getPixel(0, 0));
+        assertEquals(20, steady);
 
         surface.eraseColor(Color.BLACK);
-        paint.setAlpha(102);
+        paint.setAlpha(128);
         canvas.drawRect(0, 0, 1, 1, paint);
-        float fading = Color.luminance(surface.getPixel(0, 0));
+        int fading = Color.red(surface.getPixel(0, 0));
         assertTrue(fading > 0 && fading < steady);
 
         surface.eraseColor(Color.BLACK);
@@ -64,35 +63,41 @@ public class MediaWaveArtworkTest {
         assertEquals(Color.BLACK, surface.getPixel(0, 0));
     }
 
-    @Test public void liftsShadowsWithoutFlatteningThemOrChangingBrightColors() {
-        int dark = Color.rgb(46, 46, 46);
-        int shadow = Color.rgb(64, 64, 64);
-        int blueShadow = Color.rgb(56, 66, 113);
-        int bright = Color.rgb(230, 210, 160);
-        var artwork = Bitmap.createBitmap(new int[]{dark, shadow, blueShadow, bright}, 4, 1, Bitmap.Config.ARGB_8888);
-        Bitmap texture = MediaWaveArtwork.brightenForBlack(artwork, 204);
-        assertTrue(Color.red(texture.getPixel(0, 0)) > Color.red(dark));
-        assertTrue(Color.red(texture.getPixel(1, 0)) > Color.red(texture.getPixel(0, 0)));
-        int blue = texture.getPixel(2, 0);
-        assertTrue(Color.blue(blue) > Color.green(blue) && Color.green(blue) > Color.red(blue));
-        assertEquals(bright, texture.getPixel(3, 0));
-        assertEquals(dark, artwork.getPixel(0, 0));
+    @Test public void safetyFloorKeepsChannelsAboveItAndSkipsEmptyArtwork() {
+        var cover = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        cover.eraseColor(Color.rgb(7, 51, 230));
+        assertEquals(Color.rgb(20, 51, 230), MediaWaveArtwork.prepare(cover).getPixel(48, 48));
+        cover.eraseColor(Color.TRANSPARENT);
+        assertNull(MediaWaveArtwork.prepare(cover));
     }
 
     @Test public void artworkRetainsDifferentColorsAndSoftensTheSeamBetweenThem() {
-        var cover = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+        var cover = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
         for (int y = 0; y < cover.getHeight(); y++) for (int x = 0; x < cover.getWidth(); x++) {
-            cover.setPixel(x, y, x < 24 ? Color.RED : Color.BLUE);
+            cover.setPixel(x, y, x < 48 ? Color.RED : Color.BLUE);
         }
         Bitmap artwork = MediaWaveArtwork.prepare(cover);
         int middleY = artwork.getHeight() / 2;
         int left = artwork.getPixel(0, middleY);
         int right = artwork.getPixel(artwork.getWidth() - 1, middleY);
         int seam = artwork.getPixel(artwork.getWidth() / 2, middleY);
-        assertTrue(Color.red(left) > Color.red(seam));
-        assertTrue(Color.blue(right) > Color.blue(seam));
-        assertTrue(Color.red(seam) > Color.red(right));
-        assertTrue(Color.blue(seam) > Color.blue(left));
+        assertEquals(Color.rgb(255, 20, 20), left);
+        assertEquals(Color.rgb(20, 20, 255), right);
+        assertEquals(Color.rgb(122, 20, 130), seam);
         assertFalse(cover.isRecycled());
+    }
+
+    @Test public void wideArtworkUsesItsCenterAndTheBarsShareAnUndistortedTexture() {
+        var cover = Bitmap.createBitmap(96, 24, Bitmap.Config.ARGB_8888);
+        cover.eraseColor(Color.RED);
+        var paint = new Paint();
+        paint.setColor(Color.rgb(32, 170, 200));
+        new Canvas(cover).drawRect(36, 0, 60, 24, paint);
+        Bitmap square = MediaWaveArtwork.prepare(cover);
+        assertEquals(96, square.getWidth());
+        assertEquals(paint.getColor(), square.getPixel(32, 32));
+        assertEquals(paint.getColor(), square.getPixel(63, 63));
+        assertEquals(44, MediaWaveArtwork.textureSide(40, 20), .001f);
+        assertEquals(33, MediaWaveArtwork.textureSide(12, 30), .001f);
     }
 }

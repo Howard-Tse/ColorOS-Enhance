@@ -4,11 +4,16 @@ import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Matrix;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.TextView;
+
+import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -37,6 +42,7 @@ final class ShadeIconOrder {
     private final Map<View, Integer> transferredSources = new WeakHashMap<>();
     private int iconRevision;
     private final int[] location = new int[2];
+    private final Rect carrierClip = new Rect();
     private final Matrix matrix = new Matrix();
     private final float[] unit = new float[2];
     private Row drawingMirror;
@@ -47,10 +53,10 @@ final class ShadeIconOrder {
     private record Icon(String slot, Method visible, Method blocked, Method state) {}
     private record Key(String slot, int occurrence) {}
     private record Member(View view, String slot, float width, float leading) {}
-    private record LeftTrajectory(float from, float shift) {}
     private record OverlayIcon(View view, View mirrorIcon, View source, View fake, View carrier, float localX,
-                               float mirrorWeight, float homeBlend, boolean followCarrierMotion,
+                               boolean statusBarOnly, float homeBlend, boolean followCarrierMotion,
                                boolean alignToCarrierText) {}
+    record NotificationMirror(View view, int inset) {}
     record MirrorScope(boolean active, Row row) {}
 
     ShadeIconOrder(Supplier<StatusIconConfig> config, HomeIconOrder home,
@@ -69,7 +75,7 @@ final class ShadeIconOrder {
             icons.put(view, new Icon(slot, visible, blocked, IconReflection.optional(view.getClass(), "getVisibleState")));
     }
 
-    void register(View right, View carrier, View mirror, Method mirrorSource, boolean controls,
+    void register(View right, View carrier, View mirror, NotificationMirror notifications, Method mirrorSource, boolean controls,
                   BooleanSupplier keyguardVisible) {
         Row previous = rows.remove(right);
         if (previous != null) previous.close();
@@ -80,7 +86,7 @@ final class ShadeIconOrder {
             if (oldRight != null) rows.remove(oldRight, mirrorOwner);
             mirrorOwner.close();
         }
-        Row row = new Row(right, carrier, mirror, mirrorSource, controls, keyguardVisible);
+        Row row = new Row(right, carrier, mirror, notifications, mirrorSource, controls, keyguardVisible);
         rows.put(right, row);
         mirrors.put(mirror, new WeakReference<>(row));
         right.addOnAttachStateChangeListener(row);
@@ -97,7 +103,9 @@ final class ShadeIconOrder {
         var reference = mirrors.get(mirror);
         Row row = reference == null ? null : reference.get();
         if (row != null) {
-            row.controlsFraction = bounded(fraction);
+            float next = bounded(fraction);
+            if (row.controlsFraction == 0 && next > 0) row.closeFollowsCarrier = false;
+            row.controlsFraction = next;
             if (row.controlsFraction < HOME_HANDOFF_FRACTION) row.releaseHome();
         }
     }
@@ -119,7 +127,10 @@ final class ShadeIconOrder {
     void refresh() {
         iconRevision++;
         for (Row row : new ArrayList<>(rows.values())) {
-            if (!enabled()) row.reset();
+            if (!enabled()) {
+                row.closeFollowsCarrier = false;
+                row.reset();
+            }
             View view = row.right.get();
             if (view != null) view.invalidate();
         }
@@ -135,7 +146,8 @@ final class ShadeIconOrder {
         if (inMirror && drawingMirror != null) {
             float fraction = drawingMirror.controls ? drawingMirror.controlsFraction : notificationFraction;
             return drawingMirror.coveredMirrors.contains(view) || home.overflowedOnLeft(view)
-                    || home.onLeft(view) && (fraction == 0 || nativeSwitch.getAsBoolean());
+                    || home.onLeft(view) && (fraction == 0 || nativeSwitch.getAsBoolean()
+                            || drawingMirror.carrierScrolled || drawingMirror.closeFollowsCarrier);
         }
         return !inMirror && (transferredSources.containsKey(view) || suppressedReal.containsKey(view)
                 || configuredPanelLeft(view) && nativeSwitch.getAsBoolean());
@@ -163,30 +175,35 @@ final class ShadeIconOrder {
     }
 
     private final class Row implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
-        final WeakReference<View> right, carrier, mirror;
+        final WeakReference<View> right, carrier, mirror, notificationMirror;
+        final int notificationInset;
         final Method mirrorSource;
         final boolean controls;
         final BooleanSupplier keyguardVisible;
         final Map<View, Boolean> leftReal = new WeakHashMap<>();
         final java.util.Set<View> transferring = java.util.Collections.newSetFromMap(new WeakHashMap<>());
         final java.util.Set<View> coveredMirrors = java.util.Collections.newSetFromMap(new WeakHashMap<>());
+        final java.util.Set<View> statusBarOnly = java.util.Collections.newSetFromMap(new WeakHashMap<>());
         WeakReference<View> lastSource = new WeakReference<>(null);
         final RowOverlay overlay;
         ViewGroup overlayHost;
         int seenRevision = -1;
         float previousFraction = Float.NaN, previousRightX, previousCarrierX, previousScale;
-        boolean previousKeyguard, previousSwitching;
+        boolean previousKeyguard, previousSwitching, carrierScrolled, closeFollowsCarrier;
+        Boolean lastNotificationMotion;
         boolean laidOut;
         final ViewTreeObserver.OnGlobalLayoutListener layout = () -> laidOut = true;
         final Map<View, Float> offsets = new WeakHashMap<>(), mirrorOffsets = new WeakHashMap<>();
         private WeakReference<ViewTreeObserver> observer = new WeakReference<>(null);
         float controlsFraction = 1;
 
-        Row(View right, View carrier, View mirror, Method mirrorSource, boolean controls,
+        Row(View right, View carrier, View mirror, NotificationMirror notifications, Method mirrorSource, boolean controls,
             BooleanSupplier keyguardVisible) {
             this.right = new WeakReference<>(right);
             this.carrier = new WeakReference<>(carrier);
             this.mirror = new WeakReference<>(mirror);
+            notificationMirror = new WeakReference<>(notifications == null ? null : notifications.view());
+            notificationInset = notifications == null ? 0 : notifications.inset();
             this.mirrorSource = mirrorSource;
             this.controls = controls;
             overlay = new RowOverlay(controls);
@@ -202,6 +219,7 @@ final class ShadeIconOrder {
 
         @Override public void onViewDetachedFromWindow(View view) {
             stopObserving();
+            closeFollowsCarrier = false;
             reset();
         }
 
@@ -224,6 +242,8 @@ final class ShadeIconOrder {
         @Override public boolean onPreDraw() {
             View rightView = right.get(), label = carrier.get(), fake = mirror.get();
             float fraction = controls ? controlsFraction : notificationFraction;
+            boolean previouslyScrolled = carrierScrolled;
+            carrierScrolled = label != null && controls && fraction == 1 && scrolledVertically(label);
             if (!enabled() || rightView == null || label == null || fake == null || rightView.getWidth() <= 0) {
                 if (!Float.isNaN(previousFraction)) reset();
                 return true;
@@ -246,8 +266,14 @@ final class ShadeIconOrder {
             View anchor = commonAncestor(rightView, label);
             View common = anchor == null ? null : commonAncestor(anchor, fake);
             if (!(common instanceof ViewGroup host) || host.getWidth() <= 0) { reset(); return true; }
+            if (controls && fraction == 1) {
+                // Closing can reset the scroll before the carrier has a chance
+                // to draw again. Use the viewport from the fully open panel.
+                TextView text = carrierScrolled ? carrierText(label, host) : null;
+                closeFollowsCarrier = text != null && !hasVisibleBounds(text, carrierClip);
+            }
             if (!switching && (fraction == 0 || handoff && !rightShown)) {
-                if (!keyguard) {
+                if (!keyguard && !closeFollowsCarrier) {
                     try { finishAtHome(rightView, fake, host); }
                     catch (ReflectiveOperationException | RuntimeException unavailable) { reset(); failure.accept(unavailable); }
                     return true;
@@ -258,7 +284,8 @@ final class ShadeIconOrder {
             float rightX = relativeLeft(rightView, host), carrierX = relativeLeft(label, host);
             float scale = scaleX(rightView);
             if (!switching && fraction == 1 && previousFraction == 1 && keyguard == previousKeyguard
-                    && switching == previousSwitching && !laidOut && seenRevision == iconRevision
+                    && switching == previousSwitching && carrierScrolled == previouslyScrolled
+                    && !laidOut && seenRevision == iconRevision
                     && previousRightX == rightX && previousCarrierX == carrierX && previousScale == scale
                     && !overlay.invalidateMotion()) return true;
             previousFraction = fraction;
@@ -324,7 +351,10 @@ final class ShadeIconOrder {
             // During a panel switch the native right row and the carrier can
             // move and become visible independently. Place left icons from the
             // carrier's actual text position even before the whole row can fit.
-            TextView carrierText = switching ? text : null;
+            // An open vertical panel scrolls the carrier separately from the
+            // mirror/right row. Keep the same anchor used during a panel switch.
+            boolean carrierDriven = switching || carrierScrolled || closeFollowsCarrier;
+            TextView carrierText = carrierDriven ? text : null;
             float carrierScale = carrierText == null ? 1 : scaleX(carrierText);
             var switchingLeft = carrierText == null ? Map.<Integer, IconOrderPlan.Position>of()
                     : switchingLeftPositions(saved, members, carrierText, host, hostX, hostScale, carrierScale, gap);
@@ -332,22 +362,25 @@ final class ShadeIconOrder {
             Map<View, Boolean> suppressReal = new IdentityHashMap<>();
             var nextTransfers = java.util.Collections.newSetFromMap(new IdentityHashMap<View, Boolean>());
             coveredMirrors.clear();
+            statusBarOnly.clear();
             float blend = homeBlend(fraction);
             if (blend == 0) overlay.handedBack.clear();
             List<OverlayIcon> overlayIcons = new ArrayList<>();
-            List<LeftTrajectory> leftTrajectories = new ArrayList<>();
             Map<String, Integer> counts = new HashMap<>();
             float mirrorX = original == null ? 0 : screenX(fake)
                     + (fake.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? 0 : (fake.getWidth() - original.getWidth()) * scaleX(fake));
+            View rightParent = parent(rightView);
+            float nativeRightSlide = rightView == host || rightParent == null ? 0
+                    : rightView.getTranslationX() * scaleX(rightParent);
             // Keep the ordinary native clipping if the row cannot be safely matched.
-            if (!switching && positions.size() != members.size()) { reset(); return; }
+            if (!carrierDriven && positions.size() != members.size()) { reset(); return; }
             for (int i = 0; i < members.size(); i++) {
                 Member member = members.get(i);
                 Key key = new Key(member.slot, counts.merge(member.slot, 1, Integer::sum) - 1);
                 View from = originals.remove(key);
                 View parent = member.view.getParent() instanceof View view ? view : null;
                 if (parent == null) continue;
-                if (switching && saved.onLeft(member.slot)) {
+                if (carrierDriven && saved.onLeft(member.slot)) {
                     suppressReal.put(member.view, true);
                     if (from != null) coveredMirrors.add(from);
                     var position = switchingLeft.get(i);
@@ -355,7 +388,7 @@ final class ShadeIconOrder {
                         float destination = position.left() + member.view.getPaddingLeft() * carrierScale;
                         real.put(member.view, (destination - screenX(member.view)) / scaleX(parent));
                         overlayIcons.add(new OverlayIcon(member.view, null, null, null, carrierText,
-                                (destination - hostX) / hostScale, 0, 0, true, true));
+                                (destination - hostX) / hostScale, false, 0, true, true));
                     }
                     continue;
                 }
@@ -364,8 +397,15 @@ final class ShadeIconOrder {
                 boolean followsCarrier = position.onLeft() && hasCarrier;
                 float target = position.left() + member.leading;
                 float nativeX = screenX(member.view);
-                float groupShift = (relativeLeft(parent, host) - layoutX(parent, host)) * hostScale;
+                float parentX = relativeLeft(parent, host);
+                float groupShift = (parentX - layoutX(parent, host)) * hostScale;
                 float shift = followsCarrier ? carrierShift : groupShift;
+                boolean controlRight = controls && !keyguard && !position.onLeft();
+                // ColorOS already translates the right row from the status bar.
+                // Remove that slide from the endpoint before interpolating our
+                // ordered mirror. A panel switch starts at the panel's own anchor.
+                float panelX = target + shift - (controlRight ? nativeRightSlide : 0);
+                boolean panelAnchor = controlRight && switching;
                 float destination;
                 boolean borrowed = false;
                 boolean fadeInPlace = position.onLeft() && (keyguard || from == null
@@ -378,10 +418,7 @@ final class ShadeIconOrder {
                 } else if (homeOffset != null && !Float.valueOf(0f).equals(home.alpha(from))) {
                     View homeParent = from.getParent() instanceof View view ? view : from;
                     float departure = screenX(from) + home.shadeDepartureOffset(from, homeOffset) * scaleX(homeParent);
-                    destination = interpolate(departure, target + shift, fraction);
-                    if (followsCarrier && home.onLeft(from)) {
-                        leftTrajectories.add(new LeftTrajectory(departure, target + shift - departure));
-                    }
+                    destination = panelAnchor ? panelX : interpolate(departure, panelX, fraction);
                     float sourceScale = scaleX(original);
                     float fakeScale = scaleX(fake);
                     float nativeMirrorX = mirrorX + (screenX(from) - screenX(original)) / sourceScale * fakeScale;
@@ -390,11 +427,23 @@ final class ShadeIconOrder {
                     borrowed = true;
                 } else {
                     // Shade-only and panel-specific icons retain the OEM fade and slide.
-                    destination = interpolate(nativeX, target + shift, fraction);
+                    destination = panelAnchor ? panelX : interpolate(nativeX, target + shift, fraction);
                 }
-                real.put(member.view, (destination - nativeX) / scaleX(parent));
-                if (position.onLeft() || borrowed && home.onLeft(from) || destination < screenX(parent)
-                        || destination + member.width > screenX(parent) + parent.getWidth() * scaleX(parent)) {
+                float parentScale = scaleX(parent);
+                real.put(member.view, (destination - nativeX) / parentScale);
+                // Cell width includes spacing. Only the rendered view needs to
+                // fit, and screen-coordinate rounding must not change draw ownership.
+                float clipLeft = hostX + parentX * hostScale;
+                boolean drawOverlay = position.onLeft() || borrowed && home.onLeft(from)
+                        || outsideIconGroup(destination, member.view.getWidth() * scaleX(member.view),
+                                clipLeft, parent.getWidth() * parentScale);
+                if (controlRight && "wifi".equals(member.slot) && Log.isLoggable("COSIconDraw", Log.DEBUG)) {
+                    Log.d("COSIconDraw", "QS wifi p=" + fraction + " overlay=" + drawOverlay
+                            + " rightX=" + screenX(parent) + " x=" + destination + " y=" + relativeTop(member.view, host)
+                            + " fakeY=" + relativeTop(fake, host) + " realAlpha=" + visibleAlpha(member.view, host)
+                            + " fakeAlpha=" + visibleAlpha(fake, host));
+                }
+                if (drawOverlay) {
                     suppressReal.put(member.view, true);
                     float blendToHome = borrowed && home.onLeft(from) ? blend : 0;
                     if (borrowed) {
@@ -405,35 +454,23 @@ final class ShadeIconOrder {
                     }
                     overlayIcons.add(new OverlayIcon(member.view, borrowed ? from : null, original, fake,
                             followsCarrier && (fadeInPlace || fraction == 1) ? label : null,
-                            (destination - hostX) / hostScale, 1, blendToHome,
+                            (destination - hostX) / hostScale, false, blendToHome,
                             followsCarrier && (fadeInPlace || fraction == 1), false));
                 }
             }
-            // Location and other HOME-only slots have no real view in the open shade.
-            // Keep their native exit/entry fade on the same trajectory as their left neighbors.
+            // Use the system-icon fade while following the notification strip's motion.
             if (original != null) for (View from : originals.values()) {
                 if (!home.onLeft(from) && !home.overflowedOnLeft(from)) continue;
                 coveredMirrors.add(from);
-                if (switching || keyguard || fraction == 1 || home.overflowedOnLeft(from)) continue;
-                Float offset = home.offset(from, 0);
-                if (offset == null) continue;
-                View fromParent = parent(from);
-                float departure = screenX(from) + home.shadeDepartureOffset(from, offset)
-                        * scaleX(fromParent == null ? from : fromParent);
-                float shift = carrierShift;
-                float nearest = Float.POSITIVE_INFINITY;
-                for (LeftTrajectory trajectory : leftTrajectories) {
-                    float distance = Math.abs(departure - trajectory.from());
-                    if (distance < nearest) { nearest = distance; shift = trajectory.shift(); }
-                }
-                float destination = departure + shift * fraction;
+                statusBarOnly.add(from);
+                if (carrierDriven || keyguard || fraction == 1 || home.overflowedOnLeft(from)) continue;
                 if (!home.drawnAtRoot(from) && blend == 0 && visibleAlpha(fake, host) > 0) nextTransfers.add(from);
-                overlayIcons.add(new OverlayIcon(null, from, original, fake, null,
-                        (destination - hostX) / hostScale, 1 - fraction, blend, false, false));
+                overlayIcons.add(new OverlayIcon(null, from, original, fake, null, 0, true, 0, false, false));
             }
             for (View child : leftReal.keySet()) suppressedReal.remove(child);
             leftReal.clear(); leftReal.putAll(suppressReal); suppressedReal.putAll(suppressReal);
             replaceTransfers(nextTransfers);
+            updateNotificationMotion(host, overlayIcons);
             presentOverlay(host, overlayIcons);
             if (!offsets.equals(real)) {
                 for (View child : offsets.keySet()) realOffsets.remove(child);
@@ -487,8 +524,10 @@ final class ShadeIconOrder {
             for (View from : originals.values()) {
                 if (!home.onLeft(from)) continue;
                 covered.add(from);
-                if (home.drawnAtRoot(from) ? mirrorShowing : !overlay.homeTookOver(from))
-                    tail.add(new OverlayIcon(null, from, original, fake, null, 0, 1, 1, false, false));
+                boolean mirrorOnly = statusBarOnly.contains(from);
+                if ((mirrorOnly || home.drawnAtRoot(from)) ? mirrorShowing : !overlay.homeTookOver(from))
+                    tail.add(new OverlayIcon(null, from, original, fake, null, 0, mirrorOnly,
+                            mirrorOnly ? 0 : 1, false, false));
             }
             if (!coveredMirrors.equals(covered)) {
                 coveredMirrors.clear();
@@ -499,8 +538,29 @@ final class ShadeIconOrder {
                 reset();
                 return;
             }
+            updateNotificationMotion(host, tail);
             if (!overlay.entries.equals(tail) || !tail.isEmpty() && overlayHost != host) presentOverlay(host, tail);
             else overlay.invalidateMotion();
+        }
+
+        private void updateNotificationMotion(ViewGroup host, List<OverlayIcon> entries)
+                throws ReflectiveOperationException {
+            View fake = notificationMirror.get();
+            View source = null;
+            if (entries.stream().anyMatch(OverlayIcon::statusBarOnly)) {
+                if (fake != null && fake.isLaidOut() && commonAncestor(fake, host) == host
+                        && mirrorSource.invoke(fake) instanceof View view && view.isAttachedToWindow()
+                        && view.isLaidOut()) source = view;
+                boolean matched = source != null;
+                if (!Boolean.valueOf(matched).equals(lastNotificationMotion)) {
+                    lastNotificationMotion = matched;
+                    DiagnosticReporter.detail(DiagnosticPoint.ICON_SHADE_HANDOFF,
+                            matched ? DiagnosticPoint.State.ACTIVE : DiagnosticPoint.State.PARTIAL,
+                            (controls ? "controls: " : "notifications: ")
+                                    + (matched ? "notification mirror motion" : "system icon mirror fallback"));
+                }
+            }
+            overlay.updateNotificationMotion(host, fake, source, notificationInset);
         }
 
         void releaseHome() {
@@ -553,7 +613,7 @@ final class ShadeIconOrder {
                 realOffsets.remove(child);
                 invalidateParent(child);
             }
-            offsets.clear(); mirrorOffsets.clear(); coveredMirrors.clear();
+            offsets.clear(); mirrorOffsets.clear(); coveredMirrors.clear(); statusBarOnly.clear();
             View view = mirror.get();
             if (view != null) view.invalidate();
             for (View child : leftReal.keySet()) suppressedReal.remove(child);
@@ -576,14 +636,40 @@ final class ShadeIconOrder {
 
     private final class RowOverlay extends Drawable {
         private final Matrix real = new Matrix(), mirror = new Matrix(), frame = new Matrix();
+        private final Matrix notificationMotion = new Matrix(), nextNotificationMotion = new Matrix();
         private final float[] point = new float[2];
         private ViewGroup host;
         private List<OverlayIcon> entries = List.of();
         private final java.util.Set<View> handedBack = java.util.Collections.newSetFromMap(new WeakHashMap<>());
         private long geometry;
         private final boolean controls;
+        private boolean followsNotifications;
 
         RowOverlay(boolean controls) { this.controls = controls; }
+
+        void updateNotificationMotion(ViewGroup host, View fake, View source, int inset) {
+            boolean previous = followsNotifications;
+            followsNotifications = source != null;
+            if (followsNotifications) {
+                // Project an ordered HOME position through NotificationFakeFrame's
+                // own canvas inset and the current transforms of both views.
+                nextNotificationMotion.reset();
+                host.transformMatrixToGlobal(nextNotificationMotion);
+                source.transformMatrixToLocal(nextNotificationMotion);
+                int offset = fake.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                        ? fake.getWidth() - source.getWidth() - inset : inset;
+                nextNotificationMotion.postTranslate(offset, 0);
+                frame.reset();
+                fake.transformMatrixToGlobal(frame);
+                host.transformMatrixToLocal(frame);
+                nextNotificationMotion.postConcat(frame);
+                if (!notificationMotion.equals(nextNotificationMotion)) {
+                    notificationMotion.set(nextNotificationMotion);
+                    invalidateSelf();
+                }
+            }
+            if (previous != followsNotifications) invalidateSelf();
+        }
 
         boolean homeTookOver(View view) {
             // Follow the native bar once its window starts drawing. Keeping a
@@ -601,7 +687,7 @@ final class ShadeIconOrder {
             int hostY = location[1];
             long signature = 1;
             for (OverlayIcon icon : entries) {
-                if (icon.homeBlend > 0) {
+                if (icon.statusBarOnly || icon.homeBlend > 0) {
                     signature = 31 * signature + Float.floatToIntBits(effectiveAlpha(host));
                     signature = 31 * signature + Float.floatToIntBits(effectiveAlpha(icon.mirrorIcon));
                     signature = 31 * signature + Float.floatToIntBits(homeX(icon.mirrorIcon) - screenX(host));
@@ -634,7 +720,7 @@ final class ShadeIconOrder {
                 float realAlpha = icon.view == null ? 0 : realAlpha(icon) * overlayAlpha.apply(icon.view);
                 float mirrorAlpha = icon.mirrorIcon == null ? 0
                         : visibleAlpha(icon.mirrorIcon, icon.source) * visibleAlpha(icon.fake, host)
-                        * overlayAlpha.apply(icon.mirrorIcon) * icon.mirrorWeight;
+                        * overlayAlpha.apply(icon.mirrorIcon);
                 if (realAlpha <= 0 && mirrorAlpha <= 0 && icon.homeBlend == 0) continue;
                 real.reset();
                 float y = 0;
@@ -667,7 +753,7 @@ final class ShadeIconOrder {
                     float fromY = centerY(mirror, icon.mirrorIcon);
                     y = realAlpha > 0 ? interpolate(fromY, y, realAlpha / (realAlpha + mirrorAlpha)) : fromY;
                 }
-                if (controls && icon.mirrorIcon != null && home.onLeft(icon.mirrorIcon)) {
+                if (controls && !icon.statusBarOnly && icon.mirrorIcon != null && home.onLeft(icon.mirrorIcon)) {
                     frame.reset();
                     icon.mirrorIcon.transformMatrixToGlobal(frame);
                     host.transformMatrixToLocal(frame);
@@ -675,12 +761,12 @@ final class ShadeIconOrder {
                 }
                 float alpha = Math.min(1, realAlpha + mirrorAlpha);
                 float x = icon.localX;
-                if (icon.homeBlend > 0) {
+                if (icon.statusBarOnly || icon.homeBlend > 0) {
                     View from = icon.mirrorIcon;
                     if (!home.onLeft(from)) continue;
-                    // A glyph drawn by the status-bar root follows the native
-                    // fake and native window opacity just like a right-side glyph.
-                    if (!home.drawnAtRoot(from)) {
+                    // Status-bar-only icons and root-rendered icons use the
+                    // native fake and window opacity throughout the handoff.
+                    if (!icon.statusBarOnly && !home.drawnAtRoot(from)) {
                         if (homeTookOver(from)) continue;
                         float sourceAlpha = visibleAlpha(from, icon.source) * overlayAlpha.apply(from);
                         alpha = Math.max(alpha, sourceAlpha * icon.homeBlend);
@@ -693,6 +779,16 @@ final class ShadeIconOrder {
                     View owner = parent(from);
                     float homeLocalX = point[0] + (owner == null ? 0
                             : home.shadeDepartureOffset(from, 0) * scaleX(owner) / scaleX(host));
+                    if (icon.statusBarOnly) {
+                        if (followsNotifications) {
+                            frame.postTranslate(homeLocalX - point[0], 0);
+                            frame.postConcat(notificationMotion);
+                            drawTransformed(canvas, from, frame, mirrorAlpha);
+                        } else {
+                            drawAt(canvas, from, mirror, homeLocalX, y, mirrorAlpha);
+                        }
+                        continue;
+                    }
                     float blend = icon.homeBlend;
                     x = interpolate(x, homeLocalX, blend);
                     y = realAlpha > 0 || mirrorAlpha > 0 ? interpolate(y, homeY, blend) : homeY;
@@ -711,7 +807,8 @@ final class ShadeIconOrder {
             if (icon.view == null) return 0;
             if (icon.carrier == null || !icon.followCarrierMotion && !icon.carrier.isShown())
                 return visibleAlpha(icon.view, host);
-            return icon.view.isShown() ? visibleAlpha(icon.carrier, host) * icon.view.getAlpha()
+            float carrier = carrierAlpha(icon.carrier, host, carrierClip);
+            return icon.view.isShown() ? carrier * icon.view.getAlpha()
                     * icon.view.getTransitionAlpha() : 0;
         }
 
@@ -724,6 +821,10 @@ final class ShadeIconOrder {
         private void drawAt(Canvas canvas, View view, Matrix transform, float x, float y, float alpha) {
             centerY(transform, view);
             transform.postTranslate(x - point[0], y - point[1]);
+            drawTransformed(canvas, view, transform, alpha);
+        }
+
+        private void drawTransformed(Canvas canvas, View view, Matrix transform, float alpha) {
             int saved = canvas.save();
             try {
                 canvas.concat(transform);
@@ -735,6 +836,23 @@ final class ShadeIconOrder {
         @Override public void setAlpha(int alpha) { }
         @Override public void setColorFilter(ColorFilter filter) { }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    private static boolean scrolledVertically(View view) {
+        for (View node = view; node != null; node = parent(node)) {
+            if (node.getScrollY() != 0) return true;
+        }
+        return false;
+    }
+
+    static float carrierAlpha(View view, View host, Rect visible) {
+        // The overlay is drawn above its normal parent clipping. Do not paint an
+        // independent copy once the carrier scrolls entirely out of view.
+        return hasVisibleBounds(view, visible) ? visibleAlpha(view, host) : 0;
+    }
+
+    private static boolean hasVisibleBounds(View view, Rect visible) {
+        return view.getLocalVisibleRect(visible) && !visible.isEmpty();
     }
 
     private static float visibleAlpha(View view, View ancestor) {
@@ -805,6 +923,10 @@ final class ShadeIconOrder {
     }
 
     static float interpolate(float from, float to, float fraction) { return from + (to - from) * bounded(fraction); }
+
+    static boolean outsideIconGroup(float iconLeft, float iconWidth, float groupLeft, float groupWidth) {
+        return iconLeft < groupLeft - 1f || iconLeft + iconWidth > groupLeft + groupWidth + 1f;
+    }
     private static float homeBlend(float fraction) {
         float t = bounded(1 - fraction / HOME_HANDOFF_FRACTION);
         return t * t * (3 - 2 * t);

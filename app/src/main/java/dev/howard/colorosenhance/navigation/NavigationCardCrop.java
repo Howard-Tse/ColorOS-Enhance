@@ -1,0 +1,779 @@
+package dev.howard.colorosenhance.navigation;
+
+import android.app.ActivityManager.RunningTaskInfo;
+import android.content.SharedPreferences;
+import android.graphics.Matrix;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcel;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.SurfaceControl;
+import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import io.github.libxposed.api.XposedInterface.ExceptionMode;
+import io.github.libxposed.api.XposedInterface.HookHandle;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+
+import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
+import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
+import static dev.howard.colorosenhance.navigation.NavigationTransitionMotion.Kind;
+
+/** Moves a transition-owned navigation layer in the same transaction as the app's crop. */
+final class NavigationCardCrop {
+    private static final String KEY = "io.github.howard_tse.colorosenhance.navigation.crop";
+    private static final String NAV_APPEARANCE = "topOpaqueSystemBarsAppearance";
+    private static final String SURFACE_PREFIX = "Surface(name=";
+    private static final String RECENTS_CARRIER = "COSGestureHandleTransit";
+    private static final long KEEP_ALIASES_MS = 30_000;
+    private static final long TARGET_MATCH_MS = 850;
+    private static final DiagnosticPoint LAUNCHER_POINT = DiagnosticPoint.NAVIGATION_LAUNCHER;
+    private final NavigationFollowModule module;
+    private final boolean launcher;
+    private final Method layerId;
+    private final Method layerName;
+    private final Method setScale;
+    private final SharedPreferences preferences;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final HashMap<Integer, Anchor> sources = new HashMap<>();
+    private final HashMap<String, Anchor> namedSources = new HashMap<>();
+    private final HashMap<Integer, Anchor> taskOwners = new HashMap<>();
+    private final AnimationTargets openingTargets = new AnimationTargets();
+    private final AnimationTargets returnTargets = new AnimationTargets();
+    private final ThreadLocal<HashMap<Integer, SurfaceControl>> recentsTargets = new ThreadLocal<>();
+    private NavigationQuickSwitchPreview quickSwitchPreview;
+
+    record Offset(float x, float y) { }
+    private record Anchor(SurfaceControl layer, SurfaceControl flat, int width, int height, boolean owned,
+                          int taskId, CardSize cardSize) { }
+
+    private static final class AnimationTargets {
+        final HashMap<Integer, Anchor> anchors = new HashMap<>();
+        final HashMap<Integer, WeakReference<SurfaceControl>> leashes = new HashMap<>();
+    }
+
+    private static final class CardSize {
+        final boolean gesture;
+        final Kind initialKind;
+        final NavigationTransitionMotion motion;
+        Kind kind;
+        float scale = 1f;
+        float left, right, bottom;
+        float overviewWidth;
+        boolean openingFromOverview;
+        long frameTime;
+        NavigationTransitionMotion.Frame frame, continuation;
+
+        CardSize(Kind kind, boolean gesture, NavigationTransitionMotion motion, int width, int height) {
+            this.gesture = gesture;
+            initialKind = kind;
+            this.motion = motion;
+            this.kind = kind;
+            right = width;
+            bottom = height;
+        }
+
+        void changeKind(Kind next) {
+            if (next == kind) return;
+            kind = next;
+            continuation = frame != null && frame.width() < 1f && frame.width() > 0f ? frame : null;
+        }
+    }
+
+    static Offset offset(float left, float top, float right, float bottom, int width, int height) {
+        if (!Float.isFinite(left) || !Float.isFinite(top) || !Float.isFinite(right) || !Float.isFinite(bottom)
+                || right <= left || bottom <= top) return new Offset(0, 0);
+        float availableLeft = Math.clamp(left, 0f, width);
+        float availableRight = Math.clamp(right, availableLeft, width);
+        return new Offset((availableLeft + availableRight - width) / 2f,
+                Math.clamp(bottom, 0f, height) - height);
+    }
+
+    static final class Transport {
+        final Class<?> change;
+        final Field extras, display, taskExtras;
+        final Method changes, mode, flags, task, leash, startBounds, activityType, windowingMode;
+
+        Transport(ClassLoader loader) throws ReflectiveOperationException {
+            Class<?> info = Class.forName("android.window.TransitionInfo", false, loader);
+            change = Class.forName(info.getName() + "$Change", false, loader);
+            Class<?> taskInfo = Class.forName("android.app.TaskInfo", false, loader);
+            extras = field(change, "mPriBundle", Bundle.class);
+            taskExtras = optionalTaskExtras(taskInfo);
+            changes = method(info, "getChanges", List.class);
+            mode = method(change, "getMode", int.class);
+            flags = method(change, "getFlags", int.class);
+            task = method(change, "getTaskInfo", RunningTaskInfo.class);
+            leash = method(change, "getLeash", SurfaceControl.class);
+            startBounds = method(change, "getStartAbsBounds", Rect.class);
+            display = field(taskInfo, "displayId", int.class);
+            activityType = method(taskInfo, "getActivityType", int.class);
+            windowingMode = method(taskInfo, "getWindowingMode", int.class);
+        }
+
+        Registration attach(Object target, SurfaceControl layer, Rect bounds) throws ReflectiveOperationException {
+            return attach(target, layer, null, bounds, false, null);
+        }
+
+        Registration attach(Object target, SurfaceControl layer, SurfaceControl flat, Rect bounds,
+                            boolean remoteOpening, Kind kind)
+                throws ReflectiveOperationException {
+            if (bounds.isEmpty() || !(extras.get(target) instanceof Bundle destination)) return null;
+            var carrier = new Bundle();
+            carrier.putParcelable("layer", layer);
+            carrier.putInt("width", bounds.width());
+            carrier.putInt("height", bounds.height());
+            if (kind != null) carrier.putString("motion", kind.name());
+            if (flat != null) carrier.putParcelable("flat", flat);
+            destination.putBundle(KEY, carrier);
+            // Continuous opening from a Home gesture may deliver only a RemoteAnimationTarget to Launcher.
+            Bundle remote = remoteOpening ? taskExtras(taskExtras, task.invoke(target)) : null;
+            if (remote != null) remote.putBundle(KEY, carrier);
+            return new Registration(destination, remote, carrier);
+        }
+
+        Registration attachToRecents(Object info, SurfaceControl layer) throws ReflectiveOperationException {
+            for (Object target : (List<?>) changes.invoke(info)) {
+                int operation = (int) mode.invoke(target);
+                Object source = task.invoke(target);
+                if (source == null || operation != 2 && operation != 4 || display.getInt(source) != 0
+                        || (int) activityType.invoke(source) != 1) continue;
+                if ((int) windowingMode.invoke(source) == 1)
+                    return attach(target, layer, (Rect) startBounds.invoke(target));
+                return null;
+            }
+            return null;
+        }
+    }
+
+    record Registration(Bundle destination, Bundle remote, Bundle carrier) {
+        void clear() {
+            if (destination.getBundle(KEY) == carrier) destination.remove(KEY);
+            if (remote != null && remote.getBundle(KEY) == carrier) remote.remove(KEY);
+        }
+    }
+
+    private static Field optionalTaskExtras(Class<?> taskInfo) {
+        try { return field(taskInfo, "mOplusExtraBundle", Bundle.class); }
+        catch (NoSuchFieldException absent) { return null; }
+    }
+
+    private static Bundle taskExtras(Field field, Object task) throws IllegalAccessException {
+        return field == null || task == null ? null : (Bundle) field.get(task);
+    }
+
+    static Boolean taskNavigationTone(Field extras, Object task) throws IllegalAccessException {
+        Bundle data = taskExtras(extras, task);
+        int appearance = data == null ? -1 : data.getInt(NAV_APPEARANCE, -1);
+        return appearance < 0 ? null : NavigationAppearance.lightNavigationBackground(appearance);
+    }
+
+    private NavigationCardCrop(NavigationFollowModule module, boolean launcher) throws ReflectiveOperationException {
+        this.module = module;
+        this.launcher = launcher;
+        layerId = method(SurfaceControl.class, "getLayerId", int.class);
+        layerName = method(SurfaceControl.class, "getName", String.class);
+        setScale = method(SurfaceControl.Transaction.class, "setScale", SurfaceControl.Transaction.class,
+                SurfaceControl.class, float.class, float.class);
+        preferences = module.getRemotePreferences(NavigationFollowModule.GROUP);
+    }
+
+    static NavigationCardCrop install(NavigationFollowModule module, ClassLoader loader,
+            ArrayList<HookHandle> hooks, boolean launcher) {
+        var installed = new ArrayList<HookHandle>();
+        try {
+            var geometry = new NavigationCardCrop(module, launcher);
+            if (launcher) geometry.installRemoteRead(module, loader, installed);
+            geometry.installTransactions(module, installed);
+            geometry.installScale(module, installed);
+            if (launcher) {
+                geometry.quickSwitchPreview = NavigationQuickSwitchPreview.install(module, loader, installed);
+                geometry.installFrameworkTargetAliases(module, loader, installed);
+                geometry.installColorOsTargetFallback(module, loader, installed);
+                geometry.installGestureTarget(module, loader, installed);
+            }
+            hooks.addAll(installed);
+            if (launcher) {
+                DiagnosticReporter.detail(LAUNCHER_POINT, DiagnosticPoint.State.READY, "TransitionInfo / SurfaceControl");
+                Log.i(NativeNavigationLaunch.TRACE, "Launcher card crop hooks installed");
+            }
+            return geometry;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            installed.forEach(HookHandle::unhook);
+            module.log(Log.DEBUG, "COSNavigation", "Animation crop interface unavailable", unavailable);
+            return null;
+        }
+    }
+
+    private void installRemoteRead(NavigationFollowModule module, ClassLoader loader, ArrayList<HookHandle> hooks)
+            throws ReflectiveOperationException {
+        var transport = new Transport(loader);
+        hooks.add(module.hook(transport.change.getDeclaredConstructor(Parcel.class))
+                .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            if (!module.transitionOptimizationsEnabled()) return result;
+            Object target = chain.getThisObject();
+            Bundle extras = (Bundle) transport.extras.get(target);
+            Bundle data = extras == null ? null : extras.getBundle(KEY);
+            if (data == null) return result;
+            SurfaceControl source = (SurfaceControl) transport.leash.invoke(target);
+            var layer = data.getParcelable("layer", SurfaceControl.class);
+            int width = data.getInt("width"), height = data.getInt("height");
+            if (source == null || layer == null || !source.isValid() || !layer.isValid()
+                    || width < 1 || height < 1) return result;
+            var recents = recentsTargets.get();
+            var task = (RunningTaskInfo) transport.task.invoke(target);
+            int mode = (int) transport.mode.invoke(target);
+            SurfaceControl outer = recents == null || task == null ? null : recents.get(task.taskId);
+            int flags = (int) transport.flags.invoke(target);
+            boolean opening = mode == 1 || mode == 3 || NativeNavigationLaunch.isAppResuming(mode, flags);
+            boolean closing = mode == 2 || mode == 4;
+            String name = (String) layerName.invoke(layer);
+            boolean recentsCarrier = closing && (outer != null || name != null && name.startsWith(RECENTS_CARRIER));
+            boolean preview = NativeNavigationLaunch.isBackPreviewSource(mode, flags);
+            int taskId = task != null && (opening || closing || preview) ? task.taskId : -1;
+            var flat = data.getParcelable("flat", SurfaceControl.class);
+            var anchor = remoteAnchor(source, layer, flat, width, height, taskId, readKind(data), recentsCarrier);
+            if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+                Log.d(NativeNavigationLaunch.TRACE, "Launcher received card-edge layer " + name
+                        + " task=" + taskId + " mode=" + mode + " recents=" + recentsCarrier);
+            if (taskId >= 0) {
+                if (opening) registerAnimationAnchor(openingTargets, taskId, anchor);
+                else if (!recentsCarrier) registerAnimationAnchor(returnTargets, taskId, anchor);
+            }
+            if (outer != null && outer.isValid()) alias(outer, anchor);
+            return result;
+        }));
+    }
+
+    private void installScale(NavigationFollowModule module, ArrayList<HookHandle> hooks)
+            throws ReflectiveOperationException {
+        Class<?> transaction = SurfaceControl.Transaction.class;
+        Method matrix = method(transaction, "setMatrix", transaction, SurfaceControl.class,
+                float.class, float.class, float.class, float.class);
+        hooks.add(module.hook(matrix).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            updateScale((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
+                    (float) Math.hypot((float) chain.getArg(1), (float) chain.getArg(2)));
+            return result;
+        }));
+        Method fromMatrix = method(transaction, "setMatrix", transaction,
+                SurfaceControl.class, Matrix.class, float[].class);
+        hooks.add(module.hook(fromMatrix).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            float[] values = (float[]) chain.getArg(2);
+            updateScale((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
+                    (float) Math.hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y]));
+            return result;
+        }));
+        hooks.add(module.hook(setScale).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            updateScale((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
+                    Math.abs((float) chain.getArg(1)));
+            return result;
+        }));
+    }
+
+    private void updateScale(SurfaceControl.Transaction transaction, SurfaceControl source, float scale)
+            throws ReflectiveOperationException {
+        Anchor anchor = cropAnchor(source);
+        if (anchor == null || anchor.cardSize() == null || !anchor.layer().isValid()
+                || !Float.isFinite(scale) || scale <= 0f) return;
+        synchronized (anchor.cardSize()) {
+            anchor.cardSize().scale = scale;
+            updateCard(transaction, anchor);
+        }
+    }
+
+    private void updateCard(SurfaceControl.Transaction transaction, Anchor anchor) throws ReflectiveOperationException {
+        var size = anchor.cardSize();
+        float crop = (size.right - size.left) / anchor.width();
+        float width = NavigationTransitionMotion.visibleWidth(crop, size.scale);
+        float localScale = NavigationTransitionMotion.localHandleScale(crop, size.scale);
+        if (size.gesture && quickSwitchPreview != null) size.changeKind(quickSwitchPreview.gestureMotion());
+        if (quickSwitchPreview != null && size.overviewWidth == 0f
+                && (size.kind == Kind.ENTER_RECENTS || size.kind == Kind.OPEN_RECENTS)) {
+            size.overviewWidth = quickSwitchPreview.overviewWidth(anchor.width());
+            if (size.overviewWidth > 0f && size.kind == Kind.ENTER_RECENTS && size.frame != null)
+                size.continuation = size.frame.width() < 1f ? size.frame : null;
+        }
+        if (size.kind == Kind.OPEN_RECENTS && size.overviewWidth == 0f && width < .98f && width > .2f)
+            size.overviewWidth = width;
+        var curve = size.motion.curve(size.kind, size.overviewWidth);
+        float alpha = size.continuation == null ? curve.alpha(width) : size.kind == Kind.ENTER_RECENTS
+                ? size.continuation.continueIntoOverview(curve, width)
+                : size.continuation.continueWith(curve, width);
+        var previous = size.frame;
+        size.frame = new NavigationTransitionMotion.Frame(width, alpha);
+        size.frameTime = SystemClock.uptimeMillis();
+        float center = (size.left + size.right) / 2f;
+        transaction.setPosition(anchor.layer(), center - localScale * anchor.width() / 2f,
+                size.bottom - anchor.height()).setAlpha(anchor.layer(), alpha);
+        setScale.invoke(transaction, anchor.layer(), localScale, 1f);
+        boolean usingLauncherResting = false;
+        if (quickSwitchPreview != null && size.kind == Kind.OPEN_RECENTS) {
+            if (width < .99f) size.openingFromOverview = true;
+            usingLauncherResting = quickSwitchPreview.fadeRestingForOpen(transaction, alpha, size.openingFromOverview);
+        }
+        if (anchor.flat() != null && anchor.flat().isValid()) transaction.setAlpha(anchor.flat(),
+                !usingLauncherResting && (size.kind == Kind.OPEN_HOME || size.kind == Kind.OPEN_RECENTS)
+                        ? 1f - alpha : 0f);
+        if (size.gesture && quickSwitchPreview != null)
+            quickSwitchPreview.restingAlpha(transaction, size.kind == Kind.ENTER_RECENTS ? 1f - alpha : 0f);
+        if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG)
+                && (previous == null || Math.abs(previous.width() - width) >= .01f || previous.alpha() != alpha))
+            Log.d(NativeNavigationLaunch.TRACE, "Card handle " + size.kind + " width=" + width
+                    + " alpha=" + alpha + " overviewWidth=" + size.overviewWidth);
+    }
+
+    private void installFrameworkTargetAliases(NavigationFollowModule module, ClassLoader loader,
+                                               ArrayList<HookHandle> hooks) {
+        try {
+            Class<?> target = Class.forName("android.view.RemoteAnimationTarget", false, loader);
+            Field targetId = field(target, "taskId", int.class);
+            Field targetMode = field(target, "mode", int.class);
+            Field targetLeash = field(target, "leash", SurfaceControl.class);
+            Field runningTask = field(target, "taskInfo", RunningTaskInfo.class);
+            Field taskExtras = optionalTaskExtras(RunningTaskInfo.class.getSuperclass());
+            Field extension = taskLeashExtension(target);
+            hooks.add(module.hook(target.getDeclaredConstructor(Parcel.class))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (!module.transitionOptimizationsEnabled()) return result;
+                Object parsed = chain.getThisObject();
+                int id = targetId.getInt(parsed), operation = targetMode.getInt(parsed);
+                SurfaceControl leash = (SurfaceControl) targetLeash.get(parsed);
+                if (id < 0 || leash == null || !leash.isValid()) return result;
+                Object task = runningTask.get(parsed);
+                Boolean tone = taskNavigationTone(taskExtras, task);
+                if (tone != null && quickSwitchPreview != null) quickSwitchPreview.rememberTone(id, tone);
+                if (operation == 0 && taskExtras != null) readOpeningTaskCarrier(id, leash, taskExtras(taskExtras, task));
+                var targets = recentsTargets.get();
+                if (targets != null) targets.put(id, leash);
+                else if ((operation == 0 || operation == 1) && usesFrameworkLeash(parsed, extension, leash))
+                    registerAnimationLeash(operation == 0 ? openingTargets : returnTargets, id, leash);
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
+            module.log(Log.DEBUG, "COSNavigation", "Remote animation target interface unavailable", unsupported);
+        }
+        try {
+            Class<?> runner = Class.forName("com.android.wm.shell.recents.IRecentsAnimationRunner$Stub", false, loader);
+            int start = field(runner, "TRANSACTION_onAnimationStart", int.class).getInt(null);
+            Method dispatch = method(runner, "onTransact", boolean.class, int.class, Parcel.class, Parcel.class, int.class);
+            hooks.add(module.hook(dispatch).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
+                if (!module.transitionOptimizationsEnabled() || (int) chain.getArg(0) != start) return chain.proceed();
+                var targets = new HashMap<Integer, SurfaceControl>();
+                recentsTargets.set(targets);
+                try { return chain.proceed(); }
+                finally {
+                    recentsTargets.remove();
+                    if (quickSwitchPreview != null) quickSwitchPreview.recentsStarted(recentsSourceTask(targets));
+                }
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
+            module.log(Log.DEBUG, "COSNavigation", "Recents binder transaction unavailable", unsupported);
+        }
+    }
+
+    private void readOpeningTaskCarrier(int id, SurfaceControl leash, Bundle task) throws ReflectiveOperationException {
+        Bundle carrier = task == null ? null : task.getBundle(KEY);
+        if (carrier == null) return;
+        var layer = carrier.getParcelable("layer", SurfaceControl.class);
+        int width = carrier.getInt("width"), height = carrier.getInt("height");
+        if (layer == null || !layer.isValid() || width < 1 || height < 1) return;
+        Anchor existing = cropAnchor(leash);
+        if (existing != null && layerId.invoke(layer).equals(layerId.invoke(existing.layer()))) return;
+        var anchor = remoteAnchor(leash, layer, carrier.getParcelable("flat", SurfaceControl.class),
+                width, height, id, readKind(carrier), false);
+        registerAnimationAnchor(openingTargets, id, anchor);
+        if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+            Log.d(NativeNavigationLaunch.TRACE, "Launcher received parallel opening card edge");
+    }
+
+    private int recentsSourceTask(HashMap<Integer, SurfaceControl> targets) {
+        synchronized (sources) {
+            for (int id : targets.keySet()) {
+                Anchor anchor = taskOwners.get(id);
+                if (anchor != null && anchor.cardSize() != null && anchor.cardSize().gesture
+                        && anchor.layer().isValid()) return id;
+            }
+        }
+        return -1;
+    }
+
+    private static Kind readKind(Bundle data) {
+        String value = data.getString("motion");
+        if (value == null) return null;
+        try { return Kind.valueOf(value); }
+        catch (IllegalArgumentException unsupported) { return null; }
+    }
+
+    private CardSize cardSize(Kind kind, boolean gesture, int width, int height) {
+        if (kind == null && !gesture) return null;
+        NavigationTransitionMotion motion;
+        try { motion = NavigationTransitionMotion.from(preferences.getAll()); }
+        catch (RuntimeException unavailable) { motion = NavigationTransitionMotion.DEFAULT; }
+        return new CardSize(gesture ? Kind.QUICK_SWITCH : kind, gesture, motion, width, height);
+    }
+
+    private Anchor remoteAnchor(SurfaceControl source, SurfaceControl layer, SurfaceControl flat,
+                                int width, int height, int taskId, Kind kind, boolean gesture)
+            throws ReflectiveOperationException {
+        synchronized (sources) {
+            Anchor previous = taskOwners.get(taskId);
+            if (previous != null && layerId.invoke(layer).equals(layerId.invoke(previous.layer()))) {
+                if (kind != null && previous.cardSize() != null)
+                    synchronized (previous.cardSize()) { previous.cardSize().changeKind(kind); }
+                alias(source, previous);
+                if (layer != previous.layer()) layer.release();
+                if (flat != null && flat != previous.flat()) flat.release();
+                return previous;
+            }
+            var size = cardSize(kind, gesture, width, height);
+            if (size != null && previous != null && previous.cardSize() != null
+                    && previous.layer().isValid()) {
+                synchronized (previous.cardSize()) {
+                    var old = previous.cardSize();
+                    // A new leash for an interruption can arrive before the old leash is retired.
+                    if (!gesture && retainsMotion(kind, old.kind, old.frame, SystemClock.uptimeMillis() - old.frameTime)) {
+                        size.continuation = old.frame;
+                        if (previous.width() == width && previous.height() == height) {
+                            size.scale = old.scale;
+                            size.left = old.left;
+                            size.right = old.right;
+                            size.bottom = old.bottom;
+                        }
+                    }
+                }
+            }
+            var anchor = new Anchor(layer, flat, width, height, true, taskId, size);
+            track(source, anchor);
+            return anchor;
+        }
+    }
+
+    static boolean retainsMotion(Kind next, Kind previous, NavigationTransitionMotion.Frame last, long age) {
+        return next != Kind.QUICK_SWITCH && previous != next && last != null && age < 280
+                && last.width() > 0f && last.width() < .99f;
+    }
+
+    static boolean followsReplacementCrop(Kind incoming, boolean incomingGesture,
+                                          Kind outgoing, boolean outgoingGesture) {
+        if (incomingGesture) return true;
+        if (incoming == Kind.QUICK_SWITCH) return false;
+        boolean opening = incoming == Kind.OPEN_HOME || incoming == Kind.OPEN_RECENTS;
+        return !opening || !outgoingGesture && outgoing != Kind.CLOSE_HOME;
+    }
+
+    private void installGestureTarget(NavigationFollowModule module, ClassLoader loader, ArrayList<HookHandle> hooks) {
+        if (quickSwitchPreview == null) return;
+        try {
+            Class<?> end = Class.forName("com.android.quickstep.GestureState$GestureEndTarget", false, loader);
+            Method setter;
+            try { setter = gestureTargetSetter(Class.forName("com.android.quickstep.GestureState", false, loader), end); }
+            catch (ClassNotFoundException | NoSuchMethodException renamed) {
+                Class<?> recents = Class.forName("com.android.quickstep.views.LauncherRecentsView", false, loader);
+                Class<?> handler = recents.getMethod("getOplusSwipeUpHandler").getReturnType();
+                setter = gestureTargetSetter(findGestureState(handler, end), end);
+            }
+            hooks.add(module.hook(setter).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (chain.getArg(0) instanceof Enum<?> target) quickSwitchPreview.gestureTarget(target.name());
+                return chain.proceed();
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Launcher gesture destination unavailable", unavailable);
+        }
+    }
+
+    private static Class<?> findGestureState(Class<?> handler, Class<?> end) throws NoSuchMethodException {
+        for (Class<?> owner = handler; owner != null; owner = owner.getSuperclass()) {
+            for (Field field : owner.getDeclaredFields()) {
+                Class<?> type = field.getType();
+                if (java.util.Arrays.stream(type.getDeclaredFields()).noneMatch(item -> item.getType() == end)) continue;
+                try {
+                    gestureTargetSetter(type, end);
+                    return type;
+                } catch (NoSuchMethodException unsupported) { }
+            }
+        }
+        throw new NoSuchMethodException("GestureState end target");
+    }
+
+    private static Method gestureTargetSetter(Class<?> type, Class<?> end) throws NoSuchMethodException {
+        for (Method entry : type.getDeclaredMethods()) {
+            if (entry.getReturnType() == void.class
+                    && java.util.Arrays.equals(entry.getParameterTypes(), new Class<?>[]{end, boolean.class})) {
+                entry.setAccessible(true);
+                return entry;
+            }
+        }
+        throw new NoSuchMethodException("GestureState.setEndTarget");
+    }
+
+    private static Field taskLeashExtension(Class<?> target) {
+        try {
+            Field extension = target.getDeclaredField("mExt");
+            extension.setAccessible(true);
+            return extension;
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private boolean usesFrameworkLeash(Object target, Field extension, SurfaceControl leash)
+            throws ReflectiveOperationException {
+        if (extension == null) return true;
+        Object ext = extension.get(target);
+        if (ext == null) return true;
+        try {
+            Method getTaskLeash = method(ext.getClass(), "getTaskLeash", SurfaceControl.class);
+            var taskLeash = (SurfaceControl) getTaskLeash.invoke(ext);
+            // ColorOS may wrap a distinct task leash. Let reparent/crop discover that wrapper.
+            return taskLeash == null || !taskLeash.isValid() || layerId.invoke(leash).equals(layerId.invoke(taskLeash));
+        } catch (NoSuchMethodException unavailable) {
+            return true;
+        }
+    }
+
+    private void installTransactions(NavigationFollowModule module, ArrayList<HookHandle> hooks)
+            throws ReflectiveOperationException {
+        Class<?> transaction = SurfaceControl.Transaction.class;
+        for (String name : new String[]{"setCrop", "setWindowCrop"}) {
+            Method rect = method(transaction, name, transaction, SurfaceControl.class, Rect.class);
+            hooks.add(module.hook(rect).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                Rect crop = (Rect) chain.getArg(1);
+                reposition((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
+                        crop == null ? 0 : crop.left, crop == null ? 0 : crop.top,
+                        crop == null ? 0 : crop.right, crop == null ? 0 : crop.bottom);
+                return result;
+            }));
+        }
+        Method size = method(transaction, "setWindowCrop", transaction, SurfaceControl.class, int.class, int.class);
+        hooks.add(module.hook(size).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            reposition((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
+                    0, 0, (int) chain.getArg(1), (int) chain.getArg(2));
+            return result;
+        }));
+        try {
+            Method floatCrop = method(transaction, "setCrop", transaction, SurfaceControl.class, float.class,
+                    float.class, float.class, float.class);
+            hooks.add(module.hook(floatCrop).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                reposition((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
+                        (float) chain.getArg(1), (float) chain.getArg(2), (float) chain.getArg(3), (float) chain.getArg(4));
+                return result;
+            }));
+        } catch (NoSuchMethodException unsupported) {
+            // Older firmware uses the Rect overloads.
+        }
+        Method reparent = method(transaction, "reparent", transaction, SurfaceControl.class, SurfaceControl.class);
+        hooks.add(module.hook(reparent).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object result = chain.proceed();
+            if (!module.transitionOptimizationsEnabled()) return result;
+            SurfaceControl source = (SurfaceControl) chain.getArg(0);
+            SurfaceControl parent = (SurfaceControl) chain.getArg(1);
+            Anchor anchor = lookup(source);
+            if (anchor != null && parent != null && parent.isValid()) {
+                String wrapped = wrappedLayerName((String) layerName.invoke(parent));
+                if (wrapped != null && wrapped.equals(layerName.invoke(source))) alias(parent, anchor);
+            }
+            return result;
+        }));
+    }
+
+    private void installColorOsTargetFallback(NavigationFollowModule module, ClassLoader loader,
+                                              ArrayList<HookHandle> hooks) {
+        try {
+            // Compatibility for builds where the framework target and the reparent
+            // callbacks do not name the surface that Launcher actually animates.
+            Class<?> target = Class.forName("android.view.RemoteAnimationTarget", false, loader);
+            Class<?> wrapper = Class.forName("aa9", false, loader);
+            var init = wrapper.getDeclaredConstructor(target, boolean.class, boolean.class,
+                    SurfaceControl.Transaction.class);
+            Field taskId = field(target, "taskId", int.class);
+            Field mode = field(target, "mode", int.class);
+            Field selected = field(wrapper, "d", SurfaceControl.class);
+            hooks.add(module.hook(init).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (!module.transitionOptimizationsEnabled()) return result;
+                Object original = chain.getArg(0);
+                int operation = mode.getInt(original);
+                int id = taskId.getInt(original);
+                if (id >= 0 && (operation == 0 || operation == 1)) {
+                    SurfaceControl leash = (SurfaceControl) selected.get(chain.getThisObject());
+                    if (leash != null && leash.isValid() && cropAnchor(leash) == null)
+                        registerAnimationLeash(operation == 0 ? openingTargets : returnTargets, id, leash);
+                }
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
+            // Other Launcher builds keep the framework transaction hooks.
+        }
+    }
+
+    private void registerAnimationAnchor(AnimationTargets targets, int taskId, Anchor anchor)
+            throws ReflectiveOperationException {
+        synchronized (sources) {
+            targets.anchors.put(taskId, anchor);
+            var reference = targets.leashes.remove(taskId);
+            SurfaceControl leash = reference == null ? null : reference.get();
+            if (leash != null && leash.isValid()) bindAnimationLeash(targets, leash, anchor);
+        }
+        ui.postDelayed(() -> {
+            synchronized (sources) { targets.anchors.remove(taskId, anchor); }
+        }, TARGET_MATCH_MS);
+    }
+
+    private void registerAnimationLeash(AnimationTargets targets, int taskId, SurfaceControl leash)
+            throws ReflectiveOperationException {
+        synchronized (sources) {
+            Anchor anchor = targets.anchors.get(taskId);
+            if (anchor != null) {
+                bindAnimationLeash(targets, leash, anchor);
+                return;
+            }
+            // Launcher can prepare the leash before it gets the card edge
+            // for the same task from Shell.
+            var pending = new WeakReference<>(leash);
+            targets.leashes.put(taskId, pending);
+            ui.postDelayed(() -> {
+                synchronized (sources) { targets.leashes.remove(taskId, pending); }
+            }, TARGET_MATCH_MS);
+        }
+    }
+
+    private void bindAnimationLeash(AnimationTargets targets, SurfaceControl leash, Anchor anchor)
+            throws ReflectiveOperationException {
+        alias(leash, anchor);
+        if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+            Log.d(NativeNavigationLaunch.TRACE, "Launcher "
+                    + (targets == openingTargets ? "opening" : "return") + " target matched its animation leash");
+    }
+
+    void track(SurfaceControl source, SurfaceControl layer, SurfaceControl flat, Rect bounds, Kind kind)
+            throws ReflectiveOperationException {
+        Anchor previous = lookup(source);
+        if (previous != null && previous.layer() == layer && previous.cardSize() != null && kind != null) {
+            synchronized (previous.cardSize()) { previous.cardSize().changeKind(kind); }
+            return;
+        }
+        track(source, new Anchor(layer, flat, bounds.width(), bounds.height(), false, -1,
+                cardSize(kind, false, bounds.width(), bounds.height())));
+    }
+
+    private void track(SurfaceControl source, Anchor anchor) throws ReflectiveOperationException {
+        synchronized (sources) {
+            alias(source, anchor);
+            if (anchor.taskId() >= 0) taskOwners.put(anchor.taskId(), anchor);
+        }
+        ui.postDelayed(() -> {
+            synchronized (sources) {
+                sources.values().removeIf(value -> value == anchor);
+                namedSources.values().removeIf(value -> value == anchor);
+                openingTargets.anchors.values().removeIf(value -> value == anchor);
+                returnTargets.anchors.values().removeIf(value -> value == anchor);
+                if (anchor.taskId() >= 0) taskOwners.remove(anchor.taskId(), anchor);
+            }
+            if (anchor.owned()) {
+                anchor.layer().release();
+                if (anchor.flat() != null) anchor.flat().release();
+            }
+        }, KEEP_ALIASES_MS);
+    }
+
+    private void alias(SurfaceControl source, Anchor anchor) throws ReflectiveOperationException {
+        synchronized (sources) {
+            sources.put((int) layerId.invoke(source), anchor);
+            namedSources.put((String) layerName.invoke(source), anchor);
+        }
+    }
+
+    private Anchor lookup(SurfaceControl source) throws ReflectiveOperationException {
+        synchronized (sources) {
+            return sources.isEmpty() || source == null || !source.isValid()
+                    ? null : sources.get((int) layerId.invoke(source));
+        }
+    }
+
+    static String wrappedLayerName(String name) {
+        if (name == null || !name.startsWith(SURFACE_PREFIX)
+                || !name.endsWith("_transition-leash") && !name.endsWith("_animation-leash")) return null;
+        int suffix = name.lastIndexOf(")/@0x");
+        return suffix > SURFACE_PREFIX.length() ? name.substring(SURFACE_PREFIX.length(), suffix) : null;
+    }
+
+    private void reposition(SurfaceControl.Transaction transaction, SurfaceControl source,
+                            float left, float top, float right, float bottom) throws ReflectiveOperationException {
+        Anchor anchor = cropAnchor(source);
+        if (anchor == null || !anchor.layer().isValid()) return;
+        Offset delta = offset(left, top, right, bottom, anchor.width(), anchor.height());
+        if (launcher) module.observe(LAUNCHER_POINT);
+        var size = anchor.cardSize();
+        if (size == null) transaction.setPosition(anchor.layer(), delta.x(), delta.y());
+        else {
+            synchronized (size) {
+                boolean cropped = Float.isFinite(right - left) && Float.isFinite(bottom)
+                        && right > left && bottom > top;
+                size.left = cropped ? Math.clamp(left, 0f, anchor.width()) : 0f;
+                size.right = cropped ? Math.clamp(right, size.left, anchor.width()) : anchor.width();
+                size.bottom = cropped ? Math.clamp(bottom, 0f, anchor.height()) : anchor.height();
+                updateCard(transaction, anchor);
+            }
+        }
+        if (delta.y() != 0 && Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+            Log.d(NativeNavigationLaunch.TRACE, "Card-edge layer follows crop y=" + delta.y());
+    }
+
+    private Anchor cropAnchor(SurfaceControl source) throws ReflectiveOperationException {
+        if (!module.transitionOptimizationsEnabled()) return null;
+        synchronized (sources) {
+            if (sources.isEmpty() || source == null || !source.isValid()) return null;
+            int id = (int) layerId.invoke(source);
+            Anchor anchor = sources.get(id);
+            if (anchor != null) return currentTaskOwner(source, id, anchor);
+            // Launcher's outer leash may already have been reparented before
+            // this process read the task alias. Resolve its stable layer name
+            // without depending on the Java wrapper's identity hash.
+            String name = (String) layerName.invoke(source);
+            for (String wrapped = wrappedLayerName(name); wrapped != null; wrapped = wrappedLayerName(wrapped)) {
+                anchor = namedSources.get(wrapped);
+                if (anchor != null) {
+                    return currentTaskOwner(source, id, anchor);
+                }
+            }
+            return null;
+        }
+    }
+
+    private Anchor currentTaskOwner(SurfaceControl source, int sourceId, Anchor known)
+            throws ReflectiveOperationException {
+        // A continuous Launcher animation can reuse its opening leash for the
+        // same task after Recents has acquired the real navigation surface.
+        Anchor current = taskOwners.get(known.taskId());
+        // The newly opened app has its own animation leash. A late crop from its preceding
+        // close must not reposition the handle or apply the close opacity to the new leash.
+        CardSize previous = known.cardSize();
+        CardSize replacement = current == null ? null : current.cardSize();
+        Anchor actual = current != null && current.layer().isValid()
+                && (replacement == null || followsReplacementCrop(replacement.initialKind, replacement.gesture,
+                        previous == null ? null : previous.initialKind, previous != null && previous.gesture))
+                ? current : known;
+        Anchor old = sources.put(sourceId, actual);
+        if (old != actual) {
+            namedSources.put((String) layerName.invoke(source), actual);
+            if (actual != known && Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+                Log.d(NativeNavigationLaunch.TRACE, "Rebound active task crop to its new navigation carrier");
+        }
+        return actual;
+    }
+}

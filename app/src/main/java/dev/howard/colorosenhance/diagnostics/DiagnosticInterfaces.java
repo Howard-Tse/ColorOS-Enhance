@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.diagnostics;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.os.Environment;
 import dev.lsposed.fluidcloud.FirmwareDexReport;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -27,8 +28,15 @@ final class DiagnosticInterfaces {
     private static final String SEEDLING = PLUGIN + "seedling.";
     private static final Target SEEDLING_SDK = new Target(SeedlingSdkDiagnostics.PACKAGE, List.of(
             "com.oplus.seedling.sdk.plugin.PluginManager", "com.oplus.seedling.framework.manager.SeedlingManager",
-            "com.oplus.seedling.framework.manager.SeedlingSdkInternal", "com.oplus.seedling.sdk.manager.ISeedlingManager"),
+            "com.oplus.seedling.framework.manager.SeedlingSdkInternal", "com.oplus.seedling.sdk.manager.ISeedlingManager",
+            "t7.f0", "s7.f0", "a8.f0", "z9.l", "y9.l", "ga.l"),
             List.of());
+    private static final Target SYSTEM_FRAMEWORK = new Target("android", List.of(
+            "com.android.server.wm.Transition", "com.android.server.wm.TransitionController",
+            "com.android.server.wm.DisplayContent", "com.android.server.wm.DisplayPolicy",
+            "com.android.server.wm.WindowState", "com.android.server.wm.NavBarFadeAnimationController",
+            "android.window.TransitionInfo", "android.window.TransitionInfo$Change",
+            "android.window.BackNavigationInfo", "android.view.InsetsFrameProvider"), List.of());
 
     record Target(String name, List<String> anchors, List<String> families) {
         boolean matches(String name) {
@@ -41,6 +49,7 @@ final class DiagnosticInterfaces {
     }
 
     static final List<Target> TARGETS = List.of(
+        SYSTEM_FRAMEWORK,
         new Target("com.android.systemui", List.of(
                 "com.oplus.systemui.statusbar.seeding.CapsulePluginContainerController",
                 "com.oplus.systemui.statusbar.seeding.SeedlingPluginManager",
@@ -53,7 +62,19 @@ final class DiagnosticInterfaces {
                 "com.oplus.keyguard.plugin.KeyguardPlugin",
                 "com.oplus.systemui.statusbar.notification.customcard.OplusCustomRowControllerManager",
                 "com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow",
-                "com.android.systemui.battery.BatteryMeterView"),
+                "com.android.systemui.battery.BatteryMeterView",
+                "com.oplus.systemui.separate.OplusSimpleQSFakeController",
+                "com.oplus.systemui.plugins.qs.seamless.SeparateQSFakeStatusController",
+                "com.oplus.systemui.seamless.widget.SystemIconFakeFrame",
+                "com.oplus.systemui.seamless.widget.NotificationFakeFrame",
+                "com.android.systemui.navigationbar.views.NavigationBar",
+                "com.android.systemui.navigationbar.views.NavigationBarTransitions",
+                "com.android.systemui.navigationbar.NavigationBar",
+                "com.android.systemui.navigationbar.NavigationBarTransitions",
+                "com.android.systemui.shared.navigationbar.RegionSamplingHelper",
+                "com.android.wm.shell.transition.Transitions",
+                "com.android.wm.shell.recents.RecentsTransitionHandler$RecentsController",
+                "com.android.wm.shell.back.BackAnimationController"),
                 List.of("com.oplus.systemui.aod.scene.PanoramicAod", "com.oplus.systemui.statusbar.seeding.",
                         "com.oplus.systemui.statusbar.phone.OplusStatusBar", "com.oplus.systemui.battery.OplusBattery",
                         "com.android.systemui.battery.BatteryMeterView")),
@@ -67,7 +88,7 @@ final class DiagnosticInterfaces {
                 PLUGIN + "qs.OplusQSRootViewComponent", PLUGIN + "qs.customize.view.animation.pull.PullAnimationProxy",
                 PLUGIN + "shared.template.component.view.CustomLottieView",
                 "com.oplus.systemui.livealert.notification.origin.d",
-                "m4.q", "h4.e", "a5.h", "a5.i", "k3.b", "w4.j", "x4.h", "u4.d", "t5.i"),
+                "m4.q", "h4.e", "a5.h", "a5.i", "k3.b", "w4.j", "x4.h", "u4.d", "t5.i", "p6.c", "x6.c"),
                 List.of(SEEDLING + "card.window.", SEEDLING + "plugin.process.",
                         SEEDLING + "capsule.data.repo.", SEEDLING + "notification.",
                         PLUGIN + "shared.template.component.media.view.LyricsRecyclerView")),
@@ -75,9 +96,16 @@ final class DiagnosticInterfaces {
         new Target("com.android.settings", List.of("com.oplus.settings.widget.preference.SettingsPreferenceCategory",
                 "com.oplus.settings.widget.preference.SettingsSimpleJumpPreference"),
                 List.of("com.oplus.settings.system.OplusSystem", "com.oplus.settings.widget.preference.SettingsTitle")),
+        new Target("com.android.launcher", List.of("com.android.launcher.Launcher",
+                "com.android.launcher3.BaseQuickstepLauncher", "com.android.launcher3.Launcher",
+                "com.android.launcher3.QuickstepTransitionManager", "com.android.quickstep.SystemUiProxy"), List.of()),
         new Target("com.heytap.colorfulengine", List.of("com.oplus.vfxsdk.naive2.parse.COERenderer",
                 "com.oplus.vfxsdk.naive2.coe.engine.NativeEngine", "com.oplus.vfxsdk.naive2.COEEngine"), List.of()),
-        new Target("com.android.phone", List.of("com.android.phone.PhoneInterfaceManager"),
+        new Target("com.android.phone", List.of("com.android.phone.PhoneInterfaceManager",
+                "com.android.internal.telephony.RIL", "com.android.internal.telephony.CommandsInterface",
+                "com.android.internal.telephony.uicc.PinStorage", "com.android.internal.telephony.uicc.UiccProfile",
+                "com.android.internal.telephony.uicc.UiccController", "com.android.internal.telephony.uicc.UiccSlot",
+                "com.android.internal.telephony.uicc.IccCardStatus", "com.android.internal.telephony.uicc.IccSlotStatus"),
                 List.of("com.android.phone.simlock.", "com.android.phone.SimPin"))
     );
 
@@ -88,12 +116,24 @@ final class DiagnosticInterfaces {
         for (Target target : TARGETS) {
             zip.putNextEntry(new ZipEntry("interfaces/" + target.name() + ".txt"));
             var writer = new BufferedWriter(new OutputStreamWriter(zip, StandardCharsets.UTF_8));
-            int matches = target == SEEDLING_SDK ? writeSeedling(context, sdk, writer) : writePackage(context, target, writer);
+            int matches = target == SEEDLING_SDK ? writeSeedling(context, sdk, writer)
+                    : target == SYSTEM_FRAMEWORK ? writeFramework(Environment.getRootDirectory(), writer)
+                    : writePackage(context, target, writer);
             if (matches != 0) files++;
             writer.flush();
             zip.closeEntry();
         }
         return files;
+    }
+
+    static int writeFramework(File system, Writer output) throws IOException {
+        output.write("android\n");
+        var found = new LinkedHashSet<String>();
+        var framework = new File(system, "framework");
+        for (String name : List.of("services.jar", "framework.jar")) {
+            writeApk(new File(framework, name), name, SYSTEM_FRAMEWORK, found, output);
+        }
+        return finishReport(SYSTEM_FRAMEWORK, found, output);
     }
 
     private static int writeSeedling(Context context, SeedlingSdkDiagnostics.Snapshot snapshot, Writer output) throws IOException {
@@ -134,6 +174,10 @@ final class DiagnosticInterfaces {
             if (path == null) output.write("[" + entry + "] APK unavailable\n");
             else writeApk(new File(path), entry, target, found, output);
         }
+        if (target.name().equals("com.android.phone")) {
+            var telephony = new File(Environment.getRootDirectory(), "framework/telephony-common.jar");
+            writeApk(telephony, "telephony-common.jar", target, found, output);
+        }
         return finishReport(target, found, output);
     }
 
@@ -150,7 +194,7 @@ final class DiagnosticInterfaces {
         ZipFile archive;
         try { archive = new ZipFile(path); }
         catch (IOException | SecurityException unavailable) {
-            output.write("[" + label + "] APK unavailable\n");
+            output.write("[" + label + "] Archive unavailable\n");
             return;
         }
         try (archive) {

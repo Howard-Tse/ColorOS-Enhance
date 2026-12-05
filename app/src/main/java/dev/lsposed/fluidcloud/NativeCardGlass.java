@@ -295,7 +295,7 @@ final class NativeCardGlass {
     }
 
     private static Class<?> resolveAnchorLayout(ClassLoader sdk) throws ReflectiveOperationException {
-        for (String name : new String[]{"q7.a", "p7.a"}) {
+        for (String name : new String[]{"q7.a", "p7.a", "x7.a"}) {
             try {
                 Class<?> type = Reflect.type(sdk, name);
                 if (anchorSizedLayout(type)) return type;
@@ -358,13 +358,17 @@ final class NativeCardGlass {
     private record SdkChrome(Class<?> chrome, Class<?> provider, Class<?> stroke, String strokeUpdate,
                              String coeClass, String coeUpdate) {
         static SdkChrome resolve(ClassLoader sdk) throws ReflectiveOperationException {
-            try { return resolve(sdk, "f7.m2", "f7.g5", "d7.hk", "i1", "d7.c3", "f1"); }
-            catch (ReflectiveOperationException | LinkageError olderSdk) { }
-            try { return resolve(sdk, "g7.i2", "g7.r4", "e7.gk", "i1", "e7.c3", "f1"); }
-            catch (ReflectiveOperationException | LinkageError differentSdk) {
-                try{return resolve(sdk, "g7.f2", "g7.i4", "e7.sj", "h1", "e7.c3", "e1");}
-                catch(ReflectiveOperationException|LinkageError changed){return discover(sdk);}
+            String[][] contracts = {
+                    {"f7.m2", "f7.g5", "d7.hk", "i1", "d7.c3", "f1"},
+                    {"g7.i2", "g7.r4", "e7.gk", "i1", "e7.c3", "f1"},
+                    {"g7.f2", "g7.i4", "e7.sj", "h1", "e7.c3", "e1"},
+                    {"n7.m2", "n7.g5", "l7.hk", "i1", "l7.c3", "f1"}
+            };
+            for (String[] names : contracts) {
+                try { return resolve(sdk, names[0], names[1], names[2], names[3], names[4], names[5]); }
+                catch (ReflectiveOperationException | LinkageError unavailable) { }
             }
+            return discover(sdk);
         }
 
         private static SdkChrome discover(ClassLoader sdk)throws ReflectiveOperationException{
@@ -421,7 +425,10 @@ final class NativeCardGlass {
                         Reflect.call(setWeight, nativeShader, shape.weight());
                     }
                 });
-        module.deoptimize(Reflect.method(Reflect.type(sdk, shaderPackage + ".e0"), "c0", void.class));
+        try { module.deoptimize(Reflect.method(Reflect.type(sdk, shaderPackage + ".e0"), "c0", void.class)); }
+        catch (ClassNotFoundException | NoSuchMethodException | LinkageError ignored) {
+            // Some SDKs configure the same Drawable without this particular caller.
+        }
     }
 
     private void installSdkStroke(SdkChrome chrome) throws ReflectiveOperationException {
