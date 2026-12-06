@@ -52,7 +52,7 @@ public final class SettingsSearch {
                 if(!seen.add(new ItemKey(page.group(),item.key())))continue;
                 var group=SettingsCatalog.find(page.group());
                 var location=new LinkedHashSet<String>();
-                location.add(group.title());
+                if (!"home".equals(page.parent()) || page.route().equals(page.group())) location.add(group.title());
                 if(!page.route().equals(page.group()))location.add(page.title());
                 location.add(item.section());
                 String summary=String.join(" · ",location)+"\n"+Objects.toString(item.description(),"");

@@ -53,10 +53,12 @@ public class SettingsCatalogCloudTest {
         assertNotNull(cloud);
         assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
                 MediaWaveOptions.REST_ON_FAILURE_KEY, "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
-                "capsule_size_enabled", "capsule_height_percent",
+                "capsule_size_enabled", "capsule_width_percent", "capsule_height_percent",
+                "capsule_fixed_size_enabled", "capsule_fixed_width_dp", "capsule_fixed_height_dp",
                 "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats", "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
                 "capsule_offset_x_dp", "capsule_offset_y_dp", "capsule_landscape_offset_x_dp", "capsule_landscape_offset_y_dp",
+                "persistent_empty_capsule", "persistent_capsule_width_dp", "persistent_capsule_landscape",
                 "skip_empty_capsule", "keep_capsule_selection", "block_capsule_click_top", "selected_card_first", "camera_card_expansion", "card_dim_enabled",
                 "card_corners_enabled", "card_continuous_corners", "card_side_margin_dp", "card_gap_dp",
                 "card_content_horizontal_dp", "card_content_vertical_dp", "unbind_status_bar", "capsule_lock_exit",
@@ -67,6 +69,26 @@ public class SettingsCatalogCloudTest {
                 cloud.items().stream().map(SettingsCatalog.Item::key).toList());
         assertEquals(List.of(MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_keep_during_launch"),
                 cloud.items().stream().filter(SettingsCatalog.Item::defaultFlag).map(SettingsCatalog.Item::key).toList());
+    }
+
+    @Test public void persistentCapsuleControlsShareTheCapsulePageAndDisableSkipping() {
+        var on = Map.of("enabled", true, "persistent_empty_capsule", true, "skip_empty_capsule", true);
+        var off = Map.of("enabled", true, "skip_empty_capsule", true);
+        assertTrue(SettingsCatalog.controlEnabled("cloud", "persistent_empty_capsule", off));
+        assertFalse(SettingsCatalog.controlEnabled("cloud", "skip_empty_capsule", on));
+        assertTrue(SettingsCatalog.controlEnabled("cloud", "skip_empty_capsule", off));
+        assertTrue(item("skip_empty_capsule").checked(on));
+        for (String key : List.of("persistent_capsule_width_dp", "persistent_capsule_landscape")) {
+            assertTrue(SettingsLayout.items(null, "cloud_capsule").contains(item(key)));
+            assertTrue(item(key).visible(on));
+            assertTrue(SettingsCatalog.controlEnabled("cloud", key, on));
+            assertFalse(item(key).visible(off));
+            assertFalse(SettingsCatalog.controlEnabled("cloud", key, off));
+        }
+        var width = item("persistent_capsule_width_dp");
+        assertTrue(SettingsCoordinator.validValue("cloud", width.key(), width.valueDefault()));
+        assertFalse(SettingsCoordinator.validValue("cloud", width.key(), width.max() + 1));
+        assertFalse(item("persistent_capsule_landscape").defaultFlag());
     }
 
     @Test public void capsulePositionAndExpandedCornerLimitsUseTheSharedNumberSettings() {
@@ -92,7 +114,7 @@ public class SettingsCatalogCloudTest {
     }
 
     @Test public void capsuleDimensionsShareNumericInputAndDefaultResetContracts() {
-        var width=item("capsule_size_enabled");var height=item("capsule_height_percent");
+        var width=item("capsule_width_percent");var height=item("capsule_height_percent");
         assertEquals(100,width.valueDefault());assertEquals(100,height.valueDefault());
         assertEquals("capsule_width_percent",width.valueKey());
         for(String key:List.of(width.valueKey(),height.valueKey())) {
@@ -105,6 +127,16 @@ public class SettingsCatalogCloudTest {
         assertFalse(SettingsCatalog.controlEnabled("cloud",height.key(),Map.of("enabled",true)));
         assertTrue(height.visible(Map.of("capsule_size_enabled",true)));
         assertTrue(SettingsCatalog.controlEnabled("cloud",height.key(),Map.of("enabled",true,"capsule_size_enabled",true)));
+        var fixed = Map.of("enabled", true, "capsule_fixed_size_enabled", true);
+        assertFalse(width.visible(fixed));
+        for (String key : List.of("capsule_fixed_width_dp", "capsule_fixed_height_dp")) {
+            var parameter = item(key);
+            assertEquals("dp", parameter.unit());
+            assertTrue(parameter.visible(fixed));
+            assertFalse(parameter.visible(Map.of("enabled", true, "capsule_size_enabled", true)));
+            assertTrue(SettingsCoordinator.validValue("cloud", key, parameter.valueDefault()));
+            assertFalse(SettingsCoordinator.validValue("cloud", key, parameter.max() + 1));
+        }
     }
 
     @Test public void unbindGateDisablesSceneControlsButLeavesMediaIndependent(){

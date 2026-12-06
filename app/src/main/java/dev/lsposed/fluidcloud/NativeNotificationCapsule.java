@@ -166,10 +166,14 @@ final class NativeNotificationCapsule {
 
     int widthLimit(View view) {
         int max = feature.capsuleMaxDp();
-        if (max == 0 || !feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return Integer.MAX_VALUE;
-        Object shown = Reflect.call(viewItem, view);
-        if (shown == null || feature.store.get((String) Reflect.get(key, shown)) == null) return Integer.MAX_VALUE;
+        if (max == 0 || !isConverted(view)) return Integer.MAX_VALUE;
         return Math.round(Math.max(48, max) * view.getResources().getDisplayMetrics().density);
+    }
+
+    private boolean isConverted(View view) {
+        if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return false;
+        Object shown = Reflect.call(viewItem, view);
+        return shown != null && feature.store.get((String) Reflect.get(key, shown)) != null;
     }
 
     String caption(StatusBarNotification sbn, Context host, NotificationCloudRules rules, int maxDp, boolean marquee) {

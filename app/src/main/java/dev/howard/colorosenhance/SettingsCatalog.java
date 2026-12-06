@@ -1,13 +1,17 @@
 package dev.howard.colorosenhance;
 
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.BackGestureAppearance;
 import dev.howard.colorosenhance.navigation.NavigationBottomInset;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import dev.lsposed.fluidcloud.CapsulePosition;
+import dev.lsposed.fluidcloud.CapsuleSize;
+import dev.lsposed.fluidcloud.PersistentCapsuleOptions;
 import dev.lsposed.fluidcloud.CloudConfig;
 import dev.lsposed.fluidcloud.CloudCorners;
 import dev.lsposed.fluidcloud.CardSpacing;
@@ -53,13 +57,29 @@ public final class SettingsCatalog {
                        Visibility visibility, SceneSummary sceneSummary) {
         public boolean adjustable() { return valueKey != null; }
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
+        public List<String> options() {
+            if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
+            return NavigationTransitionMotion.OPEN_CURVE.equals(key) || NavigationTransitionMotion.CLOSE_CURVE.equals(key)
+                    ? NavigationTransitionMotion.Preset.LABELS : List.of();
+        }
+        public int selectedOption(Map<String, ?> values) {
+            return values.get(valueKey) instanceof Integer index && index >= 0 && index < options().size()
+                    ? index : valueDefault;
+        }
         public boolean valueEnabled(Map<String,?> values) {
-            return valueOnly() || (values.containsKey(key)?Boolean.TRUE.equals(values.get(key)):defaultFlag);
+            return valueOnly() || checked(values);
+        }
+        public boolean checked(Map<String, ?> values) {
+            if (CapsuleSize.ENABLED.equals(key)) return CapsuleSize.proportionsEnabled(values);
+            return values.get(key) instanceof Boolean enabled ? enabled : defaultFlag;
         }
         public boolean visible(Map<String, ?> values) {
             if (key.startsWith("landscape_") && !key.equals("landscape_follow_portrait")
                     && Boolean.TRUE.equals(values.get("landscape_follow_portrait"))) return false;
+            if (!BackGestureAppearance.visible(key, values)) return false;
             if (visibility == null) return true;
+            if (CapsuleSize.ENABLED.equals(visibility.key()))
+                return CapsuleSize.proportionsEnabled(values) == visibility.value();
             if (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(visibility.key()))
                 return NavigationTransitionMotion.enabled(values) == visibility.value();
             return Boolean.TRUE.equals(values.get(visibility.key())) == visibility.value();
@@ -74,6 +94,7 @@ public final class SettingsCatalog {
     }
     public record Group(String key, String title, String summary, List<Item> items) { }
     static final String NAVIGATION_TRANSITION_SECTION = "应用动画";
+    static final String NAVIGATION_BACK_SECTION = "侧滑返回";
     static final String NAVIGATION_TIMING_SECTION = "开合时机";
     static final String NAVIGATION_VISIBILITY_SECTION = "显示场景";
     static final String NAVIGATION_OPACITY_SECTION = "交互与静止";
@@ -102,9 +123,19 @@ public final class SettingsCatalog {
         return new Item(NAVIGATION_OPACITY_SECTION,key,title,description,false,key,initial,0,100,1,1,"%",
                 new Visibility(NavigationAppearance.OPACITY_ENABLED,true),null);
     }
-    private static Item navigationThreshold(String key, String title, String description, int initial) {
+    private static Item navigationTimingPercent(String key, String title, String description, int initial) {
         return new Item(NAVIGATION_TIMING_SECTION, key, title, description, false, key, initial, 0, 100, 1, 1, "%",
                 new Visibility(NavigationFollowModule.TRANSITION_OPTIMIZATIONS, true), null);
+    }
+    private static Item navigationCurve(String key, String title, NavigationTransitionMotion.Fade fade) {
+        return new Item(NAVIGATION_TIMING_SECTION, key, title, null, false, key, fade.preset().ordinal(),
+                0, NavigationTransitionMotion.Preset.LABELS.size() - 1, 1, 1, "",
+                new Visibility(NavigationFollowModule.TRANSITION_OPTIMIZATIONS, true), null);
+    }
+    private static Item capsuleDimension(String title, String key, int initial, int min, int max,
+                                         String unit, String switchKey) {
+        return new Item("小胶囊外观", key, title, null, false, key, initial, min, max, 1, 1, unit,
+                new Visibility(switchKey, true), null);
     }
     private static List<Item> cloudItems() {
         List<Item> items = new ArrayList<>();
@@ -114,7 +145,7 @@ public final class SettingsCatalog {
                 "仅用于选择了自动展开的通知；不打断操作，勿扰或锁屏时不自动展开。", false,
                 "notification_popup_seconds", 3, 1, 15, 1, 1, "秒", new Visibility(NotificationCloudRules.ENABLED, true), null));
         items.add(new Item("通知转流体云", "notification_capsule_max_dp", "通知胶囊最大长度",
-                "0 dp 保持原厂宽度。仅限制通知胶囊，内容超出时省略。最小宽度 48 dp。", false,
+                "0 dp 使用系统长度。开启固定尺寸后，通知胶囊也使用设定的固定长度。", false,
                 "notification_capsule_max_dp", 0, 0, 240, 1, 1, "dp", new Visibility(NotificationCloudRules.ENABLED, true), null));
         items.add(flag("媒体","keep_paused_music","保持媒体流体云",
                 "有效媒体会话未播放或暂停时也保持显示；会话结束或应用退出后恢复系统处理。"));
@@ -168,12 +199,18 @@ public final class SettingsCatalog {
                 look.springMs(), 150, 600, 5, "ms"));
         items.add(waveNumber("wave_spring_damping", "弹簧阻尼", "值越大，回弹越轻。",
                 look.dampingPercent(), 50, 100, 1, "%"));
-        items.add(value("小胶囊外观","capsule_size_enabled","自定义小胶囊尺寸",
-                "下方调节横向长度，100% 为原厂尺寸。不拉伸文字和图标；尺寸过小时内容可能裁剪，最大高度受状态栏空间限制。",
-                "capsule_width_percent",100,50,200,1,1,"%"));
-        items.add(new Item("小胶囊外观","capsule_height_percent","纵向高度",
-                "按原厂高度的比例调整，100% 保持原厂。",false,"capsule_height_percent",100,50,200,1,1,"%",
-                new Visibility("capsule_size_enabled",true),null));
+        items.add(flag("小胶囊外观", CapsuleSize.ENABLED, "按比例调整尺寸",
+                "对所有胶囊生效，100% 使用各自的原厂尺寸。开启后自动关闭固定尺寸。"));
+        items.add(capsuleDimension("长度比例", CapsuleSize.WIDTH_PERCENT, 100,
+                CapsuleSize.MIN_PERCENT, CapsuleSize.MAX_PERCENT, "%", CapsuleSize.ENABLED));
+        items.add(capsuleDimension("高度比例", CapsuleSize.HEIGHT_PERCENT, 100,
+                CapsuleSize.MIN_PERCENT, CapsuleSize.MAX_PERCENT, "%", CapsuleSize.ENABLED));
+        items.add(flag("小胶囊外观", CapsuleSize.FIXED_ENABLED, "使用固定尺寸",
+                "为所有胶囊指定长度和高度，实际尺寸受状态栏可用空间限制。开启后自动关闭按比例调整。"));
+        items.add(capsuleDimension("固定长度", CapsuleSize.WIDTH_DP, CapsuleSize.DEFAULT_WIDTH_DP,
+                CapsuleSize.MIN_WIDTH_DP, CapsuleSize.MAX_WIDTH_DP, "dp", CapsuleSize.FIXED_ENABLED));
+        items.add(capsuleDimension("固定高度", CapsuleSize.HEIGHT_DP, CapsuleSize.DEFAULT_HEIGHT_DP,
+                CapsuleSize.MIN_HEIGHT_DP, CapsuleSize.MAX_HEIGHT_DP, "dp", CapsuleSize.FIXED_ENABLED));
         String marqueeSection = "小胶囊文字滚动";
         var marquee = CapsuleMarqueeOptions.DEFAULTS;
         items.add(flag(marqueeSection, CapsuleMarqueeOptions.ENABLED, "超长文字滚动",
@@ -196,8 +233,17 @@ public final class SettingsCatalog {
                 "开启后，来源应用在前台时仍可显示自己的胶囊。关闭时保持 ColorOS 原厂行为。"));
         addCapsulePosition(items, "竖屏", "capsule_");
         addCapsulePosition(items, "横屏", "capsule_landscape_");
+        items.add(flag("小胶囊切换",PersistentCapsuleOptions.ENABLED,"常驻小胶囊",
+                "空白档位显示一颗无内容的胶囊。左右滑动可切换，点击或长按时不会展开卡片。开启后无法跳过空白状态。"));
+        var persistentVisible = new Visibility(PersistentCapsuleOptions.ENABLED,true);
+        items.add(new Item("小胶囊切换",PersistentCapsuleOptions.WIDTH,"常驻胶囊长度",
+                "显示长度受摄像头开孔和可用空间限制。",false,PersistentCapsuleOptions.WIDTH,
+                PersistentCapsuleOptions.DEFAULT_WIDTH,PersistentCapsuleOptions.MIN_WIDTH,PersistentCapsuleOptions.MAX_WIDTH,
+                1,1,"dp",persistentVisible,null));
+        items.add(new Item("小胶囊切换",PersistentCapsuleOptions.LANDSCAPE,"横屏显示常驻胶囊",
+                "",false,null,0,0,0,1,1,"",persistentVisible,null));
         items.add(flag("小胶囊切换","skip_empty_capsule","跳过空白状态，循环切换",
-                "左右滑动仅在当前有效流体云之间循环；只有一个时保持当前项。不影响系统主动隐藏流体云。"));
+                "左右滑动只在当前有效胶囊之间循环。「常驻小胶囊」关闭后可用。"));
         items.add(flag("小胶囊切换",CloudConfig.KEEP_CAPSULE_SELECTION,"保持手动选中的胶囊",
                 "左右滑动切换后，取消系统几秒后的自动切回。来电及新提醒仍按系统规则处理。"));
         items.add(flag("点击交互","block_capsule_click_top","防止点击流体云触发回顶",
@@ -274,12 +320,18 @@ public final class SettingsCatalog {
         if (NavigationFollowModule.GROUP.equals(group)) {
             if (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key) || NavigationFollowModule.OVERVIEW_IOS.equals(key))
                 return Boolean.TRUE.equals(values.get("enabled"));
-            if (NavigationTransitionMotion.isThreshold(key)) return NavigationTransitionMotion.enabled(values);
+            if (NavigationTransitionMotion.isTimingParameter(key)) return NavigationTransitionMotion.timingEditable(key, values);
         }
         if (!"cloud".equals(group)) return true;
         if (!Boolean.TRUE.equals(values.get("enabled"))) return false;
+        if (PersistentCapsuleOptions.ENABLED.equals(key)) return true;
+        boolean persistentCapsule = Boolean.TRUE.equals(values.get(PersistentCapsuleOptions.ENABLED));
+        if (PersistentCapsuleOptions.WIDTH.equals(key) || PersistentCapsuleOptions.LANDSCAPE.equals(key)) return persistentCapsule;
+        if ("skip_empty_capsule".equals(key)) return !persistentCapsule;
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
-        if ("notification_popup_seconds".equals(key) || "notification_capsule_max_dp".equals(key))
+        if ("notification_capsule_max_dp".equals(key))
+            return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED)) && !CapsuleSize.fixedEnabled(values);
+        if ("notification_popup_seconds".equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
         if (key.startsWith("wave_")) {
             if (!Boolean.TRUE.equals(values.get("realtime_media_wave"))) return false;
@@ -293,7 +345,10 @@ public final class SettingsCatalog {
         }
         if (CapsuleMarqueeOptions.ENABLED.equals(key)) return true;
         if (key.startsWith("capsule_marquee_")) return Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
-        if ("capsule_height_percent".equals(key)) return Boolean.TRUE.equals(values.get("capsule_size_enabled"));
+        if (CapsuleSize.WIDTH_PERCENT.equals(key) || CapsuleSize.HEIGHT_PERCENT.equals(key))
+            return CapsuleSize.proportionsEnabled(values);
+        if (CapsuleSize.WIDTH_DP.equals(key) || CapsuleSize.HEIGHT_DP.equals(key))
+            return CapsuleSize.fixedEnabled(values);
         if ("capsule_continuous_corners".equals(key)) return Boolean.TRUE.equals(values.get("capsule_corners_enabled"));
         if ("card_continuous_corners".equals(key)) return Boolean.TRUE.equals(values.get("card_corners_enabled"));
         if (key.startsWith("landscape_") && !key.equals("landscape_follow_portrait")
@@ -302,8 +357,9 @@ public final class SettingsCatalog {
         if ("landscape_shade_collapse_on_open".equals(key) && !Boolean.TRUE.equals(values.get("landscape_shade_keep"))) return false;
         return "keep_paused_music".equals(key) || "media_card_in_shade".equals(key) || "realtime_media_wave".equals(key) || "block_capsule_click_top".equals(key)
                 || "camera_card_expansion".equals(key) || "unbind_status_bar".equals(key) || "capsule_lock_exit".equals(key)
-                || List.of("hide_capsule_stroke","hide_capsule_arrows","capsule_keep_in_foreground","skip_empty_capsule","card_dim_enabled",
-                        "capsule_corners_enabled","card_corners_enabled","capsule_size_enabled","capsule_offset_x_dp","capsule_offset_y_dp",
+                || List.of("hide_capsule_stroke","hide_capsule_arrows","capsule_keep_in_foreground","card_dim_enabled",
+                        "capsule_corners_enabled","card_corners_enabled",CapsuleSize.ENABLED,CapsuleSize.FIXED_ENABLED,
+                        "capsule_offset_x_dp","capsule_offset_y_dp",
                         "capsule_landscape_offset_x_dp","capsule_landscape_offset_y_dp",
                         "selected_card_first", CloudConfig.KEEP_CAPSULE_SELECTION,
                         CardSpacing.SIDE, CardSpacing.GAP, CardSpacing.HORIZONTAL, CardSpacing.VERTICAL).contains(key)
@@ -334,17 +390,45 @@ public final class SettingsCatalog {
                 "应用转场、显示场景、外观与布局",
                 List.of(
                     flag(NAVIGATION_TRANSITION_SECTION, NavigationFollowModule.TRANSITION_OPTIMIZATIONS, "优化应用转场",
-                            "小横条随应用卡片缩放，平滑衔接打开、退出和横滑切换。"),
-                    navigationThreshold(NavigationTransitionMotion.OPEN_START, "打开时开始淡入",
+                            "小横条随卡片缩放。更新模块后需重载系统桌面和系统界面。"),
+                    navigationTimingPercent(NavigationTransitionMotion.OPEN_START, "打开时开始淡入",
                             "卡片达到全屏宽度的此比例时开始显示。", NavigationTransitionMotion.DEFAULT.openStart()),
-                    navigationThreshold(NavigationTransitionMotion.OPEN_END, "打开时完成淡入",
+                    navigationTimingPercent(NavigationTransitionMotion.OPEN_END, "打开时完成淡入",
                             "卡片达到此宽度时，小横条恢复交互态不透明度。", NavigationTransitionMotion.DEFAULT.openEnd()),
-                    navigationThreshold(NavigationTransitionMotion.CLOSE_START, "退出时开始淡出",
+                    navigationCurve(NavigationTransitionMotion.OPEN_CURVE, "打开淡入曲线",
+                            NavigationTransitionMotion.DEFAULT.openFade()),
+                    navigationTimingPercent(NavigationTransitionMotion.OPEN_STRENGTH, "打开曲线强度",
+                            "0% 为线性，100% 使用所选曲线。", NavigationTransitionMotion.DEFAULT.openFade().strength()),
+                    navigationTimingPercent(NavigationTransitionMotion.CLOSE_START, "退出时开始淡出",
                             "卡片缩到全屏宽度的此比例时开始淡出。", NavigationTransitionMotion.DEFAULT.closeStart()),
-                    navigationThreshold(NavigationTransitionMotion.CLOSE_END, "退出时完成淡出",
+                    navigationTimingPercent(NavigationTransitionMotion.CLOSE_END, "退出时完成淡出",
                             "卡片缩到此宽度时，小横条完全淡出。", NavigationTransitionMotion.DEFAULT.closeEnd()),
+                    navigationCurve(NavigationTransitionMotion.CLOSE_CURVE, "退出淡出曲线",
+                            NavigationTransitionMotion.DEFAULT.closeFade()),
+                    navigationTimingPercent(NavigationTransitionMotion.CLOSE_STRENGTH, "退出曲线强度",
+                            "0% 为线性，100% 使用所选曲线。", NavigationTransitionMotion.DEFAULT.closeFade().strength()),
+                    new Item(NAVIGATION_BACK_SECTION, NavigationFollowModule.BACK_MATERIAL, "侧滑返回材质",
+                            "默认沿用原厂半透明样式。完全隐藏仅关闭指示器，侧滑返回仍可使用。",
+                            false, NavigationFollowModule.BACK_MATERIAL, 0, 0, 3, 1, 1, "", null, null),
+                    flag(NAVIGATION_BACK_SECTION, BackGestureAppearance.LIVE_BACKGROUND, "实时更新背景",
+                            "侧滑时持续更新模糊和系统材质的背景。默认关闭。"),
+                    value(NAVIGATION_BACK_SECTION, BackGestureAppearance.BLUR_RADIUS, "模糊半径",
+                            "值越大，指示器下方的画面越模糊。", BackGestureAppearance.BLUR_RADIUS,
+                            BackGestureAppearance.DEFAULT_BLUR_RADIUS, BackGestureAppearance.MIN_BLUR_RADIUS,
+                            BackGestureAppearance.MAX_BLUR_RADIUS, 1, 1, "dp"),
+                    value(NAVIGATION_BACK_SECTION, BackGestureAppearance.BLUR_TINT, "底色强度",
+                            "0% 只显示背景模糊，100% 使用原厂底色浓度。", BackGestureAppearance.BLUR_TINT,
+                            BackGestureAppearance.DEFAULT_TINT, 0, 100, 1, 1, "%"),
+                    value(NAVIGATION_BACK_SECTION, BackGestureAppearance.MATERIAL_RADIUS, "材质模糊强度",
+                            "0% 接近无模糊，100% 使用 ColorOS 系统材质的原厂模糊半径。", BackGestureAppearance.MATERIAL_RADIUS,
+                            100, BackGestureAppearance.MIN_MATERIAL_RADIUS, 100, 1, 1, "%"),
+                    value(NAVIGATION_BACK_SECTION, BackGestureAppearance.MATERIAL_OPACITY, "材质不透明度",
+                            "调节材质层的浓淡，保留返回箭头和描边。", BackGestureAppearance.MATERIAL_OPACITY,
+                            100, 0, 100, 1, 1, "%"),
                     flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.HIDE_HOME_HANDLE, "桌面隐藏小横条",
                             "隐藏桌面的小横条，底部手势仍可使用。"),
+                    flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, "隐藏下拉面板小横条",
+                            "在通知中心和控制中心隐藏小横条。底部上滑手势仍可使用。"),
                     flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.OVERVIEW_IOS, "最近任务隐藏小横条",
                             "隐藏最近任务底部的小横条。需先在「应用转场」开启「上滑时跟随应用」。"),
                     flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.SHOW_LOCKSCREEN_HANDLE, "锁屏界面显示小横条",
@@ -375,6 +459,8 @@ public final class SettingsCatalog {
                             new Visibility(NavigationAppearance.OPACITY_ENABLED, true), null),
                     flag(NAVIGATION_LAYOUT_SECTION, NavigationFollowModule.TRANSPARENT_BACKGROUND, "透明导航栏背景",
                             "手势导航时隐藏系统绘制的底色，露出下方的应用内容。"),
+                    flag(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.LANDSCAPE_SAMPLING, "横屏小横条局部取色",
+                            "横屏应用内按小横条后方的画面判断深浅，可独立于透明背景和底部留白开启。"),
                     flag(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.ENABLED, "自定义导航栏底部留白",
                             "缩小系统为应用预留的底部空间。"),
                     new Item(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.SIZE, "导航栏底部留白",
@@ -382,7 +468,9 @@ public final class SettingsCatalog {
                             false, NavigationBottomInset.SIZE, 0, 0, NavigationBottomInset.MAX_DP, 1, 1, "dp",
                             new Visibility(NavigationBottomInset.ENABLED, true), null)
                 )),
-        new Group("control_center", "控制中心", "磁贴纵向展开、整页滚动与横屏分页过渡", List.of(
+        new Group(ControlCenterConfig.GROUP, "控制中心", "磁贴布局、背景动画与小横条", List.of(
+            flag("面板外观", ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "禁止下拉面板背景缩放",
+                    "打开或切换通知中心、控制中心时，背景保持原大小，仍会模糊。"),
             flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","把下方分页磁贴接成连续行，上下滑动整个控制中心；滚动到底后再次上滑，或从屏幕底部上滑可收起。进入编辑时暂时恢复原厂布局。"),
             flag("磁贴布局","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),
             flag("滑动触感","edge_haptics","滚动到边界时震动","仅磁贴纵向展开时生效。拖动或惯性滑动到顶部、底部时使用系统列表触感；回弹不重复震动，跟随系统触感设置。"),

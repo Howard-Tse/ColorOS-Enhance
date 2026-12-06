@@ -50,9 +50,14 @@ public final class PreferenceSession {
     }
     public synchronized boolean reset() { return replace(resetDefaults); }
     public synchronized Change saveAtRevision(long expected, String key, Object value) {
+        return saveAllAtRevision(expected, Collections.singletonMap(key, value));
+    }
+    public synchronized Change saveAllAtRevision(long expected, Map<String, Object> values) {
         if (!available) return Change.UNCONFIRMED;
         if (expected != revision) return Change.CONFLICT;
-        return save(key,value) ? Change.SAVED : available ? Change.FAILED : Change.UNCONFIRMED;
+        Map<String, Object> next = new HashMap<>(committed);
+        next.putAll(values);
+        return replace(next) ? Change.SAVED : available ? Change.FAILED : Change.UNCONFIRMED;
     }
     public synchronized Change resetAtRevision(long expected) {
         if (!available) return Change.UNCONFIRMED;

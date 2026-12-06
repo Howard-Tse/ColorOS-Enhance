@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import java.lang.ref.WeakReference;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import dev.howard.colorosenhance.diagnostics.SeedlingSdkDiagnostics;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Field;
@@ -84,6 +85,7 @@ final class CloudExtras {
             for(Session session:sessions)if(session.loader==root.getClass().getClassLoader()){existing=session;break;}
             if(existing==null){existing=new Session(root);sessions.add(existing);}
             existing.roots.add(root);
+            if(existing.persistent!=null)existing.persistent.bind(root);
             if(existing.wave!=null)existing.wave.root(root);
             View fake=fakeHost==null?null:(View)Reflect.get(fakeHost,owner);
             if(fake!=null){existing.roots.add(fake);if(existing.wave!=null)existing.wave.root(fake);}
@@ -126,6 +128,7 @@ final class CloudExtras {
         final ArrayList<XposedInterface.HookHandle> hooks=new ArrayList<>();
         NativeCapsuleAppearance appearance;
         NativeCapsuleSize size;
+        NativePersistentCapsule persistent;
         NativeCapsulePosition position;
         NativeCapsuleForeground foreground;
         NativeCardOrder order;
@@ -186,19 +189,30 @@ final class CloudExtras {
                 module.info("Native capsule border/indicator controls installed");
             }catch(ReflectiveOperationException|RuntimeException|LinkageError error){rollback(start);appearance=null;module.error("Capsule appearance controls unavailable; native appearance retained",error);}
             start=hooks.size();
+            try {
+                persistent=new NativePersistentCapsule(module,main,root.getClass(),hooks);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                rollback(start);
+                persistent=null;
+                module.report(DiagnosticPoint.CAPSULE_PERSISTENT, DiagnosticPoint.State.UNSUPPORTED);
+                DiagnosticReporter.failure(DiagnosticPoint.CAPSULE_PERSISTENT,error);
+                module.error("Native empty capsule interface unavailable",error);
+            }
+            start=hooks.size();
             try{
                 size=new NativeCapsuleSize(lookup);
                 hooks.add(module.hook(size.measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     View capsule = (View) chain.getThisObject();
-                    CapsuleSize options = closing ? CapsuleSize.OEM : module.config.capsuleSize();
-                    if (options.original() && !size.tracks(capsule)) return chain.proceed();
+                    if (persistent != null && persistent.owns(capsule)) return chain.proceed();
+                    CapsuleSize configured = closing ? CapsuleSize.OEM : module.config.capsuleSize();
+                    if (configured.original() && !size.tracks(capsule)) return chain.proceed();
                     View previous = size.beginNativeMeasure(capsule);
                     Object result;
                     try { result = chain.proceed(); }
                     finally { size.endNativeMeasure(previous); }
-                    safe(() -> size.afterMeasure(capsule, (int) chain.getArg(0), (int) chain.getArg(1), options,
-                            options.original() || module.notificationCloud == null ? Integer.MAX_VALUE
-                                    : module.notificationCloud.capsuleWidthLimit(capsule)));
+                    safe(() -> size.afterMeasure(capsule, (int) chain.getArg(0), (int) chain.getArg(1), configured,
+                            configured.mode() != CapsuleSize.Mode.PROPORTIONAL || module.notificationCloud == null
+                                    ? Integer.MAX_VALUE : module.notificationCloud.capsuleWidthLimit(capsule)));
                     return result;
                 }));
                 module.info("Native capsule size controls installed");
@@ -254,13 +268,14 @@ final class CloudExtras {
                 for(Method event:new Method[]{cycle.slide,cycle.show})hooks.add(module.hook(event)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                             safe(()->cycle.trace(chain.getThisObject(),event==cycle.slide?"slide":"show",(int)chain.getArg(0),
-                                    (int)chain.getArg(1),(int)chain.getArg(2),(int)chain.getArg(3),module.config.skipEmptyCapsule()));
+                                    (int)chain.getArg(1),(int)chain.getArg(2),(int)chain.getArg(3),skipNativeEmptyCapsule()));
                             return chain.proceed();
                         }));
                 hooks.add(module.hook(cycle.hide).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                    boolean skip=skipNativeEmptyCapsule();
                     safe(()->cycle.trace(chain.getThisObject(),"hide",(int)chain.getArg(0),(int)chain.getArg(1),
-                            (int)chain.getArg(2),(int)chain.getArg(3),module.config.skipEmptyCapsule()));
-                    if(!closing&&module.config.skipEmptyCapsule()){
+                            (int)chain.getArg(2),(int)chain.getArg(3),skip));
+                    if(skip){
                         boolean[] skipped={false};safe(()->skipped[0]=cycle.skip(chain.getThisObject(),(int)chain.getArg(0),
                                 (int)chain.getArg(1),(int)chain.getArg(2),(int)chain.getArg(3),true));
                         if(skipped[0])return null;
@@ -362,6 +377,7 @@ final class CloudExtras {
             catch(ClassNotFoundException missing){lookup.load("a5.q");return true;}
         }
         void refresh(){
+            if(persistent!=null)safe(persistent::refresh);
             if(foreground!=null)safe(foreground::refresh);
             if(dismissal!=null)safe(dismissal::refresh);
             if(size!=null)for(View root:new ArrayList<>(roots))safe(()->size.refresh(root,closing?CapsuleSize.OEM:module.config.capsuleSize()));
@@ -377,12 +393,17 @@ final class CloudExtras {
             if(dim!=null)safe(()->dim.refresh(!closing&&module.config.dimCardBackground(),module.config.extras().dimPercent()));
         }
         boolean belongsTo(ViewGroup view){for(View root:roots)if(root.getParent()==view)return true;return false;}
+        private boolean skipNativeEmptyCapsule() {
+            return !closing && (module.config.skipEmptyCapsule()
+                    || persistent != null && persistent.replacesEmptySlot());
+        }
         private void observeSelection(View view){
             for(View ancestor=view;ancestor!=null;ancestor=ancestor.getParent() instanceof View parent?parent:null)
                 if(ancestor==root){order.selection(view);return;}
         }
         void close(){closing=true;
             SeedlingSdkDiagnostics.detach(loader);
+            if(persistent!=null)safe(persistent::close);
             if(foreground!=null)safe(foreground::refresh);
             if(dismissal!=null)dismissal.close();
             if(order!=null)order.close();if(size!=null)size.close();if(position!=null)position.close();

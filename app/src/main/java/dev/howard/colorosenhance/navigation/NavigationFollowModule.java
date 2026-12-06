@@ -5,6 +5,7 @@ import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import dev.howard.colorosenhance.migration.PackageActivation;
@@ -21,8 +22,10 @@ public final class NavigationFollowModule extends XposedModule {
     public static final String TRANSITION_OPTIMIZATIONS = "transition_optimizations";
     public static final String OVERVIEW_IOS = "overview_ios_style";
     public static final String HIDE_HOME_HANDLE = "hide_handle_on_home";
+    public static final String HIDE_CONTROL_CENTER_HANDLE = "hide_navigation_handle";
     public static final String SHOW_LOCKSCREEN_HANDLE = "show_handle_on_lockscreen";
     public static final String TRANSPARENT_BACKGROUND = "transparent_background";
+    public static final String BACK_MATERIAL = BackGestureAppearance.MODE;
     private static final String SYSTEM_UI = "com.android.systemui";
     private static final String LAUNCHER = "com.android.launcher";
     private boolean systemServer, systemUi, launcher, initialized;
@@ -35,9 +38,15 @@ public final class NavigationFollowModule extends XposedModule {
     private boolean reportedFailure;
     private SharedPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
+    private SharedPreferences.OnSharedPreferenceChangeListener backGestureListener;
+    private volatile BackGestureAppearance backGesture = BackGestureAppearance.ORIGINAL;
+    private SharedPreferences.OnSharedPreferenceChangeListener controlCenterListener;
+    private SharedPreferences legacyControlCenter;
+    private volatile boolean hideControlCenterHandle;
     private NavigationRenderSurface renderSurface;
     private NativeNavigationOverview overview;
     private NativeNavigationInsets insets;
+    private NativeNavigationAppearance appearance;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         if (!PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
@@ -61,14 +70,43 @@ public final class NavigationFollowModule extends XposedModule {
         if (!systemUi || initialized || !param.isFirstPackage() || !SYSTEM_UI.equals(param.getPackageName())) return;
         initialized = true;
         install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_HANDLE);
-        if (new NativeNavigationAppearance(this).install(param.getClassLoader())) {
+        appearance = new NativeNavigationAppearance(this);
+        if (appearance.install(param.getClassLoader())) {
             insets = new NativeNavigationInsets(this);
             insets.install(param.getClassLoader());
         } else DiagnosticReporter.report(DiagnosticPoint.NAVIGATION_INSET, DiagnosticPoint.State.UNSUPPORTED);
         new NativeNavigationBackground(this).install(param.getClassLoader());
+        observeBackGesture();
+        NativeBackGestureMaterial.install(this, param.getClassLoader(), () -> backGesture);
+    }
+
+    private void observeBackGesture() {
+        try {
+            SharedPreferences appearance = getRemotePreferences(GROUP);
+            backGestureListener = (prefs, key) -> {
+                if (key != null && !BackGestureAppearance.isPreference(key)) return;
+                try {
+                    backGesture = BackGestureAppearance.from(prefs.getAll());
+                } catch (RuntimeException unavailable) {
+                    backGesture = BackGestureAppearance.ORIGINAL;
+                }
+            };
+            appearance.registerOnSharedPreferenceChangeListener(backGestureListener);
+            backGestureListener.onSharedPreferenceChanged(appearance, null);
+        } catch (RuntimeException unavailable) {
+            log(Log.WARN, "COSNavigation", "Side back appearance preferences unavailable", unavailable);
+        }
     }
 
     boolean canSampleHandle(View view) { return insets != null && insets.canSample(view); }
+
+    View renderedHandle() { return overview == null ? null : overview.renderedHandle(); }
+
+    int transitionHandleWidth(View view, boolean landscape) {
+        return appearance == null ? view.getWidth() : appearance.transitionWidth(view, landscape);
+    }
+
+    void suspendHandleSample(View view) { if (insets != null) insets.suspendSample(view); }
 
     boolean isHandleSamplingStable(View view) {
         return overview == null || overview.isHandleSamplingStable(view);
@@ -96,7 +134,10 @@ public final class NavigationFollowModule extends XposedModule {
         var hooks = new ArrayList<HookHandle>();
         try {
             preferences = getRemotePreferences(GROUP);
-            listener = (prefs, key) -> refresh(point);
+            listener = (prefs, key) -> {
+                if (systemUi && (key == null || HIDE_CONTROL_CENTER_HANDLE.equals(key))) refreshControlCenterHandle();
+                refresh(point);
+            };
             preferences.registerOnSharedPreferenceChangeListener(listener);
             if (systemServer) installWindowPolicy(loader, hooks);
             else if (launcher) {
@@ -217,7 +258,9 @@ public final class NavigationFollowModule extends XposedModule {
         if (hooks.isEmpty()) throw new NoSuchMethodException("ColorOS gesture handle animator");
         renderSurface = NavigationRenderSurface.install(this, loader, hooks, () -> enabled);
         overview = NativeNavigationOverview.install(this, loader, handle, hooks, () -> enabled, () -> iosOverview,
-                () -> hideHomeHandle, () -> showLockscreenHandle, this::transitionOptimizationsEnabled);
+                () -> hideHomeHandle, () -> showLockscreenHandle, this::transitionOptimizationsEnabled,
+                () -> hideControlCenterHandle);
+        if (overview != null) observeControlCenter();
         for (String anonymous : new String[]{"$1", "$2"}) {
             try {
                 Class<?> listenerType = Class.forName(handle.getName() + anonymous, false, loader);
@@ -226,6 +269,32 @@ public final class NavigationFollowModule extends XposedModule {
                 // The callback can have a different generated name on another firmware.
             }
         }
+    }
+
+    private void observeControlCenter() {
+        try {
+            legacyControlCenter = getRemotePreferences(ControlCenterConfig.GROUP);
+            controlCenterListener = (prefs, key) -> {
+                if (key == null || HIDE_CONTROL_CENTER_HANDLE.equals(key)) refreshControlCenterHandle();
+            };
+            legacyControlCenter.registerOnSharedPreferenceChangeListener(controlCenterListener);
+        } catch (RuntimeException unavailable) {
+            log(Log.WARN, "COSNavigation", "Control center handle preferences unavailable", unavailable);
+        }
+        refreshControlCenterHandle();
+    }
+
+    private void refreshControlCenterHandle() {
+        boolean next = false;
+        try {
+            if (preferences.contains(HIDE_CONTROL_CENTER_HANDLE))
+                next = preferences.getBoolean(HIDE_CONTROL_CENTER_HANDLE, false);
+            else if (legacyControlCenter != null)
+                next = legacyControlCenter.getBoolean(HIDE_CONTROL_CENTER_HANDLE, false);
+        } catch (RuntimeException ignored) { }
+        if (hideControlCenterHandle == next) return;
+        hideControlCenterHandle = next;
+        if (overview != null) overview.refreshPanelVisibility();
     }
 
     private void installHandleMotionHook(ClassLoader loader, ArrayList<HookHandle> hooks, Class<?> controller,

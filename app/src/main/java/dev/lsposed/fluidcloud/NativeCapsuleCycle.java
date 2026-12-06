@@ -101,6 +101,7 @@ final class NativeCapsuleCycle {
         Object model=Reflect.get(owner,helper);List<?> data=(List<?>)Reflect.get(items,model);
         if(data==null||next!=data.size())return false;
         int target=target(data.size(),current,gesture);if(target<0)return false;
-        Reflect.call(slide,helper,current,target,direction,gesture);return true;
+        if (target != current) Reflect.call(slide,helper,current,target,direction,gesture);
+        return true;
     }
 }

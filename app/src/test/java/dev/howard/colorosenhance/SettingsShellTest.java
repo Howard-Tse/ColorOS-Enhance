@@ -37,8 +37,8 @@ public class SettingsShellTest {
     }
     @Test public void featureCategoriesContainEveryIndependentGroupOnce(){
         var categories=new java.util.ArrayList<>(SettingsLayout.DISPLAY_GROUPS);categories.addAll(SettingsLayout.SYSTEM_GROUPS);
-        assertEquals(SettingsCatalog.GROUPS.size(),categories.size());
-        assertEquals(SettingsCatalog.GROUPS.stream().map(SettingsCatalog.Group::key).collect(java.util.stream.Collectors.toSet()),Set.copyOf(categories));
+        var groups = categories.stream().map(SettingsLayout::group).collect(java.util.stream.Collectors.toSet());
+        assertEquals(SettingsCatalog.GROUPS.stream().map(SettingsCatalog.Group::key).collect(java.util.stream.Collectors.toSet()),groups);
         assertEquals(categories.size(),new HashSet<>(categories).size());
     }
     @Test public void nestedPagesReachHomeWithoutCyclesAndKeepOriginalPreferenceGroups(){

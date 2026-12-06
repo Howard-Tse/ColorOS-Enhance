@@ -2,21 +2,68 @@ package dev.lsposed.fluidcloud;
 
 import java.util.Map;
 
-/** Native viewport proportions; provider pixels keep their aspect ratio. */
-public record CapsuleSize(boolean enabled, int widthPercent, int heightPercent) {
-    static final CapsuleSize OEM = new CapsuleSize(false, 100, 100);
+/** Selects one sizing mode for the native capsule viewport. */
+public record CapsuleSize(Mode mode, int width, int height) {
+    public enum Mode { NATIVE, PROPORTIONAL, FIXED }
+    public static final String ENABLED = "capsule_size_enabled";
+    public static final String FIXED_ENABLED = "capsule_fixed_size_enabled";
+    public static final String WIDTH_PERCENT = "capsule_width_percent";
+    public static final String HEIGHT_PERCENT = "capsule_height_percent";
+    public static final String WIDTH_DP = "capsule_fixed_width_dp";
+    public static final String HEIGHT_DP = "capsule_fixed_height_dp";
+    public static final int MIN_PERCENT = 50, MAX_PERCENT = 200;
+    public static final int DEFAULT_WIDTH_DP = 144, MIN_WIDTH_DP = 48, MAX_WIDTH_DP = 320;
+    public static final int DEFAULT_HEIGHT_DP = 28, MIN_HEIGHT_DP = 16, MAX_HEIGHT_DP = 48;
+    static final CapsuleSize OEM = new CapsuleSize(Mode.NATIVE, 100, 100);
+
+    public CapsuleSize(boolean enabled, int widthPercent, int heightPercent) {
+        this(enabled ? Mode.PROPORTIONAL : Mode.NATIVE, widthPercent, heightPercent);
+    }
+
     public CapsuleSize {
-        widthPercent = Math.max(50, Math.min(200, widthPercent));
-        heightPercent = Math.max(50, Math.min(200, heightPercent));
+        width = mode == Mode.FIXED ? clamp(width, MIN_WIDTH_DP, MAX_WIDTH_DP) : clamp(width, MIN_PERCENT, MAX_PERCENT);
+        height = mode == Mode.FIXED ? clamp(height, MIN_HEIGHT_DP, MAX_HEIGHT_DP) : clamp(height, MIN_PERCENT, MAX_PERCENT);
     }
+
     static CapsuleSize from(Map<String, ?> values) {
-        return new CapsuleSize(Boolean.TRUE.equals(values.get("capsule_size_enabled")),
-                values.get("capsule_width_percent") instanceof Integer value ? value : 100,
-                values.get("capsule_height_percent") instanceof Integer value ? value : 100);
+        if (fixedEnabled(values)) return new CapsuleSize(Mode.FIXED, number(values, WIDTH_DP, DEFAULT_WIDTH_DP),
+                number(values, HEIGHT_DP, DEFAULT_HEIGHT_DP));
+        if (proportionsEnabled(values)) return new CapsuleSize(Mode.PROPORTIONAL, number(values, WIDTH_PERCENT, 100),
+                number(values, HEIGHT_PERCENT, 100));
+        return OEM;
     }
-    boolean original() { return !enabled || widthPercent == 100 && heightPercent == 100; }
-    static int dimension(int nativeValue, int percent, int maximum) {
+
+    public static boolean fixedEnabled(Map<String, ?> values) {
+        return Boolean.TRUE.equals(values.get(FIXED_ENABLED));
+    }
+
+    public static boolean proportionsEnabled(Map<String, ?> values) {
+        return !fixedEnabled(values) && Boolean.TRUE.equals(values.get(ENABLED));
+    }
+
+    private static int number(Map<String, ?> values, String key, int fallback) {
+        return values.get(key) instanceof Integer value ? value : fallback;
+    }
+
+    private static int clamp(int value, int minimum, int maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
+    }
+
+    boolean original() {
+        return mode == Mode.NATIVE || mode == Mode.PROPORTIONAL && width == 100 && height == 100;
+    }
+
+    int widthPx(int nativeWidth, float density, int limit) {
+        return resolve(nativeWidth, width, density, limit);
+    }
+
+    int heightPx(int nativeHeight, float density, int limit) {
+        return resolve(nativeHeight, height, density, limit);
+    }
+
+    private int resolve(int nativeValue, int amount, float density, int limit) {
         if (nativeValue <= 0) return nativeValue;
-        return Math.max(1, Math.min(Math.max(nativeValue, maximum), Math.round(nativeValue * percent / 100f)));
+        float pixels = mode == Mode.FIXED ? amount * density : nativeValue * amount / 100f;
+        return Math.min(limit, Math.max(1, Math.round(pixels)));
     }
 }

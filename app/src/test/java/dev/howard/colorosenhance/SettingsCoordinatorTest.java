@@ -8,6 +8,37 @@ public class SettingsCoordinatorTest {
     private final Source source = new Source();
     private final SettingsCoordinator coordinator = new SettingsCoordinator(() -> source, () -> {});
 
+    @Test public void capsuleSizeSwitchesAreMutuallyExclusiveAndKeepBothSetsOfDimensions() {
+        var store = source.store("cloud");
+        store.data.put("capsule_size_enabled", true);
+        store.data.put("capsule_width_percent", 135);
+        store.data.put("capsule_fixed_width_dp", 160);
+        var state = coordinator.read("cloud");
+        var fixed = coordinator.write("cloud", "capsule_fixed_size_enabled", true, state.revision());
+        assertEquals("ok", fixed.status());
+        assertEquals(1, store.writes);
+        assertEquals(false, fixed.state().values().get("capsule_size_enabled"));
+        assertEquals(true, fixed.state().values().get("capsule_fixed_size_enabled"));
+        assertEquals("conflict", coordinator.write("cloud", "capsule_size_enabled", true, state.revision()).status());
+        var percent = coordinator.write("cloud", "capsule_size_enabled", true, fixed.state().revision());
+        assertEquals("ok", percent.status());
+        assertEquals(2, store.writes);
+        assertEquals(true, percent.state().values().get("capsule_size_enabled"));
+        assertEquals(false, percent.state().values().get("capsule_fixed_size_enabled"));
+        assertEquals(135, percent.state().values().get("capsule_width_percent"));
+        assertEquals(160, percent.state().values().get("capsule_fixed_width_dp"));
+    }
+
+    @Test public void movedControlCenterHandleKeepsExistingChoiceAndResetsToNative() {
+        String key = dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
+        source.store("control_center").data.put(key, true);
+        var state = coordinator.read("navigation");
+        assertEquals(true, state.values().get(key));
+        assertEquals("ok", coordinator.reset("navigation", state.revision()).status());
+        source.identity = new Object();
+        assertEquals(false, coordinator.read("navigation").values().get(key));
+    }
+
     @Test public void twoFrontendsShareAcknowledgedValuesAndRejectStaleWrite() {
         PreferenceSession a = coordinator.session("battery");
         assertNotNull("Shared configuration owner must exist", a);
@@ -94,6 +125,31 @@ public class SettingsCoordinatorTest {
         assertFalse(width.visible(coordinator.read(group).values()));
         assertEquals(Boolean.TRUE, coordinator.read(group).values().get(optimize));
         assertEquals("invalid", coordinator.write(group, start, 55, coordinator.read(group).revision()).status());
+    }
+
+    @Test public void navigationFadeStrengthsAreIndependentAndLinearKeepsTheSavedStrength() {
+        String group = dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP;
+        String optimize = dev.howard.colorosenhance.navigation.NavigationFollowModule.TRANSITION_OPTIMIZATIONS;
+        String openCurve = dev.howard.colorosenhance.navigation.NavigationTransitionMotion.OPEN_CURVE;
+        String closeCurve = dev.howard.colorosenhance.navigation.NavigationTransitionMotion.CLOSE_CURVE;
+        String openStrength = dev.howard.colorosenhance.navigation.NavigationTransitionMotion.OPEN_STRENGTH;
+        String closeStrength = dev.howard.colorosenhance.navigation.NavigationTransitionMotion.CLOSE_STRENGTH;
+        assertEquals("invalid", coordinator.write(group, openCurve, 2, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, "enabled", true, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, optimize, true, coordinator.read(group).revision()).status());
+
+        assertEquals("invalid", coordinator.write(group, openCurve, 4, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, openStrength, 25, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, openCurve, 0, coordinator.read(group).revision()).status());
+        assertEquals("invalid", coordinator.write(group, openStrength, 95, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, closeCurve, 3, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, closeStrength, 60, coordinator.read(group).revision()).status());
+        assertEquals("ok", coordinator.write(group, openCurve, 2, coordinator.read(group).revision()).status());
+        var motion = dev.howard.colorosenhance.navigation.NavigationTransitionMotion.from(coordinator.read(group).values());
+        assertEquals(25, motion.openFade().strength());
+        assertEquals(60, motion.closeFade().strength());
+        assertEquals(2, motion.openFade().preset().ordinal());
+        assertEquals(3, motion.closeFade().preset().ordinal());
     }
 
     @Test public void transparentNavigationBackgroundIsOffByDefaultAndIndependentOfHandleSettings() {

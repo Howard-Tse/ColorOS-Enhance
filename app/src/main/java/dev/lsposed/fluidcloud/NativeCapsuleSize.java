@@ -71,8 +71,9 @@ final class NativeCapsuleSize {
         int id = view.getResources().getIdentifier("status_bar_height", "dimen", "android");
         if (id != 0) heightLimit = Math.max(h, view.getResources().getDimensionPixelSize(id));
         heightLimit = Math.min(heightLimit, limit(heightSpec, heightLimit));
-        int width = resized(w, size.widthPercent(), widthLimit);
-        int height = resized(h, size.heightPercent(), heightLimit);
+        float density = view.getResources().getDisplayMetrics().density;
+        int width = size.widthPx(w, density, widthLimit);
+        int height = size.heightPx(h, density, heightLimit);
         if (views.put(view, new Size(size, widthLimit, height)) == null) view.addOnLayoutChangeListener(layout);
         Reflect.call(measured, view, width | (view.getMeasuredWidthAndState() & View.MEASURED_STATE_MASK),
                 height | (view.getMeasuredHeightAndState() & View.MEASURED_STATE_MASK));
@@ -88,10 +89,6 @@ final class NativeCapsuleSize {
 
     private static int limit(int spec, int fallback) {
         return View.MeasureSpec.getMode(spec) == View.MeasureSpec.UNSPECIFIED ? fallback : View.MeasureSpec.getSize(spec);
-    }
-
-    private static int resized(int nativeSize, int percent, int limit) {
-        return Math.min(limit, CapsuleSize.dimension(nativeSize, percent, limit));
     }
 
     private boolean canReflow(View view) {
@@ -231,7 +228,8 @@ final class NativeCapsuleSize {
             vertical += inset.vertical();
             child = parent;
         }
-        int width = resized(template.getMeasuredWidth() + horizontal, size.options().widthPercent(), size.widthLimit());
+        int width = size.options().widthPx(template.getMeasuredWidth() + horizontal,
+                owner.getResources().getDisplayMetrics().density, size.widthLimit());
         probed.put(owner, new WeakReference<>(template));
         return new int[]{exact(width - horizontal), exact(size.height() - vertical)};
     }

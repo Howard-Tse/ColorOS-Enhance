@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.navigation;
 
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.content.res.Configuration;
 import android.view.Gravity;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -93,5 +94,17 @@ public class NavigationBottomInsetTest {
         assertFalse(slider.visible(Map.of()));
         assertTrue(slider.visible(Map.of(NavigationBottomInset.ENABLED, true)));
         assertFalse(slider.visible(Map.of(NavigationBottomInset.ENABLED, false)));
+    }
+
+    @Test public void localLandscapeSamplingCanWorkWithoutChangingTheAppInset() {
+        assertTrue(NativeNavigationInsets.useLocalSample(false, true, Configuration.ORIENTATION_LANDSCAPE));
+        assertFalse(NativeNavigationInsets.useLocalSample(false, false, Configuration.ORIENTATION_LANDSCAPE));
+        assertFalse(NativeNavigationInsets.useLocalSample(false, true, Configuration.ORIENTATION_PORTRAIT));
+        assertTrue(NativeNavigationInsets.useLocalSample(true, false, Configuration.ORIENTATION_PORTRAIT));
+        var toggle = SettingsCatalog.find("navigation").items().stream()
+                .filter(item -> item.key().equals(NavigationBottomInset.LANDSCAPE_SAMPLING))
+                .findFirst().orElseThrow();
+        assertFalse(toggle.defaultFlag());
+        assertTrue(toggle.visible(Map.of()));
     }
 }

@@ -222,6 +222,39 @@ public class NavigationAppearanceTest {
         assertEquals(Boolean.TRUE, NavigationAppearance.renderedFooterTone(sample));
     }
 
+    @Test public void consecutiveDarkFooterSamplesInformTheNextOpening() {
+        var cache = new NavigationLaunchFooterTone.WarmCache();
+        var activity = new android.content.ComponentName("com.android.settings", ".Settings");
+        var key = new NavigationLaunchFooterTone.WarmCache.Key(14, activity, 32, 32, 0);
+        assertFalse(cache.observe(key, null, false, 100));
+        assertNull(cache.get(key, 110));
+        assertTrue(cache.observe(key, false, false, 200));
+        assertEquals(Boolean.FALSE, cache.get(key, 220));
+
+        assertFalse(cache.observe(key, false, true, 300));
+        assertEquals(Boolean.FALSE, cache.get(key, 310));
+        assertTrue(cache.observe(key, true, true, 400));
+        assertEquals(Boolean.TRUE, cache.get(key, 410));
+        assertNull(cache.get(key, 60_401));
+    }
+
+    @Test public void warmFooterToneBelongsToTheExactTaskActivityThemeAndRotation() {
+        var cache = new NavigationLaunchFooterTone.WarmCache();
+        var activity = new android.content.ComponentName("com.android.settings", ".Settings");
+        var another = new android.content.ComponentName("com.android.settings", ".Apps");
+        var key = new NavigationLaunchFooterTone.WarmCache.Key(14, activity, 32, 32, 0);
+        assertTrue(cache.observe(key, false, false, 200));
+        for (var other : java.util.List.of(
+                new NavigationLaunchFooterTone.WarmCache.Key(15, activity, 32, 32, 0),
+                new NavigationLaunchFooterTone.WarmCache.Key(14, another, 32, 32, 0),
+                new NavigationLaunchFooterTone.WarmCache.Key(14, activity, 16, 32, 0),
+                new NavigationLaunchFooterTone.WarmCache.Key(14, activity, 32, 16, 0),
+                new NavigationLaunchFooterTone.WarmCache.Key(14, activity, 32, 32, 1))) {
+            assertNull(cache.get(other, 220));
+        }
+        assertEquals(Boolean.FALSE, cache.get(key, 220));
+    }
+
     @Test public void liveFooterUsesTheHandleAreaInTaskCoordinates() {
         var task = new android.graphics.Rect(0, 100, 1272, 2772);
         var handle = new android.graphics.Rect(394, 2638, 877, 2780);

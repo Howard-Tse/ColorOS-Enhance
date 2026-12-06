@@ -47,7 +47,7 @@ final class AndroidMediaWavePcm {
             // established Visualizer API, without a firmware/version-name guess.
             if ((int) Reflect.call(get, effect, 2, value) != 1) return null;
             int latency = value[0];
-            if (latency < 0 || latency > 3000) return null;
+            if (latency < 0 || latency > MediaWaveCapture.MAX_ALIGNMENT_MS) return null;
             restoreLatency = latency;
             if (!effect.hasControl()) throw new MediaWaveCapture.NotReady("Visualizer control changed");
             configured = true;

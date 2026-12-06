@@ -55,9 +55,21 @@ public class ControlCenterLayoutTest {
     @Test public void bothSettingsFrontendsUseTheNewIndependentCatalogGroup(){
         var group=dev.howard.colorosenhance.SettingsCatalog.find(ControlCenterConfig.GROUP);assertNotNull(group);
         assertEquals("启用控制中心增强",dev.howard.colorosenhance.SettingsCatalog.masterTitle(group));
-        for(String key:List.of("enabled","vertical_portrait","vertical_landscape","fade_landscape","edge_haptics"))
+        for(String key:List.of("enabled","vertical_portrait","vertical_landscape","fade_landscape","edge_haptics",
+                ControlCenterConfig.DISABLE_BACKGROUND_ZOOM))
             assertTrue(dev.howard.colorosenhance.SettingsCoordinator.validValue(ControlCenterConfig.GROUP,key,true));
         var fade=group.items().stream().filter(item->item.key().equals("fade_landscape")).findFirst().orElseThrow();
         assertTrue(fade.visible(Map.of()));assertFalse(fade.visible(Map.of("vertical_landscape",true)));
+    }
+    @Test public void disablingBackgroundZoomAppliesWhileEitherShadePanelIsExpanded() {
+        assertFalse(ControlCenterConfig.from(Map.of("enabled", true)).disableBackgroundZoom());
+        assertTrue(ControlCenterConfig.from(Map.of(ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, true)).disableBackgroundZoom());
+        assertTrue(ControlCenterConfig.from(Map.of("enabled", true,
+                ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, true)).disableBackgroundZoom());
+        assertFalse(ControlCenterBackground.hasExpandedPanel(0f, 0f));
+        assertTrue(ControlCenterBackground.hasExpandedPanel(0f, .3f));
+        assertTrue(ControlCenterBackground.hasExpandedPanel(.3f, 0f));
+        assertTrue(ControlCenterBackground.hasExpandedPanel(.3f, .7f));
+        assertTrue(ControlCenterBackground.hasExpandedPanel(.7f, .3f));
     }
 }

@@ -8,7 +8,8 @@ public final class ScopeRestarter {
     public enum Action {
         STANDARD("systemui","phone","settings"),
         ALL("engine","systemui","phone","settings"),
-        SYSTEM_UI("systemui"), PHONE("phone"), AOD("engine","systemui"), SETTINGS("settings"), REBOOT("reboot");
+        SYSTEM_UI("systemui"), NAVIGATION("launcher","systemui"), PHONE("phone"),
+        AOD("engine","systemui"), SETTINGS("settings"), REBOOT("reboot");
 
         private final List<String> targets;
         Action(String... targets) { this.targets=List.of(targets); }
@@ -24,10 +25,12 @@ public final class ScopeRestarter {
             return page == null ? List.of(REBOOT, ALL) : List.of(REBOOT, page, ALL);
         }
         public static Action forPage(String route) {
+            if (SettingsLayout.SIDE_BACK.equals(route)) return SYSTEM_UI;
             String feature = route == null ? "" : SettingsLayout.group(route);
             if (feature == null) return null;
             return switch (feature) {
-                case "cloud", "battery", "icons", "control_center", "navigation" -> SYSTEM_UI;
+                case "cloud", "battery", "icons", "control_center" -> SYSTEM_UI;
+                case "navigation" -> NAVIGATION;
                 case "aod" -> AOD;
                 case "sim" -> PHONE;
                 case "integration" -> SETTINGS;
@@ -37,6 +40,7 @@ public final class ScopeRestarter {
         public String confirmation() {
             if(this==REBOOT) return "手机将完整重启。请先保存工作并结束通话，重启后可能需要输入 SIM PIN。\n\n首次执行需在 KernelSU 中授权 root。";
             String text = "将重启"+String.join("、",targets.stream().map(ScopeRestarter::title).toList())+"。";
+            if (targets.contains("launcher")) text += "桌面和最近任务会短暂重新加载。";
             if (targets.contains("systemui")) text += "状态栏和锁屏会短暂重新加载。";
             if (targets.contains("phone")) text += "电话和移动网络可能暂时中断，请先结束通话。";
             if (targets.contains("engine")) text += "多彩引擎由系统按需重新启动。";
@@ -66,7 +70,7 @@ public final class ScopeRestarter {
     }
     public static String title(String target) {
         return switch(target) { case "systemui" -> "系统界面"; case "phone" -> "电话服务"; case "settings" -> "设置";
-            case "engine" -> "多彩引擎"; case "reboot" -> "手机"; default -> "作用域"; };
+            case "launcher" -> "系统桌面"; case "engine" -> "多彩引擎"; case "reboot" -> "手机"; default -> "作用域"; };
     }
     public static Outcome restart(File cache,String script,int userId) {
         return restart(cache,script,userId,Action.STANDARD);

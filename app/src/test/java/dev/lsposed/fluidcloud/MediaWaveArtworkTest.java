@@ -37,7 +37,7 @@ public class MediaWaveArtworkTest {
         assertNull(transition.displayed());
     }
 
-    @Test public void blackArtworkUsesTheReferenceFloorAndStillFollowsDrawableFade() {
+    @Test public void blackArtworkIsReadableAndStillFollowsDrawableFade() {
         var cover = Bitmap.createBitmap(new int[]{Color.BLACK}, 1, 1, Bitmap.Config.ARGB_8888);
         Bitmap texture = MediaWaveArtwork.prepare(cover);
         var surface = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
@@ -48,13 +48,13 @@ public class MediaWaveArtworkTest {
         surface.eraseColor(Color.BLACK);
         paint.setAlpha(255);
         canvas.drawRect(0, 0, 1, 1, paint);
-        int steady = Color.red(surface.getPixel(0, 0));
-        assertEquals(20, steady);
+        float steady = Color.luminance(surface.getPixel(0, 0));
+        assertTrue(steady >= .10f);
 
         surface.eraseColor(Color.BLACK);
         paint.setAlpha(128);
         canvas.drawRect(0, 0, 1, 1, paint);
-        int fading = Color.red(surface.getPixel(0, 0));
+        float fading = Color.luminance(surface.getPixel(0, 0));
         assertTrue(fading > 0 && fading < steady);
 
         surface.eraseColor(Color.BLACK);
@@ -63,10 +63,22 @@ public class MediaWaveArtworkTest {
         assertEquals(Color.BLACK, surface.getPixel(0, 0));
     }
 
-    @Test public void safetyFloorKeepsChannelsAboveItAndSkipsEmptyArtwork() {
+    @Test public void darkBlueArtworkStaysBlueAndBrightArtworkRetainsItsColor() {
         var cover = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-        cover.eraseColor(Color.rgb(7, 51, 230));
-        assertEquals(Color.rgb(20, 51, 230), MediaWaveArtwork.prepare(cover).getPixel(48, 48));
+        cover.eraseColor(Color.rgb(20, 22, 36));
+        int blue = MediaWaveArtwork.prepare(cover).getPixel(48, 48);
+        assertTrue(Color.luminance(blue) >= .10f);
+        assertTrue(Color.blue(blue) > Color.green(blue) && Color.green(blue) > Color.red(blue));
+        cover.eraseColor(Color.rgb(7, 170, 230));
+        assertEquals(Color.rgb(20, 170, 230), MediaWaveArtwork.prepare(cover).getPixel(48, 48));
+    }
+
+    @Test public void shadowLiftPreservesArtworkOpacityAndSkipsEmptyArtwork() {
+        var cover = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        cover.eraseColor(Color.argb(160, 25, 28, 50));
+        int corrected = MediaWaveArtwork.prepare(cover).getPixel(48, 48);
+        assertEquals(160, Color.alpha(corrected));
+        assertTrue(Color.blue(corrected) > Color.red(corrected));
         cover.eraseColor(Color.TRANSPARENT);
         assertNull(MediaWaveArtwork.prepare(cover));
     }
@@ -81,9 +93,10 @@ public class MediaWaveArtworkTest {
         int left = artwork.getPixel(0, middleY);
         int right = artwork.getPixel(artwork.getWidth() - 1, middleY);
         int seam = artwork.getPixel(artwork.getWidth() / 2, middleY);
-        assertEquals(Color.rgb(255, 20, 20), left);
-        assertEquals(Color.rgb(20, 20, 255), right);
-        assertEquals(Color.rgb(122, 20, 130), seam);
+        assertTrue(Color.red(left) > Color.red(seam));
+        assertTrue(Color.blue(right) > Color.blue(seam));
+        assertTrue(Color.red(seam) > Color.red(right));
+        assertTrue(Color.blue(seam) > Color.blue(left));
         assertFalse(cover.isRecycled());
     }
 

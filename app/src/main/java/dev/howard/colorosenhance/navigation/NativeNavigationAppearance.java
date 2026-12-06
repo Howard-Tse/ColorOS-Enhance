@@ -30,6 +30,7 @@ final class NativeNavigationAppearance {
     private final Map<View, Handle> handles = new WeakHashMap<>();
     private final Paint paint = new Paint();
     private NavigationAppearance style = NavigationAppearance.from(Map.of());
+    private Field portraitWidth, landscapeWidth;
     private boolean observed, failed, opacityEvents;
     private final Runnable reload = this::reload;
     private record Snapshot(View view, float tone, boolean restingShape) { }
@@ -146,6 +147,10 @@ final class NativeNavigationAppearance {
             prefs = module.getRemotePreferences(NavigationFollowModule.GROUP);
             Class<?> handle = Class.forName("com.oplus.systemui.navigationbar.gesture.sidegesture.OplusNavigationHandle",
                     false, loader);
+            try {
+                portraitWidth = NavigationFollowModule.field(handle, "mPortraitWidth", int.class);
+                landscapeWidth = NavigationFollowModule.field(handle, "mLandscapeWidth", int.class);
+            } catch (NoSuchFieldException unavailable) { }
             Method layout = NavigationFollowModule.method(handle, "onLayout", void.class, boolean.class,
                     int.class, int.class, int.class, int.class);
             Method vertical = NavigationFollowModule.method(handle, "setVertical", void.class, boolean.class);
@@ -196,8 +201,9 @@ final class NativeNavigationAppearance {
                     }
                     catch (IllegalAccessException error) { deferFailure(error); }
                 }
-                if (!snapshotDraw && !failed && main.getLooper().isCurrentThread() && module.canSampleHandle(view)) {
-                    try {
+                if (!snapshotDraw && !failed && main.getLooper().isCurrentThread()) {
+                    if (!module.canSampleHandle(view)) module.suspendHandleSample(view);
+                    else try {
                         int base = height.getInt(view);
                         if (base > 0 && press.getFloat(view) == 0f) {
                             var shape = style.shape(view.getWidth(), view.getHeight(), base, base,
@@ -270,6 +276,17 @@ final class NativeNavigationAppearance {
             module.log(Log.WARN, "COSNavigation", "Navigation appearance interface unavailable", error);
             return false;
         }
+    }
+
+    int transitionWidth(View view, boolean landscape) {
+        Field width = landscape ? landscapeWidth : portraitWidth;
+        if (!failed && width != null && width.getDeclaringClass().isInstance(view)) {
+            try {
+                int stock = width.getInt(view);
+                if (stock > 0) return style.styledWidth(stock);
+            } catch (IllegalAccessException unavailable) { }
+        }
+        return view.getWidth();
     }
 
     private void installOpacityEvents(Class<?> handle, ArrayList<XposedInterface.HookHandle> hooks) {

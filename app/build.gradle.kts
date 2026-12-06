@@ -22,8 +22,8 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 87
-        versionName = "1.33.3"
+        versionCode = 88
+        versionName = "1.33.4"
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
         buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")
         manifestPlaceholders["publicApplicationId"] = publicApplicationId
@@ -61,7 +61,9 @@ android {
     lint { abortOnError = true }
 }
 dependencies {
-    compileOnly("io.github.libxposed:api:102.0.0")
+    val xposedApi = "io.github.libxposed:api:102.0.0"
+    compileOnly(xposedApi)
+    testRuntimeOnly(xposedApi)
     implementation("io.github.libxposed:service:102.0.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.activity:activity-compose:1.13.0")

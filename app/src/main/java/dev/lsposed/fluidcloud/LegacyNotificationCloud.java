@@ -182,10 +182,13 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     @Override public boolean available() { return true; }
     @Override public int capsuleWidthLimit(View view) {
         int maximum = feature.capsuleMaxDp();
-        if (maximum <= 0 || !feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return Integer.MAX_VALUE;
-        Object shown = Reflect.call(viewItem, view);
-        if (shown == null || !projections.containsKey(Reflect.get(viewKey, shown))) return Integer.MAX_VALUE;
+        if (maximum <= 0 || !isConvertedCapsule(view)) return Integer.MAX_VALUE;
         return Math.round(Math.max(48, maximum) * view.getResources().getDisplayMetrics().density);
+    }
+    private boolean isConvertedCapsule(View view) {
+        if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return false;
+        Object shown = Reflect.call(viewItem, view);
+        return shown != null && projections.containsKey(Reflect.get(viewKey, shown));
     }
     @Override public boolean open(String key) { return NativeNotificationCloud.openWithActivityStarter(feature, host, key); }
     @Override public void closeCard(Runnable continuation) {

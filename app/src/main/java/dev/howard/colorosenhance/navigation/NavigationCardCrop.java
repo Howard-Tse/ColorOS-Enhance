@@ -4,6 +4,7 @@ import android.app.ActivityManager.RunningTaskInfo;
 import android.content.SharedPreferences;
 import android.graphics.Matrix;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,8 +17,10 @@ import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -47,6 +50,7 @@ final class NavigationCardCrop {
     private final HashMap<Integer, Anchor> taskOwners = new HashMap<>();
     private final AnimationTargets openingTargets = new AnimationTargets();
     private final AnimationTargets returnTargets = new AnimationTargets();
+    private final HashMap<Integer, PendingLeash> pendingWrapperLayers = new HashMap<>();
     private final ThreadLocal<HashMap<Integer, SurfaceControl>> recentsTargets = new ThreadLocal<>();
     private NavigationQuickSwitchPreview quickSwitchPreview;
 
@@ -56,25 +60,89 @@ final class NavigationCardCrop {
 
     private static final class AnimationTargets {
         final HashMap<Integer, Anchor> anchors = new HashMap<>();
-        final HashMap<Integer, WeakReference<SurfaceControl>> leashes = new HashMap<>();
+        final HashMap<Integer, PendingLeash> leashes = new HashMap<>();
+    }
+
+    private static final class PendingLeash {
+        final WeakReference<SurfaceControl> surface;
+        final int wrapperLayer;
+        float scaleX = Float.NaN, scaleY = Float.NaN;
+        RectF crop;
+
+        PendingLeash(SurfaceControl surface, int wrapperLayer) {
+            this.surface = new WeakReference<>(surface);
+            this.wrapperLayer = wrapperLayer;
+        }
+    }
+
+    record LauncherTarget(Constructor<?> constructor, Method toFrameworkTarget) {
+        static LauncherTarget resolve(Class<?> runner, Class<?> target) throws NoSuchMethodException {
+            Class<?> targetArray = target.arrayType();
+            LauncherTarget match = null;
+            for (Method entry : runner.getDeclaredMethods()) {
+                Class<?>[] args = entry.getParameterTypes();
+                if (entry.getReturnType() != void.class || Modifier.isStatic(entry.getModifiers())) continue;
+                Class<?> wrapperArray;
+                if (entry.getName().equals("onAnimationStart") && args.length >= 5 && args[0] == int.class
+                        && args[1] == targetArray && args[2] == targetArray && args[3] == targetArray) {
+                    wrapperArray = args[4];
+                } else if (entry.getName().equals("startParallelOpenAnim") && args.length >= 2
+                        && args[0] == targetArray) {
+                    wrapperArray = args[1];
+                } else continue;
+                Class<?> wrapper = wrapperArray.getComponentType();
+                if (wrapper == null || wrapper == target) continue;
+                if (match != null && match.constructor.getDeclaringClass() == wrapper) continue;
+                var candidate = inspect(wrapper, target);
+                if (candidate == null) continue;
+                if (match != null) throw new NoSuchMethodException("Ambiguous Launcher animation target wrapper");
+                match = candidate;
+            }
+            if (match == null) throw new NoSuchMethodException("Launcher animation target wrapper");
+            return match;
+        }
+
+        private static LauncherTarget inspect(Class<?> wrapper, Class<?> target) {
+            if (Modifier.isAbstract(wrapper.getModifiers())) return null;
+            Constructor<?> constructor;
+            try {
+                constructor = wrapper.getDeclaredConstructor(target, boolean.class, boolean.class,
+                        SurfaceControl.Transaction.class);
+            } catch (NoSuchMethodException unsupported) {
+                return null;
+            }
+            Method converter = null;
+            for (Method entry : wrapper.getDeclaredMethods()) {
+                if (entry.getReturnType() != target || entry.getParameterCount() != 0
+                        || Modifier.isStatic(entry.getModifiers()) || entry.isSynthetic()) continue;
+                if (converter != null) return null;
+                converter = entry;
+            }
+            if (converter == null) return null;
+            converter.setAccessible(true);
+            return new LauncherTarget(constructor, converter);
+        }
     }
 
     private static final class CardSize {
         final boolean gesture;
         final Kind initialKind;
         final NavigationTransitionMotion motion;
+        final NavigationTransitionEdge edge;
         Kind kind;
         float scale = 1f;
-        float left, right, bottom;
+        float left, top, right, bottom;
         float overviewWidth;
         boolean openingFromOverview;
         long frameTime;
         NavigationTransitionMotion.Frame frame, continuation;
 
-        CardSize(Kind kind, boolean gesture, NavigationTransitionMotion motion, int width, int height) {
+        CardSize(Kind kind, boolean gesture, NavigationTransitionMotion motion, int width, int height,
+                 NavigationTransitionEdge edge) {
             this.gesture = gesture;
             initialKind = kind;
             this.motion = motion;
+            this.edge = edge;
             this.kind = kind;
             right = width;
             bottom = height;
@@ -119,17 +187,18 @@ final class NavigationCardCrop {
         }
 
         Registration attach(Object target, SurfaceControl layer, Rect bounds) throws ReflectiveOperationException {
-            return attach(target, layer, null, bounds, false, null);
+            return attach(target, layer, null, bounds, false, null, NavigationTransitionEdge.BOTTOM);
         }
 
         Registration attach(Object target, SurfaceControl layer, SurfaceControl flat, Rect bounds,
-                            boolean remoteOpening, Kind kind)
+                            boolean remoteOpening, Kind kind, NavigationTransitionEdge edge)
                 throws ReflectiveOperationException {
             if (bounds.isEmpty() || !(extras.get(target) instanceof Bundle destination)) return null;
             var carrier = new Bundle();
             carrier.putParcelable("layer", layer);
             carrier.putInt("width", bounds.width());
             carrier.putInt("height", bounds.height());
+            carrier.putInt("edgeRotation", edge.degrees);
             if (kind != null) carrier.putString("motion", kind.name());
             if (flat != null) carrier.putParcelable("flat", flat);
             destination.putBundle(KEY, carrier);
@@ -196,7 +265,7 @@ final class NavigationCardCrop {
             if (launcher) {
                 geometry.quickSwitchPreview = NavigationQuickSwitchPreview.install(module, loader, installed);
                 geometry.installFrameworkTargetAliases(module, loader, installed);
-                geometry.installColorOsTargetFallback(module, loader, installed);
+                geometry.installLauncherTargetAliases(module, loader, installed);
                 geometry.installGestureTarget(module, loader, installed);
             }
             hooks.addAll(installed);
@@ -240,7 +309,7 @@ final class NavigationCardCrop {
             boolean preview = NativeNavigationLaunch.isBackPreviewSource(mode, flags);
             int taskId = task != null && (opening || closing || preview) ? task.taskId : -1;
             var flat = data.getParcelable("flat", SurfaceControl.class);
-            var anchor = remoteAnchor(source, layer, flat, width, height, taskId, readKind(data), recentsCarrier);
+            var anchor = remoteAnchor(source, layer, flat, width, height, taskId, readKind(data), recentsCarrier, readEdge(data));
             if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
                 Log.d(NativeNavigationLaunch.TRACE, "Launcher received card-edge layer " + name
                         + " task=" + taskId + " mode=" + mode + " recents=" + recentsCarrier);
@@ -261,7 +330,8 @@ final class NavigationCardCrop {
         hooks.add(module.hook(matrix).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             updateScale((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
-                    (float) Math.hypot((float) chain.getArg(1), (float) chain.getArg(2)));
+                    (float) Math.hypot((float) chain.getArg(1), (float) chain.getArg(2)),
+                    (float) Math.hypot((float) chain.getArg(3), (float) chain.getArg(4)));
             return result;
         }));
         Method fromMatrix = method(transaction, "setMatrix", transaction,
@@ -270,23 +340,37 @@ final class NavigationCardCrop {
             Object result = chain.proceed();
             float[] values = (float[]) chain.getArg(2);
             updateScale((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
-                    (float) Math.hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y]));
+                    (float) Math.hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y]),
+                    (float) Math.hypot(values[Matrix.MSKEW_X], values[Matrix.MSCALE_Y]));
             return result;
         }));
         hooks.add(module.hook(setScale).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             updateScale((SurfaceControl.Transaction) chain.getThisObject(), (SurfaceControl) chain.getArg(0),
-                    Math.abs((float) chain.getArg(1)));
+                    Math.abs((float) chain.getArg(1)), Math.abs((float) chain.getArg(2)));
             return result;
         }));
     }
 
-    private void updateScale(SurfaceControl.Transaction transaction, SurfaceControl source, float scale)
+    private void updateScale(SurfaceControl.Transaction transaction, SurfaceControl source, float scaleX, float scaleY)
             throws ReflectiveOperationException {
-        Anchor anchor = cropAnchor(source);
-        if (anchor == null || anchor.cardSize() == null || !anchor.layer().isValid()
-                || !Float.isFinite(scale) || scale <= 0f) return;
+        if (!module.transitionOptimizationsEnabled()) return;
+        Anchor anchor;
+        synchronized (sources) {
+            anchor = cropAnchor(source);
+            if (anchor == null) {
+                PendingLeash pending = pendingWrapperLeash(source);
+                if (pending != null) {
+                    pending.scaleX = scaleX;
+                    pending.scaleY = scaleY;
+                }
+                return;
+            }
+        }
+        if (anchor.cardSize() == null || !anchor.layer().isValid()) return;
         synchronized (anchor.cardSize()) {
+            float scale = anchor.cardSize().edge.vertical() ? scaleY : scaleX;
+            if (!Float.isFinite(scale) || scale <= 0f) return;
             anchor.cardSize().scale = scale;
             updateCard(transaction, anchor);
         }
@@ -294,7 +378,8 @@ final class NavigationCardCrop {
 
     private void updateCard(SurfaceControl.Transaction transaction, Anchor anchor) throws ReflectiveOperationException {
         var size = anchor.cardSize();
-        float crop = (size.right - size.left) / anchor.width();
+        boolean vertical = size.edge.vertical();
+        float crop = vertical ? (size.bottom - size.top) / anchor.height() : (size.right - size.left) / anchor.width();
         float width = NavigationTransitionMotion.visibleWidth(crop, size.scale);
         float localScale = NavigationTransitionMotion.localHandleScale(crop, size.scale);
         if (size.gesture && quickSwitchPreview != null) size.changeKind(quickSwitchPreview.gestureMotion());
@@ -313,10 +398,10 @@ final class NavigationCardCrop {
         var previous = size.frame;
         size.frame = new NavigationTransitionMotion.Frame(width, alpha);
         size.frameTime = SystemClock.uptimeMillis();
-        float center = (size.left + size.right) / 2f;
-        transaction.setPosition(anchor.layer(), center - localScale * anchor.width() / 2f,
-                size.bottom - anchor.height()).setAlpha(anchor.layer(), alpha);
-        setScale.invoke(transaction, anchor.layer(), localScale, 1f);
+        Offset offset = edgeOffset(size.edge, size.left, size.top, size.right, size.bottom,
+                anchor.width(), anchor.height(), localScale);
+        transaction.setPosition(anchor.layer(), offset.x(), offset.y()).setAlpha(anchor.layer(), alpha);
+        setScale.invoke(transaction, anchor.layer(), vertical ? 1f : localScale, vertical ? localScale : 1f);
         boolean usingLauncherResting = false;
         if (quickSwitchPreview != null && size.kind == Kind.OPEN_RECENTS) {
             if (width < .99f) size.openingFromOverview = true;
@@ -330,7 +415,8 @@ final class NavigationCardCrop {
         if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG)
                 && (previous == null || Math.abs(previous.width() - width) >= .01f || previous.alpha() != alpha))
             Log.d(NativeNavigationLaunch.TRACE, "Card handle " + size.kind + " width=" + width
-                    + " alpha=" + alpha + " overviewWidth=" + size.overviewWidth);
+                    + " alpha=" + alpha + " overviewWidth=" + size.overviewWidth
+                    + " curve=" + curve.fade().preset() + " strength=" + curve.fade().strength());
     }
 
     private void installFrameworkTargetAliases(NavigationFollowModule module, ClassLoader loader,
@@ -358,7 +444,7 @@ final class NavigationCardCrop {
                 var targets = recentsTargets.get();
                 if (targets != null) targets.put(id, leash);
                 else if ((operation == 0 || operation == 1) && usesFrameworkLeash(parsed, extension, leash))
-                    registerAnimationLeash(operation == 0 ? openingTargets : returnTargets, id, leash);
+                    registerAnimationLeash(operation == 0 ? openingTargets : returnTargets, id, leash, false);
                 return result;
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
@@ -392,7 +478,7 @@ final class NavigationCardCrop {
         Anchor existing = cropAnchor(leash);
         if (existing != null && layerId.invoke(layer).equals(layerId.invoke(existing.layer()))) return;
         var anchor = remoteAnchor(leash, layer, carrier.getParcelable("flat", SurfaceControl.class),
-                width, height, id, readKind(carrier), false);
+                width, height, id, readKind(carrier), false, readEdge(carrier));
         registerAnimationAnchor(openingTargets, id, anchor);
         if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, "Launcher received parallel opening card edge");
@@ -416,16 +502,24 @@ final class NavigationCardCrop {
         catch (IllegalArgumentException unsupported) { return null; }
     }
 
-    private CardSize cardSize(Kind kind, boolean gesture, int width, int height) {
+    private static NavigationTransitionEdge readEdge(Bundle data) {
+        return switch (data.getInt("edgeRotation")) {
+            case 90 -> NavigationTransitionEdge.LEFT;
+            case -90 -> NavigationTransitionEdge.RIGHT;
+            default -> NavigationTransitionEdge.BOTTOM;
+        };
+    }
+
+    private CardSize cardSize(Kind kind, boolean gesture, int width, int height, NavigationTransitionEdge edge) {
         if (kind == null && !gesture) return null;
         NavigationTransitionMotion motion;
         try { motion = NavigationTransitionMotion.from(preferences.getAll()); }
         catch (RuntimeException unavailable) { motion = NavigationTransitionMotion.DEFAULT; }
-        return new CardSize(gesture ? Kind.QUICK_SWITCH : kind, gesture, motion, width, height);
+        return new CardSize(gesture ? Kind.QUICK_SWITCH : kind, gesture, motion, width, height, edge);
     }
 
     private Anchor remoteAnchor(SurfaceControl source, SurfaceControl layer, SurfaceControl flat,
-                                int width, int height, int taskId, Kind kind, boolean gesture)
+                                int width, int height, int taskId, Kind kind, boolean gesture, NavigationTransitionEdge edge)
             throws ReflectiveOperationException {
         synchronized (sources) {
             Anchor previous = taskOwners.get(taskId);
@@ -437,7 +531,7 @@ final class NavigationCardCrop {
                 if (flat != null && flat != previous.flat()) flat.release();
                 return previous;
             }
-            var size = cardSize(kind, gesture, width, height);
+            var size = cardSize(kind, gesture, width, height, edge);
             if (size != null && previous != null && previous.cardSize() != null
                     && previous.layer().isValid()) {
                 synchronized (previous.cardSize()) {
@@ -445,9 +539,10 @@ final class NavigationCardCrop {
                     // A new leash for an interruption can arrive before the old leash is retired.
                     if (!gesture && retainsMotion(kind, old.kind, old.frame, SystemClock.uptimeMillis() - old.frameTime)) {
                         size.continuation = old.frame;
-                        if (previous.width() == width && previous.height() == height) {
+                        if (previous.width() == width && previous.height() == height && old.edge == edge) {
                             size.scale = old.scale;
                             size.left = old.left;
+                            size.top = old.top;
                             size.right = old.right;
                             size.bottom = old.bottom;
                         }
@@ -536,7 +631,7 @@ final class NavigationCardCrop {
         try {
             Method getTaskLeash = method(ext.getClass(), "getTaskLeash", SurfaceControl.class);
             var taskLeash = (SurfaceControl) getTaskLeash.invoke(ext);
-            // ColorOS may wrap a distinct task leash. Let reparent/crop discover that wrapper.
+            // ColorOS may wrap a distinct task leash. Resolve the animated wrapper in Launcher.
             return taskLeash == null || !taskLeash.isValid() || layerId.invoke(leash).equals(layerId.invoke(taskLeash));
         } catch (NoSuchMethodException unavailable) {
             return true;
@@ -591,31 +686,52 @@ final class NavigationCardCrop {
         }));
     }
 
-    private void installColorOsTargetFallback(NavigationFollowModule module, ClassLoader loader,
+    private void installLauncherTargetAliases(NavigationFollowModule module, ClassLoader loader,
                                               ArrayList<HookHandle> hooks) {
         try {
-            // Compatibility for builds where the framework target and the reparent
-            // callbacks do not name the surface that Launcher actually animates.
             Class<?> target = Class.forName("android.view.RemoteAnimationTarget", false, loader);
-            Class<?> wrapper = Class.forName("aa9", false, loader);
-            var init = wrapper.getDeclaredConstructor(target, boolean.class, boolean.class,
-                    SurfaceControl.Transaction.class);
             Field taskId = field(target, "taskId", int.class);
             Field mode = field(target, "mode", int.class);
-            Field selected = field(wrapper, "d", SurfaceControl.class);
+            Field targetLeash = field(target, "leash", SurfaceControl.class);
+            LauncherTarget discovered;
+            try {
+                Class<?> runner = Class.forName("com.android.launcher3.LauncherAnimationRunner", false, loader);
+                discovered = LauncherTarget.resolve(runner, target);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                discovered = null;
+            }
+            // Older builds may only expose the known constructor and field.
+            Class<?> legacy = discovered == null ? Class.forName("aa9", false, loader) : null;
+            var init = discovered == null ? legacy.getDeclaredConstructor(target, boolean.class, boolean.class,
+                    SurfaceControl.Transaction.class) : discovered.constructor();
+            Field legacyLeash = legacy == null ? null : field(legacy, "d", SurfaceControl.class);
+            Method converter = discovered == null ? null : discovered.toFrameworkTarget();
             hooks.add(module.hook(init).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 if (!module.transitionOptimizationsEnabled()) return result;
                 Object original = chain.getArg(0);
                 int operation = mode.getInt(original);
                 int id = taskId.getInt(original);
-                if (id >= 0 && (operation == 0 || operation == 1)) {
-                    SurfaceControl leash = (SurfaceControl) selected.get(chain.getThisObject());
-                    if (leash != null && leash.isValid() && cropAnchor(leash) == null)
-                        registerAnimationLeash(operation == 0 ? openingTargets : returnTargets, id, leash);
+                if (id < 0 || operation != 0 && operation != 1) return result;
+                Object wrapper = chain.getThisObject();
+                SurfaceControl leash;
+                if (converter != null) {
+                    // The conversion exports the animated leash. The wrapper can also
+                    // retain the task, original and starting surfaces in sibling fields.
+                    Object converted = converter.invoke(wrapper);
+                    if (converted == null || taskId.getInt(converted) != id || mode.getInt(converted) != operation)
+                        return result;
+                    leash = (SurfaceControl) targetLeash.get(converted);
+                } else {
+                    leash = (SurfaceControl) legacyLeash.get(wrapper);
                 }
+                if (leash != null && leash.isValid())
+                    registerAnimationLeash(operation == 0 ? openingTargets : returnTargets, id, leash, true);
                 return result;
             }));
+            if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+                Log.d(NativeNavigationLaunch.TRACE, converter != null
+                        ? "Launcher animation target resolved from runner signature" : "Launcher legacy animation target installed");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
             // Other Launcher builds keep the framework transaction hooks.
         }
@@ -625,16 +741,28 @@ final class NavigationCardCrop {
             throws ReflectiveOperationException {
         synchronized (sources) {
             targets.anchors.put(taskId, anchor);
-            var reference = targets.leashes.remove(taskId);
-            SurfaceControl leash = reference == null ? null : reference.get();
-            if (leash != null && leash.isValid()) bindAnimationLeash(targets, leash, anchor);
+            PendingLeash pending = targets.leashes.remove(taskId);
+            forgetWrapperLayer(pending);
+            SurfaceControl leash = pending == null ? null : pending.surface.get();
+            if (leash != null && leash.isValid()) {
+                bindAnimationLeash(targets, leash, anchor);
+                CardSize size = anchor.cardSize();
+                if (size != null) synchronized (size) {
+                    // Keep the early geometry for the next native transaction. Applying
+                    // it separately could put the handle ahead of the app's transaction.
+                    float scale = size.edge.vertical() ? pending.scaleY : pending.scaleX;
+                    if (Float.isFinite(scale) && scale > 0f) size.scale = scale;
+                    RectF crop = pending.crop;
+                    if (crop != null) updateCropBounds(anchor, crop.left, crop.top, crop.right, crop.bottom);
+                }
+            }
         }
         ui.postDelayed(() -> {
             synchronized (sources) { targets.anchors.remove(taskId, anchor); }
         }, TARGET_MATCH_MS);
     }
 
-    private void registerAnimationLeash(AnimationTargets targets, int taskId, SurfaceControl leash)
+    private void registerAnimationLeash(AnimationTargets targets, int taskId, SurfaceControl leash, boolean wrapper)
             throws ReflectiveOperationException {
         synchronized (sources) {
             Anchor anchor = targets.anchors.get(taskId);
@@ -644,12 +772,32 @@ final class NavigationCardCrop {
             }
             // Launcher can prepare the leash before it gets the card edge
             // for the same task from Shell.
-            var pending = new WeakReference<>(leash);
-            targets.leashes.put(taskId, pending);
+            int wrapperLayer = wrapper ? (int) layerId.invoke(leash) : -1;
+            PendingLeash previous = targets.leashes.get(taskId);
+            if (previous != null && previous.wrapperLayer >= 0 && (!wrapper || previous.wrapperLayer == wrapperLayer)) {
+                SurfaceControl current = previous.surface.get();
+                if (current != null && current.isValid()) return;
+            }
+            var pending = new PendingLeash(leash, wrapperLayer);
+            forgetWrapperLayer(targets.leashes.put(taskId, pending));
+            if (wrapperLayer >= 0) pendingWrapperLayers.put(wrapperLayer, pending);
             ui.postDelayed(() -> {
-                synchronized (sources) { targets.leashes.remove(taskId, pending); }
+                synchronized (sources) {
+                    targets.leashes.remove(taskId, pending);
+                    forgetWrapperLayer(pending);
+                }
             }, TARGET_MATCH_MS);
         }
+    }
+
+    private void forgetWrapperLayer(PendingLeash pending) {
+        if (pending != null && pending.wrapperLayer >= 0)
+            pendingWrapperLayers.remove(pending.wrapperLayer, pending);
+    }
+
+    private PendingLeash pendingWrapperLeash(SurfaceControl source) throws ReflectiveOperationException {
+        return pendingWrapperLayers.isEmpty() || !module.transitionOptimizationsEnabled() || source == null
+                || !source.isValid() ? null : pendingWrapperLayers.get((int) layerId.invoke(source));
     }
 
     private void bindAnimationLeash(AnimationTargets targets, SurfaceControl leash, Anchor anchor)
@@ -660,7 +808,8 @@ final class NavigationCardCrop {
                     + (targets == openingTargets ? "opening" : "return") + " target matched its animation leash");
     }
 
-    void track(SurfaceControl source, SurfaceControl layer, SurfaceControl flat, Rect bounds, Kind kind)
+    void track(SurfaceControl source, SurfaceControl layer, SurfaceControl flat, Rect bounds, Kind kind,
+               NavigationTransitionEdge edge)
             throws ReflectiveOperationException {
         Anchor previous = lookup(source);
         if (previous != null && previous.layer() == layer && previous.cardSize() != null && kind != null) {
@@ -668,7 +817,7 @@ final class NavigationCardCrop {
             return;
         }
         track(source, new Anchor(layer, flat, bounds.width(), bounds.height(), false, -1,
-                cardSize(kind, false, bounds.width(), bounds.height())));
+                cardSize(kind, false, bounds.width(), bounds.height(), edge)));
     }
 
     private void track(SurfaceControl source, Anchor anchor) throws ReflectiveOperationException {
@@ -714,24 +863,50 @@ final class NavigationCardCrop {
 
     private void reposition(SurfaceControl.Transaction transaction, SurfaceControl source,
                             float left, float top, float right, float bottom) throws ReflectiveOperationException {
-        Anchor anchor = cropAnchor(source);
-        if (anchor == null || !anchor.layer().isValid()) return;
+        if (!module.transitionOptimizationsEnabled()) return;
+        Anchor anchor;
+        synchronized (sources) {
+            anchor = cropAnchor(source);
+            if (anchor == null) {
+                PendingLeash pending = pendingWrapperLeash(source);
+                if (pending != null) {
+                    if (pending.crop == null) pending.crop = new RectF();
+                    pending.crop.set(left, top, right, bottom);
+                }
+                return;
+            }
+        }
+        if (!anchor.layer().isValid()) return;
         Offset delta = offset(left, top, right, bottom, anchor.width(), anchor.height());
         if (launcher) module.observe(LAUNCHER_POINT);
         var size = anchor.cardSize();
         if (size == null) transaction.setPosition(anchor.layer(), delta.x(), delta.y());
         else {
             synchronized (size) {
-                boolean cropped = Float.isFinite(right - left) && Float.isFinite(bottom)
-                        && right > left && bottom > top;
-                size.left = cropped ? Math.clamp(left, 0f, anchor.width()) : 0f;
-                size.right = cropped ? Math.clamp(right, size.left, anchor.width()) : anchor.width();
-                size.bottom = cropped ? Math.clamp(bottom, 0f, anchor.height()) : anchor.height();
+                updateCropBounds(anchor, left, top, right, bottom);
                 updateCard(transaction, anchor);
             }
         }
         if (delta.y() != 0 && Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, "Card-edge layer follows crop y=" + delta.y());
+    }
+
+    private static void updateCropBounds(Anchor anchor, float left, float top, float right, float bottom) {
+        CardSize size = anchor.cardSize();
+        boolean cropped = Float.isFinite(right - left) && Float.isFinite(bottom) && right > left && bottom > top;
+        size.left = cropped ? Math.clamp(left, 0f, anchor.width()) : 0f;
+        size.right = cropped ? Math.clamp(right, size.left, anchor.width()) : anchor.width();
+        size.top = cropped ? Math.clamp(top, 0f, anchor.height()) : 0f;
+        size.bottom = cropped ? Math.clamp(bottom, size.top, anchor.height()) : anchor.height();
+    }
+
+    static Offset edgeOffset(NavigationTransitionEdge edge, float left, float top, float right, float bottom,
+                             int width, int height, float scale) {
+        return switch (edge) {
+            case BOTTOM -> new Offset((left + right - scale * width) / 2f, bottom - height);
+            case LEFT -> new Offset(left, (top + bottom - scale * height) / 2f);
+            case RIGHT -> new Offset(right - width, (top + bottom - scale * height) / 2f);
+        };
     }
 
     private Anchor cropAnchor(SurfaceControl source) throws ReflectiveOperationException {

@@ -3,6 +3,7 @@ package dev.howard.colorosenhance.navigation;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
 
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,7 +22,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 
-/** Changes the bottom navigationBars provider in SystemUI's own navigation window. */
+/** Adapts SystemUI's app-facing navigation inset and the handle's local sampling rectangle. */
 final class NativeNavigationInsets {
     private static final DiagnosticPoint POINT = DiagnosticPoint.NAVIGATION_INSET;
     private static final int GESTURAL_MODE = 2;
@@ -31,7 +32,8 @@ final class NativeNavigationInsets {
     private final Runnable refreshSample = this::refreshSample;
     private final Runnable refreshLayout = this::refreshLayout;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
-        if (key == null || NavigationBottomInset.ENABLED.equals(key) || NavigationBottomInset.SIZE.equals(key)) {
+        if (key == null || NavigationBottomInset.ENABLED.equals(key) || NavigationBottomInset.SIZE.equals(key)
+                || NavigationBottomInset.LANDSCAPE_SAMPLING.equals(key)) {
             main.removeCallbacks(reload);
             main.post(reload);
         }
@@ -45,9 +47,10 @@ final class NativeNavigationInsets {
     private int samplingRotation = Surface.ROTATION_0;
     private SharedPreferences prefs;
     private Field displayId, frame, mode, imeShowing, sampler, orientedBounds, requestedBounds, layoutsForRotation;
+    private Field registeredBounds, lastMedianLuma;
     private Method reposition, registerSample;
     private NavigationBottomInset.Providers providers;
-    private boolean enabled, adjusted, imeVisible, customSampleRequested, failed;
+    private boolean enabled, adjusted, landscapeSampling, imeVisible, customSampleRequested, failed;
     private int size;
 
     NativeNavigationInsets(NavigationFollowModule module) {
@@ -76,6 +79,12 @@ final class NativeNavigationInsets {
             Class<?> helper = sampler.getType();
             registerSample = method(helper, "updateSamplingListener", void.class);
             requestedBounds = field(helper, "mSamplingRequestBounds");
+            try {
+                registeredBounds = NavigationFollowModule.field(helper, "mRegisteredSamplingBounds", Rect.class);
+                lastMedianLuma = NavigationFollowModule.field(helper, "mLastMedianLuma", float.class);
+            } catch (NoSuchFieldException unavailable) {
+                // Older samplers can still use the local rectangle without resetting their luma history.
+            }
             layoutsForRotation = field(WindowManager.LayoutParams.class, "paramsForRotation");
             providers = new NavigationBottomInset.Providers();
             if (displayId.getType() != int.class || mode.getType() != int.class || imeShowing.getType() != boolean.class
@@ -114,29 +123,42 @@ final class NativeNavigationInsets {
                 return result;
             }));
             hooks.add(module.hook(registerSample).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
-                Rect request = null;
-                if (adjusted && !failed && main.getLooper().isCurrentThread()) {
-                    try {
-                        Object owner = navBar.get();
-                        View view = sampledHandle.get();
-                        if (owner != null && sampler.get(owner) == chain.getThisObject()) {
-                            if (view != null && canSample(view) && !samplingBounds.isEmpty()
-                                    && view.getDisplay().getRotation() == samplingRotation && orientedBounds.get(owner) == null) {
-                                request = (Rect) requestedBounds.get(chain.getThisObject());
-                            }
-                            customSampleRequested = request != null;
-                        }
-                    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-                        fail(unavailable);
-                    }
+                if (failed || !main.getLooper().isCurrentThread()
+                        || !adjusted && !landscapeSampling && !customSampleRequested) return chain.proceed();
+                Object owner = navBar.get();
+                Object listener = chain.getThisObject();
+                boolean local;
+                Rect request;
+                Rect registered;
+                try {
+                    boolean primarySampler = owner != null && sampler.get(owner) == listener;
+                    View view = primarySampler ? sampledHandle.get() : null;
+                    local = view != null && canSample(view) && !samplingBounds.isEmpty()
+                            && view.getDisplay().getRotation() == samplingRotation;
+                    request = primarySampler ? (Rect) requestedBounds.get(listener) : null;
+                    registered = request != null && lastMedianLuma != null && (local || customSampleRequested)
+                            ? (Rect) registeredBounds.get(listener) : null;
+                } catch (IllegalAccessException unavailable) {
+                    fail(unavailable);
+                    return chain.proceed();
                 }
                 if (request == null) return chain.proceed();
-                Rect stock = new Rect(request);
-                request.set(samplingBounds);
-                // Native registration copies its request synchronously. Keep its original
-                // bounds available for IME, rotation and future calls to start/updateSamplingRect.
-                try { return chain.proceed(); }
-                finally { request.set(stock); }
+                Rect stock = local ? new Rect(request) : null;
+                Rect previous = registered == null ? null : new Rect(registered);
+                customSampleRequested = local;
+                if (local) request.set(samplingBounds);
+                try {
+                    Object result = chain.proceed();
+                    // A native callback compares against the previous area's median. A fresh
+                    // subscription must deliver its first sample even across a small light/dark difference.
+                    if (registered != null && !registered.isEmpty() && !registered.equals(previous)) {
+                        try { lastMedianLuma.setFloat(listener, -1f); }
+                        catch (IllegalAccessException unavailable) { lastMedianLuma = null; }
+                    }
+                    return result;
+                } finally {
+                    if (stock != null) request.set(stock);
+                }
             }));
             prefs.registerOnSharedPreferenceChangeListener(listener);
             reload();
@@ -185,18 +207,32 @@ final class NativeNavigationInsets {
     private void reload() {
         if (failed) return;
         boolean nextEnabled;
+        boolean nextLandscapeSampling;
         int nextSize;
         try {
             nextEnabled = prefs.getBoolean(NavigationBottomInset.ENABLED, false);
+            nextLandscapeSampling = prefs.getBoolean(NavigationBottomInset.LANDSCAPE_SAMPLING, false);
             nextSize = Math.clamp(prefs.getInt(NavigationBottomInset.SIZE, 0), 0, NavigationBottomInset.MAX_DP);
         } catch (RuntimeException unavailable) {
             nextEnabled = false;
+            nextLandscapeSampling = false;
             nextSize = 0;
         }
         boolean changed = nextEnabled != enabled || nextSize != size;
+        boolean samplingChanged = nextLandscapeSampling != landscapeSampling;
         enabled = nextEnabled;
+        landscapeSampling = nextLandscapeSampling;
         size = nextSize;
         if (changed) refreshLayout();
+        if (samplingChanged) {
+            clearSample();
+            Object owner = navBar.get();
+            try {
+                if (owner != null && frame.get(owner) instanceof View root) root.invalidate();
+                View handle = module.renderedHandle();
+                if (handle != null) handle.invalidate();
+            } catch (IllegalAccessException unavailable) { fail(unavailable); }
+        }
         if (!failed) DiagnosticReporter.report(POINT, adjusted ? DiagnosticPoint.State.ACTIVE
                 : enabled ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
     }
@@ -214,11 +250,25 @@ final class NativeNavigationInsets {
     }
 
     boolean canSample(View view) {
-        return adjusted && enabled && !imeVisible && !failed && view.isAttachedToWindow() && view.isShown()
+        Object owner = navBar.get();
+        if (owner == null || failed || !useLocalSample(adjusted && enabled, landscapeSampling,
+                view.getResources().getConfiguration().orientation)) return false;
+        try {
+            if (mode.getInt(owner) != GESTURAL_MODE || imeShowing.getBoolean(owner)
+                    || view.getRootView() != frame.get(owner) || orientedBounds.get(owner) != null) return false;
+        } catch (IllegalAccessException unavailable) {
+            fail(unavailable);
+            return false;
+        }
+        return view.isAttachedToWindow() && view.isShown()
                 && view.getWidth() > 0 && view.getHeight() > 0
                 && view.getDisplay() != null && view.getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY
                 && (view.getRootWindowInsets() == null || !view.getRootWindowInsets().isVisible(WindowInsets.Type.ime()))
                 && module.isHandleSamplingStable(view);
+    }
+
+    static boolean useLocalSample(boolean insetAdjusted, boolean landscapeSampling, int orientation) {
+        return insetAdjusted || landscapeSampling && orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
     void observeHandle(View view, NavigationAppearance.Shape shape) {
@@ -231,7 +281,10 @@ final class NativeNavigationInsets {
             view.getLocationOnScreen(location);
             int rotation = view.getDisplay().getRotation();
             if (!NavigationBottomInset.handleBounds(nextBounds, location[0], location[1], view.getWidth(),
-                    shape.top(), shape.bottom(), windowBounds)) return;
+                    shape.top(), shape.bottom(), windowBounds)) {
+                suspendSample(view);
+                return;
+            }
             if (customSampleRequested && sampledHandle.get() == view && rotation == samplingRotation
                     && nextBounds.equals(samplingBounds)) return;
             sampledHandle = new WeakReference<>(view);
@@ -252,12 +305,15 @@ final class NativeNavigationInsets {
     }
 
     private void clearSample() {
-        if (sampledHandle.get() == null && samplingBounds.isEmpty() && !customSampleRequested) return;
+        if (sampledHandle.get() == null && samplingBounds.isEmpty()) return;
         sampledHandle.clear();
         samplingBounds.setEmpty();
-        customSampleRequested = false;
         main.removeCallbacks(refreshSample);
         main.post(refreshSample);
+    }
+
+    void suspendSample(View view) {
+        if (sampledHandle.get() == view) clearSample();
     }
 
     private void fail(Throwable failure) {

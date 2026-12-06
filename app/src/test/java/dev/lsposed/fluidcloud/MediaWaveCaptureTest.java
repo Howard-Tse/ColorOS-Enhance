@@ -108,6 +108,35 @@ public class MediaWaveCaptureTest {
         assertEquals(1,backend.opens);
     }
 
+    @Test public void speakerPcmDeliversAtItsCompensatedTimeBetweenCaptureReads() {
+        for (int extraDelay : new int[]{0, 15}) {
+            var clock = new Clock();
+            var engine = new MediaWavePcmSourceTest.Engine();
+            engine.initialEmpty = true;
+            engine.latency = 32;
+            var source = new MediaWaveCapture.Backend() {
+                @Override public boolean safe(MediaWaveCapture.Request request) { return true; }
+                @Override public MediaWaveCapture.Source open(MediaWaveCapture.Request request) throws Exception {
+                    return new MediaWavePcmSource(engine, () -> MediaWaveOptions.DEFAULTS, clock::now);
+                }
+            };
+            List<Long> displayed = new ArrayList<>();
+            var capture = new MediaWaveCapture(clock, source, (ticket, levels) -> displayed.add(clock.now()),
+                    (ticket, reason) -> fail(reason), error -> fail(error.toString()), request -> extraDelay);
+            capture.request(new MediaWaveCapture.Request(10352, 77, 1, 0, false, false,
+                    MediaWaveOutput.SPEAKER, false, true));
+            clock.next();
+            assertTrue(displayed.isEmpty());
+            long due = 32 + extraDelay;
+            assertEquals(List.of(due, 80L), clock.delays);
+            clock.time = due;
+            clock.next();
+            assertEquals(List.of(due), displayed);
+            assertEquals(2, engine.captures); // One seed and one capture, no early polling.
+            assertEquals(List.of(80L), clock.delays);
+        }
+    }
+
     @Test public void pausingOrChangingTracksCancelsDelayedLevelsBeforeTheyCanBeDrawn(){
         for(var next:new MediaWaveCapture.Request[]{null,B}){
             Clock clock=new Clock();Backend backend=new Backend();

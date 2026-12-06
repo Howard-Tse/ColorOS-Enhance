@@ -84,8 +84,11 @@ private fun status(app: EnhanceApplication): ModuleStatus {
         val configured = values?.let {
             if (point == DiagnosticPoint.NAVIGATION_APPEARANCE)
                 flag || it[NavigationAppearance.OPACITY_ENABLED] == true
+            else if (point == DiagnosticPoint.NAVIGATION_BACK_MATERIAL)
+                (it[point.key] as? Int ?: 0) != 0
             else if (point.group == "integration" || point.key == "enabled" ||
-                point == DiagnosticPoint.NAVIGATION_BACKGROUND || point == DiagnosticPoint.NAVIGATION_INSET) flag
+                point == DiagnosticPoint.NAVIGATION_BACKGROUND || point == DiagnosticPoint.NAVIGATION_INSET ||
+                point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND) flag
             else flag && it["enabled"] == true && (point.key == "notification_cloud_enabled" ||
                 SettingsCatalog.controlEnabled(point.group, point.key, it))
         }
@@ -122,17 +125,22 @@ private fun status(app: EnhanceApplication): ModuleStatus {
                     StatusLamp.summarize(enabled, master.map { it.lamp }), master))
             }
             for (item in SettingsLayout.items(app, route)) {
-                if (item.valueOnly() || item.key() == "landscape_follow_portrait" || item.key().startsWith("wave_")) continue
+                val backMaterial = item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.BACK_MATERIAL
+                if (item.valueOnly() && !backMaterial || item.key() == "landscape_follow_portrait" ||
+                    item.key().startsWith("wave_")) continue
                 if (values != null && !item.visible(values)) continue
                 val key = if (page.group() == "navigation" && (item.key() == NavigationAppearance.OPACITY_ENABLED
                         || item.key() == NavigationAppearance.OPACITY_ANIMATION))
                     NavigationAppearance.ENABLED else item.key()
                 val points = bySetting[page.group() to key].orEmpty()
                 val independent = points.any { it.point == DiagnosticPoint.NAVIGATION_APPEARANCE ||
-                    it.point == DiagnosticPoint.NAVIGATION_BACKGROUND || it.point == DiagnosticPoint.NAVIGATION_INSET }
-                val enabled = values?.let { (it["enabled"] == true || independent)
+                    it.point == DiagnosticPoint.NAVIGATION_BACKGROUND || it.point == DiagnosticPoint.NAVIGATION_INSET ||
+                    it.point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND } ||
+                    item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE
+                val enabled = values?.let { if (backMaterial) (it[item.key()] as? Int ?: 0) != 0 else
+                    (it["enabled"] == true || independent)
                     && SettingsCatalog.controlEnabled(page.group(), item.key(), it)
-                    && (it[item.key()] as? Boolean ?: item.defaultFlag()) }
+                    && item.checked(it) }
                 add(FeatureStatus(route, item.key(), item.title(), StatusLamp.summarize(enabled, points.map { it.lamp }), points,
                     SettingsPresentation.itemTab(route, item), item.section()))
             }
@@ -288,7 +296,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
         }
         for ((title, groups) in listOf("界面与显示" to SettingsLayout.DISPLAY_GROUPS,
             "系统与安全" to SettingsLayout.SYSTEM_GROUPS + "integration")) {
-            val visible = groups.filter { group -> features.any { SettingsLayout.group(it.route) == group } }
+            val visible = groups.filter { route -> features.any { belongsTo(it.route, route) } }
             if (visible.isNotEmpty()) {
                 item("title:$title") { SectionHeading(title) }
                 visible.forEach { route ->

@@ -55,20 +55,34 @@ final class NativeNavigationHandoff {
                                  Method layer, Method containerLayer, Field windowManager, Field windowLock,
                                  Method animationLeash, Method scheduleAnimation, Field handler) { }
 
-    enum Commit { START, FINISH, RESTORE }
+    enum Commit { START, FINISH, RESTORE, REPLACED }
 
     static final class CarrierCommits {
-        private boolean started, finished, restored;
+        private boolean started, finished, restored, replaced;
 
         void record(Commit commit) {
             switch (commit) {
                 case START -> started = true;
                 case FINISH -> finished = true;
                 case RESTORE -> restored = true;
+                case REPLACED -> {
+                    restored = true;
+                    replaced = true;
+                }
             }
         }
 
         boolean ready() { return started && finished && restored; }
+
+        boolean needsCurrentNavigation(boolean mayOwnCurrentToken) {
+            return mayOwnCurrentToken && !replaced;
+        }
+
+        Commit replacementCommit() {
+            // If the earlier start is still queued, it could reattach the real
+            // surface after this replacement. Require a canonical restore in that case.
+            return started ? Commit.REPLACED : Commit.RESTORE;
+        }
     }
 
     private final class Carrier {
@@ -94,35 +108,40 @@ final class NativeNavigationHandoff {
             Object wm = api.windowManager.get(owner.display);
             synchronized (api.windowLock.get(wm)) {
                 if (committed != null) committed.commits.record(commit);
-                if (navAttached.getBoolean(owner.controller)) return;
                 var ready = new ArrayList<Carrier>();
+                var current = new ArrayList<Carrier>();
+                boolean waitingForCurrent = navAttached.getBoolean(owner.controller);
                 Object navWindow = navigationBar.invoke(displayPolicy.invoke(owner.display));
                 Object navToken = navWindow == null ? null : windowToken.get(navWindow);
-                Attachment nativeOwner = null;
                 for (Carrier carrier : carriers) {
                     if (carrier.owner.controller != owner.controller || carrier.owner.display != owner.display) continue;
-                    // An early detach can commit before its original start transaction.
-                    if (!carrier.commits.started || carrier.owner.token == navToken && !carrier.commits.ready()) return;
-                    if (!carrier.commits.ready()) continue;
-                    ready.add(carrier);
-                    if (carrier.owner.token == navToken) nativeOwner = carrier.owner;
+                    // The completed handoff to a newer carrier proves the older one
+                    // no longer contains the live navigation. It can retire on its own.
+                    if (carrier.commits.needsCurrentNavigation(navToken == null || carrier.owner.token == navToken)) {
+                        if (carrier.commits.ready()) current.add(carrier);
+                        else waitingForCurrent = true;
+                    } else if (carrier.commits.ready()) ready.add(carrier);
                 }
-                if (ready.isEmpty()) return;
-                if (nativeOwner != null && (asyncRotation.invoke(owner.display) != null
+                boolean restoreCurrent = navToken != null && !waitingForCurrent && !current.isEmpty();
+                if (restoreCurrent && (asyncRotation.invoke(owner.display) != null
                         || api.animationLeash.invoke(navToken) != null)) {
                     if (attempts < MAX_ANIMATION_RECHECKS)
                         owner.handler.postDelayed(() -> cleanUp(owner, null, null, attempts + 1), ANIMATION_RECHECK_MS);
-                    return;
+                    restoreCurrent = false;
                 }
+                if (ready.isEmpty() && !restoreCurrent) return;
                 var transaction = (SurfaceControl.Transaction) pendingTransaction.invoke(owner.display);
-                if (nativeOwner != null) {
+                if (restoreCurrent) {
                     var child = (SurfaceControl) surface.invoke(navToken);
-                    var target = originalSurface(nativeOwner);
-                    if (child == null || !child.isValid() || target == null || !target.isValid()) return;
-                    // A restore commit alone does not prove the token left its carrier.
-                    // Reparent the token and remove the carriers atomically.
-                    transaction.reparent(child, target).setLayer(child, (int) api.layer.invoke(navToken));
+                    var target = originalSurface(current.getFirst().owner);
+                    if (child != null && child.isValid() && target != null && target.isValid()) {
+                        // A restore commit alone does not prove the token left its carrier.
+                        // Reparent the token and remove these carriers atomically.
+                        transaction.reparent(child, target).setLayer(child, (int) api.layer.invoke(navToken));
+                        ready.addAll(current);
+                    }
                 }
+                if (ready.isEmpty()) return;
                 for (Carrier carrier : ready)
                     if (carrier.surface.isValid()) transaction.reparent(carrier.surface, null);
                 api.scheduleAnimation.invoke(wm);
@@ -250,8 +269,10 @@ final class NativeNavigationHandoff {
                             : chain.proceed(new Object[]{start.navSurface, carrier});
                     start.attachment.reparented = true;
                     // A new native recents transition can claim the bar before its previous finish.
-                    if (start.replaced != null && start.replaced.carrier != null)
-                        retireCarrier(start.replaced, start.transaction);
+                    if (start.replaced != null && start.replaced.carrier != null) {
+                        Commit completion = start.replaced.carrier.commits.replacementCommit();
+                        retireCarrier(start.replaced, start.transaction, completion);
+                    }
                     return result;
                 }
                 Attachment attachment = restoring.get();
@@ -339,15 +360,15 @@ final class NativeNavigationHandoff {
             if (carrier == null || target != originalSurface(attachment) && (!Boolean.TRUE.equals(launcherDetach.get())
                     || target == carrier.surface || asyncRotation.invoke(attachment.display) != null))
                 return;
-            retireCarrier(attachment, transaction);
+            retireCarrier(attachment, transaction, Commit.RESTORE);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) { reportFailure(error); }
     }
 
-    private void retireCarrier(Attachment attachment, SurfaceControl.Transaction transaction) {
+    private void retireCarrier(Attachment attachment, SurfaceControl.Transaction transaction, Commit completion) {
         Carrier carrier = attachment.carrier;
         attachment.carrier = null;
         try {
-            carrier.listen(transaction, Commit.RESTORE);
+            carrier.listen(transaction, completion);
         } catch (RuntimeException | LinkageError error) { reportFailure(error); }
     }
 

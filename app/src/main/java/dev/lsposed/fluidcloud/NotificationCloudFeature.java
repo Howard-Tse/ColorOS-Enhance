@@ -362,7 +362,9 @@ final class NotificationCloudFeature {
     void configurationChanged(Map<String, ?> values) {
         NotificationCloudRules next = NotificationCloudRules.from(values);
         boolean enabled = Boolean.TRUE.equals(values.get("enabled")) && Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
-        int max = values.get("notification_capsule_max_dp") instanceof Number n ? Math.max(0, Math.min(240, n.intValue())) : 0;
+        CapsuleSize sizing = module.config.capsuleSize();
+        int max = sizing.mode() == CapsuleSize.Mode.FIXED ? sizing.width()
+                : values.get("notification_capsule_max_dp") instanceof Number n ? Math.max(0, Math.min(240, n.intValue())) : 0;
         boolean marquee = enabled && Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
         main.post(() -> {
             if (configured == enabled && capsuleMaxDp == max && capsuleMarquee == marquee && rules.equals(next)) return;

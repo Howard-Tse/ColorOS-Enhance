@@ -23,6 +23,7 @@ case "$operation" in
     STANDARD) targets="systemui phone settings" ;;
     ALL) targets="engine systemui phone settings" ;;
     SYSTEM_UI) targets="systemui" ;;
+    NAVIGATION) targets="launcher systemui" ;;
     PHONE) targets="phone" ;;
     AOD) targets="engine systemui" ;;
     SETTINGS) targets="settings" ;;
@@ -42,6 +43,7 @@ optional_pid() {
 }
 for target in $targets; do
     case "$target" in
+        launcher) old_launcher=$(verified_pid com.android.launcher) || fail launcher TARGET_UNAVAILABLE ;;
         systemui) old_systemui=$(verified_pid com.android.systemui) || fail systemui TARGET_UNAVAILABLE ;;
         phone) old_phone=$(verified_pid com.android.phone) || fail phone TARGET_UNAVAILABLE ;;
         settings) old_settings=$(optional_pid com.android.settings) || fail settings TARGET_UNAVAILABLE ;;
@@ -53,7 +55,7 @@ restart_persistent() {
     check_deadline "$scope"
     current=$(verified_pid "$package") || fail "$scope" TARGET_UNAVAILABLE
     [ "$current" = "$old_pid" ] || fail "$scope" TARGET_UNAVAILABLE
-    # Persistent system processes must be restarted, never force-stopped as packages.
+    # Let Android recreate the process through its system service bindings.
     kill -TERM "$old_pid" || fail "$scope" FAILED
     attempt=0
     while [ "$attempt" -lt 20 ]; do
@@ -97,6 +99,7 @@ restart_settings() {
 }
 for target in $targets; do
     case "$target" in
+        launcher) restart_persistent launcher com.android.launcher "$old_launcher" ;;
         systemui) restart_persistent systemui com.android.systemui "$old_systemui" ;;
         phone) restart_persistent phone com.android.phone "$old_phone" ;;
         settings) restart_settings ;;

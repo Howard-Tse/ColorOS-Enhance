@@ -1,9 +1,11 @@
 package dev.howard.colorosenhance.navigation;
 
+import android.content.ComponentName;
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
+import android.util.LruCache;
 import android.view.SurfaceControl;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -21,6 +23,27 @@ final class NavigationLaunchFooterTone {
     private final Method capture, hasSecureLayers, buffer, colorSpace;
     private final Object blockedContent;
     private final AtomicBoolean running = new AtomicBoolean();
+
+    /** Recent agreement between actual samples of the same opening card. */
+    static final class WarmCache {
+        private static final long MAX_AGE_MS = 60_000;
+        private final LruCache<Key, Sample> samples = new LruCache<>(12);
+
+        record Key(int taskId, ComponentName activity, int taskNight, int systemNight, int rotation) { }
+        private record Sample(boolean light, long sampledAt) { }
+
+        Boolean get(Key key, long now) {
+            Sample sample = samples.get(key);
+            return sample != null && now - sample.sampledAt <= MAX_AGE_MS ? sample.light : null;
+        }
+
+        boolean observe(Key key, Boolean previous, boolean light, long now) {
+            // A single successful read can still be from the launch splash.
+            if (!Boolean.valueOf(light).equals(previous)) return false;
+            if (key.taskId >= 0 && key.activity != null) samples.put(key, new Sample(light, now));
+            return true;
+        }
+    }
 
     NavigationLaunchFooterTone(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> api;

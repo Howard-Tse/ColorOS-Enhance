@@ -133,7 +133,8 @@ public record NavigationAppearance(boolean enabled, int lengthPercent, int thick
     }
 
     enum ToneSource {
-        UNKNOWN, THEME_HINT, TASK_HINT, WINDOW_BACKGROUND, WINDOW_REQUEST, PREVIOUS_SAMPLE, PREVIEW, RENDERED_FOOTER
+        UNKNOWN, THEME_HINT, TASK_HINT, WINDOW_BACKGROUND, WINDOW_REQUEST, PREVIOUS_SAMPLE, PREVIEW,
+        WARM_FOOTER, RENDERED_FOOTER
     }
 
     record OpeningTone(Boolean light, ToneSource source) {
@@ -255,12 +256,16 @@ public record NavigationAppearance(boolean enabled, int lengthPercent, int thick
         return (Math.round(activeOpacity * 255 / 100f) << 24) | (color & 0x00ffffff);
     }
 
+    int styledWidth(int stock) {
+        return enabled ? Math.max(1, Math.round(stock * lengthPercent / 100f)) : stock;
+    }
+
     static final class Width {
         private int stock, applied;
 
         int update(int width, boolean nativeLayout, NavigationAppearance style) {
             if (nativeLayout || width != applied) stock = width;
-            applied = style.enabled ? Math.max(1, Math.round(stock * style.lengthPercent / 100f)) : stock;
+            applied = style.styledWidth(stock);
             return applied;
         }
     }

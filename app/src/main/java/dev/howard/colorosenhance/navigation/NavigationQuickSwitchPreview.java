@@ -27,6 +27,7 @@ import android.util.LruCache;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.View;
 import android.view.WindowInsetsController;
@@ -74,6 +75,7 @@ final class NavigationQuickSwitchPreview {
     private volatile Kind gestureMotion = Kind.QUICK_SWITCH;
     private volatile int overviewWidth;
     private Stock stock;
+    private int stockRotation = Surface.ROTATION_0;
     private RestingPosition restingPosition;
     private boolean registeredPositionReceiver;
     private WeakReference<Activity> launcher = new WeakReference<>(null);
@@ -85,6 +87,7 @@ final class NavigationQuickSwitchPreview {
     private Kind pendingGestureTarget;
     private int outgoingTask = -1;
     private long touchDownTime = -1L, homeCommittedAt = -1L;
+    private long bottomRequested = -1, bottomOwned = -1;
     private float downX, downY, dx, dy, alpha, retainedAlpha;
     private volatile View restingHost;
     private volatile SurfaceControl restingSurface;
@@ -309,6 +312,14 @@ final class NavigationQuickSwitchPreview {
             context.getApplicationContext().registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context receiverContext, Intent intent) {
                     if (!SYSTEM_UI.equals(getSentFromPackage())) return;
+                    if (NavigationQuickSwitchHandle.ACTION.equals(intent.getAction())) {
+                        long id = intent.getLongExtra("gesture", -1);
+                        if (id > 0 && id == bottomRequested) {
+                            bottomOwned = id;
+                            invalidateThumbnails();
+                        }
+                        return;
+                    }
                     if (RESTORE.equals(intent.getAction())) {
                         if (!tracking) {
                             if (restingSurface != null) {
@@ -338,6 +349,7 @@ final class NavigationQuickSwitchPreview {
 
     private static IntentFilter restingIntents() {
         var filter = new IntentFilter(POSITION);
+        filter.addAction(NavigationQuickSwitchHandle.ACTION);
         filter.addAction(RESTORE);
         return filter;
     }
@@ -405,6 +417,9 @@ final class NavigationQuickSwitchPreview {
                 prepareGestureGeometry();
                 ui.removeCallbacks(clear);
                 boolean home = atHome(touch.eventTime);
+                if (!home && bottomRequested > 0 && isNavigationTouch(touch.y))
+                    signalBottom(false, true);
+                bottomRequested = bottomOwned = -1;
                 // Quickstep can reuse the same Recents animation for the next physical swipe.
                 // The page brought in by the first swipe is still drawn as a thumbnail.
                 retainedAlpha = !home && !tracking && (recents && outgoingTask >= 0 || fromHome)
@@ -444,9 +459,11 @@ final class NavigationQuickSwitchPreview {
                 }
                 if (retainedAlpha > 0f && stock != null && isVerticalDrag(dx, dy, stock.density))
                     retainedAlpha = 0f;
+                if (touch.action == MotionEvent.ACTION_MOVE) updateBottomGesture();
                 updateAlpha();
                 if (touch.action == MotionEvent.ACTION_UP) {
                     tracking = false;
+                    if (bottomRequested > 0) signalBottom(false, false);
                     if (pendingGestureTarget != null) {
                         gestureMotion = pendingGestureTarget;
                         pendingGestureTarget = null;
@@ -482,6 +499,10 @@ final class NavigationQuickSwitchPreview {
                 case "HOME" -> Kind.CLOSE_HOME;
                 default -> Kind.QUICK_SWITCH;
             };
+            if (destination != Kind.QUICK_SWITCH && bottomRequested > 0) {
+                signalBottom(false, true);
+                bottomRequested = bottomOwned = -1;
+            }
             homeCommittedAt = destination == Kind.CLOSE_HOME ? committedAt : -1L;
             if (destination == Kind.ENTER_RECENTS) prepareGestureGeometry();
             // Some launchers choose a destination before the last touch event reaches this observer.
@@ -610,6 +631,14 @@ final class NavigationQuickSwitchPreview {
         return Math.abs(dy) >= 14f * density && Math.abs(dx) < Math.abs(dy) * 1.4f;
     }
 
+    static boolean isHorizontalDrag(float dx, float dy, float density) {
+        return Math.abs(dx) >= 12f * density && Math.abs(dx) >= 1.4f * Math.abs(dy);
+    }
+
+    static boolean shouldRequestBottomPanel(boolean fromHome, float dx, float dy, float density) {
+        return fromHome && dx > 0f && isHorizontalDrag(dx, dy, density);
+    }
+
     static float previewAlpha(float dx, float dy, float density, float retainedAlpha) {
         float horizontal = Math.abs(dx);
         if (horizontal < Math.abs(dy) * 1.4f)
@@ -633,11 +662,40 @@ final class NavigationQuickSwitchPreview {
         invalidateThumbnails();
     }
 
+    private void updateBottomGesture() {
+        if (!isNavigationTouch(downY) || gestureMotion != Kind.QUICK_SWITCH
+                || pendingGestureTarget != null && pendingGestureTarget != Kind.QUICK_SWITCH) return;
+        if (bottomRequested < 0 && shouldRequestBottomPanel(fromHome, dx, dy, stock.density)) {
+            // App-origin swipes already carry the source handle, even before a
+            // rotated destination is published. Only Home needs this stand-in.
+            bottomRequested = SystemClock.uptimeMillis();
+            signalBottom(true, false);
+        } else if (bottomRequested > 0 && isVerticalDrag(dx, dy, stock.density)) {
+            signalBottom(false, true);
+            bottomRequested = bottomOwned = -1;
+            invalidateThumbnails();
+        }
+    }
+
+    private void signalBottom(boolean begin, boolean cancelled) {
+        Activity activity = launcher.get();
+        if (activity == null) return;
+        try {
+            var options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true);
+            activity.sendBroadcast(new Intent(NavigationQuickSwitchHandle.ACTION).setPackage(SYSTEM_UI)
+                    .putExtra("gesture", bottomRequested).putExtra("begin", begin).putExtra("cancelled", cancelled)
+                    .putExtra("rotation", stockRotation),
+                    HANDOFF_PERMISSION, options.toBundle());
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
     private void invalidateThumbnails() {
         thumbnails.keySet().forEach(View::invalidate);
     }
 
     private void clear() {
+        if (tracking && bottomRequested > 0) signalBottom(false, true);
+        bottomRequested = bottomOwned = -1;
         tracking = recents = false;
         pendingGestureTarget = null;
         fromHome = false;
@@ -660,8 +718,14 @@ final class NavigationQuickSwitchPreview {
     }
 
     private void readStock(View view) {
-        if (stock != null || view.getDisplay() == null) return;
-        try { stock = Stock.read(view); }
+        var display = view.getDisplay();
+        if (display == null) return;
+        int rotation = display.getRotation();
+        if (stock != null && stockRotation == rotation) return;
+        try {
+            stock = Stock.read(view);
+            stockRotation = rotation;
+        }
         catch (Resources.NotFoundException | android.content.pm.PackageManager.NameNotFoundException unsupported) {
             enabled = false;
         }
@@ -684,7 +748,8 @@ final class NavigationQuickSwitchPreview {
         }
         if (getTaskSize != null && thumbnail.isShown() && taskView.invoke(thumbnail) instanceof View task)
             rememberOverviewWidth(getRecentsView.invoke(task));
-        if (alpha <= 0f || stock == null || stock.width <= 0 || stock.height <= 0) return;
+        if (alpha <= 0f || stock == null || stock.width <= 0 || stock.height <= 0
+                || bottomOwned > 0 && bottomOwned == bottomRequested) return;
         Object task = taskView.invoke(thumbnail);
         if (task == null || !(taskIds.invoke(task) instanceof int[] ids)) return;
         int previewId = -1;
@@ -696,7 +761,18 @@ final class NavigationQuickSwitchPreview {
         if (previewId < 0) return;
         int flags = (int) systemUiFlags.invoke(thumbnail);
         if ((flags & 3) == 0 || thumbnail.getWidth() <= 0 || thumbnail.getHeight() <= 0) return;
-        boolean lightBackground = lightBackground(thumbnail, task, previewId, flags);
+        Bitmap bitmap = getThumbnail != null && getThumbnail.invoke(thumbnail) instanceof Bitmap image
+                && !image.isRecycled() ? image : null;
+        int gestureOrientation = NavigationTransitionEdge.orientation(stock.screenWidth, stock.screenHeight);
+        if (NavigationTransitionEdge.differentOrientations(gestureOrientation,
+                NavigationTransitionEdge.orientation(thumbnail.getWidth(), thumbnail.getHeight()))
+                || bitmap != null && NavigationTransitionEdge.differentOrientations(gestureOrientation,
+                NavigationTransitionEdge.orientation(bitmap.getWidth(), bitmap.getHeight()))) {
+            // The launcher thumbnail may already contain a rotated task. Keep only the
+            // platform's orientation-aware gesture handle during that switch.
+            return;
+        }
+        boolean lightBackground = lightBackground(bitmap, task, previewId, flags);
         if (alpha == 1f) sendPreviewTone(thumbnail.getContext(), previewId, lightBackground);
         float scale = thumbnail.getWidth() / (float) stock.screenWidth;
         var appearance = style;
@@ -736,10 +812,10 @@ final class NavigationQuickSwitchPreview {
         return night + "/" + taskId;
     }
 
-    private boolean lightBackground(View thumbnail, Object taskView, int taskId, int flags)
+    private boolean lightBackground(Bitmap bitmap, Object taskView, int taskId, int flags)
             throws ReflectiveOperationException {
         // The snapshot flags can lag an app that changes its bar after applying the current theme.
-        Boolean pictured = thumbnailTone(thumbnail);
+        Boolean pictured = thumbnailTone(bitmap);
         if (pictured != null) return pictured;
         if ((flags & 1) != 0) return true;
         Boolean observed = windowTones.get(toneKey(taskId));
@@ -750,9 +826,8 @@ final class NavigationQuickSwitchPreview {
                 && Boolean.TRUE.equals(NavigationAppearance.lightOpaqueBackground(description.getNavigationBarColor()));
     }
 
-    private Boolean thumbnailTone(View thumbnail) throws ReflectiveOperationException {
-        if (getThumbnail == null || !(getThumbnail.invoke(thumbnail) instanceof Bitmap bitmap)
-                || bitmap.isRecycled() || bitmap.getWidth() < 24 || bitmap.getHeight() < 48) return null;
+    private Boolean thumbnailTone(Bitmap bitmap) {
+        if (bitmap == null || bitmap.getWidth() < 24 || bitmap.getHeight() < 48) return null;
         if (!thumbnailTones.containsKey(bitmap) && sampling == null) {
             sampling = bitmap;
             CompletableFuture.supplyAsync(() -> NavigationAppearance.sampleTaskFooter(bitmap)).whenComplete((tone, error) -> ui.post(() -> {

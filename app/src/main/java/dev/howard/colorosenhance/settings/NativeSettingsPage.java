@@ -125,8 +125,8 @@ final class NativeSettingsPage {
             for(var section:List.of(SettingsLayout.DISPLAY_GROUPS,SettingsLayout.SYSTEM_GROUPS)){
                 Object groups=category(section==SettingsLayout.DISPLAY_GROUPS?"display":"system",
                         section==SettingsLayout.DISPLAY_GROUPS?"界面与显示":"系统与安全");
-                for(String key:section){var group=SettingsCatalog.find(key);
-                    jump(groups,"open_"+group.key(),group.title(),()->open(group.key()));}
+                for(String key:section){var page=SettingsLayout.page(key);
+                    jump(groups,"open_"+page.route(),page.title(),()->open(page.route()));}
             }
             Object integration=category("integration","模块管理");
             choice(integration, "settings_style", "界面风格", this::styleChoice, null);
@@ -181,6 +181,16 @@ final class NativeSettingsPage {
                     itemCategories.put(categoryKey, current);
                     itemSections.put(current, item.section());
                     if (!tabs.isEmpty()) tabCategories.put(current, tab);
+                }
+                if (!item.options().isEmpty()) {
+                    choice(current, item.key(), item.title(), () -> {
+                        Bundle state = states.get(route);
+                        if (state == null) return null;
+                        long revision = state.getLong("revision");
+                        return new EmbeddedSettingsContent.Choice(item.options(), item.selectedOption(valueMap(route)),
+                                index -> putChoice(route, item.key(), index, revision));
+                    }, null);
+                    continue;
                 }
                 if(!item.valueOnly())toggle(current,item.key(),item.title(),item.description(),value->put(route,item.key(),value));
                 if ("order_enabled".equals(item.key()))
@@ -987,14 +997,20 @@ final class NativeSettingsPage {
                 for(SettingsCatalog.Item item:SettingsLayout.items(context,pageRoute)) {
                     Map<String,Object> values=valueMap(route);
                     boolean masterEnabled=SettingsCatalog.controlEnabled(route,item.key(),values);
-                    if(!item.valueOnly())checked(item.key(),flag(route,item.key(),item.defaultFlag()));
+                    if(!item.valueOnly())checked(item.key(),item.checked(values));
                     visible(item.key(),item.visible(values));
                     enabled(item.key(),writable && masterEnabled);
+                    var options = item.options();
+                    if (!options.isEmpty()) {
+                        summary(controls.get(item.key()), options.get(item.selectedOption(values)));
+                        continue;
+                    }
                     summary(controls.get(item.key()),item.summary(values));
                     if(item.adjustable()) {
                         visible(item.valueKey(),item.visible(values));
                         enabled(item.valueKey(),writable && masterEnabled && item.valueEnabled(values));
-                        summary(controls.get(item.valueKey()),(item.valueOnly()?item.description()+"\n":"")+NativeDialogs.format(displayedNumber(item),item.divisor())+" "+item.unit());
+                        String description = item.valueOnly() && item.description() != null ? item.description() + "\n" : "";
+                        summary(controls.get(item.valueKey()), description + NativeDialogs.format(displayedNumber(item),item.divisor())+" "+item.unit());
                     }
                 }
                 if ("cloud_media".equals(pageRoute)) {

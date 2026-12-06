@@ -3,6 +3,8 @@ package dev.howard.colorosenhance;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
 import java.util.Map;
@@ -43,9 +45,23 @@ public final class SettingsCoordinator {
             if ("installer".equals(group)) dev.howard.colorosenhance.installer.InstallerPreferences.initialize(store);
             if ("icons".equals(group) && canonicalRinger.getAsBoolean()) dev.howard.colorosenhance.icons.StatusIconPreferences.initialize(store);
             PreferenceSession created = new PreferenceSession(store,changed,
-                    "installer".equals(group) ? Map.of("target_package","") : Map.of());
-            sessions.put(group,created); return created;
+                    switch (group) {
+                        case "installer" -> Map.of("target_package", "");
+                        case NavigationFollowModule.GROUP -> Map.of(NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, false);
+                        default -> Map.of();
+                    });
+            sessions.put(group,created);
+            if (NavigationFollowModule.GROUP.equals(group)) restoreControlCenterHandle(created);
+            return created;
         } catch (RuntimeException error) { return null; }
+    }
+
+    private void restoreControlCenterHandle(PreferenceSession navigation) {
+        String key = NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
+        if (navigation.snapshot().containsKey(key)) return;
+        PreferenceSession previous = session(ControlCenterConfig.GROUP);
+        if (previous != null && previous.snapshot().get(key) instanceof Boolean value)
+            navigation.save(key, value);
     }
     public synchronized State read(String group) {
         PreferenceSession session = session(group);
@@ -58,6 +74,11 @@ public final class SettingsCoordinator {
             value = NavigationAppearance.normalizeColor((String) value);
         PreferenceSession session = session(group);
         if (session == null) return new Result("unavailable",null);
+        if ("cloud".equals(group) && Boolean.TRUE.equals(value)
+                && (CapsuleSize.ENABLED.equals(key) || CapsuleSize.FIXED_ENABLED.equals(key))) {
+            String other = CapsuleSize.ENABLED.equals(key) ? CapsuleSize.FIXED_ENABLED : CapsuleSize.ENABLED;
+            return result(group, session.saveAllAtRevision(expectedRevision, Map.of(key, true, other, false)));
+        }
         int columns = "cloud".equals(group) ? MediaWaveBands.countForKey(key) : 0;
         if (columns > 0) {
             synchronized (session) {
@@ -70,7 +91,8 @@ public final class SettingsCoordinator {
             }
         }
         if (NavigationFollowModule.GROUP.equals(group)
-                && (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key) || NavigationTransitionMotion.isThreshold(key))) {
+                && (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key)
+                        || NavigationTransitionMotion.isTimingParameter(key))) {
             synchronized (session) {
                 if (session.available() && session.revision() == expectedRevision) {
                     var values = session.snapshot();

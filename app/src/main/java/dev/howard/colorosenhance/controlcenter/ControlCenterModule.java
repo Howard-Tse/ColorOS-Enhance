@@ -34,6 +34,7 @@ public final class ControlCenterModule extends XposedModule {
         try {
             preferences=getRemotePreferences(ControlCenterConfig.GROUP);listener=(prefs,key)->reload();
             preferences.registerOnSharedPreferenceChangeListener(listener);reload();
+            new ControlCenterBackground().install(this, param.getClassLoader(), () -> config.disableBackgroundZoom());
             NativeControlCenter api=new NativeControlCenter(param.getClassLoader());
             hooks.add(hook(api.attach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();safe(()->{

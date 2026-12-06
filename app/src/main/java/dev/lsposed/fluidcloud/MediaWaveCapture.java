@@ -28,7 +28,11 @@ final class MediaWaveCapture {
         MediaWaveLevels read() throws Exception;
         /** No new audible-time frame yet; keep the last presentation, not a zero sample. */
         default boolean buffering(){return false;}
+        default Timing takeTiming() { return Timing.IMMEDIATE; }
         @Override void close();
+    }
+    record Timing(int alignmentMs, MediaWaveLevels alignedSeed, boolean reset) {
+        private static final Timing IMMEDIATE = new Timing(0, null, false);
     }
     enum Route {
         SAFE, SAFE_OUTPUT_MIX, SAFE_RETAINED_VISUALIZER, WAIT, UNSAFE, EFFECT_CONFLICT, EFFECT_BUSY;
@@ -46,7 +50,9 @@ final class MediaWaveCapture {
         NotReady(String reason){super(reason);}
     }
     private static final int[] RETRY_MS={180,360,720,1440,2000};
-    private static final int MAX_DELAYED_LEVELS=MediaWaveOptions.DELAY_MAX_MS/MediaWaveOptions.INTERVAL_MIN_MS+1;
+    static final int MAX_ALIGNMENT_MS = 3000;
+    private static final int MAX_DELAYED_LEVELS =
+            (MediaWaveOptions.DELAY_MAX_MS + MAX_ALIGNMENT_MS) / MediaWaveOptions.INTERVAL_MIN_MS + 2;
     private record DelayedLevels(long due, MediaWaveLevels levels) { }
     private final Scheduler worker;
     private final Backend backend;
@@ -67,7 +73,7 @@ final class MediaWaveCapture {
     private long fallbackTicket;
     private Runnable pending;
     private Runnable delivery;
-    private int queuedDelay;
+    private int queuedDelay, queuedAlignment;
     private boolean presenting;
     private volatile int intervalMs = MediaWaveOptions.DEFAULTS.intervalMs();
     void interval(int value) {
@@ -152,7 +158,16 @@ final class MediaWaveCapture {
             bufferingSince=-1;
             if(healthySince<0)healthySince=now;
             else if(now-healthySince>=60000){retries=0;healthySince=now;}
-            queuePresentation(ticket,now,levels);
+            Timing timing = source.takeTiming();
+            int extraDelay = displayDelay.applyAsInt(requested);
+            int alignment = Math.clamp(timing.alignmentMs(), 0, MAX_ALIGNMENT_MS);
+            if (timing.reset() || queuedDelay != extraDelay || queuedAlignment != alignment) {
+                clearPresentation();
+                queuedDelay = extraDelay;
+                queuedAlignment = alignment;
+            }
+            if (timing.alignedSeed() != null) queuePresentation(ticket, now, timing.alignedSeed(), extraDelay);
+            queuePresentation(ticket, now, levels, alignment + extraDelay);
             pending=()->sample(ticket);worker.post(pending,intervalMs);
         }catch(NotReady error){
             // Do not re-enable a shared effect in place. Release this handle, recheck
@@ -164,17 +179,13 @@ final class MediaWaveCapture {
             stop();retry(ticket,requested,"audio data not ready: "+error.getMessage());
         }catch(Exception|LinkageError error){failure.accept(error);fail(ticket,"audio data unavailable");}
     }
-    private void queuePresentation(long ticket,long now,MediaWaveLevels levels){
-        int delay=displayDelay.applyAsInt(requested);
-        if(delay!=queuedDelay){
-            clearPresentation();
-            queuedDelay=delay;
-        }
+    private void queuePresentation(long ticket,long now,MediaWaveLevels levels,int delay){
         if(delay==0){
             publish(ticket,levels);
             return;
         }
-        // Keep only computed heights. A single timer services the bounded queue.
+        // One timer services audio alignment and the user's extra delay, so a
+        // computed frame can be delivered between two capture reads.
         if(delayed.size()==MAX_DELAYED_LEVELS)delayed.removeFirst();
         delayed.addLast(new DelayedLevels(now+delay,levels));
         if(delivery==null)scheduleDelivery(ticket,now);

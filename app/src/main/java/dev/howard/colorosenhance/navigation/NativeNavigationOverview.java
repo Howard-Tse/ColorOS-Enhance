@@ -27,6 +27,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
@@ -59,7 +60,8 @@ final class NativeNavigationOverview {
 
     private enum Phase { IDLE, FADING_OUT, WAITING_FOR_RESTORE, OVERVIEW }
 
-    private final BooleanSupplier enabled, iosStyle, hideHome, optimizeTransitions;
+    private final BooleanSupplier enabled, iosStyle, hideHome, optimizeTransitions, hideControlCenter;
+    private final AtomicLong transitionOrder = new AtomicLong();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayList<Runnable> pending = new ArrayList<>();
     private final Runnable reveal = this::finishRestore;
@@ -86,6 +88,7 @@ final class NativeNavigationOverview {
     private NavigationHomeTask homeTask;
     private boolean atHome;
     private boolean keyguardObserved, unlocking, desktopDeparture, launching;
+    private long launchOrder, homeCommitOrder;
     private boolean sleepingFromHiddenHome, screenOnObserverRegistered;
     private IBinder unlockTransition;
     private boolean unlockToHome;
@@ -96,6 +99,7 @@ final class NativeNavigationOverview {
     private IBinder homeHandoff;
     private boolean appHandoff;
     private volatile IBinder nativeRecentsFromApp;
+    private long nativeRecentsOrder;
     private float carriedAppTone = Float.NaN;
     private HomeDetach pendingHomeDetach;
     private boolean notificationFlag, controlsFlag, imeVisible;
@@ -117,12 +121,13 @@ final class NativeNavigationOverview {
     private long handoffAt;
     private boolean registeredPreviewToneReceiver;
     private long navigationHiddenAt;
+    private NavigationQuickSwitchHandle quickSwitchBottom;
     private float notificationFraction = Float.NaN, controlsFraction = Float.NaN;
     private ValueAnimator animator;
     private float alpha = 1f;
     private float targetAlpha = 1f;
 
-    private record HomeDetach(IBinder token, Runnable detach) { }
+    private record HomeDetach(IBinder token, long order, Runnable detach) { }
     private record NavigationSample(boolean light, long ownerSince) { }
     private record AppPaint(NavigationHomeTask.Focus owner, float intensity) { }
 
@@ -146,19 +151,20 @@ final class NativeNavigationOverview {
     }
 
     private NativeNavigationOverview(BooleanSupplier enabled, BooleanSupplier iosStyle, BooleanSupplier hideHome,
-                                     BooleanSupplier optimizeTransitions) {
+                                     BooleanSupplier optimizeTransitions, BooleanSupplier hideControlCenter) {
         this.enabled = enabled;
         this.iosStyle = iosStyle;
         this.hideHome = hideHome;
         this.optimizeTransitions = optimizeTransitions;
+        this.hideControlCenter = hideControlCenter;
     }
 
     static NativeNavigationOverview install(NavigationFollowModule module, ClassLoader loader, Class<?> handleType,
             ArrayList<HookHandle> hooks, BooleanSupplier enabled, BooleanSupplier iosStyle, BooleanSupplier hideHome,
-            BooleanSupplier showLockscreen, BooleanSupplier optimizeTransitions) {
+            BooleanSupplier showLockscreen, BooleanSupplier optimizeTransitions, BooleanSupplier hideControlCenter) {
         var installed = new ArrayList<HookHandle>();
         try {
-            var overview = new NativeNavigationOverview(enabled, iosStyle, hideHome, optimizeTransitions);
+            var overview = new NativeNavigationOverview(enabled, iosStyle, hideHome, optimizeTransitions, hideControlCenter);
             Class<?> command = Class.forName("com.android.systemui.statusbar.CommandQueue", false, loader);
             var setDisabled = method(command, "setDisabled", void.class, int.class, int.class, int.class);
             var setLuma = method(command, "setNavigationBarLumaSamplingEnabled", void.class, int.class, boolean.class);
@@ -196,6 +202,8 @@ final class NativeNavigationOverview {
             }));
             overview.installRecentsFinish(module, loader, installed);
             overview.installLauncherHints(module, loader, command, installed);
+            overview.quickSwitchBottom = new NavigationQuickSwitchHandle(overview, overview.ui);
+            overview.installSecondaryHandleSuppression(module, loader, installed);
             overview.installHomeTask(module, loader, installed);
             overview.installKeyguard(module, loader, installed);
             overview.installScreenLifecycle(module, loader, installed);
@@ -250,15 +258,12 @@ final class NativeNavigationOverview {
                         ui.post(() -> preserveReturningAppTone(token));
                     if (!home && !overview && !homeMayCancel && !mayDetachEarly) return chain.proceed();
                     if (homeMayCancel && !overview) {
-                        ui.post(() -> {
-                            if (!toLauncher && token.equals(nativeRecentsFromApp)) prepareAppHandoff();
-                            if (pendingHomeDetach != null && pendingHomeDetach.token == token) takeHomeDetach();
-                            if (homeHandoff == token) endHomeHandoff();
-                        });
+                        ui.post(() -> finishRecentsWithoutHome(token, toLauncher));
                         return chain.proceed();
                     }
                     Object[] args = chain.getArgs().toArray();
                     Looper caller = Looper.myLooper();
+                    long order = nextTransitionOrder();
                     ui.post(() -> {
                         Runnable resume = () -> {
                             try { original.invoke(owner, args); }
@@ -278,17 +283,21 @@ final class NativeNavigationOverview {
                         if (!finishing && hideHome.getAsBoolean() && !locked && token.equals(nativeRecentsFromApp)) {
                             // The Overview flags can appear mid-gesture even when the user reverses back into the app.
                             traceHandoff("held early detach");
-                            scheduleHomeDetach(token, restore);
+                            scheduleHomeDetach(token, order, restore);
                             return;
                         }
                         if (home && hideHome.getAsBoolean() && !locked && (finishing || !overviewRequested)) {
                             if (!finishing) {
-                                scheduleHomeDetach(token, restore);
+                                scheduleHomeDetach(token, order, restore);
                                 return;
                             }
-                            prepareHomeHandoff(token);
+                            boolean accepted = prepareHomeHandoff(token, order);
                             HomeDetach pending = pendingHomeDetach != null && token.equals(pendingHomeDetach.token)
                                     ? takeHomeDetach() : null;
+                            if (!accepted) {
+                                restore.run();
+                                return;
+                            }
                             afterHiddenHomeFrame(() -> {
                                 if (pending != null && token.equals(homeHandoff)) pending.detach.run();
                                 restore.run();
@@ -346,8 +355,8 @@ final class NativeNavigationOverview {
                     onUi(() -> {
                         if (!locked && !unlocking) {
                             notificationFlag = (stateFlags & NOTIFICATIONS) != 0;
-                            controlsFlag = (stateFlags & CONTROLS) != 0;
                         }
+                        if (!unlocking) controlsFlag = (stateFlags & CONTROLS) != 0;
                         imeVisible = (stateFlags & IME) != 0;
                         if (imeVisible && launch != null) {
                             appPaint = null;
@@ -356,6 +365,7 @@ final class NativeNavigationOverview {
                             launch.cancel();
                         }
                         updateIdleAlpha();
+                        if (hideControlCenter.getAsBoolean()) applyAlpha(alpha);
                     });
                 }
                 return result;
@@ -598,6 +608,7 @@ final class NativeNavigationOverview {
     private void keyguardChanged(boolean showing) {
         if (locked == showing) return;
         locked = showing;
+        if (locked && quickSwitchBottom != null) quickSwitchBottom.clear();
         // The notification panel reports its lockscreen position as expanded.
         // That progress must not open the handle on the desktop after unlock.
         notificationFraction = Float.NaN;
@@ -670,10 +681,11 @@ final class NativeNavigationOverview {
     private void panelProgress(boolean controls, float fraction) {
         if (!Float.isFinite(fraction)) return;
         onUi(() -> {
-            if (locked || unlocking) return;
+            if (unlocking || locked && !controls) return;
             if (controls) controlsFraction = fraction;
             else notificationFraction = fraction;
-            updateIdleAlpha();
+            if (!locked) updateIdleAlpha();
+            if (hideControlCenter.getAsBoolean()) applyAlpha(alpha);
         });
     }
 
@@ -722,6 +734,23 @@ final class NativeNavigationOverview {
         }
     }
 
+    private void installSecondaryHandleSuppression(NavigationFollowModule module, ClassLoader loader,
+                                                   ArrayList<HookHandle> hooks) {
+        try {
+            Class<?> handle = Class.forName("com.android.systemui.navigationbar.gestural.QuickswitchOrientedNavHandle",
+                    false, loader);
+            hooks.add(module.hook(method(handle, "onDraw", void.class, android.graphics.Canvas.class))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                View view = (View) chain.getThisObject();
+                if (holdsQuickSwitchBottom() && view.getDisplay() != null
+                        && view.getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY) return null;
+                return chain.proceed();
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Native secondary navigation handle unavailable", unavailable);
+        }
+    }
+
     private static Method finishMethod(Class<?> controller, Class<?> result, ClassLoader loader)
             throws ReflectiveOperationException {
         Class<?> wct = Class.forName("android.window.WindowContainerTransaction", false, loader);
@@ -746,7 +775,7 @@ final class NativeNavigationOverview {
         if (previous != null) previous.setTransitionAlpha(1f);
         handle = new WeakReference<>(view);
         appPaint = null;
-        view.setTransitionAlpha(alpha);
+        view.setTransitionAlpha(panelAdjustedAlpha(alpha));
         registerPreviewToneReceiver(view.getContext());
         view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (v == handle.get() && launch != null && (r - l != oldR - oldL || b - t != oldB - oldT))
@@ -770,6 +799,11 @@ final class NativeNavigationOverview {
                     } else if (NavigationQuickSwitchPreview.RESTING_LAYER.equals(intent.getAction())) {
                         launch.rememberOverviewRestingCopy(intent.getParcelableExtra("layer", SurfaceControl.class),
                                 intent.getLongExtra("created", 0));
+                    } else if (NavigationQuickSwitchHandle.ACTION.equals(intent.getAction()) && quickSwitchBottom != null) {
+                        if (intent.getBooleanExtra("cancelled", false)) quickSwitchBottom.cancel(intent.getLongExtra("gesture", -1));
+                        else if (optimizeTransitions.getAsBoolean()) quickSwitchBottom.update(
+                                intent.getLongExtra("gesture", -1), intent.getBooleanExtra("begin", false),
+                                intent.getIntExtra("rotation", -1));
                     }
                 }
             }, navigationPreviewIntents(),
@@ -783,6 +817,7 @@ final class NativeNavigationOverview {
     private static android.content.IntentFilter navigationPreviewIntents() {
         var filter = new android.content.IntentFilter(NavigationQuickSwitchPreview.HANDOFF);
         filter.addAction(NavigationQuickSwitchPreview.RESTING_LAYER);
+        filter.addAction(NavigationQuickSwitchHandle.ACTION);
         return filter;
     }
 
@@ -861,11 +896,20 @@ final class NativeNavigationOverview {
         View view = handle.get();
         if (view != null) view.invalidate();
         if (launch != null) launch.navigationSurfaceRestored();
+        if (quickSwitchBottom != null) quickSwitchBottom.nativeRestored();
     };
 
     void refresh() { ui.post(this::refreshOnUi); }
 
+    void refreshPanelVisibility() {
+        ui.post(() -> {
+            updateIdleAlpha();
+            applyAlpha(alpha);
+        });
+    }
+
     private void refreshOnUi() {
+        if (!optimizeTransitions.getAsBoolean() && quickSwitchBottom != null) quickSwitchBottom.clear();
         if (homeTask != null) homeTask.setEnabled(hideHome.getAsBoolean() || optimizeTransitions.getAsBoolean());
         if (launch != null) {
             if (!optimizeTransitions.getAsBoolean() || locked) {
@@ -901,8 +945,7 @@ final class NativeNavigationOverview {
         boolean hidden = hideHome.getAsBoolean() && NavigationHandleVisibility.hideAtRest(
                 !carryingFromApp && !appHandoff && (atHome || desktopDeparture), homeHandoff != null,
                 overviewRequested, enabled.getAsBoolean() && iosStyle.getAsBoolean(), carriedByApp, targetAlpha == 0f);
-        float panel = NavigationHandleVisibility.panelAlpha(notificationFraction, controlsFraction,
-                notificationFlag, controlsFlag);
+        float panel = hideControlCenter.getAsBoolean() ? 0f : panelAlpha();
         boolean lockscreenSuppressed = sleepingFromHiddenHome && hideHome.getAsBoolean()
                 || lockscreenWindow != null && lockscreenWindow.suppressesHandle();
         return NavigationHandleVisibility.restingAlpha(locked, lockscreenSuppressed, unlocking, imeVisible, hidden, panel);
@@ -920,15 +963,21 @@ final class NativeNavigationOverview {
         animate(target, duration, null);
     }
 
-    private void prepareHomeHandoff(IBinder token) {
+    private boolean prepareHomeHandoff(IBinder token, long order) {
+        // Order requests before they cross executors. A late callback can refer
+        // to an earlier animation even while Shell is playing a new transition.
+        if (order < launchOrder || order < homeCommitOrder) return false;
+        homeCommitOrder = order;
         traceHandoff("committed Home");
         rememberHomeHandoff(token);
+        clearDesktopDeparture();
         clearAppHandoff();
         phase = Phase.IDLE;
         ui.removeCallbacks(reveal);
         // The native detach can make the bottom surface visible before the focused task changes.
         animate(idleAlpha(), 0, null);
         resumeNative();
+        return true;
     }
 
     private void afterHiddenHomeFrame(Runnable restore) {
@@ -965,13 +1014,15 @@ final class NativeNavigationOverview {
         once.run();
     }
 
-    boolean startNativeRecents(IBinder token, boolean fromApp, float tone) {
+    boolean startNativeRecents(IBinder token, long order, boolean fromApp, float tone) {
+        if (supersededByHome(order)) return false;
         clearHandoffTone();
         nativeRecentsFromApp = null;
         carriedAppTone = Float.NaN;
         if (!fromApp) return false;
         if (!optimizeTransitions.getAsBoolean() || locked || unlocking || imeVisible) return false;
         nativeRecentsFromApp = token;
+        nativeRecentsOrder = order;
         carriedAppTone = tone;
         // This gesture is leaving an app, so an older Home commitment no longer owns the handle.
         if (homeHandoff != null && !token.equals(homeHandoff)) endHomeHandoff();
@@ -1022,6 +1073,23 @@ final class NativeNavigationOverview {
         updateIdleAlpha();
     }
 
+    boolean holdsQuickSwitchBottom() { return quickSwitchBottom != null && quickSwitchBottom.holding(); }
+
+    void settleQuickSwitchBottom() { if (quickSwitchBottom != null) quickSwitchBottom.settled(); }
+
+    void rotateQuickSwitchBottom() { if (quickSwitchBottom != null) quickSwitchBottom.rotating(); }
+
+    boolean navSurfaceCarried() { return carriedByApp; }
+
+    void refreshQuickSwitchPaint() { applyAlpha(alpha); }
+
+    private void finishRecentsWithoutHome(IBinder token, boolean toLauncher) {
+        if (pendingHomeDetach != null && token.equals(pendingHomeDetach.token)) takeHomeDetach();
+        // Cleanup or a duplicate finish from the interrupted gesture cannot undo a committed Home.
+        if (!toLauncher && homeHandoff == null && token.equals(nativeRecentsFromApp)
+                && !supersededByHome(nativeRecentsOrder)) prepareAppHandoff();
+    }
+
     private void rememberHomeHandoff(IBinder token) {
         homeHandoff = token;
         ui.removeCallbacks(expireHomeHandoff);
@@ -1053,9 +1121,9 @@ final class NativeNavigationOverview {
         updateIdleAlpha();
     }
 
-    private void scheduleHomeDetach(IBinder token, Runnable detach) {
+    private void scheduleHomeDetach(IBinder token, long order, Runnable detach) {
         // ColorOS asks to detach when the Home gesture is committed, before the app stops moving.
-        pendingHomeDetach = new HomeDetach(token, detach);
+        pendingHomeDetach = new HomeDetach(token, order, detach);
         ui.removeCallbacks(finishPendingHomeDetach);
         // Launcher can reverse the same Recents gesture several times without
         // starting a new Shell transition. Its finish, not this early detach,
@@ -1080,7 +1148,7 @@ final class NativeNavigationOverview {
         }
         if (requested()) prepareToRestore(pending.detach);
         else {
-            if (hideHome.getAsBoolean() && !locked) prepareHomeHandoff(pending.token);
+            if (hideHome.getAsBoolean() && !locked) prepareHomeHandoff(pending.token, pending.order);
             pending.detach.run();
         }
     }
@@ -1205,8 +1273,13 @@ final class NativeNavigationOverview {
         return stillFocused || justLeftForHome ? painted.intensity : Float.NaN;
     }
 
-    float beginLaunch() {
+    long nextTransitionOrder() { return transitionOrder.incrementAndGet(); }
+
+    boolean supersededByHome(long order) { return hideHome.getAsBoolean() && order < homeCommitOrder; }
+
+    float beginLaunch(long order) {
         launching = true;
+        launchOrder = order;
         resetToneEvidence();
         clearHandoffTone();
         phase = Phase.IDLE;
@@ -1218,12 +1291,17 @@ final class NativeNavigationOverview {
     }
 
     void launchFrame(float value) {
-        if (launching) applyAlpha(value);
+        if (launching && !supersededByHome(launchOrder)) applyAlpha(value);
     }
 
-    void endLaunch(IBinder token, Boolean home, float carryAlpha, float intensity, int taskId, ComponentName activity) {
-        if (!launching) return;
+    boolean endLaunch(IBinder token, long order, Boolean home, float carryAlpha, float intensity, int taskId,
+                      ComponentName activity) {
+        if (!launching || order != launchOrder) return false;
         launching = false;
+        if (supersededByHome(order)) {
+            traceHandoff("finished launch superseded by Home");
+            return false;
+        }
         clearDesktopDeparture();
         if (home != null && !locked) {
             atHome = home;
@@ -1231,7 +1309,10 @@ final class NativeNavigationOverview {
                 prepareAppHandoff();
                 if (homeHandoff != null) endHomeHandoff();
             } else {
-                if (hideHome.getAsBoolean()) rememberHomeHandoff(token);
+                if (hideHome.getAsBoolean()) {
+                    homeCommitOrder = order;
+                    rememberHomeHandoff(token);
+                }
                 clearAppHandoff();
                 if (!carriedByApp) confirmHomeFocus();
             }
@@ -1242,11 +1323,12 @@ final class NativeNavigationOverview {
             traceHandoff("kept opening app tone");
         } else if (next > 0f) keepActiveAppearance();
         animate(next, 0, null);
+        return true;
     }
 
-    void finishHomeWithoutLaunch(IBinder token) {
-        if (hideHome.getAsBoolean() && !locked && !unlocking && !atHome)
-            prepareHomeHandoff(token);
+    void finishHomeWithoutLaunch(IBinder token, long order) {
+        if (hideHome.getAsBoolean() && !locked && !unlocking && (!atHome || appHandoff))
+            prepareHomeHandoff(token, order);
     }
 
     boolean hasActiveAppearance(View view) {
@@ -1396,6 +1478,15 @@ final class NativeNavigationOverview {
     private void applyAlpha(float value) {
         alpha = value;
         View view = handle.get();
-        if (view != null && view.isAttachedToWindow()) view.setTransitionAlpha(value);
+        if (view != null && view.isAttachedToWindow()) view.setTransitionAlpha(panelAdjustedAlpha(value));
+    }
+
+    private float panelAdjustedAlpha(float value) {
+        if (quickSwitchBottom != null && quickSwitchBottom.masksNativeHandle()) return 0f;
+        return hideControlCenter.getAsBoolean() ? value * (1f - panelAlpha()) : value;
+    }
+
+    private float panelAlpha() {
+        return NavigationHandleVisibility.panelAlpha(notificationFraction, controlsFraction, notificationFlag, controlsFlag);
     }
 }

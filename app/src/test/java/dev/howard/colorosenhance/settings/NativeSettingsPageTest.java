@@ -8,9 +8,11 @@ import android.view.KeyEvent;
 import android.view.ViewGroup;
 import com.coui.appcompat.preference.COUISwitchPreference;
 import com.oplus.settings.widget.preference.SettingsPreferenceCategory;
+import com.oplus.settings.widget.preference.SettingsSimpleJumpPreference;
 import dev.howard.colorosenhance.SettingsCatalog;
 import dev.howard.colorosenhance.SettingsPresentation;
 import dev.howard.colorosenhance.bridge.SettingsBridgeClient;
+import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.ui.WaveBandAxisView;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import java.util.*;
@@ -571,23 +573,54 @@ public class NativeSettingsPageTest {
         f.backend.reply("snapshot", initial);
         var optimize = (COUISwitchPreference) f.switchAt("transition_optimizations");
         var width = (com.coui.appcompat.preference.COUIPreference) f.host.screen.findPreference("handle_open_width_start");
+        var openCurve = (SettingsSimpleJumpPreference) f.host.screen.findPreference(NavigationTransitionMotion.OPEN_CURVE);
+        var closeCurve = (SettingsSimpleJumpPreference) f.host.screen.findPreference(NavigationTransitionMotion.CLOSE_CURVE);
+        var openStrength = (com.coui.appcompat.preference.COUIPreference) f.host.screen.findPreference(NavigationTransitionMotion.OPEN_STRENGTH);
+        var closeStrength = (com.coui.appcompat.preference.COUIPreference) f.host.screen.findPreference(NavigationTransitionMotion.CLOSE_STRENGTH);
         assertTrue(optimize.isVisible());
         assertFalse(optimize.isEnabled());
         assertFalse(width.isVisible());
+        assertFalse(openCurve.isVisible());
+        assertFalse(closeStrength.isVisible());
 
         SwitchPreference follow = f.switchAt("enabled");
         follow.getOnPreferenceChangeListener().onPreferenceChange(follow, true);
         Bundle enabled = config(8, true);
         enabled.getBundle("values").putBoolean("transition_optimizations", true);
+        enabled.getBundle("values").putInt(NavigationTransitionMotion.OPEN_CURVE, NavigationTransitionMotion.Preset.LINEAR.ordinal());
         f.backend.reply("put", enabled);
         assertTrue(optimize.isEnabled());
         assertTrue(width.isVisible() && width.isEnabled());
+        assertTrue(openCurve.isVisible() && openCurve.isEnabled());
+        assertEquals("线性", openCurve.getSummary());
+        assertEquals("两端慢", closeCurve.getSummary());
+        assertTrue(openStrength.isVisible());
+        assertFalse(openStrength.isEnabled());
+        assertTrue(closeStrength.isVisible() && closeStrength.isEnabled());
+
+        openCurve.getOnPreferenceClickListener().onPreferenceClick(openCurve);
+        var dialog = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        int fastStart = NavigationTransitionMotion.Preset.FAST_START.ordinal();
+        org.robolectric.Shadows.shadowOf(dialog).clickOnItem(fastStart);
+        Bundle request = f.backend.find("put").request;
+        assertEquals(NavigationTransitionMotion.OPEN_CURVE, request.getString("key"));
+        assertEquals(fastStart, request.getInt("value"));
+        assertEquals(8, request.getLong("revision"));
+        Bundle saved = config(9, true);
+        saved.getBundle("values").putBoolean("transition_optimizations", true);
+        saved.getBundle("values").putInt(NavigationTransitionMotion.OPEN_CURVE, fastStart);
+        f.backend.reply("put", saved);
+        assertEquals("前段快", openCurve.getSummary());
+        assertEquals("两端慢", closeCurve.getSummary());
+        assertTrue(openStrength.isEnabled());
 
         optimize.getOnPreferenceChangeListener().onPreferenceChange(optimize, false);
         assertEquals("transition_optimizations", f.backend.find("put").request.getString("key"));
-        f.backend.reply("put", config(9, true));
+        f.backend.reply("put", config(10, true));
         assertFalse(optimize.isChecked());
         assertFalse(width.isVisible());
+        assertFalse(closeCurve.isVisible());
+        assertFalse(openStrength.isVisible());
     }
 
     @Test public void navigationAppearanceIsEditableIndependentlyAndShowsBothColors() throws Exception {

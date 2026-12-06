@@ -32,6 +32,34 @@ public class CapsuleSizeAndOrderTest {
         assertTrue(config.withCapsuleOnTop(true).selectedCardFirst());
         assertEquals(new CapsuleSize(true,50,200),new CapsuleSize(true,0,999));
     }
+    @Test public void proportionalSizingKeepsExistingValuesAndIgnoresRetiredOverrides() {
+        var size = CapsuleSize.from(Map.of(CapsuleSize.ENABLED, true, CapsuleSize.WIDTH_PERCENT, 125,
+                "capsule_media_width_override", true, "capsule_media_width_percent", 150,
+                "capsule_converted_width_override", true, "capsule_converted_width_percent", 85));
+        assertEquals(200, size.widthPx(160, 2f, 400));
+        assertEquals(300, size.widthPx(240, 2f, 400));
+    }
+    @Test public void fixedSizingUsesDpAcrossIntrinsicSizesAndRespectsAvailableSpace() {
+        var values = Map.of(CapsuleSize.ENABLED, true, CapsuleSize.WIDTH_PERCENT, 170,
+                CapsuleSize.FIXED_ENABLED, true, CapsuleSize.WIDTH_DP, 110, CapsuleSize.HEIGHT_DP, 28);
+        var size = CapsuleSize.from(values);
+        assertEquals(CapsuleSize.Mode.FIXED, size.mode());
+        assertFalse(CapsuleSize.proportionsEnabled(values));
+        assertEquals(220, size.widthPx(160, 2f, 400));
+        assertEquals(220, size.widthPx(280, 2f, 400));
+        assertEquals(170, size.widthPx(280, 2f, 170));
+        assertEquals(0, size.widthPx(0, 2f, 400));
+        assertEquals(56, size.heightPx(48, 2f, 70));
+        assertEquals(50, size.heightPx(48, 2f, 50));
+    }
+    @Test @Config(qualifiers="xhdpi") public void fixedSizingReplacesNativeCapsuleDimensions() throws Exception {
+        var api = api();
+        var view = new Capsule(RuntimeEnvironment.getApplication());
+        var size = new CapsuleSize(CapsuleSize.Mode.FIXED, 120, 20);
+        measure(api, view, size, 1000);
+        assertEquals(240, view.getMeasuredWidth());
+        assertEquals(40, view.getMeasuredHeight());
+    }
     @Test @Config(qualifiers="xxhdpi") public void resizingChangesNativeBoundsWithoutStretchingProviderContent() throws Exception {
         var api=api();var view=new Capsule(RuntimeEnvironment.getApplication());
         measure(api,view,new CapsuleSize(true,120,150),1000);

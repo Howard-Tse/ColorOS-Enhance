@@ -390,8 +390,8 @@ private fun FeatureLibrary(context: Context, modifier: Modifier, open: (String, 
                 item("category:$title") {
                     Card(Modifier.fillMaxWidth()) {
                         keys.forEach { key ->
-                            val group = SettingsCatalog.find(key)
-                            NavigationRow(group.title(), null, { open(key, 0) }, key)
+                            val page = SettingsLayout.page(key)
+                            NavigationRow(page.title(), null, { open(key, 0) }, key)
                         }
                     }
                 }
@@ -706,6 +706,13 @@ private fun NotificationCategory(activity: MainActivity, tab: Int, state: Settin
 private fun SettingItem(group: String, item: SettingsCatalog.Item, state: SettingsCoordinator.State,
                         controller: SettingsUiController, onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit) {
     val enabled = state.writable() && SettingsCatalog.controlEnabled(group, item.key(), state.values())
+    val options = item.options()
+    if (options.isNotEmpty()) {
+        SettingsChoice(item.title(), options, item.selectedOption(state.values()),
+            { index -> onStatus(controller.put(group, item.key(), index, state.revision())) },
+            modifier = Modifier.testTag(item.key()), enabled = enabled)
+        return
+    }
     val bottom: (@Composable () -> Unit)? = if (item.adjustable()) {
         { NumericControl(group, item, state, controller, onModal, onStatus) }
     } else null
@@ -716,7 +723,7 @@ private fun SettingItem(group: String, item: SettingsCatalog.Item, state: Settin
         BasicComponent(title = item.title(), summary = summary, tip = tip, enabled = enabled, bottomAction = bottom,
             modifier = Modifier.testTag(item.key()))
     } else {
-        SwitchPreference(state.values()[item.key()] as? Boolean ?: item.defaultFlag(),
+        SwitchPreference(item.checked(state.values()),
             { onStatus(controller.toggle(group, item.key(), it)) }, item.title(), summary = summary, tip = tip,
             enabled = enabled, bottomAction = bottom, modifier = Modifier.testTag(item.key()))
     }

@@ -34,6 +34,25 @@ public class ScopeRestartTest {
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,SUCCESS,ScopeRestarter.Action.ALL).code());
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,engine+SUCCESS).code());
     }
+    @Test public void navigationPageRestartsLauncherBeforeSystemUiAndChecksBothNewPids() {
+        var navigation = ScopeRestarter.Action.forPage("navigation");
+        assertEquals(ScopeRestarter.Action.NAVIGATION, navigation);
+        assertTrue(ScopeRestarter.Action.menu("navigation").contains(navigation));
+        assertTrue(navigation.confirmation().contains("系统桌面、系统界面"));
+        String launcher = "COLOROS_SCOPE_OK launcher 103 204\n";
+        String ui = "COLOROS_SCOPE_OK systemui 100 201\n";
+        String done = "COLOROS_SCOPES_DONE\n";
+        var success = ScopeRestarter.parse(0, launcher + ui + done, navigation);
+        assertEquals(ScopeRestarter.Code.SUCCESS, success.code());
+        assertEquals(List.of("launcher", "systemui"), success.completed());
+        assertEquals(ScopeRestarter.Code.FAILED, ScopeRestarter.parse(0, ui + done, navigation).code());
+        assertEquals(ScopeRestarter.Code.FAILED, ScopeRestarter.parse(0, ui + launcher + done, navigation).code());
+        assertEquals(ScopeRestarter.Code.FAILED,
+                ScopeRestarter.parse(0, launcher.replace("103 204", "103 103") + ui + done, navigation).code());
+        var timeout = ScopeRestarter.parse(12, launcher + "COLOROS_SCOPE_ERROR systemui TIMEOUT\n", navigation);
+        assertEquals(ScopeRestarter.Code.TIMEOUT, timeout.code());
+        assertEquals(List.of("launcher"), timeout.completed());
+    }
     @Test public void repeatedClicksShareOneJobAndOnlyCompletionPublishesResult() {
         ArrayDeque<Runnable> worker=new ArrayDeque<>(),main=new ArrayDeque<>();
         var controller=new ScopeRestartController(worker::add,main::add,()->ScopeRestarter.parse(0,SUCCESS),()->{});

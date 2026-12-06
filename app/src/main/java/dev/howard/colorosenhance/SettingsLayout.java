@@ -7,6 +7,7 @@ import java.util.Set;
 
 /** Presentation routes only. Existing preference namespaces and keys are never renamed. */
 public final class SettingsLayout {
+    public static final String SIDE_BACK = "side_back";
     public record Page(String route,String group,String title,String summary,String parent) { }
     private static final List<Page> PAGES=List.of(
             new Page("cloud_notifications","cloud","通知转流体云","应用与渠道、通知种类、收纳和卡片交互","cloud"),
@@ -19,9 +20,10 @@ public final class SettingsLayout {
             new Page("cloud_landscape","cloud","横屏场景","独立配置，或沿用竖屏选择","cloud_scenes"),
             new Page("icons_appearance","icons","时钟与图标布局","调整时钟字体、位置与图标间距","icons"),
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
-            new Page("icons_visibility","icons","仅下拉后显示","逐项选择时钟、电池与系统图标","icons")
+            new Page("icons_visibility","icons","仅下拉后显示","逐项选择时钟、电池与系统图标","icons"),
+            new Page(SIDE_BACK, NavigationFollowModule.GROUP, "侧滑返回", "指示器的材质与显示", "home")
     );
-    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","navigation","aod");
+    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","navigation",SIDE_BACK,"aod");
     public static final List<String> HOME_GROUPS=List.of("cloud","control_center","icons","aod","battery","navigation");
     public static final List<String> SYSTEM_GROUPS=List.of("installer","sim");
     private SettingsLayout() { }
@@ -74,6 +76,8 @@ public final class SettingsLayout {
             case "icons_appearance" -> dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) != null;
             case "icons_visibility" -> section.equals("仅下拉后显示");
             case "icons_order" -> false;
+            case SIDE_BACK -> SettingsCatalog.NAVIGATION_BACK_SECTION.equals(section);
+            case NavigationFollowModule.GROUP -> !SettingsCatalog.NAVIGATION_BACK_SECTION.equals(section);
             default -> true;
         };
     }

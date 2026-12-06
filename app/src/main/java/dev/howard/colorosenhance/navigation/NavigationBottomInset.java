@@ -14,6 +14,7 @@ import java.lang.reflect.Method;
 public final class NavigationBottomInset {
     public static final String ENABLED = "bottom_inset_enabled";
     public static final String SIZE = "bottom_inset_dp";
+    public static final String LANDSCAPE_SAMPLING = "landscape_handle_local_sampling";
     public static final int MAX_DP = 48;
 
     private NavigationBottomInset() { }
