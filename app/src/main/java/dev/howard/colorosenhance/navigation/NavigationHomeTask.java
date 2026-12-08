@@ -3,41 +3,50 @@ package dev.howard.colorosenhance.navigation;
 import android.os.Handler;
 import android.app.ActivityManager.RunningTaskInfo;
 import android.content.ComponentName;
+import android.content.res.Configuration;
 import android.util.Log;
 import android.view.Display;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.Objects;
 import java.util.concurrent.ForkJoinPool;
 import java.util.function.Consumer;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
 
-/** Tracks the focused Home task through SystemUI's existing task stack listener. */
+/** Tracks the focus and whether the focused task is above another window. */
 final class NavigationHomeTask {
-    record Focus(boolean home, int taskId, ComponentName activity) {
+    record Focus(boolean home, int taskId, ComponentName activity, boolean floating) {
+        Focus(boolean home, int taskId, ComponentName activity) {
+            this(home, taskId, activity, false);
+        }
+
         boolean matches(int task, ComponentName component) {
-            return !home && taskId == task && activity != null && activity.equals(component);
+            return !home && !floating && taskId == task && activity != null && activity.equals(component);
         }
 
         boolean matchesTask(int task, ComponentName component) {
-            return !home && taskId == task && activity != null && component != null
+            return !home && !floating && taskId == task && activity != null && component != null
                     && activity.getPackageName().equals(component.getPackageName());
         }
     }
 
     private static final String SHARED = "com.android.systemui.shared.system.";
     private static final int ACTIVITY_TYPE_HOME = 2;
+    private static final int WINDOWING_MODE_PINNED = 2, WINDOWING_MODE_FREEFORM = 5;
+    private static final int COLOROS_FLOATING_SCENARIO = 1;
 
     private final NavigationFollowModule module;
     private final Handler ui;
     private final Consumer<Focus> changed;
-    private final Method register, unregister, focused, activityType;
-    private final Field displayId, focusedTask, taskId, topActivity;
+    private final Method register, unregister, focused, activityType, windowingMode, scenario;
+    private final Field displayId, focusedTask, taskId, topActivity, configuration;
     private final Object listeners, listener, taskManager;
     private final Runnable refresh = this::query;
     private boolean registered, querying, changedWhileQuerying, failed;
+    private Focus lastFocus;
 
     NavigationHomeTask(NavigationFollowModule module, ClassLoader loader, Handler ui,
                        Consumer<Focus> changed)
@@ -52,6 +61,9 @@ final class NavigationHomeTask {
         unregister = method(stack, "unregisterTaskStackListener", void.class, callback);
         Class<?> task = Class.forName("android.app.TaskInfo", false, loader);
         activityType = method(task, "getActivityType", int.class);
+        windowingMode = method(task, "getWindowingMode", int.class);
+        scenario = colorOsScenario(loader);
+        configuration = taskConfiguration(task);
         displayId = field(task, "displayId", int.class);
         taskId = field(task, "taskId", int.class);
         topActivity = field(task, "topActivity", ComponentName.class);
@@ -67,7 +79,7 @@ final class NavigationHomeTask {
                         && displayId.getInt(taskInfo) == Display.DEFAULT_DISPLAY && focusedTask != null
                         && focusedTask.getBoolean(taskInfo)) {
                     Focus focus = readFocus(taskInfo);
-                    if (focus != null) changed.accept(focus);
+                    if (focus != null) publish(focus);
                     if (querying) changedWhileQuerying = true;
                 }
                 ui.post(refresh);
@@ -96,7 +108,7 @@ final class NavigationHomeTask {
                 unregister.invoke(listeners, listener);
                 registered = false;
                 ui.removeCallbacks(refresh);
-                changed.accept(null);
+                publish(null);
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             module.log(Log.WARN, "COSNavigation", "Home task listener unavailable", error);
@@ -128,7 +140,7 @@ final class NavigationHomeTask {
                 if (changedWhileQuerying) {
                     changedWhileQuerying = false;
                     query();
-                } else if (registered && result != null) changed.accept(result);
+                } else if (registered && result != null) publish(result);
             });
         });
     }
@@ -136,7 +148,53 @@ final class NavigationHomeTask {
     private Focus readFocus(Object info) throws ReflectiveOperationException {
         int type = (int) activityType.invoke(info);
         return type == 0 ? null : new Focus(type == ACTIVITY_TYPE_HOME, taskId.getInt(info),
-                (ComponentName) topActivity.get(info));
+                (ComponentName) topActivity.get(info), isFloating(info));
+    }
+
+    private void publish(Focus focus) {
+        if (Objects.equals(lastFocus, focus)) return;
+        lastFocus = focus;
+        changed.accept(focus);
+    }
+
+    void observeTaskInfo(RunningTaskInfo info) throws ReflectiveOperationException {
+        if (displayId.getInt(info) != Display.DEFAULT_DISPLAY || focusedTask == null || !focusedTask.getBoolean(info))
+            return;
+        Focus focus = readFocus(info);
+        if (focus == null) return;
+        ui.post(() -> {
+            // Maximizing a ColorOS float can keep the same focus and windowing mode.
+            if (!registered || lastFocus == null || lastFocus.taskId() != focus.taskId()
+                    || lastFocus.floating() == focus.floating()) return;
+            if (querying) changedWhileQuerying = true;
+            publish(focus);
+        });
+    }
+
+    boolean isFloating(Object info) {
+        try {
+            int mode = (int) windowingMode.invoke(info);
+            if (mode == WINDOWING_MODE_FREEFORM || mode == WINDOWING_MODE_PINNED) return true;
+            return scenario != null && configuration != null
+                    && (int) scenario.invoke(null, configuration.get(info)) == COLOROS_FLOATING_SCENARIO;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    private static Field taskConfiguration(Class<?> task) {
+        try { return field(task, "configuration", Configuration.class); }
+        catch (NoSuchFieldException unavailable) { return null; }
+    }
+
+    private static Method colorOsScenario(ClassLoader loader) {
+        try {
+            var util = Class.forName("com.android.wm.shell.transition.TransitionAnimationUtil", false, loader);
+            var read = method(util, "getScenario", int.class, Configuration.class);
+            return java.lang.reflect.Modifier.isStatic(read.getModifiers()) ? read : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
     }
 
     void refreshFocus() {

@@ -28,6 +28,29 @@ final class NativeMediaWaveIdentity {
         this.lottieModel = lottieModel;
         String data = "com.oplus.systemui.plugins.shared.data.";
         String media = data + "media.model.";
+        if (lottieModel.getName().startsWith(CapsulePluginContract.FLATTENED)) {
+            String r8 = CapsulePluginContract.FLATTENED;
+            Class<?> parser = Reflect.type(loader, data + "media.parse.a");
+            Class<?> result = Reflect.type(loader, r8 + "yb0");
+            Class<?> item = Reflect.type(loader, r8 + "xb0");
+            Class<?> section = Reflect.type(loader, r8 + "gc0");
+            Class<?> repository = Reflect.type(loader, r8 + "vi0");
+            Class<?> selected = Reflect.type(loader, r8 + "yq0");
+            Class<?> player = Reflect.type(loader, r8 + "vq0");
+            Class<?> art = Reflect.type(loader, r8 + "ev0");
+            Class<?> image = Reflect.type(loader, r8 + "wi1");
+            parse = Reflect.method(parser, "g", result, StatusBarNotification.class, Map.class);
+            items = Reflect.method(result, "a", List.class);
+            sections = Reflect.field(item, "f", Map.class);
+            modules = Reflect.method(section, "b", Map.class);
+            selection = Reflect.field(repository, "c", selected);
+            info = Reflect.field(selected, "a", player);
+            id = Reflect.field(player, "a", String.class);
+            album = Reflect.field(player, "d", art);
+            icon = Reflect.field(art, "a", image);
+            bitmap = Reflect.field(image, "b", Bitmap.class);
+            return;
+        }
         Class<?> parser = Reflect.type(loader, data + "media.parse.f");
         Class<?> result = Reflect.type(loader, data + "model.b");
         boolean newer = !result.isInterface();

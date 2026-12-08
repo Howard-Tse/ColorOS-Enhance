@@ -4,7 +4,11 @@ package dev.lsposed.fluidcloud;
 final class PipelineVisibilityPolicy {
     record Flags(boolean clock,boolean notifications,boolean systemInfo) {}
     record Base(boolean home,boolean chips,Flags flags) {}
-    record Capsule(boolean canShowChips,boolean mini,boolean privacy,Flags flags) {}
+    record Capsule(boolean canShowChips,boolean mini,boolean privacy,Flags flags,boolean nativeTransition) {
+        Capsule(boolean canShowChips, boolean mini, boolean privacy, Flags flags) {
+            this(canShowChips, mini, privacy, flags, false);
+        }
+    }
     record Decision(int visibility,boolean overviewHidden,boolean overviewAnimation,
                     CloudScene scene,boolean entering,boolean protectedInput) {}
 
@@ -14,7 +18,9 @@ final class PipelineVisibilityPolicy {
         boolean protectedInput=!complete || !safe || nativeVisibility==8;
         if(protectedInput) return new Decision(nativeVisibility,false,false,null,false,true);
         Flags hidden=new Flags(false,false,false);
-        boolean hiddenOutput=nativeVisibility==4 && base.flags().equals(hidden);
+        // Recent firmware leaves the outer view visible while the plugin animates the capsule itself.
+        boolean hiddenOutput=base.flags().equals(hidden)
+                && (nativeVisibility==4 || nativeVisibility==0 && capsule.nativeTransition());
         boolean recents=hiddenOutput && first==0x00920000 && second==0;
         boolean other=hiddenOutput && !recents && (first!=0 || second!=0);
         CloudScene scene=recents?CloudScene.RECENTS:other?CloudScene.OTHER:null;

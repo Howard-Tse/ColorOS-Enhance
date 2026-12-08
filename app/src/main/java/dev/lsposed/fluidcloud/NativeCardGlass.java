@@ -52,8 +52,11 @@ final class NativeCardGlass {
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             module.error("Native shared-template stroke unavailable", unavailable);
         }
-        Class<?> cardItem = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.o");
-        Class<?> instantState = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.n");
+        boolean flat = cameraCards.flattened;
+        Class<?> cardItem = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "os1"
+                : "com.oplus.systemui.plugins.seedling.card.ui.model.o");
+        Class<?> instantState = flat ? instant.getDeclaredMethod("getUiState").getReturnType()
+                : Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.n");
         Field serviceId = null;
         try {
             serviceId = Reflect.field(cardItem, "b", String.class);
@@ -61,17 +64,19 @@ final class NativeCardGlass {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             module.info("Native flashlight card binding unavailable");
         }
-        watchContent(Reflect.method(card, "h", void.class, cardItem),
+        watchContent(Reflect.method(card, flat ? "f" : "h", void.class, cardItem),
                 Reflect.method(card, "getContentView", View.class), serviceId);
-        watchContent(Reflect.method(instant, "k", void.class, instantState, boolean.class, boolean.class),
+        watchContent(Reflect.method(instant, flat ? "l" : "k", void.class, instantState, boolean.class, boolean.class),
                 Reflect.method(instant, "getInstantView", View.class), null);
     }
 
     private void installSharedTemplate(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> page = Reflect.type(loader, TEMPLATE + "page.view.PageBackgroundView");
         Class<?> media = Reflect.type(loader, TEMPLATE + "component.media.view.MediaBackGroundView");
-        Class<?> light = Reflect.type(loader, TEMPLATE + "component.light.f");
-        Class<?> shader = Reflect.type(loader, TEMPLATE + "component.light.g");
+        boolean flat = cameraCards.flattened;
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> light = Reflect.type(loader, TEMPLATE + (flat ? "component.light.b" : "component.light.f"));
+        Class<?> shader = Reflect.type(loader, flat ? r8 + "mv0" : TEMPLATE + "component.light.g");
         var engine = Reflect.field(light, "e", shader);
         var mode = Reflect.field(shader, "b", int.class);
         var uniforms = Reflect.field(shader, "d", float[].class);
@@ -98,11 +103,12 @@ final class NativeCardGlass {
                     }
                 });
         // The animated light draws through the media view's separately cached outline.
-        Class<?> provider = PluginClasses.outline(card);
+        Class<?> provider = flat ? Reflect.type(loader, r8 + "ag1") : PluginClasses.outline(card);
         Class<?> tuple = Reflect.type(loader, "kotlin.Triple");
         var mask = Reflect.field(provider, "a", android.graphics.Rect.class);
         var profile = tuple.getDeclaredConstructor(Object.class, Object.class, Object.class);
-        var constructor = provider.getDeclaredConstructor(android.graphics.Rect.class, tuple);
+        var constructor = flat ? null : provider.getDeclaredConstructor(android.graphics.Rect.class, tuple);
+        var nativeProfile = flat ? Reflect.field(provider, "b", tuple) : null;
         Method outline = Reflect.method(provider, "getOutline", void.class, View.class, Outline.class);
         var original = module.getInvoker(outline).setType(XposedInterface.Invoker.Type.ORIGIN);
         hooks.add(module.hook(outline).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -113,20 +119,28 @@ final class NativeCardGlass {
             float radius = style.dp() * view.getResources().getDisplayMetrics().density;
             Object corners = profile.newInstance(style.continuous() ? 2 : 0, radius,
                     style.continuous() ? 3f : 0f);
-            return original.invoke(constructor.newInstance(Reflect.get(mask, chain.getThisObject()), corners),
-                    view, chain.getArg(1));
+            Object owner = chain.getThisObject();
+            if (nativeProfile != null) {
+                Object previous = nativeProfile.get(owner);
+                nativeProfile.set(owner, corners);
+                try { return chain.proceed(); }
+                finally { nativeProfile.set(owner, previous); }
+            }
+            return original.invoke(constructor.newInstance(Reflect.get(mask, owner), corners), view, chain.getArg(1));
         }));
         module.deoptimize(Reflect.method(page, "b", void.class));
-        module.deoptimize(Reflect.method(Reflect.type(loader, TEMPLATE + "page.view.a"), "draw", void.class, Canvas.class));
+        module.deoptimize(Reflect.method(Reflect.type(loader, flat ? r8 + "uz0" : TEMPLATE + "page.view.a"),
+                "draw", void.class, Canvas.class));
         module.info("Native shared-template card glass corners installed");
     }
 
     private void installSharedStroke(ClassLoader loader) throws ReflectiveOperationException {
-        Class<?> updates = Reflect.type(loader, TEMPLATE + "page.entity.s");
-        Class<?> page = Reflect.type(loader, TEMPLATE + "page.entity.t");
+        boolean flat = cameraCards.flattened;
+        Class<?> updates = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "if1" : TEMPLATE + "page.entity.s");
+        Class<?> page = Reflect.type(loader, TEMPLATE + (flat ? "page.entity.d" : "page.entity.t"));
         Class<?> continuation = Reflect.type(loader, "kotlin.coroutines.Continuation");
-        var owner = Reflect.field(updates, "c", page);
-        var branch = Reflect.field(updates, "b", int.class);
+        var owner = Reflect.field(updates, flat ? "d" : "c", page);
+        var branch = Reflect.field(updates, flat ? "c" : "b", flat ? byte.class : int.class);
         var root = Reflect.field(page, "k", ViewGroup.class);
         Method update = Reflect.method(updates, "a", Object.class, Object.class, continuation);
         sharedStroke = new NativeTemplateStroke(loader);
@@ -137,9 +151,11 @@ final class NativeCardGlass {
         }
         hooks.add(module.hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object callback = chain.getThisObject();
+            int phase = branch.getInt(callback);
+            if (flat && phase != 1 && phase != 2) return chain.proceed();
             View view = (View) Reflect.get(root, Reflect.get(owner, callback));
             cameraCards.registerSharedStroke(view);
-            if (branch.getInt(callback) == 2) cameraCards.exposeSharedStroke(view);
+            if (phase == 2) cameraCards.exposeSharedStroke(view);
             Object result = chain.proceed();
             refreshSharedStroke(view);
             return result;

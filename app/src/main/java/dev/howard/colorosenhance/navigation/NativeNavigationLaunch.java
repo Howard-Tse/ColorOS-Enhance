@@ -23,6 +23,7 @@ import android.util.TypedValue;
 import android.view.Display;
 import android.view.SurfaceControl;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.animation.LinearInterpolator;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
@@ -30,6 +31,7 @@ import dev.howard.colorosenhance.navigation.NavigationAppearance.OpeningTone;
 import dev.howard.colorosenhance.navigation.NavigationAppearance.ToneSource;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedInterface.HookHandle;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -41,6 +43,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
@@ -72,11 +75,14 @@ final class NativeNavigationLaunch {
     private static final int MOVED_TO_TOP = 1 << 20;
 
     private final NavigationFollowModule module;
+    private final NativeNavigationSnapshotExclusions.Client snapshotExclusions;
+    private final Map<IBinder, Long> openingRequests = java.util.Collections.synchronizedMap(new WeakHashMap<>());
     private final NativeNavigationOverview overview;
     private final BooleanSupplier enabled;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Method type, infoFlags, changes, mode, flags, taskInfo, leash, bounds, startBounds, startRotation, endRotation;
     private final Method fixedRotation, changeStartDisplay, changeEndDisplay, taskWindowRotation;
+    private final Method activityComponent, independentChange;
     private final Field windowConfiguration;
     private final Method activityType, windowingMode, setBuffer, bufferLayer, containerLayer, setSkipScreenshot;
     private final Field display, taskConfiguration;
@@ -84,13 +90,17 @@ final class NativeNavigationLaunch {
     private final Method burnInTranslation;
     private final NavigationCardCrop.Transport cropTransport;
     private final LauncherSwitchOptions launcherSwitchOptions;
+    private final AtomicReference<FloatingExchange> floatingExchange = new AtomicReference<>();
+    private Method isFloatingExchange;
     private NavigationCardCrop geometry;
     private final Set<Object> registeredShells = java.util.Collections.newSetFromMap(new WeakHashMap<>());
     private Launch active;
     private final ArrayList<Launch> departing = new ArrayList<>();
     private Launch handingToRecents;
     private Launch awaitingBarRestore;
-    private final Runnable restoreTimeout = this::navigationSurfaceRestored;
+    private OpeningPresentation openingPresentation;
+    private QuickLanding quickLanding;
+    private final Runnable restoreTimeout = this::discardAwaitingRestore;
     private final Object switchFrameLock = new Object();
     private SwitchFrame quickSwitchFrame;
     private final LruCache<String, Boolean> settledActivityTones = new LruCache<>(64);
@@ -108,16 +118,46 @@ final class NativeNavigationLaunch {
     private Handoff interrupted;
     private boolean failureReported;
 
+    private static final class FloatingExchange {
+        final IBinder token;
+        final long order;
+        final Object change;
+        final RunningTaskInfo source, destination;
+        final SurfaceControl destinationSurface;
+        final Rect displayBounds;
+        volatile Rect footer;
+        boolean tracksCommit;
+        float coverage;
+
+        FloatingExchange(IBinder token, long order, Object change, RunningTaskInfo source,
+                         RunningTaskInfo destination, SurfaceControl destinationSurface, Rect displayBounds) {
+            this.token = token;
+            this.order = order;
+            this.change = change;
+            this.source = source;
+            this.destination = destination;
+            this.destinationSurface = destinationSurface;
+            this.displayBounds = displayBounds;
+        }
+    }
+
     private record Target(SurfaceControl leash, CardAttachment attachment, Rect bounds, int taskId,
                           ComponentName activity, Boolean taskTone, boolean opening, boolean preview, boolean resuming,
                           boolean quickSwitch, int taskNight, int rotation, NavigationTransitionEdge edge,
-                          boolean reorients, long order) {
+                          boolean reorients, long order, boolean maySwitchPages, AppJump appJump,
+                          OpeningFrame openingFrame) {
         SurfaceControl parent() { return attachment == null ? leash : attachment.anchor.layer; }
 
-        boolean returnsFrom(Target previous) { return !opening && previous.opening && taskId == previous.taskId; }
+        boolean returnsFrom(Target previous) {
+            return !opening && previous.opening && sameTask(previous);
+        }
+
+        private boolean sameTask(Target previous) {
+            return taskId == previous.taskId && (taskId >= 0 || java.util.Objects.equals(activity, previous.activity));
+        }
 
         boolean reverses(Target previous) {
-            return taskId == previous.taskId && opening != previous.opening && !quickSwitch && !previous.quickSwitch;
+            return sameTask(previous) && opening != previous.opening && !quickSwitch && !previous.quickSwitch;
         }
 
         boolean opensWhileClosing(Target previous) {
@@ -129,11 +169,29 @@ final class NativeNavigationLaunch {
         }
     }
 
+    private record ClosingWindow(int taskId, ComponentName activity, SurfaceControl leash, CardAttachment attachment) { }
+
+    private static final class OpeningFrame {
+        boolean watching, committed, external;
+    }
+
+    private static final class AppJump {
+        final ClosingWindow closing;
+        IBinder pendingPageCheck;
+        SurfaceControl outgoingLayer;
+
+        AppJump(ClosingWindow closing) { this.closing = closing; }
+    }
+
     private static final class CardAnchor {
         final SurfaceControl layer;
+        final boolean excludedFromSnapshots;
         private int owners = 1;
 
-        CardAnchor(SurfaceControl layer) { this.layer = layer; }
+        CardAnchor(SurfaceControl layer, boolean excludedFromSnapshots) {
+            this.layer = layer;
+            this.excludedFromSnapshots = excludedFromSnapshots;
+        }
 
         synchronized boolean retain() {
             if (owners == 0 || !layer.isValid()) return false;
@@ -144,7 +202,7 @@ final class NativeNavigationLaunch {
         synchronized boolean release() { return --owners == 0; }
     }
 
-    private static final class CardAttachment {
+    static final class CardAttachment {
         final CardAnchor anchor;
         final NavigationCardCrop.Registration registration;
         final SurfaceControl flat;
@@ -161,11 +219,16 @@ final class NativeNavigationLaunch {
             this.geometric = geometric;
         }
 
-        synchronized boolean retire() {
+        synchronized boolean beginRetirement() {
             if (retired) return false;
             retired = true;
-            if (registration != null) registration.clear();
-            return anchor.release();
+            return true;
+        }
+
+        synchronized boolean stage(StagedHandle layer) {
+            if (retired || stagedHandle != null) return false;
+            stagedHandle = layer;
+            return true;
         }
 
         synchronized boolean isRetired() { return retired; }
@@ -177,16 +240,69 @@ final class NativeNavigationLaunch {
         }
     }
     private record Start(IBinder token, Target target, long deadline) { }
-    private record RecentsStart(RunningTaskInfo outgoing, long order) { }
+    private record RecentsStart(RunningTaskInfo outgoing, long order, boolean tracksCommit) { }
     private record Handoff(int taskId, float alpha, long expires) { }
-    private record PreviewTone(boolean light, long expires, int nightMode) { }
+    private record PreviewTone(Boolean light, long expires, int nightMode, ComponentName activity) {
+        PreviewTone(boolean light, long expires, int nightMode) { this(light, expires, nightMode, null); }
+    }
     private record HandleFrame(Rect view, Rect buffer, boolean resting, NavigationTransitionEdge edge,
                                int sourceWidth, int sourceHeight) {
         float lengthScale() { return (edge.vertical() ? view.height() : view.width()) / (float) sourceWidth; }
     }
-    private record StagedHandle(SurfaceControl layer, HandleFrame frame, OpeningTone tone, float intensity) { }
+    record StagedHandle(SurfaceControl layer, HandleFrame frame, OpeningTone tone, float intensity) { }
+
+    private final class OpeningPresentation implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+        final SurfaceControl layer;
+        final View view;
+        final ViewTreeObserver observer;
+        final int rotation;
+        boolean presented;
+
+        OpeningPresentation(SurfaceControl layer, View view, int rotation) {
+            this.layer = layer;
+            this.view = view;
+            observer = view.getViewTreeObserver();
+            this.rotation = rotation;
+        }
+
+        @Override public boolean onPreDraw() {
+            if (openingPresentation == this && !canKeepOpeningPresentation(this)) discardAwaitingRestore();
+            return true;
+        }
+
+        @Override public void onViewAttachedToWindow(View view) { }
+
+        @Override public void onViewDetachedFromWindow(View view) {
+            if (openingPresentation == this) discardAwaitingRestore();
+        }
+    }
+    private record LandingPosition(SurfaceControl parent, int x, int y, int rotation, WeakReference<View> view) { }
+
+    private static final class QuickLanding {
+        final SurfaceControl layer, movingAnchor;
+        SurfaceControl.Transaction finish;
+        final Target target;
+        final LandingPosition position;
+        final float intensity;
+        volatile boolean retired;
+        boolean committed;
+        Runnable retireMoving;
+        IBinder continuingGesture;
+        long continuingOrder;
+
+        QuickLanding(SurfaceControl layer, SurfaceControl movingAnchor, SurfaceControl.Transaction finish, Target target,
+                     LandingPosition position, float intensity) {
+            this.layer = layer;
+            this.movingAnchor = movingAnchor;
+            this.finish = finish;
+            this.target = target;
+            this.position = position;
+            this.intensity = intensity;
+        }
+    }
+
     private record SwitchFrame(HandleFrame frame, Point display, Bitmap current, Bitmap forLight, Bitmap forDark,
-                               float currentIntensity) {
+                               float currentIntensity, LandingPosition landing) {
         Bitmap bitmap(Boolean light) {
             Bitmap selected = light == null ? current : light ? forLight : forDark;
             return selected == null ? current : selected;
@@ -238,7 +354,11 @@ final class NativeNavigationLaunch {
         final float flatAlpha, movingStart;
         final boolean fromQuickSwitch;
         boolean usingFlatCopy;
+        boolean pairedAppSwitch;
+        Target redirectedOpening;
         final HandleFrame frame;
+
+        Target destination() { return redirectedOpening == null ? target : redirectedOpening; }
         OpeningTone tone;
         Boolean lastOpeningFooter;
         final int openingNight = nightMode();
@@ -271,6 +391,7 @@ final class NativeNavigationLaunch {
                                    NativeNavigationOverview overview, BooleanSupplier enabled)
             throws ReflectiveOperationException {
         this.module = module;
+        snapshotExclusions = new NativeNavigationSnapshotExclusions.Client(loader);
         this.overview = overview;
         this.enabled = enabled;
         Class<?> info = Class.forName("android.window.TransitionInfo", false, loader);
@@ -290,6 +411,8 @@ final class NativeNavigationLaunch {
         fixedRotation = optionalIntMethod(change, "getEndFixedRotation");
         changeStartDisplay = optionalIntMethod(change, "getStartDisplayId");
         changeEndDisplay = optionalIntMethod(change, "getEndDisplayId");
+        activityComponent = optionalMethod(change, "getActivityComponent", ComponentName.class);
+        independentChange = optionalMethod(info, "isIndependent", boolean.class, change, info);
         Field windowConfig = null;
         Method windowRotation = null;
         try {
@@ -365,6 +488,8 @@ final class NativeNavigationLaunch {
             Method register = method(transitions, "registerObserver", void.class, observer);
             launch.geometry = NavigationCardCrop.install(module, loader, installed, false);
             launch.installBackResult(loader, installed);
+            launch.installFloatingExchange(loader, installed);
+            launch.installOpeningRequests(loader, transitions, installed);
             for (var constructor : transitions.getDeclaredConstructors()) {
                 installed.add(module.hook(constructor).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                     Object result = chain.proceed();
@@ -381,6 +506,43 @@ final class NativeNavigationLaunch {
             DiagnosticReporter.failure(POINT, unavailable);
             module.log(Log.DEBUG, "COSNavigation", "Shell app-launch transition unavailable", unavailable);
             return null;
+        }
+    }
+
+    private void installOpeningRequests(ClassLoader loader, Class<?> transitions, ArrayList<HookHandle> hooks) {
+        try {
+            Class<?> request = Class.forName("android.window.TransitionRequestInfo", false, loader);
+            Method start = method(transitions, "requestStartTransition", void.class, IBinder.class, request);
+            Method requestedType = method(request, "getType", int.class);
+            Method triggerTask = method(request, "getTriggerTask", RunningTaskInfo.class);
+            hooks.add(module.hook(start).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object details = chain.getArg(1);
+                if (!enabled.getAsBoolean() || !(chain.getArg(0) instanceof IBinder token) || details == null
+                        || !opening((int) requestedType.invoke(details))
+                        || !(triggerTask.invoke(details) instanceof RunningTaskInfo task)
+                        || display.getInt(task) != Display.DEFAULT_DISPLAY
+                        || (int) activityType.invoke(task) != STANDARD
+                        || (int) windowingMode.invoke(task) != FULLSCREEN || overview.isFloatingTask(task)
+                        || !overview.matchesExternalOpening(token, task.taskId, task.topActivity)) return chain.proceed();
+                long order = overview.nextTransitionOrder();
+                if (openingRequests.putIfAbsent(token, order) != null) return chain.proceed();
+                int taskId = task.taskId;
+                ComponentName activity = task.topActivity;
+                ui.post(() -> overview.adoptExternalOpening(token, order, taskId, activity));
+                boolean accepted = false;
+                try {
+                    Object result = chain.proceed();
+                    accepted = true;
+                    return result;
+                } finally {
+                    if (!accepted) {
+                        openingRequests.remove(token);
+                        ui.post(() -> overview.finishExternalOpening(token));
+                    }
+                }
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Firmware without the request callback can still match the ready transition.
         }
     }
 
@@ -407,16 +569,180 @@ final class NativeNavigationLaunch {
         }
     }
 
+    private void installFloatingExchange(ClassLoader loader, ArrayList<HookHandle> hooks) {
+        try {
+            String prefix = "com.android.wm.shell.flexibletask.";
+            var util = Class.forName(prefix + "FlexibleTaskTransitionUtils", false, loader);
+            var detect = method(util, "isFlexibleExChangeTransition", boolean.class, type.getDeclaringClass());
+            if (!java.lang.reflect.Modifier.isStatic(detect.getModifiers())) return;
+            String handler = prefix + "FlexibleTaskTransitionHandler";
+            var maximized = Class.forName(handler + "$MaximizedAnimationConfig", false, loader);
+            var strategy = Class.forName(handler + "$LeashUpdateStrategy", false, loader);
+            var holder = Class.forName("com.oplus.flexibletask.animation.SurfaceAnimValueHolder", false, loader);
+            var configChange = field(maximized.getSuperclass(), "mChange", taskInfo.getDeclaringClass());
+            var configHolder = field(maximized.getSuperclass(), "mLeashHolder", holder);
+            var x = method(holder, "getX", float.class);
+            var y = method(holder, "getY", float.class);
+            var width = method(holder, "getCrop", float.class);
+            var height = method(holder, "getCropH", float.class);
+            var update = method(strategy, "onUpdate", void.class, maximized, SurfaceControl.Transaction.class);
+            hooks.add(module.hook(update).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                var exchange = floatingExchange.get();
+                Object config = chain.getArg(0);
+                if (exchange != null && exchange.footer != null && exchange.change == configChange.get(config)) {
+                    Object value = configHolder.get(config);
+                    float left = (float) x.invoke(value), top = (float) y.invoke(value);
+                    float right = left + (float) width.invoke(value), bottom = top + (float) height.invoke(value);
+                    float coverage = floatingExchangeFooterCoverage(exchange.footer, left, top, right, bottom);
+                    if (exchange.coverage != coverage) {
+                        exchange.coverage = coverage;
+                        ui.post(() -> {
+                            if (floatingExchange.get() == exchange)
+                                overview.floatingExchangeFooter(exchange.token, coverage);
+                        });
+                    }
+                }
+                return chain.proceed();
+            }));
+            isFloatingExchange = detect;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Without the verified native animation callback the stock tint owns this transition.
+        }
+    }
+
+    static float floatingExchangeFooterCoverage(Rect footer, float left, float top, float right, float bottom) {
+        if (footer.isEmpty() || !Float.isFinite(left) || !Float.isFinite(top)
+                || !Float.isFinite(right) || !Float.isFinite(bottom)) return 0f;
+        float width = Math.max(0f, Math.min(right, footer.right) - Math.max(left, footer.left));
+        float height = Math.max(0f, Math.min(bottom, footer.bottom) - Math.max(top, footer.top));
+        return (width / footer.width()) * (height / footer.height());
+    }
+
+    private void observeFloatingExchange(IBinder token, Object info, SurfaceControl.Transaction finish)
+            throws ReflectiveOperationException {
+        RunningTaskInfo source = null, destination = null;
+        Object destinationChange = null;
+        Rect sourceBounds = null, destinationBounds = null;
+        for (Object change : (List<?>) changes.invoke(info)) {
+            if ((int) mode.invoke(change) != CHANGE) continue;
+            var task = (RunningTaskInfo) taskInfo.invoke(change);
+            if (task == null || task.topActivity == null || display.getInt(task) != Display.DEFAULT_DISPLAY
+                    || (int) activityType.invoke(task) != STANDARD) continue;
+            if (overview.isFloatingTask(task)) {
+                if (source != null) return;
+                source = task;
+                sourceBounds = (Rect) startBounds.invoke(change);
+            } else if ((int) windowingMode.invoke(task) == FULLSCREEN) {
+                if (destination != null) return;
+                destination = task;
+                destinationChange = change;
+                destinationBounds = (Rect) bounds.invoke(change);
+            }
+        }
+        if (source == null || destination == null || source.taskId == destination.taskId
+                || destinationBounds == null || destinationBounds.isEmpty() || !destinationBounds.equals(sourceBounds))
+            return;
+        var exchange = new FloatingExchange(token, overview.nextTransitionOrder(), destinationChange, source, destination,
+                (SurfaceControl) leash.invoke(destinationChange), new Rect(destinationBounds));
+        var previous = floatingExchange.getAndSet(exchange);
+        ui.post(() -> {
+            if (previous != null) overview.finishFloatingExchange(previous.token, false);
+            beginFloatingExchange(exchange);
+        });
+        if (finish != null) {
+            try {
+                finish.addTransactionCommittedListener(ui::post, () -> finishFloatingExchange(exchange, true));
+                exchange.tracksCommit = true;
+            } catch (RuntimeException | LinkageError unavailable) {
+                // Older transactions can still finish through the transition observer.
+            }
+        }
+    }
+
+    private void beginFloatingExchange(FloatingExchange exchange) {
+        if (floatingExchange.get() != exchange || overview.supersededByHome(exchange.order)) return;
+        View handle = overview.renderedHandle();
+        if (handle == null || handle.getDisplay() == null) return;
+        Point dimensions = new Point();
+        handle.getDisplay().getRealSize(dimensions);
+        Rect displayBounds = new Rect(0, 0, dimensions.x, dimensions.y);
+        if (!displayBounds.equals(exchange.displayBounds)) return;
+        var frame = handleFrame(handle, displayBounds, dimensions, true);
+        if (frame == null) return;
+        Rect painted = module.restingHandlePaintBounds(handle, frame.view);
+        if (painted == null || !painted.intersect(frame.buffer)) return;
+        var source = exchange.source;
+        var destination = exchange.destination;
+        int systemNight = nightMode();
+        int taskNight = floatingTaskNight(destination, systemNight);
+        float sourceTone = overview.departureTone(source.taskId, source.topActivity);
+        if (!Float.isFinite(sourceTone) && floatingTaskNight(source, systemNight) == systemNight)
+            sourceTone = toneIntensity(settledTone(source.taskId, source.topActivity));
+        float destinationTone = taskNight == systemNight
+                ? toneIntensity(settledTone(destination.taskId, destination.topActivity)) : Float.NaN;
+        overview.beginFloatingExchange(exchange.token, destination.taskId, destination.topActivity,
+                Float.isFinite(sourceTone) ? sourceTone : overview.nativeHandleTone(), destinationTone);
+        exchange.footer = painted;
+        int rotation = handle.getDisplay().getRotation();
+        if (!Float.isFinite(destinationTone) && snapshots != null) {
+            CompletableFuture.supplyAsync(() -> snapshots.read(destination.taskId, destination.topActivity, taskNight, rotation))
+                    .whenComplete((light, error) -> ui.post(() -> acceptFloatingTone(exchange, systemNight, light, error, false)));
+        }
+        if (launchFooter != null && exchange.destinationSurface != null) {
+            Rect area = NavigationLaunchFooterTone.region(frame.buffer, displayBounds);
+            if (!area.isEmpty())
+                CompletableFuture.supplyAsync(() -> launchFooter.read(exchange.destinationSurface, area, null))
+                        .whenComplete((light, error) -> ui.post(() -> acceptFloatingTone(exchange, systemNight, light, error, true)));
+        }
+    }
+
+    private int floatingTaskNight(RunningTaskInfo task, int systemNight) {
+        try {
+            if (taskConfiguration != null && taskConfiguration.get(task) instanceof Configuration configuration) {
+                int mode = configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                if (mode != Configuration.UI_MODE_NIGHT_UNDEFINED) return mode;
+            }
+        } catch (IllegalAccessException unavailable) { /* Fall back to the current display configuration. */ }
+        return systemNight;
+    }
+
+    private static float toneIntensity(Boolean light) { return light == null ? Float.NaN : light ? 1f : 0f; }
+
+    private void acceptFloatingTone(FloatingExchange exchange, int systemNight, Boolean light, Throwable error, boolean live) {
+        if (floatingExchange.get() == exchange && nightMode() == systemNight && error == null && light != null)
+            overview.floatingExchangeDestinationTone(exchange.token, light, live);
+    }
+
+    private void finishFloatingExchange(FloatingExchange exchange, boolean completed) {
+        boolean ownsTransition = floatingExchange.compareAndSet(exchange, null);
+        overview.finishFloatingExchange(exchange.token, completed && ownsTransition && !overview.supersededByHome(exchange.order));
+    }
+
+    private void stopFloatingExchange(IBinder token, boolean completed) {
+        var exchange = floatingExchange.get();
+        if (exchange != null && exchange.token.equals(token) && (!completed || !exchange.tracksCommit))
+            ui.post(() -> finishFloatingExchange(exchange, completed));
+    }
+
+    private void cancelEarlierFloatingExchange(long order) {
+        var exchange = floatingExchange.get();
+        if (exchange != null && exchange.order < order) finishFloatingExchange(exchange, false);
+    }
+
     private void register(ClassLoader loader, Method register, Class<?> observer, Object shell)
             throws ReflectiveOperationException {
         if (registeredShells.contains(shell)) return;
         // These targets belong to this Shell executor. View and layer work stays on SystemUI's UI thread.
         Map<IBinder, Target> queued = new HashMap<>();
         Map<IBinder, RecentsStart> recents = new HashMap<>();
+        Map<IBinder, QuickLanding> quickLandings = new WeakHashMap<>();
+        Map<IBinder, SurfaceControl.Transaction> finishTransactions = new WeakHashMap<>();
         var callback = Proxy.newProxyInstance(loader, new Class<?>[]{observer}, (proxy, call, args) -> {
             switch (call.getName()) {
                 case "onTransitionReady" -> {
                     if (enabled.getAsBoolean() || overview.tracksUnlockDestination()) {
+                        if (args[3] instanceof SurfaceControl.Transaction finish)
+                            finishTransactions.put((IBinder) args[0], finish);
                         try {
                             IBinder token = (IBinder) args[0];
                             Object info = args[1];
@@ -428,12 +754,16 @@ final class NativeNavigationLaunch {
                                 ui.post(() -> overview.observeUnlockTransition(token, toHome));
                             } else if (!enabled.getAsBoolean()) {
                                 return null;
+                            } else if (isFloatingExchange != null && Boolean.TRUE.equals(isFloatingExchange.invoke(null, info))) {
+                                observeFloatingExchange(token, info, (SurfaceControl.Transaction) args[3]);
                             } else if (kind == COLOR_OS_RECENTS) {
                                 long order = overview.nextTransitionOrder();
-                                recents.put(token, new RecentsStart(leavingFullscreenTask(info), order));
+                                recents.put(token, new RecentsStart(leavingFullscreenTask(info), order,
+                                        observeCarrierFinish(token, (SurfaceControl.Transaction) args[3])));
                             } else if (kind == PREPARE_BACK
                                     || (opening(kind) || closing(kind)) && (bits & SKIP_TRANSITION_FLAGS) == 0) {
-                                long order = overview.nextTransitionOrder();
+                                Long requestedOrder = openingRequests.remove(token);
+                                long order = requestedOrder == null ? overview.nextTransitionOrder() : requestedOrder;
                                 boolean instant = kind == TO_FRONT && launcherSwitchOptions != null
                                         && launcherSwitchOptions.isInstantLauncherSwitch(info, (List<?>) changes.invoke(info));
                                 boolean fromRecents = kind == TO_FRONT && recentsOwner != null
@@ -444,10 +774,34 @@ final class NativeNavigationLaunch {
                                         openMotion, order);
                                 trace("ready kind=" + kind + " flags=" + bits + " target=" + (target != null));
                                 if (target != null) {
+                                    boolean redirectCandidate = markOpeningRedirect(target, queued.values());
                                     queued.put(token, target);
                                     boolean quick = openMotion == Kind.QUICK_SWITCH;
-                                    if (target.opening && target.attachment != null && (quick || target.attachment.geometric))
-                                        stageCachedHandle(target, (SurfaceControl.Transaction) args[2], quick);
+                                    boolean external = target.opening
+                                            && overview.matchesExternalOpening(token, target.taskId, target.activity);
+                                    target.openingFrame.external = external;
+                                    if (external || target.appJump != null) {
+                                        var start = (SurfaceControl.Transaction) args[2];
+                                        var finish = (SurfaceControl.Transaction) args[3];
+                                        if (target.appJump != null)
+                                            geometry.watchAppFrames(target.appJump.closing.leash, start, finish, null);
+                                        target.openingFrame.watching = geometry != null && target.attachment != null
+                                                && geometry.watchAppFrames(target.leash, start, finish,
+                                                        () -> appFrameCommitted(target));
+                                    }
+                                    if (external) ui.post(() ->
+                                            overview.adoptExternalOpening(token, target.order, target.taskId, target.activity));
+                                    if (target.opening && target.attachment != null && (quick || target.attachment.geometric)
+                                            && target.appJump == null && !external && !redirectCandidate
+                                            && appSwitchScope(target) == NativeNavigationOverview.AppSwitchScope.DISTINCT) {
+                                        var start = (SurfaceControl.Transaction) args[2];
+                                        stageCachedHandle(target, start, quick);
+                                        if (quick) {
+                                            QuickLanding landing = stageQuickLanding(target, start,
+                                                    (SurfaceControl.Transaction) args[3]);
+                                            if (landing != null) quickLandings.put(token, landing);
+                                        }
+                                    }
                                     if (kind == TO_FRONT && target.opening) {
                                         ui.post(() -> {
                                             if (!instant && quick && recentsOwner != null && overview.isDirectAppSwitch())
@@ -473,22 +827,35 @@ final class NativeNavigationLaunch {
                     // acknowledges Shell's start transaction.
                     if (target != null) ui.post(() -> requestStart(token, target));
                     RecentsStart start = recents.get(token);
-                    if (start != null) ui.post(() -> startNativeRecents(token, start.outgoing, start.order));
+                    if (start != null) ui.post(() -> startNativeRecents(token, start.outgoing, start.order, start.tracksCommit));
                 }
                 case "onTransitionMerged" -> {
                     IBinder token = (IBinder) args[0];
+                    stopFloatingExchange(token, false);
                     Target target = queued.remove(token);
                     boolean wasRecents = recents.remove(token) != null;
                     IBinder playing = (IBinder) args[1];
+                    finishTransactions.remove(token);
+                    QuickLanding movedLanding = quickLandings.remove(token);
+                    if (movedLanding != null) {
+                        SurfaceControl.Transaction playingFinish = finishTransactions.get(playing);
+                        if (playingFinish != null) {
+                            movedLanding.finish = playingFinish;
+                            QuickLanding previous = quickLandings.put(playing, movedLanding);
+                            if (previous != null) ui.post(() -> removeQuickLanding(previous));
+                        } else ui.post(() -> removeQuickLanding(movedLanding));
+                    }
                     ui.post(() -> {
                         overview.finishUnlockTransition(token, false);
+                        overview.moveExternalOpening(token, playing);
                         if (wasRecents) finishNativeRecents(token);
                         clearWaiting(token, target);
                         for (Launch exit : departing)
                             if (exit.token.equals(token)) exit.token = playing;
                         // A new app leash can merge under the same running transition token.
-                        if (target != null) requestStart(playing, target);
-                        else if (active != null && active.token.equals(token)) finish(active, false);
+                        if (target != null) {
+                            if (!retainMergedOpening(playing, target)) requestStart(playing, target);
+                        } else if (active != null && active.token.equals(token)) finish(active, false);
                     });
                 }
                 case "onTransitionFinished" -> {
@@ -496,17 +863,32 @@ final class NativeNavigationLaunch {
                     Target target = queued.remove(token);
                     boolean wasRecents = recents.remove(token) != null;
                     boolean completed = !Boolean.TRUE.equals(args[1]);
+                    openingRequests.remove(token);
+                    SurfaceControl.Transaction finish = finishTransactions.remove(token);
+                    boolean external = target != null && target.openingFrame.external || overview.hasExternalOpening(token);
+                    boolean releasesExternalOnCommit = external && completed && onShellFinish(finish,
+                            () -> overview.finishExternalOpening(token));
+                    stopFloatingExchange(token, completed);
+                    QuickLanding landing = quickLandings.remove(token);
+                    boolean revealLanding = completed && showQuickLanding(landing);
                     boolean reversing = target != null
                             && queued.values().stream().anyMatch(next -> next.reverses(target));
                     // Shell reports completion immediately before applying the finish transaction.
                     ui.post(() -> {
+                        if (revealLanding) beginQuickLanding(landing);
+                        else if (landing != null) removeQuickLanding(landing);
                         overview.finishUnlockTransition(token, completed);
+                        if (!completed) overview.finishExternalOpening(token);
+                        else if (external && !releasesExternalOnCommit) overview.finishExternalOpeningOnDraw(token);
                         if (wasRecents) finishNativeRecents(token);
                         clearWaiting(token, null);
                         for (Launch exit : List.copyOf(departing))
                             if (exit.token.equals(token)) finishDeparting(exit);
                         Launch current = active;
-                        if (target != null && (current == null || current.target != target)) retireAnchor(target);
+                        if (target != null && (current == null || current.target != target)) {
+                            if (revealLanding && landing.target == target) retireQuickMoving(landing, () -> retireAnchor(target));
+                            else retireAnchor(target);
+                        }
                         if (current != null && current.token.equals(token)) {
                             if (reversing && current.target == target) awaitReversal(current, completed);
                             else finish(current, completed);
@@ -533,7 +915,11 @@ final class NativeNavigationLaunch {
         if (preview && !toHome) return null;
         boolean displayTurns = false;
         Object selected = null;
+        Object selectedActivity = null;
+        boolean ambiguousActivity = false;
         RunningTaskInfo selectedTask = null;
+        boolean canPair = !toHome && !preview && openMotion == Kind.OPEN_HOME && recentsOwner == null
+                && geometry != null && cropTransport != null && independentChange != null;
         for (Object change : (List<?>) changes.invoke(info)) {
             int bits = (int) flags.invoke(change);
             if ((bits & IME_OR_OTHER_SYSTEM_WINDOW) != 0) return null;
@@ -550,7 +936,16 @@ final class NativeNavigationLaunch {
                     : opening(direction) || opening(kind) && isAppResuming(direction, bits)))
                 continue;
             var task = (RunningTaskInfo) taskInfo.invoke(change);
-            if (task == null) continue;
+            if (task == null) {
+                if (canPair && activityComponent != null && opening(direction)
+                        && (bits & SKIP_APP_FLAGS) == 0 && isIndependent(info, change)
+                        && activityComponent.invoke(change) instanceof ComponentName
+                        && isFullscreenWindow(change, (Rect) bounds.invoke(change))) {
+                    ambiguousActivity |= selectedActivity != null;
+                    selectedActivity = change;
+                }
+                continue;
+            }
             if (display.getInt(task) != Display.DEFAULT_DISPLAY || (int) activityType.invoke(task) != STANDARD
                     || (int) windowingMode.invoke(task) != FULLSCREEN || (bits & SKIP_APP_FLAGS) != 0
                     || selected != null) return null;
@@ -559,10 +954,15 @@ final class NativeNavigationLaunch {
             selected = change;
             selectedTask = task;
         }
+        if (selected == null && !ambiguousActivity) selected = selectedActivity;
         if (selected == null) return null;
         var surface = (SurfaceControl) leash.invoke(selected);
         var frame = new Rect((Rect) (toHome ? startBounds : bounds).invoke(selected));
-        Configuration configuration = taskConfiguration == null ? null : (Configuration) taskConfiguration.get(selectedTask);
+        int taskId = selectedTask == null ? -1 : selectedTask.taskId;
+        ComponentName activity = selectedTask == null
+                ? (ComponentName) activityComponent.invoke(selected) : selectedTask.topActivity;
+        Configuration configuration = taskConfiguration == null || selectedTask == null ? null
+                : (Configuration) taskConfiguration.get(selectedTask);
         int coordinateRotation = (int) (toHome ? startRotation : endRotation).invoke(selected);
         int fixed = toHome ? -1 : rotation(fixedRotation, selected);
         int reportedRotation = fixed;
@@ -589,17 +989,97 @@ final class NativeNavigationLaunch {
             }
             if (overview.holdsQuickSwitchBottom()) return null;
         }
+        ClosingWindow closing = canPair && !reorients && activity != null && surface != null && surface.isValid()
+                && opening((int) mode.invoke(selected)) && isIndependent(info, selected)
+                && (selectedTask == null || !overview.isFloatingTask(selectedTask))
+                && isFullscreenWindow(selected, frame)
+                ? findClosingWindow(info, selected, surface, frame, coordinateRotation, transaction) : null;
+        if (selectedTask == null && closing == null) return null;
         CardAttachment attachment = null;
         if (cropTransport != null && surface != null && surface.isValid() && !frame.isEmpty()) {
-            CardAnchor inherited = toHome ? retainOpeningAnchor(queued, selectedTask.taskId, surface, frame, edge) : null;
+            CardAnchor inherited = toHome ? retainOpeningAnchor(queued, taskId, surface, frame, edge) : null;
             attachment = attachCardEdge(selected, surface, frame, inherited, transaction, !toHome,
                     toHome ? Kind.CLOSE_HOME : openMotion, edge);
         }
+        if (attachment == null && closing != null) {
+            ClosingWindow unused = closing;
+            ui.post(() -> retireAttachment(unused.attachment));
+            closing = null;
+        }
+        if (selectedTask == null && closing == null) return null;
         boolean resuming = !toHome && isAppResuming((int) mode.invoke(selected), (int) flags.invoke(selected));
         int night = configuration != null
                 ? configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK : nightMode();
-        return new Target(surface, attachment, frame, selectedTask.taskId, selectedTask.topActivity,
-                taskTone(selectedTask), !toHome, preview, resuming, quickSwitch, night, taskRotation, edge, reorients, order);
+        return new Target(surface, attachment, frame, taskId, activity, selectedTask == null ? null : taskTone(selectedTask),
+                !toHome, preview, resuming, quickSwitch, night, taskRotation, edge, reorients, order,
+                !toHome && !preview && !reorients && openMotion == Kind.OPEN_HOME && recentsOwner == null
+                        && (selectedTask == null || !overview.isFloatingTask(selectedTask)),
+                closing == null ? null : new AppJump(closing), new OpeningFrame());
+    }
+
+    private ClosingWindow findClosingWindow(Object info, Object opening, SurfaceControl entering, Rect frame,
+                                            int rotation, SurfaceControl.Transaction transaction)
+            throws ReflectiveOperationException {
+        Object selected = null;
+        int taskId = -1;
+        ComponentName activity = null;
+        for (Object change : (List<?>) changes.invoke(info)) {
+            if (change == opening || !closing((int) mode.invoke(change)) || !isIndependent(info, change)
+                    || ((int) flags.invoke(change) & SKIP_APP_FLAGS) != 0
+                    || !frame.equals(startBounds.invoke(change)) || rotation(startRotation, change) != rotation
+                    || !isFullscreenWindow(change, frame)) continue;
+            var task = (RunningTaskInfo) taskInfo.invoke(change);
+            if (task != null && (display.getInt(task) != Display.DEFAULT_DISPLAY || (int) activityType.invoke(task) != STANDARD
+                    || (int) windowingMode.invoke(task) != FULLSCREEN || overview.isFloatingTask(task))) continue;
+            var component = task != null ? task.topActivity
+                    : activityComponent == null ? null : (ComponentName) activityComponent.invoke(change);
+            if (component == null) continue;
+            if (selected != null) return null;
+            selected = change;
+            taskId = task == null ? -1 : task.taskId;
+            activity = component;
+        }
+        if (selected == null || !(leash.invoke(selected) instanceof SurfaceControl surface) || !surface.isValid()
+                || surface == entering || sameSurface != null && (boolean) sameSurface.invoke(surface, entering)) return null;
+        var attachment = attachCardEdge(selected, surface, frame, null, transaction, false, Kind.CLOSE_HOME,
+                NavigationTransitionEdge.BOTTOM);
+        return attachment == null ? null : new ClosingWindow(taskId, activity, surface, attachment);
+    }
+
+    private boolean isIndependent(Object info, Object change) throws ReflectiveOperationException {
+        return (boolean) independentChange.invoke(null, change, info);
+    }
+
+    private boolean isFullscreenWindow(Object change, Rect area) throws ReflectiveOperationException {
+        Point size;
+        synchronized (switchFrameLock) {
+            if (quickSwitchFrame == null) return false;
+            size = quickSwitchFrame.display;
+        }
+        int before = rotation(startRotation, change), after = rotation(endRotation, change);
+        int fixed = rotation(fixedRotation, change);
+        return rotation(changeStartDisplay, change) == Display.DEFAULT_DISPLAY
+                && rotation(changeEndDisplay, change) == Display.DEFAULT_DISPLAY
+                && NavigationTransitionEdge.knownRotation(before) && before == after
+                && (!NavigationTransitionEdge.knownRotation(fixed) || fixed == after)
+                && area != null && area.left == 0 && area.top == 0 && usesCurrentDisplay(area, size);
+    }
+
+    private NativeNavigationOverview.AppSwitchScope appSwitchScope(Target target) {
+        if (!target.maySwitchPages) return NativeNavigationOverview.AppSwitchScope.DISTINCT;
+        var closing = target.appJump == null ? null : target.appJump.closing;
+        return overview.appSwitchScope(target.taskId, target.activity,
+                closing == null ? -1 : closing.taskId, closing == null ? null : closing.activity);
+    }
+
+    private void appFrameCommitted(Target target) {
+        target.openingFrame.committed = true;
+        var jump = target.appJump;
+        if (jump != null && jump.pendingPageCheck != null) {
+            var token = jump.pendingPageCheck;
+            jump.pendingPageCheck = null;
+            requestStart(token, target);
+        } else if (waiting != null && waiting.target == target) start(waiting);
     }
 
     private boolean quickSwitchChangesOrientation(Rect bounds, Configuration configuration) {
@@ -626,7 +1106,11 @@ final class NativeNavigationLaunch {
     }
 
     private static Method optionalIntMethod(Class<?> owner, String name) {
-        try { return method(owner, name, int.class); }
+        return optionalMethod(owner, name, int.class);
+    }
+
+    private static Method optionalMethod(Class<?> owner, String name, Class<?> result, Class<?>... params) {
+        try { return method(owner, name, result, params); }
         catch (NoSuchMethodException unavailable) { return null; }
     }
 
@@ -665,10 +1149,11 @@ final class NativeNavigationLaunch {
         boolean geometric = geometry != null && enabled.getAsBoolean();
         try {
             if (anchor == null) {
-                var builder = new SurfaceControl.Builder().setName("COSGestureHandleCardEdge")
+                var builder = new SurfaceControl.Builder().setName(NativeNavigationSnapshotExclusions.ANCHOR)
                         .setParent(surface).setHidden(false);
                 containerLayer.invoke(builder);
-                anchor = new CardAnchor(builder.build());
+                SurfaceControl layer = builder.build();
+                anchor = new CardAnchor(layer, snapshotExclusions.register(layer));
                 transaction.setLayer(anchor.layer, Integer.MAX_VALUE).setVisibility(anchor.layer, true);
                 if (geometric && opening && kind != Kind.QUICK_SWITCH)
                     transaction.setAlpha(anchor.layer, 0f);
@@ -686,7 +1171,7 @@ final class NativeNavigationLaunch {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             if (registration != null) registration.clear();
             if (flat != null) removeLayer(flat);
-            if (anchor != null && anchor.release()) removeLayer(anchor.layer);
+            if (anchor != null && anchor.release()) removeCardAnchor(anchor);
             report(unavailable);
             return null;
         }
@@ -723,6 +1208,50 @@ final class NativeNavigationLaunch {
     private static boolean opening(int mode) { return mode == OPEN || mode == TO_FRONT; }
     private static boolean closing(int mode) { return mode == 2 || mode == 4; }
 
+    private boolean markOpeningRedirect(Target next, Iterable<Target> queued) throws ReflectiveOperationException {
+        if (geometry == null || next.attachment == null || next.attachment.registration == null) return false;
+        Target source = null;
+        for (Target candidate : queued) {
+            if (!openingRedirectMatches(candidate, next)) continue;
+            if (source != null) return false;
+            source = candidate;
+        }
+        if (source == null) return false;
+        geometry.markOpeningRedirect(next.attachment.registration, source.attachment.anchor.layer);
+        return true;
+    }
+
+    static boolean sameAppTaskRedirect(int sourceTask, ComponentName source, int targetTask, ComponentName target) {
+        return sourceTask >= 0 && targetTask >= 0 && sourceTask != targetTask && source != null && target != null
+                && source.getPackageName().equals(target.getPackageName());
+    }
+
+    private static boolean openingRedirectMatches(Target source, Target next) {
+        return source.opening && next.opening && next.order > source.order && source.maySwitchPages && next.maySwitchPages
+                && !source.reorients && !next.reorients && !next.resuming && next.appJump == null
+                && source.edge == next.edge && source.attachment != null && source.attachment.geometric
+                && next.attachment != null && next.attachment.geometric && source.bounds.equals(next.bounds)
+                && sameAppTaskRedirect(source.taskId, source.activity, next.taskId, next.activity);
+    }
+
+    private boolean retainMergedOpening(IBinder playing, Target next) {
+        Launch current = active;
+        if (geometry == null || current == null || !current.token.equals(playing) || !current.layer.isValid()
+                || !openingRedirectMatches(current.destination(), next) || overview.hasNewerNavigationOwner(next.order)
+                || appSwitchScope(next) != NativeNavigationOverview.AppSwitchScope.DISTINCT
+                || !geometry.placeHandleAboveMerge(current.target.attachment.anchor.layer, next.leash)) return false;
+        current.redirectedOpening = next;
+        current.lastOpeningFooter = null;
+        var view = overview.renderedHandle();
+        if (view != null) applyTone(current, targetTone(next, view.getContext(), false));
+        retireAnchor(next);
+        requestSnapshotTone(next);
+        scheduleOpeningFooter(current);
+        refreshOpeningTone();
+        trace("retained running opening geometry for a merged destination");
+        return true;
+    }
+
     private void requestStart(IBinder token, Target target) {
         if (target.attachment != null && target.attachment.isRetired()) return;
         if (!enabled.getAsBoolean()) {
@@ -742,7 +1271,36 @@ final class NativeNavigationLaunch {
             retireAnchor(target);
             return;
         }
-        if (waiting != null && waiting.target != target) retireAnchor(waiting.target);
+        var switchScope = appSwitchScope(target);
+        if (switchScope != NativeNavigationOverview.AppSwitchScope.DISTINCT) {
+            var jump = target.appJump;
+            if (switchScope == NativeNavigationOverview.AppSwitchScope.UNCONFIRMED_SAME_PACKAGE
+                    && jump != null && target.openingFrame.watching && !target.openingFrame.committed) {
+                if (jump.pendingPageCheck != token) {
+                    jump.pendingPageCheck = token;
+                    // A merge can move this target out of Shell's queued map before
+                    // it commits a frame. Expiry only reclaims that unused target.
+                    ui.postDelayed(() -> {
+                        if (jump.pendingPageCheck == token) retireAnchor(target);
+                    }, FINISH_TIMEOUT_MS);
+                }
+                return;
+            }
+            trace("kept native navigation for " + switchScope);
+            if (waiting != null && waiting.target == target) waiting = null;
+            retireAnchor(target);
+            return;
+        }
+        if (target.opening) overview.adoptExternalOpening(token, target.order, target.taskId, target.activity);
+        if (target.appJump != null) target.appJump.pendingPageCheck = null;
+        cancelEarlierFloatingExchange(target.order);
+        if (awaitingBarRestore != null && awaitingBarRestore.target.order < target.order) discardAwaitingRestore();
+        if (waiting != null && waiting.target == target) {
+            waiting = new Start(token, target, waiting.deadline);
+            start(waiting);
+            return;
+        }
+        if (waiting != null) retireAnchor(waiting.target);
         waiting = new Start(token, target, SystemClock.uptimeMillis() + START_RETRY_MS);
         requestSnapshotTone(target);
         start(waiting);
@@ -766,6 +1324,34 @@ final class NativeNavigationLaunch {
         if (!enabled.getAsBoolean() || target.leash == null || !target.leash.isValid()
                 || !ValueAnimator.areAnimatorsEnabled() || active != null && active.target == target) {
             waiting = null;
+            if (active == null || active.target != target) retireAnchor(target);
+            return;
+        }
+        if (appSwitchScope(target) != NativeNavigationOverview.AppSwitchScope.DISTINCT) {
+            waiting = null;
+            retireAnchor(target);
+            return;
+        }
+        var appSource = applicationSource(target);
+        boolean external = overview.waitsForExternalFrame(target.order);
+        if (external && !target.openingFrame.watching) {
+            waiting = null;
+            retireAnchor(target);
+            return;
+        }
+        if ((appSource != null || external) && !target.openingFrame.committed) {
+            if (external) return;
+            ui.postDelayed(() -> {
+                if (waiting == request) {
+                    waiting = null;
+                    retireAnchor(target);
+                }
+            }, Math.max(0L, request.deadline - SystemClock.uptimeMillis()));
+            return;
+        }
+        if (target.taskId < 0 && appSource == null) {
+            waiting = null;
+            retireAnchor(target);
             return;
         }
         View handle = overview.launchHandle(target.opening || target.preview, active != null);
@@ -774,6 +1360,7 @@ final class NativeNavigationLaunch {
             if (SystemClock.uptimeMillis() < request.deadline) ui.postDelayed(() -> start(request), 16);
             else {
                 waiting = null;
+                retireAnchor(target);
                 overview.traceLaunchHandle();
             }
             return;
@@ -790,9 +1377,13 @@ final class NativeNavigationLaunch {
                 target.edge, target.reorients, target.rotation);
         if (frame == null) {
             trace("rejected handle frame for app=" + target.bounds + " display=" + displaySize);
+            retireAnchor(target);
             return;
         }
         Launch previous = active;
+        Launch outgoing = appSource != null && previous != null && previous.target.opening
+                && appSource.matches(previous.target.taskId, previous.target.activity) && previous.layer.isValid()
+                ? previous : null;
         boolean reuseBuffer = previous != null && target.edge == previous.target.edge && target.returnsFrom(previous.target)
                 && java.util.Objects.equals(target.activity, previous.target.activity)
                 && target.sharesAnchor(previous.target) && previous.layer.isValid();
@@ -806,15 +1397,18 @@ final class NativeNavigationLaunch {
             var firstTone = staged == null ? tone : staged.tone;
             float firstPaint = staged != null ? staged.intensity : carryTone ? previous.drawnTone : firstTone.intensity();
             if (!target.opening && staged == null && !carryTone) {
-                float outgoing = overview.departureTone(target.taskId, target.activity);
-                if (Float.isFinite(outgoing)) firstPaint = outgoing;
+                float departingTone = overview.departureTone(target.taskId, target.activity);
+                if (Float.isFinite(departingTone)) firstPaint = departingTone;
             }
             if (!Float.isFinite(firstPaint)) firstPaint = overview.nativeHandleTone();
             if (staged != null) frame = staged.frame;
             else if (reuseBuffer) frame = previous.frame;
             layer = staged != null ? staged.layer : reuseBuffer ? previous.layer
                     : createLayer(handle, target, frame, firstPaint);
-            if (layer == null) return;
+            if (layer == null) {
+                retireAnchor(target);
+                return;
+            }
             if (reuseBuffer && target.preview && setSkipScreenshot != null) {
                 try (var transaction = new SurfaceControl.Transaction()) {
                     setSkipScreenshot.invoke(transaction, layer, true);
@@ -832,7 +1426,7 @@ final class NativeNavigationLaunch {
             trace(start);
             float movingStart = target.opening && !target.resuming && !fromQuickSwitch && staged == null ? 0f : 1f;
             if (fromQuickSwitch) trace("continuing handle from quick switch preview");
-            if (interrupted != null && interrupted.taskId == target.taskId
+            if (interrupted != null && target.taskId >= 0 && interrupted.taskId == target.taskId
                     && interrupted.expires >= SystemClock.uptimeMillis()) {
                 movingStart = Math.max(movingStart, interrupted.alpha);
             }
@@ -844,10 +1438,10 @@ final class NativeNavigationLaunch {
                 if (handingToRecents == previous) handingToRecents = null;
                 trace("retained departing handle for parallel open");
             } else if (previous != null) {
-                if (!fromQuickSwitch && previous.target.taskId == target.taskId && previous.layer.isValid()
+                if (!fromQuickSwitch && target.sameTask(previous.target) && previous.layer.isValid()
                         && Float.isFinite(previous.movingAlpha))
                     movingStart = previous.movingAlpha;
-                if (!reuseBuffer) {
+                if (!reuseBuffer && outgoing == null) {
                     try (var transaction = new SurfaceControl.Transaction()) {
                         transaction.setAlpha(layer, movingStart);
                         if (previous.layer.isValid()) transaction.reparent(previous.layer, null);
@@ -855,22 +1449,30 @@ final class NativeNavigationLaunch {
                     }
                 }
                 stop(previous);
-                if (!reuseBuffer) previous.layer.release();
-                if (previous.target != target) retireAnchor(previous.target);
+                if (outgoing == null) {
+                    if (!reuseBuffer) previous.layer.release();
+                    if (previous.target != target) retireAnchor(previous.target);
+                }
             }
             interrupted = null;
             ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-            Launch launch = new Launch(request.token, target, layer, overview.beginLaunch(target.order), movingStart,
+            if (quickLanding != null && target.order > quickLanding.target.order) removeQuickLanding(quickLanding);
+            Launch launch = new Launch(request.token, target, layer, overview.beginLaunch(target.order, target.opening), movingStart,
                     fromQuickSwitch, frame, firstTone, firstPaint, animator);
             active = launch;
-            startFlatCopy(launch, handle);
+            if (appSource != null) launch.pairedAppSwitch = startApplicationSource(launch, handle, appSource, outgoing);
+            if (!launch.pairedAppSwitch) {
+                if (outgoing != null) disposeLaunchLayers(outgoing);
+                startFlatCopy(launch, handle);
+            }
             if (staged != null && carryTone && Float.isFinite(previous.drawnTone)) {
                 paintTone(launch, previous.drawnTone);
                 launch.tone = tone;
             } else if (staged != null) applyTone(launch, tone);
             refreshOpeningTone();
             // Flush the snapshot even if the geometry and alpha are already at their initial values.
-            launch.movingAlpha = Float.NaN;
+            launch.movingAlpha = launch.pairedAppSwitch ? 1f : Float.NaN;
+            if (launch.pairedAppSwitch) launch.flatGain = 0f;
             drawFrame(launch, 0f);
             discardAwaitingRestore();
             if (active != launch) return;
@@ -887,9 +1489,63 @@ final class NativeNavigationLaunch {
             animator.start();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             if (active != null && active.layer == layer) finish(active, false);
-            else if (layer != null) removeLayer(layer);
+            else {
+                if (layer != null) removeLayer(layer);
+                retireAnchor(target);
+            }
             report(unavailable);
         }
+    }
+
+    private NativeNavigationOverview.AppSource applicationSource(Target target) {
+        AppJump jump = target.appJump;
+        if (jump == null || !target.openingFrame.watching || recentsOwner != null
+                || !overview.canPairApplicationWindows(target.activity, jump.closing.activity)) return null;
+        ClosingWindow closing = jump.closing;
+        var source = overview.applicationSource(target.order, target.taskId, target.activity,
+                closing.taskId, closing.activity);
+        if (source != null) return source;
+        Launch previous = active;
+        if (previous == null || previous.target.order >= target.order || !previous.target.opening
+                || previous.target.quickSwitch || previous.target.reorients || previous.target.activity == null
+                || !previous.target.activity.equals(closing.activity)
+                || closing.taskId >= 0 && previous.target.taskId != closing.taskId
+                || !Float.isFinite(previous.movingAlpha) || !overview.canDrawLaunch(true)) return null;
+        return new NativeNavigationOverview.AppSource(previous.target.taskId, closing.activity,
+                previous.movingAlpha, previous.drawnTone);
+    }
+
+    private boolean startApplicationSource(Launch launch, View view, NativeNavigationOverview.AppSource source,
+                                           Launch outgoing) {
+        var frame = launch.frame;
+        Bitmap image = null;
+        SurfaceControl layer = null;
+        try (var tx = new SurfaceControl.Transaction()) {
+            if (source.alpha() > 0f) {
+                image = captureHandle(view, frame, source.tone());
+                if (image == null) return false;
+            }
+            Rect bounds = launch.target.bounds;
+            if (image != null) layer = stageHandle(launch.target.appJump.closing.attachment.anchor.layer,
+                    frame.buffer.left - bounds.left, frame.buffer.top - bounds.top, image, tx, source.alpha(), false);
+            tx.setAlpha(launch.layer, 1f);
+            Runnable retire = outgoing == null ? null : retireOnCommit(outgoing, tx);
+            overview.launchFrame(0f);
+            if (!applyWithHandle(tx)) {
+                overview.launchFrame(launch.flatAlpha);
+                if (layer != null) removeLayer(layer);
+                return false;
+            }
+            if (retire != null) ui.postDelayed(retire, START_RETRY_MS);
+            launch.target.appJump.outgoingLayer = layer;
+            trace("paired app switch drew the outgoing activity on its own leash");
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            overview.launchFrame(launch.flatAlpha);
+            if (layer != null) removeLayer(layer);
+            report(unavailable);
+            return false;
+        } finally { if (image != null) image.recycle(); }
     }
 
     static Rect visibleHandleFrame(Rect viewFrame, Rect taskFrame, Point displaySize) {
@@ -939,7 +1595,13 @@ final class NativeNavigationLaunch {
         return buffer == null ? null : new HandleFrame(viewport, buffer, resting, edge, view.getWidth(), view.getHeight());
     }
 
+    private record HandleCapture(Bitmap buffer, Integer color) { }
+
     private static Bitmap captureHandle(View view, HandleFrame frame, float tone) {
+        return captureHandlePaint(view, frame, tone).buffer;
+    }
+
+    private static HandleCapture captureHandlePaint(View view, HandleFrame frame, float tone) {
         Bitmap bitmap = Bitmap.createBitmap(frame.buffer.width(), frame.buffer.height(), Bitmap.Config.ARGB_8888);
         try {
             Canvas canvas = new Canvas(bitmap);
@@ -948,8 +1610,8 @@ final class NativeNavigationLaunch {
             else if (frame.edge == NavigationTransitionEdge.RIGHT) canvas.translate(0, frame.view.height());
             canvas.rotate(frame.edge.degrees);
             canvas.scale(frame.lengthScale(), 1f);
-            NativeNavigationAppearance.drawTransitionSnapshot(view, canvas, tone, frame.resting);
-            return bitmap.copy(Bitmap.Config.HARDWARE, false);
+            Integer color = NativeNavigationAppearance.drawTransitionSnapshot(view, canvas, tone, frame.resting);
+            return new HandleCapture(bitmap.copy(Bitmap.Config.HARDWARE, false), color);
         } finally { bitmap.recycle(); }
     }
 
@@ -963,9 +1625,15 @@ final class NativeNavigationLaunch {
     private SurfaceControl stageHandle(SurfaceControl parent, float x, float y, Bitmap hardware,
                                        SurfaceControl.Transaction transaction, float alpha, boolean backPreview)
             throws ReflectiveOperationException {
+        return stageHandle(parent, x, y, hardware, transaction, alpha, backPreview, "GestureHandleAnimatingApp");
+    }
+
+    private SurfaceControl stageHandle(SurfaceControl parent, float x, float y, Bitmap hardware,
+                                       SurfaceControl.Transaction transaction, float alpha, boolean backPreview, String name)
+            throws ReflectiveOperationException {
         SurfaceControl layer = null;
         try {
-            var builder = new SurfaceControl.Builder().setName("GestureHandleAnimatingApp").setParent(parent);
+            var builder = new SurfaceControl.Builder().setName(name).setParent(parent);
             bufferLayer.invoke(builder);
             layer = builder.build();
             // The predictive-back buffer can survive into a task snapshot. This flag also
@@ -1050,22 +1718,141 @@ final class NativeNavigationLaunch {
         view.getDisplay().getRealSize(size);
         HandleFrame frame = handleFrame(view, new Rect(0, 0, size.x, size.y), size, true);
         if (frame == null) return;
-        reportQuickSwitchPosition(view, size, frame);
         Bitmap current = null, forLight = null, forDark = null;
         try {
             current = captureHandle(view, frame, Float.NaN);
             if (current == null) return;
-            forLight = captureHandle(view, frame, 1f);
-            forDark = captureHandle(view, frame, 0f);
+            HandleCapture onLight = captureHandlePaint(view, frame, 1f);
+            forLight = onLight.buffer;
+            HandleCapture onDark = captureHandlePaint(view, frame, 0f);
+            forDark = onDark.buffer;
+            reportQuickSwitchPosition(view, size, frame, onLight.color, onDark.color);
+            LandingPosition landing = landingPosition(view, frame);
             synchronized (switchFrameLock) {
                 if (quickSwitchFrame != null) quickSwitchFrame.recycle();
-                quickSwitchFrame = new SwitchFrame(frame, size, current, forLight, forDark, overview.nativeHandleTone());
+                quickSwitchFrame = new SwitchFrame(frame, size, current, forLight, forDark, overview.nativeHandleTone(), landing);
             }
         } catch (RuntimeException | LinkageError unavailable) {
             if (current != null) current.recycle();
             if (forLight != null) forLight.recycle();
             if (forDark != null) forDark.recycle();
             report(unavailable);
+        }
+    }
+
+    private LandingPosition landingPosition(View view, HandleFrame frame) {
+        if (getViewRoot == null || getRootSurface == null || view.getDisplay() == null) return null;
+        try {
+            Object root = getViewRoot.invoke(view);
+            if (root == null || !(getRootSurface.invoke(root) instanceof SurfaceControl parent) || !parent.isValid())
+                return null;
+            var location = new int[2];
+            view.getRootView().getLocationOnScreen(location);
+            return new LandingPosition(parent, frame.buffer.left - location[0], frame.buffer.top - location[1],
+                    view.getDisplay().getRotation(), new WeakReference<>(view));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    private QuickLanding stageQuickLanding(Target target, SurfaceControl.Transaction start, SurfaceControl.Transaction finish)
+            throws ReflectiveOperationException {
+        var staged = target.attachment == null ? null : target.attachment.stagedHandle;
+        if (staged == null || finish == null || target.reorients || target.activity == null
+                || currentPreview(target) == null && settledTone(target.taskId, target.activity) == null) return null;
+        synchronized (switchFrameLock) {
+            var frame = quickSwitchFrame;
+            var position = frame == null ? null : frame.landing;
+            if (position == null || !position.parent.isValid() || position.view.get() != overview.renderedHandle()
+                    || position.rotation != target.rotation || !staged.frame.equals(frame.frame)) return null;
+            SurfaceControl layer = stageHandle(position.parent, position.x, position.y, frame.bitmap(staged.tone.light()),
+                    start, 0f, false, "COSQuickSwitchLandingHandle");
+            var landing = new QuickLanding(layer, target.attachment.anchor.layer, finish, target, position, staged.intensity);
+            ui.postDelayed(() -> removeQuickLanding(landing), FINISH_TIMEOUT_MS);
+            return landing;
+        }
+    }
+
+    private boolean showQuickLanding(QuickLanding landing) {
+        if (landing == null || landing.retired || !landing.layer.isValid() || !enabled.getAsBoolean()
+                || overview.supersededByHome(landing.target.order) || landing.position.view.get() != overview.renderedHandle())
+            return false;
+        try {
+            landing.finish.addTransactionCommittedListener(ui::post, () -> {
+                landing.committed = true;
+                releaseQuickMoving(landing);
+                if (quickLanding == landing) {
+                    overview.refreshQuickSwitchPaint();
+                    finishQuickLandingOnDraw(landing);
+                }
+            });
+            if (landing.movingAnchor.isValid()) landing.finish.setAlpha(landing.movingAnchor, 0f);
+            landing.finish.setAlpha(landing.layer, 1f);
+            return true;
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    private void beginQuickLanding(QuickLanding landing) {
+        if (landing.retired || !landing.layer.isValid() || overview.hasNewerNavigationOwner(landing.target.order)) {
+            removeQuickLanding(landing);
+            return;
+        }
+        if (quickLanding != null) removeQuickLanding(quickLanding);
+        quickLanding = landing;
+        overview.refreshQuickSwitchPaint();
+    }
+
+    void onNativeHandlePreDraw() {
+        if (quickLanding != null) finishQuickLandingOnDraw(quickLanding);
+    }
+
+    private void finishQuickLandingOnDraw(QuickLanding landing) {
+        View view = overview.renderedHandle();
+        Display display = view == null ? null : view.getDisplay();
+        IBinder continuing = landing.continuingGesture;
+        long order = continuing == null ? landing.target.order : landing.continuingOrder;
+        if (!landing.layer.isValid() || !enabled.getAsBoolean() || !overview.canKeepLaunch()
+                || overview.hasNewerNavigationOwner(order) || view != landing.position.view.get()
+                || display == null || display.getRotation() != landing.position.rotation) {
+            removeQuickLanding(landing);
+            return;
+        }
+        boolean carrying = continuing != null && overview.canLandCarriedQuickSwitch(continuing);
+        if (!landing.committed || !view.isShown() || !carrying && (continuing != null && continuing.equals(recentsOwner)
+                || !overview.canLandQuickSwitch(landing.target.taskId, landing.target.activity))) return;
+        try (var tx = new SurfaceControl.Transaction()) {
+            tx.reparent(landing.layer, null);
+            tx.addTransactionCommittedListener(ui::post, () -> removeQuickLanding(landing));
+            if (applyWithHandle(tx)) {
+                quickLanding = null;
+                overview.landQuickSwitchPaint(landing.target.taskId, landing.target.activity, landing.intensity, carrying);
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            removeQuickLanding(landing);
+        }
+    }
+
+    private void retireQuickMoving(QuickLanding landing, Runnable retire) {
+        if (landing.committed || landing.retired) retire.run();
+        else landing.retireMoving = retire;
+    }
+
+    private void releaseQuickMoving(QuickLanding landing) {
+        Runnable cleanup = landing.retireMoving;
+        landing.retireMoving = null;
+        if (cleanup != null) cleanup.run();
+    }
+
+    private void removeQuickLanding(QuickLanding landing) {
+        if (landing.retired) return;
+        landing.retired = true;
+        removeLayer(landing.layer);
+        releaseQuickMoving(landing);
+        if (quickLanding == landing) {
+            quickLanding = null;
+            overview.refreshQuickSwitchPaint();
         }
     }
 
@@ -1084,19 +1871,21 @@ final class NativeNavigationLaunch {
             SurfaceControl layer = stageHandle(target, frame.frame.buffer, snapshot, transaction, 1f);
             if (!quickSwitch) transaction.setAlpha(target.attachment.anchor.layer, 0f);
             float intensity = snapshot == frame.current ? frame.currentIntensity : tone.intensity();
-            target.attachment.stagedHandle = new StagedHandle(layer, frame.frame, tone, intensity);
+            if (!target.attachment.stage(new StagedHandle(layer, frame.frame, tone, intensity))) removeLayer(layer);
         }
         trace(quickSwitch ? "staged quick switch handle with target surface" : "staged opening handle with target surface");
     }
 
-    private void reportQuickSwitchPosition(View view, Point display, HandleFrame frame) {
+    private void reportQuickSwitchPosition(View view, Point display, HandleFrame frame, Integer onLight, Integer onDark) {
         int bottomOffset = frame.view.bottom - display.y;
         try {
             var options = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true);
-            view.getContext().sendBroadcast(new android.content.Intent(NavigationQuickSwitchPreview.POSITION)
+            var intent = new android.content.Intent(NavigationQuickSwitchPreview.POSITION)
                     .setPackage("com.android.launcher").putExtra("width", display.x).putExtra("height", display.y)
-                    .putExtra("bottom_offset", bottomOffset), NavigationQuickSwitchPreview.HANDOFF_PERMISSION,
-                    options.toBundle());
+                    .putExtra("rotation", view.getDisplay().getRotation()).putExtra("bottom_offset", bottomOffset);
+            if (onLight != null && onDark != null)
+                intent.putExtra("active_on_light", onLight.intValue()).putExtra("active_on_dark", onDark.intValue());
+            view.getContext().sendBroadcast(intent, NavigationQuickSwitchPreview.HANDOFF_PERMISSION, options.toBundle());
             trace("published resting handle bottom offset=" + bottomOffset);
         } catch (RuntimeException | LinkageError unavailable) {
             // Launcher's resource-based position remains available without the signal.
@@ -1159,25 +1948,46 @@ final class NativeNavigationLaunch {
     }
 
     void rememberSettledTone(int taskId, ComponentName activity, boolean light) {
-        if (taskId >= 0 && activity != null) settledActivityTones.put(toneKey(taskId, activity), light);
+        if (taskId < 0 || activity == null) return;
+        if (java.util.Objects.equals(settledActivityTones.put(toneKey(taskId, activity), light), light)) return;
+        View view = overview.renderedHandle();
+        if (view == null) return;
+        int night = nightMode();
+        ui.post(() -> {
+            if (night != nightMode() || !java.util.Objects.equals(settledTone(taskId, activity), light)) return;
+            try {
+                var options = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true);
+                view.getContext().sendBroadcast(new android.content.Intent(NavigationQuickSwitchPreview.STABLE_TONE)
+                                .setPackage("com.android.launcher").putExtra("task_id", taskId)
+                                .putExtra("activity", activity).putExtra("night", night).putExtra("light", light),
+                        NavigationQuickSwitchPreview.HANDOFF_PERMISSION, options.toBundle());
+            } catch (RuntimeException | LinkageError unavailable) {
+                // Launcher can still check its thumbnail.
+            }
+        });
     }
 
     private Boolean settledTone(int taskId, ComponentName activity) {
         return taskId < 0 || activity == null ? null : settledActivityTones.get(toneKey(taskId, activity));
     }
 
-    void rememberPreviewTone(int taskId, boolean light) {
-        previewTones.put(taskId, new PreviewTone(light, SystemClock.uptimeMillis() + 2500, nightMode()));
-        trace("received quick switch preview tone lightBackground=" + light);
+    void rememberPreviewTone(int taskId, ComponentName activity, int night, Boolean light) {
+        if (night != nightMode() || activity == null) return;
+        previewTones.put(taskId, new PreviewTone(light, SystemClock.uptimeMillis() + 2500, night, activity));
         Launch current = active;
-        if (current != null && current.fromQuickSwitch && current.target.taskId == taskId)
-            applyTone(current, new OpeningTone(light, ToneSource.PREVIEW));
+        if (light != null && current != null && current.fromQuickSwitch && current.target.taskId == taskId
+                && currentPreview(current.target) != null) applyTone(current, new OpeningTone(light, ToneSource.PREVIEW));
+    }
+
+    private PreviewTone currentPreview(Target target) {
+        PreviewTone preview = previewTones.get(target.taskId);
+        return preview != null && preview.expires >= SystemClock.uptimeMillis() && preview.nightMode == nightMode()
+                && java.util.Objects.equals(preview.activity, target.activity) ? preview : null;
     }
 
     private Boolean previewTone(Target target) {
-        PreviewTone preview = previewTones.get(target.taskId);
-        return preview != null && preview.expires >= SystemClock.uptimeMillis() && preview.nightMode == nightMode()
-                ? preview.light : null;
+        PreviewTone preview = currentPreview(target);
+        return preview == null ? null : preview.light;
     }
 
     private static String snapshotKey(Target target) {
@@ -1226,16 +2036,17 @@ final class NativeNavigationLaunch {
 
     private void scheduleOpeningFooter(Launch launch) {
         if (launchFooter == null) return;
-        if (launch.target.edge.vertical()) return;
-        Rect area = NavigationLaunchFooterTone.region(launch.frame.buffer, launch.target.bounds);
+        Target destination = launch.destination();
+        if (destination.edge.vertical()) return;
+        Rect area = NavigationLaunchFooterTone.region(launch.frame.buffer, destination.bounds);
         if (area.isEmpty()) return;
         for (long delay : OPENING_FOOTER_DELAYS_MS) ui.postDelayed(() -> {
-            if (!mayUseOpeningFooter(launch)) return;
-            CompletableFuture.supplyAsync(() -> launchFooter.read(launch.target.leash, area, launch.layer))
+            if (launch.destination() != destination || !mayUseOpeningFooter(launch)) return;
+            CompletableFuture.supplyAsync(() -> launchFooter.read(destination.leash, area, launch.layer))
                     .whenComplete((light, error) -> ui.post(() -> {
-                        if (!mayUseOpeningFooter(launch)) return;
+                        if (launch.destination() != destination || !mayUseOpeningFooter(launch)) return;
                         if (error == null && light != null) {
-                            boolean confirmed = warmFooters.observe(footerKey(launch.target, launch.openingNight),
+                            boolean confirmed = warmFooters.observe(footerKey(destination, launch.openingNight),
                                     launch.lastOpeningFooter, light, SystemClock.uptimeMillis());
                             launch.lastOpeningFooter = light;
                             trace("sampled opening footer lightBackground=" + light + " confirmed=" + confirmed);
@@ -1317,8 +2128,8 @@ final class NativeNavigationLaunch {
     void refreshOpeningTone() {
         Launch current = active;
         if (current == null || !current.target.opening) return;
-        Target target = current.target;
-        if (SystemClock.uptimeMillis() - current.startedAt <= EARLY_TONE_MS
+        Target target = current.destination();
+        if ((current.redirectedOpening != null || SystemClock.uptimeMillis() - current.startedAt <= EARLY_TONE_MS)
                 && overview.hasTargetLightRequest(target.taskId, target.activity, current.startedAt)) {
             applyTone(current, current.tone.withWindowRequest(true));
         }
@@ -1381,12 +2192,12 @@ final class NativeNavigationLaunch {
         boolean geometric = launch.target.attachment != null && launch.target.attachment.geometric;
         float moving = !visible ? 0f : geometric ? 1f : launch.target.opening || launch.target.preview
                 ? movingAlpha(progress, launch.movingStart) : closingAlpha(progress, launch.movingStart);
-        float flatGain = !launch.usingFlatCopy && ownsRestingHandle && visible && launch.target.opening
+        float flatGain = !launch.usingFlatCopy && !launch.pairedAppSwitch && ownsRestingHandle && visible && launch.target.opening
                 && !launch.target.resuming && !launch.fromQuickSwitch
                 && overview.canDrawFlatLaunch()
                 ? Math.min(launch.flatGain, 1f - movingAlpha(progress, 0f)) : 0f;
         if (moving == launch.movingAlpha && flatGain == launch.flatGain && !launch.fromQuickSwitch) return;
-        boolean flatChanged = ownsRestingHandle && launch.flatAlpha != 0 && flatGain != launch.flatGain;
+        boolean flatChanged = !launch.pairedAppSwitch && ownsRestingHandle && launch.flatAlpha != 0 && flatGain != launch.flatGain;
         launch.movingAlpha = moving;
         launch.flatGain = flatGain;
         try (var t = new SurfaceControl.Transaction()) {
@@ -1429,8 +2240,24 @@ final class NativeNavigationLaunch {
         return true;
     }
 
-    private void startNativeRecents(IBinder token, RunningTaskInfo outgoing, long order) {
+    private boolean observeCarrierFinish(IBinder token, SurfaceControl.Transaction finish) {
+        return onShellFinish(finish, () -> overview.nativeCarrierTransactionCommitted(token));
+    }
+
+    private boolean onShellFinish(SurfaceControl.Transaction finish, Runnable committed) {
+        if (finish == null) return false;
+        try {
+            finish.addTransactionCommittedListener(ui::post, committed::run);
+            return true;
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    private void startNativeRecents(IBinder token, RunningTaskInfo outgoing, long order, boolean tracksCommit) {
         if (!enabled.getAsBoolean() || overview.supersededByHome(order)) return;
+        cancelEarlierFloatingExchange(order);
+        if (awaitingBarRestore != null && awaitingBarRestore.target.order < order) discardAwaitingRestore();
         recentsStartedAt = SystemClock.uptimeMillis();
         if (overviewRestingCopy != null) overviewRestingCopy.release();
         overviewRestingCopy = null;
@@ -1439,11 +2266,15 @@ final class NativeNavigationLaunch {
         recentsStartRotation = display == null ? -1 : display.getRotation();
         recentsOwner = token;
         handingToRecents = null;
+        QuickLanding landing = quickLanding;
+        boolean continuesLanding = landing != null && outgoing != null && outgoing.taskId == landing.target.taskId
+                && java.util.Objects.equals(outgoing.topActivity, landing.target.activity)
+                && recentsStartRotation == landing.position.rotation && order > landing.target.order;
         Boolean tone = null;
-        float paint = Float.NaN;
-        if (outgoing != null) {
-            if (active != null && active.target.taskId == outgoing.taskId
-                    && java.util.Objects.equals(active.target.activity, outgoing.topActivity)) paint = active.drawnTone;
+        float paint = continuesLanding ? landing.intensity : Float.NaN;
+        if (outgoing != null && !Float.isFinite(paint)) {
+            if (active != null && active.destination().taskId == outgoing.taskId
+                    && java.util.Objects.equals(active.destination().activity, outgoing.topActivity)) paint = active.drawnTone;
             if (!Float.isFinite(paint)) paint = overview.departureTone(outgoing.taskId, outgoing.topActivity);
             if (!Float.isFinite(paint)) {
                 tone = settledTone(outgoing.taskId, outgoing.topActivity);
@@ -1457,10 +2288,16 @@ final class NativeNavigationLaunch {
             }
         }
         int outgoingTaskId = outgoing != null ? outgoing.taskId : -1;
-        boolean takesAppOwnership = overview.startNativeRecents(token, order, outgoingTaskId >= 0, paint);
+        boolean takesAppOwnership = overview.startNativeRecents(token, order, outgoingTaskId >= 0, paint, tracksCommit);
+        if (landing != null) {
+            if (continuesLanding && takesAppOwnership) {
+                landing.continuingGesture = token;
+                landing.continuingOrder = order;
+            } else removeQuickLanding(landing);
+        }
         cacheQuickSwitchFrame();
         if (!takesAppOwnership) return;
-        if (active != null && active.target.taskId == outgoingTaskId) handingToRecents = active;
+        if (active != null && active.destination().taskId == outgoingTaskId) handingToRecents = active;
         trace("native recents took app ownership tone=" + paint);
         if (handingToRecents != null && !overview.canDrawFlatLaunch()) deferToNative();
     }
@@ -1476,6 +2313,8 @@ final class NativeNavigationLaunch {
     }
 
     void cancel() {
+        var exchange = floatingExchange.get();
+        if (exchange != null) finishFloatingExchange(exchange, false);
         if (waiting != null) {
             retireAnchor(waiting.target);
             waiting = null;
@@ -1483,6 +2322,7 @@ final class NativeNavigationLaunch {
         if (overviewRestingCopy != null) overviewRestingCopy.release();
         overviewRestingCopy = null;
         discardAwaitingRestore();
+        if (quickLanding != null) removeQuickLanding(quickLanding);
         for (Launch exit : List.copyOf(departing)) finishDeparting(exit);
         Launch current = active;
         if (current != null) finish(current, false);
@@ -1490,6 +2330,14 @@ final class NativeNavigationLaunch {
     }
 
     void navigationSurfaceRestored() {
+        if (openingPresentation != null) {
+            if (!canKeepOpeningPresentation(openingPresentation)) {
+                discardAwaitingRestore();
+                return;
+            }
+            if (!openingPresentation.presented || !overview.canFinishPresentedOpening()) return;
+            trace("opening navigation surface presented");
+        }
         Launch finished = takeAwaitingRestore();
         if (finished != null) retireAfterDraw(finished);
     }
@@ -1498,7 +2346,93 @@ final class NativeNavigationLaunch {
         Launch finished = awaitingBarRestore;
         awaitingBarRestore = null;
         ui.removeCallbacks(restoreTimeout);
+        clearOpeningPresentation();
         return finished;
+    }
+
+    private void clearOpeningPresentation() {
+        var presentation = openingPresentation;
+        openingPresentation = null;
+        if (presentation != null) {
+            if (presentation.observer.isAlive()) presentation.observer.removeOnPreDrawListener(presentation);
+            presentation.view.removeOnAttachStateChangeListener(presentation);
+            stopOpeningPresentation(presentation.layer);
+            overview.refreshQuickSwitchPaint();
+        }
+    }
+
+    boolean masksRestingHandle() { return openingPresentation != null || quickLanding != null; }
+
+    private boolean canKeepOpeningPresentation(OpeningPresentation presentation) {
+        Display display = presentation.view.getDisplay();
+        return awaitingBarRestore != null && presentation.view == overview.renderedHandle()
+                && presentation.view.isShown() && presentation.view.getWindowVisibility() == View.VISIBLE
+                && display != null && display.getRotation() == presentation.rotation
+                && enabled.getAsBoolean() && overview.canDrawLaunch(true)
+                && overview.ownsOpeningPresentation(awaitingBarRestore.target.order) && canRetireOnDraw(awaitingBarRestore);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void observeOpeningPresentation(Launch finished) {
+        if (finished.fromQuickSwitch || finished.target.reorients || finished.target.preview
+                || getViewRoot == null || getRootSurface == null) return;
+        View view = overview.renderedHandle();
+        Display display = view == null ? null : view.getDisplay();
+        if (display == null || !view.isShown() || !overview.canDrawLaunch(true)) return;
+        SurfaceControl layer = null;
+        try (var tx = new SurfaceControl.Transaction()) {
+            Object root = getViewRoot.invoke(view);
+            if (root == null || !(getRootSurface.invoke(root) instanceof SurfaceControl parent) || !parent.isValid()) return;
+            int[] location = new int[2];
+            view.getRootView().getLocationOnScreen(location);
+            Rect frame = finished.frame.buffer;
+            Bitmap transparent = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+            try {
+                Bitmap pixels = transparent.copy(Bitmap.Config.HARDWARE, false);
+                if (pixels == null) return;
+                try {
+                    layer = stageHandle(parent, frame.centerX() - location[0], frame.centerY() - location[1],
+                            pixels, tx, 1f, false, "COSNavigationLandingPresentation");
+                } finally { pixels.recycle(); }
+            } finally { transparent.recycle(); }
+            var observation = new OpeningPresentation(layer, view, display.getRotation());
+            if (!canKeepOpeningPresentation(observation)) {
+                stopOpeningPresentation(layer);
+                return;
+            }
+            // This transparent, non-input child sees the compositor alpha of
+            // the navigation window even while its real glyph is still masked.
+            tx.setTrustedPresentationCallback(layer, new SurfaceControl.TrustedPresentationThresholds(.999f, .01f, 1),
+                    ui::post, presented -> {
+                        if (openingPresentation != observation) return;
+                        observation.presented = presented;
+                        if (presented && overview.canFinishPresentedOpening()) navigationSurfaceRestored();
+                    });
+            tx.apply();
+            openingPresentation = observation;
+            observation.observer.addOnPreDrawListener(observation);
+            view.addOnAttachStateChangeListener(observation);
+            overview.refreshQuickSwitchPaint();
+            trace("waiting for opening navigation surface presentation");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            if (openingPresentation != null && openingPresentation.layer == layer) {
+                clearOpeningPresentation();
+            } else {
+                stopOpeningPresentation(layer);
+            }
+            trace("native presentation callback unavailable");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void stopOpeningPresentation(SurfaceControl layer) {
+        if (layer == null || !layer.isValid()) return;
+        try (var tx = new SurfaceControl.Transaction()) {
+            tx.clearTrustedPresentationCallback(layer).reparent(layer, null).apply();
+            layer.release();
+        } catch (RuntimeException | LinkageError unavailable) {
+            removeLayer(layer);
+        }
     }
 
     private void discardAwaitingRestore() {
@@ -1568,9 +2502,11 @@ final class NativeNavigationLaunch {
                 : Boolean.valueOf(!current.target.opening) : null;
         trace("finished opening=" + current.target.opening + " preview=" + current.target.preview
                 + " home=" + home + " lightBackground=" + current.tone.light() + " toneSource=" + current.tone.source());
+        boolean directAppSwitch = current.pairedAppSwitch && recentsOwner == null;
+        Target destination = current.destination();
         if (!overview.endLaunch(current.token, current.target.order, home, carryAlpha,
                 Boolean.FALSE.equals(home) && current.target.opening && current.tone.light() != null
-                        ? current.drawnTone : Float.NaN, current.target.taskId, current.target.activity)) {
+                        ? current.drawnTone : Float.NaN, destination.taskId, destination.activity, directAppSwitch)) {
             removeLayer(current.layer);
             retireAnchor(current.target);
             return;
@@ -1580,11 +2516,16 @@ final class NativeNavigationLaunch {
                     SystemClock.uptimeMillis() + INTERRUPTED_HANDOFF_MS);
         }
         if (Boolean.TRUE.equals(home)) cacheQuickSwitchFrame();
-        if (completed && current.target.opening && !overview.isNativeNavigationRestored() && canRetireOnDraw(current)) {
+        if (completed && quickLanding != null && quickLanding.target == current.target) {
+            retireQuickMoving(quickLanding, () -> disposeLaunchLayers(current));
+            return;
+        }
+        if (completed && current.target.opening && overview.waitsForOpeningCarrier(directAppSwitch) && canRetireOnDraw(current)) {
             // Selecting an adjacent app can finish its opening while the
             // navigation surface is still attached to the outgoing Recents task.
             discardAwaitingRestore();
             awaitingBarRestore = current;
+            observeOpeningPresentation(current);
             ui.postDelayed(restoreTimeout, START_RETRY_MS);
             trace("waiting for native navigation surface before retiring app handle");
             return;
@@ -1600,42 +2541,105 @@ final class NativeNavigationLaunch {
         // Retire the temporary layer alongside the screen-bottom handle's next
         // committed buffer so a slow redraw cannot leave an empty frame.
         if (canRetireOnDraw(current)) {
-            Runnable retire = new Runnable() {
-                private boolean retired;
-
-                @Override public void run() {
-                    if (retired) return;
-                    retired = true;
-                    ui.removeCallbacks(this);
-                    removeLayer(current.layer);
-                    retireAnchor(current.target);
-                }
-            };
             try (var t = new SurfaceControl.Transaction()) {
-                t.reparent(current.layer, null);
-                if (current.usingFlatCopy && current.target.attachment.flat.isValid())
-                    t.reparent(current.target.attachment.flat, null);
-                t.addTransactionCommittedListener(ui::post, retire::run);
+                Runnable retire = retireOnCommit(current, t);
+                t.addTransactionCommittedListener(ui::post, () -> overview.openingFrameCommitted(current.token));
                 if (applyWithHandle(t)) {
                     ui.postDelayed(retire, START_RETRY_MS);
                     return;
                 }
             } catch (RuntimeException | LinkageError error) { report(error); }
         }
+        disposeLaunchLayers(current);
+        overview.awaitOpeningFrame(current.token);
+    }
+
+    private Runnable retireOnCommit(Launch current, SurfaceControl.Transaction tx) {
+        if (current.layer.isValid()) tx.reparent(current.layer, null);
+        AppJump jump = current.target.appJump;
+        if (jump != null && jump.outgoingLayer != null && jump.outgoingLayer.isValid()) {
+            tx.reparent(jump.outgoingLayer, null);
+        }
+        if (current.usingFlatCopy && current.target.attachment.flat.isValid()) {
+            tx.reparent(current.target.attachment.flat, null);
+        }
+        Runnable retire = new Runnable() {
+            private boolean retired;
+
+            @Override public void run() {
+                if (retired) return;
+                retired = true;
+                ui.removeCallbacks(this);
+                disposeLaunchLayers(current);
+            }
+        };
+        tx.addTransactionCommittedListener(ui::post, retire::run);
+        return retire;
+    }
+
+    private void disposeLaunchLayers(Launch current) {
         removeLayer(current.layer);
         retireAnchor(current.target);
     }
 
     private void retireAnchor(Target target) {
-        if (target.attachment == null) return;
-        StagedHandle staged = target.attachment.takeStagedHandle();
-        if (staged != null) removeLayer(staged.layer);
-        if (target.attachment.flatBuffer != null) {
-            removeLayer(target.attachment.flatBuffer);
-            target.attachment.flatBuffer = null;
+        AppJump jump = target.appJump;
+        if (jump != null) {
+            jump.pendingPageCheck = null;
+            if (jump.outgoingLayer != null) {
+                removeLayer(jump.outgoingLayer);
+                jump.outgoingLayer = null;
+            }
+            retireAttachment(jump.closing.attachment);
         }
-        if (target.attachment.flat != null && target.attachment.flat.isValid()) removeLayer(target.attachment.flat);
-        if (target.attachment.retire()) removeLayer(target.attachment.anchor.layer);
+        retireAttachment(target.attachment);
+    }
+
+    private void retireAttachment(CardAttachment attachment) {
+        if (attachment == null || !attachment.beginRetirement()) return;
+        try {
+            if (attachment.registration != null) attachment.registration.clear();
+        } catch (RuntimeException unavailable) { report(unavailable); }
+        StagedHandle staged = attachment.takeStagedHandle();
+        if (staged != null) removeLayer(staged.layer);
+        if (attachment.flatBuffer != null) {
+            removeLayer(attachment.flatBuffer);
+            attachment.flatBuffer = null;
+        }
+        if (attachment.flat != null && attachment.flat.isValid()) removeLayer(attachment.flat);
+        if (attachment.anchor.release()) removeCardAnchor(attachment.anchor);
+    }
+
+    private void removeCardAnchor(CardAnchor anchor) {
+        var layer = anchor.layer;
+        if (!anchor.excludedFromSnapshots) {
+            removeLayer(layer);
+            return;
+        }
+        Runnable release = new Runnable() {
+            private boolean done;
+
+            @Override public void run() {
+                if (done) return;
+                done = true;
+                ui.removeCallbacks(this);
+                try {
+                    snapshotExclusions.unregister(layer);
+                } finally {
+                    layer.release();
+                }
+            }
+        };
+        try (var tx = new SurfaceControl.Transaction()) {
+            // Keep the server copy valid until the detach reaches the compositor.
+            tx.reparent(layer, null);
+            tx.addTransactionCommittedListener(ui::post, release::run);
+            tx.apply();
+            ui.postDelayed(release, 30_000);
+        } catch (RuntimeException | LinkageError unavailable) {
+            ui.post(release);
+            report(unavailable);
+        }
     }
 
     private boolean applyWithHandle(SurfaceControl.Transaction transaction) {

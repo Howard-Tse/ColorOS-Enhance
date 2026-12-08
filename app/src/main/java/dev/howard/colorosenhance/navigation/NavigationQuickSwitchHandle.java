@@ -1,33 +1,44 @@
 package dev.howard.colorosenhance.navigation;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
-import android.app.BroadcastOptions;
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 
 /** A non-interactive navigation panel independent of the moving app and native navbar surfaces. */
 final class NavigationQuickSwitchHandle {
     static final String ACTION = "dev.howard.colorosenhance.navigation.QUICK_SWITCH_BOTTOM";
     private static final int NAVIGATION_BAR_PANEL = 2024;
-    private static final long MAX_GESTURE_MS = 12_000, MAX_SETTLE_MS = 750, RESTORE_GRACE_MS = 120;
+    private static final long MAX_GESTURE_MS = 12_000, MAX_SETTLE_MS = 750, MAX_ROTATION_SETTLE_MS = 1500,
+            HANDOFF_MS = 110;
     private final NativeNavigationOverview overview;
     private final Handler ui;
     private long gesture = -1, lastGesture = -1;
     private long releasedAt;
-    private boolean released, recentsFinished, restored, rotating, ready;
+    private View landingView;
+    private int landingGeneration;
+    private boolean landingFrameCommitted;
+    private boolean released, recentsFinished, restored, rotating, ready, incomingReady;
+    private int originRotation = -1;
+    private float nativeGain;
+    private ValueAnimator handoff;
     private volatile boolean holding;
     private BottomView panel;
     private WindowManager window;
-    private final Runnable finish = this::clear;
+    private final Runnable finish = this::finishWhenAligned;
+    private final Runnable expire = this::clear;
 
     NavigationQuickSwitchHandle(NativeNavigationOverview overview, Handler ui) {
         this.overview = overview;
@@ -40,7 +51,12 @@ final class NavigationQuickSwitchHandle {
 
     boolean holding() { return holding; }
 
-    boolean masksNativeHandle() { return holding && ready; }
+    float nativeGain(View source) {
+        if (!holding || !ready) return 1f;
+        if (rotating && !recentsFinished && panel == null && handoff == null && source != null && source.getDisplay() != null
+                && keepBottom(originRotation, source.getDisplay().getRotation())) return 1f;
+        return nativeGain;
+    }
 
     void update(long id, boolean begin, int rotation) {
         if (id <= 0 || id > SystemClock.uptimeMillis()) return;
@@ -58,9 +74,8 @@ final class NavigationQuickSwitchHandle {
         if (source == null || source.getDisplay() == null || source.getWidth() <= 0 || source.getHeight() <= 0
                 || !keepBottom(rotation, source.getDisplay().getRotation())) return;
         if (holding && panel != null && keepBottom(panel.rotation, rotation) && !rotating) {
-            startGesture(id);
-            if (ready) acknowledge(panel);
-            else panel.invalidate();
+            startGesture(id, rotation);
+            if (!ready) panel.invalidate();
             return;
         }
         clear();
@@ -78,7 +93,7 @@ final class NavigationQuickSwitchHandle {
             if (window == null) return;
             panel = new BottomView(panelContext, rotation);
             window.addView(panel, params);
-            startGesture(id);
+            startGesture(id, rotation);
         } catch (RuntimeException unavailable) {
             Log.w("COSNavigation", "Could not open the quick switch navigation panel", unavailable);
             clear();
@@ -90,29 +105,64 @@ final class NavigationQuickSwitchHandle {
         return source.getContext().createWindowContext(source.getDisplay(), NAVIGATION_BAR_PANEL, null);
     }
 
-    private void startGesture(long id) {
+    private void startGesture(long id, int rotation) {
+        cancelHandoff();
         holding = true;
         lastGesture = gesture = id;
-        released = recentsFinished = restored = false;
+        originRotation = rotation;
+        nativeGain = 0f;
+        if (panel != null) {
+            panel.animate().cancel();
+            if (!ready) panel.setAlpha(0f);
+            panel.animate().alpha(1f).setDuration(HANDOFF_MS).start();
+        }
+        released = recentsFinished = restored = incomingReady = false;
+        resetLandingFrame();
         ui.removeCallbacks(finish);
-        ui.postDelayed(finish, MAX_GESTURE_MS);
+        ui.removeCallbacks(expire);
+        ui.postDelayed(expire, MAX_GESTURE_MS);
     }
 
     void rotating() {
         if (!holding || rotating) return;
         rotating = true;
-        ready = true;
-        if (panel != null) {
-            panel.setAlpha(0f);
-            acknowledge(panel);
-        }
+        fadePanel();
         overview.refreshQuickSwitchPaint();
         scheduleFinish();
+    }
+
+    void rotateFrom(int rotation) {
+        if (holding) {
+            rotating();
+            return;
+        }
+        if (!NavigationTransitionEdge.knownRotation(rotation)) return;
+        holding = ready = rotating = released = true;
+        recentsFinished = restored = false;
+        resetLandingFrame();
+        originRotation = rotation;
+        gesture = -1;
+        nativeGain = 0f;
+        releasedAt = SystemClock.uptimeMillis();
+        overview.refreshQuickSwitchPaint();
+        scheduleFinish();
+    }
+
+    void incomingDrawn(long id) {
+        if (!holding || id != gesture) return;
+        incomingReady = true;
+        fadePanel();
+        scheduleFinish();
+    }
+
+    private void fadePanel() {
+        if (panel != null) panel.animate().alpha(0f).setDuration(HANDOFF_MS).start();
     }
 
     void settled() {
         if (!holding) return;
         recentsFinished = true;
+        if (rotating) overview.refreshQuickSwitchPaint();
         scheduleFinish();
     }
 
@@ -125,34 +175,123 @@ final class NavigationQuickSwitchHandle {
     private void scheduleFinish() {
         if (!released) return;
         ui.removeCallbacks(finish);
-        long deadline = releasedAt + MAX_SETTLE_MS;
-        if (!rotating && recentsFinished && (restored || !overview.navSurfaceCarried()))
-            deadline = Math.min(deadline, SystemClock.uptimeMillis() + RESTORE_GRACE_MS);
-        ui.postAtTime(finish, deadline);
+        ui.post(finish);
+    }
+
+    private void finishWhenAligned() {
+        if (!holding || !released || handoff != null) return;
+        long now = SystemClock.uptimeMillis();
+        boolean timedOut = now - releasedAt >= (rotating ? MAX_ROTATION_SETTLE_MS : MAX_SETTLE_MS);
+        View view = overview.renderedHandle();
+        var display = view == null ? null : view.getDisplay();
+        boolean landed = recentsFinished || incomingReady && overview.isRestingHandleVisible();
+        boolean restoredOnTarget = landed && (restored || overview.isNativeNavigationRestored())
+                && display != null && (!rotating || !keepBottom(originRotation, display.getRotation()))
+                && aligned(view);
+        if (!restoredOnTarget && landingView != null) resetLandingFrame();
+        boolean settledOnTarget = restoredOnTarget && (!rotating || hasCommittedLandingFrame(view));
+        if (settledOnTarget) {
+            fadeToNative();
+            return;
+        }
+        if (timedOut) {
+            // A missing callback releases the temporary layer. It cannot
+            // confirm a landing or begin a handoff with an unaligned View.
+            clear();
+            return;
+        }
+        if (rotating) overview.refreshQuickSwitchPaint();
+        ui.postDelayed(finish, 16);
+    }
+
+    private void resetLandingFrame() {
+        landingGeneration++;
+        landingView = null;
+        landingFrameCommitted = false;
+    }
+
+    private boolean hasCommittedLandingFrame(View view) {
+        if (landingView == view) return landingFrameCommitted;
+        var observer = view.getViewTreeObserver();
+        if (!view.isHardwareAccelerated() || !observer.isAlive()) return false;
+        resetLandingFrame();
+        landingView = view;
+        int generation = landingGeneration;
+        observer.registerFrameCommitCallback(() -> ui.post(() -> {
+            if (generation != landingGeneration || overview.renderedHandle() != view) return;
+            landingFrameCommitted = true;
+            scheduleFinish();
+        }));
+        view.getRootView().invalidate();
+        return false;
+    }
+
+    private static boolean aligned(View view) {
+        if (!view.isAttachedToWindow() || view.getWindowVisibility() != View.VISIBLE
+                || view.getWidth() <= 0 || view.getHeight() <= 0) return false;
+        var size = new Point();
+        view.getDisplay().getRealSize(size);
+        int[] xy = new int[2];
+        view.getLocationOnScreen(xy);
+        return onLogicalBottom(size.x, size.y, xy[0], xy[1], view.getWidth(), view.getHeight(),
+                view.getResources().getDisplayMetrics().density);
+    }
+
+    static boolean onLogicalBottom(int screenWidth, int screenHeight, int x, int y, int width, int height, float density) {
+        return screenWidth > 0 && screenHeight > 0 && width > 0 && height > 0
+                && Math.abs(x + width / 2f - screenWidth / 2f) <= 12f * density
+                && y + height >= screenHeight - Math.max(3 * height, 64f * density)
+                && y < screenHeight;
+    }
+
+    private void fadeToNative() {
+        if (panel != null) panel.animate().cancel();
+        float from = panel == null ? 0f : panel.getAlpha();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            clear();
+            return;
+        }
+        var animator = ValueAnimator.ofFloat(0f, 1f);
+        handoff = animator;
+        animator.setDuration(HANDOFF_MS);
+        animator.setInterpolator(new PathInterpolator(.2f, 0f, 0f, 1f));
+        animator.addUpdateListener(animation -> {
+            nativeGain = (float) animation.getAnimatedValue();
+            if (panel != null) panel.setAlpha(from * (1f - nativeGain));
+            overview.refreshQuickSwitchPaint();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                if (handoff == animation) clear();
+            }
+        });
+        animator.start();
+    }
+
+    private void cancelHandoff() {
+        var old = handoff;
+        handoff = null;
+        if (old != null) old.cancel();
     }
 
     void cancel(long id) { if (id == gesture) clear(); }
 
     void clear() {
         ui.removeCallbacks(finish);
-        holding = ready = released = recentsFinished = restored = rotating = false;
+        ui.removeCallbacks(expire);
+        cancelHandoff();
+        resetLandingFrame();
+        holding = ready = released = recentsFinished = restored = rotating = incomingReady = false;
         var old = panel;
         var manager = window;
         panel = null;
         window = null;
         if (old != null && manager != null) {
+            old.animate().cancel();
             try { manager.removeViewImmediate(old); }
             catch (IllegalArgumentException ignored) { }
         }
         overview.refreshQuickSwitchPaint();
-    }
-
-    private void acknowledge(View view) {
-        var options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true);
-        try {
-            view.getContext().sendBroadcast(new Intent(ACTION).setPackage("com.android.launcher")
-                    .putExtra("gesture", gesture), NavigationQuickSwitchPreview.HANDOFF_PERMISSION, options.toBundle());
-        } catch (RuntimeException ignored) { }
     }
 
     private final class BottomView extends View {
@@ -167,11 +306,15 @@ final class NavigationQuickSwitchHandle {
 
         @Override protected void onConfigurationChanged(Configuration configuration) {
             super.onConfigurationChanged(configuration);
-            if (getDisplay() != null && !keepBottom(rotation, getDisplay().getRotation())) rotating();
+            if (getDisplay() != null && !keepBottom(rotation, getDisplay().getRotation())) {
+                rotating();
+                animate().cancel();
+                setAlpha(0f);
+            }
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            if (!holding || rotating || getDisplay() == null || !keepBottom(rotation, getDisplay().getRotation())) return;
+            if (!holding || getDisplay() == null || !keepBottom(rotation, getDisplay().getRotation())) return;
             View source = overview.renderedHandle();
             if (source == null || source.getWidth() <= 0 || source.getHeight() <= 0) return;
             int save = canvas.save();
@@ -185,7 +328,6 @@ final class NavigationQuickSwitchHandle {
                 if (panel != this || !holding) return;
                 ready = true;
                 overview.refreshQuickSwitchPaint();
-                acknowledge(this);
             });
             if (isHardwareAccelerated()) getViewTreeObserver().registerFrameCommitCallback(committed);
             else postOnAnimation(committed);

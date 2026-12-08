@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import android.util.Log;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 
 import com.howard.batterypercentweight.PreferenceKeys;
 
@@ -29,6 +30,7 @@ public final class BatteryWeightModule extends XposedModule
                 || !SYSTEM_UI_PACKAGE.equals(param.getPackageName())) {
             return;
         }
+        if (!ProcessCrashGuard.allowHooks(this, param)) return;
 
         try {
             SharedPreferences preferences = getRemotePreferences(PreferenceKeys.GROUP);

@@ -372,7 +372,9 @@ final class CloudExtras {
             }catch(ReflectiveOperationException|RuntimeException|LinkageError error){rollback(start);if(order!=null)order.close();order=null;module.error("Card priority controls unavailable; native order retained",error);}
         }
         private boolean legacy(NativeCapsuleAppearance.Lookup lookup)throws ClassNotFoundException{
-            if (ColorOs16Plugin.capsule(lookup.load(NativeCapsuleAppearance.VIEWS+"CapsuleContainer"))) return true;
+            Class<?> container = lookup.load(NativeCapsuleAppearance.VIEWS+"CapsuleContainer");
+            if (CapsulePluginContract.flattened(container)) return false;
+            if (ColorOs16Plugin.capsule(container)) return true;
             try{lookup.load("com.oplus.systemui.plugins.seedling.capsule.ui.viewmodel.u");return false;}
             catch(ClassNotFoundException missing){lookup.load("a5.q");return true;}
         }

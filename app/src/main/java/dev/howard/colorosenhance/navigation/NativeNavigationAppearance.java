@@ -5,6 +5,7 @@ import android.animation.ValueAnimator;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -31,9 +32,21 @@ final class NativeNavigationAppearance {
     private final Paint paint = new Paint();
     private NavigationAppearance style = NavigationAppearance.from(Map.of());
     private Field portraitWidth, landscapeWidth;
+    private Field handleHeight, handleBottom, handleRadius;
     private boolean observed, failed, opacityEvents;
     private final Runnable reload = this::reload;
-    private record Snapshot(View view, float tone, boolean restingShape) { }
+    private static final class Snapshot {
+        final View view;
+        final float tone;
+        final boolean restingShape;
+        Integer color;
+
+        Snapshot(View view, float tone, boolean restingShape) {
+            this.view = view;
+            this.tone = tone;
+            this.restingShape = restingShape;
+        }
+    }
     private static final ThreadLocal<Snapshot> snapshot = new ThreadLocal<>();
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
         main.removeCallbacks(reload);
@@ -131,11 +144,14 @@ final class NativeNavigationAppearance {
         this.module = module;
     }
 
-    static void drawTransitionSnapshot(View view, Canvas canvas, float tone, boolean restingShape) {
+    static Integer drawTransitionSnapshot(View view, Canvas canvas, float tone, boolean restingShape) {
         Snapshot previous = snapshot.get();
-        snapshot.set(new Snapshot(view, tone, restingShape));
-        try { view.draw(canvas); }
-        finally {
+        var capture = new Snapshot(view, tone, restingShape);
+        snapshot.set(capture);
+        try {
+            view.draw(canvas);
+            return capture.color;
+        } finally {
             if (previous == null) snapshot.remove();
             else snapshot.set(previous);
         }
@@ -159,6 +175,9 @@ final class NativeNavigationAppearance {
             Field height = NavigationFollowModule.field(handle, "mHeight", int.class);
             Field bottom = NavigationFollowModule.field(handle, "mHandleBottom", int.class);
             Field radius = NavigationFollowModule.field(handle, "mRadius", int.class);
+            handleHeight = height;
+            handleBottom = bottom;
+            handleRadius = radius;
             Field press = NavigationFollowModule.field(handle, "longPressAnimProgress", float.class);
             Field growth = NavigationFollowModule.field(handle, "mAdditionalHeightForAnimation", float.class);
             Field nativePaint = NavigationFollowModule.field(handle, "mPaint", Paint.class);
@@ -253,6 +272,7 @@ final class NativeNavigationAppearance {
                             }
                             ((Canvas) chain.getArg(0)).drawRoundRect(0, shape.top(), view.getWidth(), shape.bottom(),
                                     shape.radius(), shape.radius(), paint);
+                            if (snapshotDraw) capture.color = paint.getColor();
                             if (observePaint && paint.getAlpha() > 0)
                                 module.observeRenderedHandleTone(view, renderedIntensity);
                             if (style.changesDrawing()) observe();
@@ -275,6 +295,21 @@ final class NativeNavigationAppearance {
             DiagnosticReporter.failure(POINT, error);
             module.log(Log.WARN, "COSNavigation", "Navigation appearance interface unavailable", error);
             return false;
+        }
+    }
+
+    Rect restingPaintBounds(View view, Rect viewport) {
+        if (failed || handleHeight == null || !handleHeight.getDeclaringClass().isInstance(view))
+            return null;
+        try {
+            int height = handleHeight.getInt(view);
+            if (height <= 0) return null;
+            var shape = style.shape(view.getWidth(), view.getHeight(), height, height, handleBottom.getInt(view),
+                    handleRadius.getInt(view), view.getResources().getDisplayMetrics().density);
+            return new Rect(viewport.left, viewport.top + (int) Math.floor(shape.top()), viewport.right,
+                    viewport.top + (int) Math.ceil(shape.bottom()));
+        } catch (IllegalAccessException | RuntimeException unavailable) {
+            return null;
         }
     }
 

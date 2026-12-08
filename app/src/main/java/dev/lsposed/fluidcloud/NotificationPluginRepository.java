@@ -10,7 +10,14 @@ import java.util.List;
 record NotificationPluginRepository(Field singleton, Class<?> wrapped, Constructor<?> listener, Method publish) {
     static NotificationPluginRepository resolve(ClassLoader loader, Class<?> entry) throws ReflectiveOperationException {
         String base = "com.oplus.systemui.plugins.seedling.";
-        Class<?> controller = Reflect.type(loader, base + "capsule.data.repo.e");
+        Class<?> controller;
+        try {
+            controller = Reflect.type(loader, base + "capsule.data.repo.e");
+        } catch (ClassNotFoundException oldControllerMissing) {
+            Class<?> wrapped = Reflect.type(loader, CapsulePluginContract.FLATTENED + "jm0");
+            Class<?> listener = Reflect.type(loader, CapsulePluginContract.FLATTENED + "zl0");
+            return bind(entry, wrapped, List.of(listener));
+        }
         Class<?> wrapped = Reflect.field(controller, "a", Object.class).getType();
         var listeners = new ArrayList<Class<?>>();
         for (String name : List.of("d", "e")) {

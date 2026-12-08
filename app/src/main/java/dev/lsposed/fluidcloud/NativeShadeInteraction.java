@@ -29,8 +29,13 @@ final class NativeShadeInteraction {
         rootType=lookup.load(VIEWS+"CapsuleContainerRoot");
         containerType=lookup.load(VIEWS+"CapsuleContainer");
         boolean alternate = ColorOs16Plugin.capsule(containerType);
+        boolean flattened = CapsulePluginContract.flattened(containerType);
         Class<?> selected;boolean older;
-        if (alternate) {
+        if (flattened) {
+            selected = CapsulePluginContract.dispatch(lookup.load(CapsulePluginContract.FLATTENED + "wj"),
+                    containerType).getDeclaringClass();
+            older = false;
+        } else if (alternate) {
             selected=lookup.load(ColorOs16Plugin.CAPSULE_MODEL);
             older=true;
         } else try{
@@ -46,9 +51,10 @@ final class NativeShadeInteraction {
         catch(ClassNotFoundException old){selected=lookup.load("a5.q");older=true;}
         Class<?> modelType=selected;
         legacy=older;
-        clickType=lookup.load(alternate?"k4.a":legacy?"y4.a":"com.oplus.systemui.plugins.seedling.capsule.ui.model.a");
-        Class<?> state=lookup.load("com.oplus.systemui.plugins.seedling.state."+(alternate?"m":legacy?"n":"q"));
-        Class<?> cache=lookup.load(alternate?"q3.i":legacy?"g4.i":"com.oplus.systemui.plugins.baseservice.g");
+        String r8 = CapsulePluginContract.FLATTENED;
+        clickType=lookup.load(flattened?r8+"wj":alternate?"k4.a":legacy?"y4.a":"com.oplus.systemui.plugins.seedling.capsule.ui.model.a");
+        Class<?> state=lookup.load(flattened?r8+"hk1":"com.oplus.systemui.plugins.seedling.state."+(alternate?"m":legacy?"n":"q"));
+        Class<?> cache=lookup.load(flattened?r8+"ik1":alternate?"q3.i":legacy?"g4.i":"com.oplus.systemui.plugins.baseservice.g");
         Class<?> content=lookup.load(alternate?ColorOs16Plugin.CAPSULE_STATE:legacy?"v4.e":"com.oplus.systemui.plugins.seedling.capsule.data.model.ContentState");
         touch=Reflect.method(rootType,"onTouchEvent",boolean.class,MotionEvent.class);
         Method dispatch;
@@ -60,20 +66,23 @@ final class NativeShadeInteraction {
         Field listener=null;Method callback=null;
         for(Field candidate:state.getDeclaredFields()){
             if(Modifier.isStatic(candidate.getModifiers()))continue;
-            try{
-                Method method=Reflect.method(candidate.getType(),"onQSExpandedChanged",void.class,boolean.class);
-                if(listener!=null)throw new NoSuchFieldException("Ambiguous plugin QS presentation listener");
-                candidate.setAccessible(true);listener=candidate;callback=method;
-            }catch(NoSuchMethodException ignored){/* Not the plugin's own state listener. */}
+            Method method;
+            try { method=Reflect.method(candidate.getType(),"onQSExpandedChanged",void.class,boolean.class); }
+            catch(NoSuchMethodException ignored) { continue; }
+            if(listener!=null)throw new NoSuchFieldException("Ambiguous plugin QS presentation listener");
+            candidate.setAccessible(true);listener=candidate;callback=method;
         }
         if(listener==null)throw new NoSuchFieldException("Missing plugin QS presentation listener");
         qsListener=listener;qsChanged=callback;
-        model=Reflect.field(containerType,alternate?"w":legacy?"y":"n",modelType);
-        key=Reflect.field(containerType,alternate?"u":legacy?"w":"l",String.class);
-        contentState=Reflect.field(containerType,alternate?"v":legacy?"x":"m",content);
-        blank=alternate?ColorOs16Plugin.state(content,"HIDE"):Reflect.get(Reflect.field(content,legacy?"HIDE":"d",content),null);
+        model=flattened?CapsulePluginContract.instanceField(containerType,modelType):
+                Reflect.field(containerType,alternate?"w":legacy?"y":"n",modelType);
+        key=CapsulePluginContract.key(containerType,legacy);
+        contentState=CapsulePluginContract.state(containerType,legacy);
+        if (contentState.getType() != content) throw new NoSuchFieldException("Native capsule content state");
+        blank=flattened||alternate?ColorOs16Plugin.state(content,"HIDE"):
+                Reflect.get(Reflect.field(content,legacy?"HIDE":"d",content),null);
         count=Reflect.method(containerType,"getCapsuleViewNum",int.class);
-        mini=Reflect.method(containerType,legacy?"k":"j",boolean.class);
+        mini=Reflect.method(containerType,flattened||legacy?"k":"j",boolean.class);
     }
     boolean isClick(Object event){return event!=null && event.getClass()==clickType;}
     private ViewGroup container(View view){

@@ -87,6 +87,13 @@ final class NavigationLaunchFooterTone {
         return area;
     }
 
+    static boolean canReadCapturedTone(ColorSpace space) {
+        // Vendor HWUI readback requires a numerical RGB transfer curve.
+        if (!(space instanceof ColorSpace.Rgb rgb)) return false;
+        ColorSpace.Rgb.TransferParameters transfer = rgb.getTransferParameters();
+        return transfer != null && transfer.g > 0;
+    }
+
     Boolean read(SurfaceControl task, Rect area, SurfaceControl movingHandle) {
         if (area.width() < OUTPUT_WIDTH || area.height() < 16 || !task.isValid() || !running.compareAndSet(false, true))
             return null;
@@ -97,12 +104,15 @@ final class NavigationLaunchFooterTone {
             includeRoot.invoke(request, false);
             secureLayers.invoke(request, blockedContent);
             protectedLayers.invoke(request, blockedContent);
-            if (movingHandle.isValid()) exclude.invoke(request, (Object) new SurfaceControl[]{movingHandle});
+            if (movingHandle != null && movingHandle.isValid())
+                exclude.invoke(request, (Object) new SurfaceControl[]{movingHandle});
             Object captured = capture.invoke(null, build.invoke(request));
             if (captured == null) return null;
             try (HardwareBuffer result = (HardwareBuffer) buffer.invoke(captured)) {
                 if (result == null || (boolean) hasSecureLayers.invoke(captured)) return null;
-                Bitmap hardware = Bitmap.wrapHardwareBuffer(result, (ColorSpace) colorSpace.invoke(captured));
+                ColorSpace capturedColorSpace = (ColorSpace) colorSpace.invoke(captured);
+                if (!canReadCapturedTone(capturedColorSpace)) return null;
+                Bitmap hardware = Bitmap.wrapHardwareBuffer(result, capturedColorSpace);
                 if (hardware == null) return null;
                 try {
                     Bitmap pixels = hardware.copy(Bitmap.Config.ARGB_8888, false);

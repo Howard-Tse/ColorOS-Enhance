@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.icons;
 
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -45,6 +46,7 @@ public final class StatusIconsModule extends XposedModule {
     }
     @Override public void onPackageReady(PackageReadyParam param) {
         if (!allowed || initialized || !param.isFirstPackage() || !"com.android.systemui".equals(param.getPackageName())) return;
+        if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
         try {
             preferences = getRemotePreferences(StatusIconConfig.GROUP);
@@ -358,8 +360,7 @@ public final class StatusIconsModule extends XposedModule {
             Class<?> callback=Class.forName("com.android.systemui.panelanimation.PanelAnimationEx$ExpandedFractionChangeListener",false,loader);
             Method add=IconReflection.method(fraction,"addCallback",callback);
             Method read=IconReflection.method(fraction,"getRawFraction");
-            Class<?> separate=Class.forName("com.oplus.systemui.separate.OplusSeparateNotificationAndQSExImpl",false,loader);
-            Method controls=IconReflection.method(separate,"updateQSExpandFraction",float.class,float.class,float.class,boolean.class);
+            Method controls=dev.howard.colorosenhance.controlcenter.NativePanelExpansion.controls(loader);
             Method dispatch=ViewGroup.class.getDeclaredMethod("dispatchDraw",Canvas.class);
             Method draw=ViewGroup.class.getDeclaredMethod("drawChild",Canvas.class,View.class,long.class);
             Class<?> fake=Class.forName("com.oplus.systemui.seamless.widget.StatusBarFakeFrame",false,loader);

@@ -1,6 +1,6 @@
 package dev.howard.colorosenhance.navigation;
 
-/** Resting handle visibility when the desktop hide option is enabled. */
+/** Resting handle visibility across the desktop and Overview. */
 final class NavigationHandleVisibility {
     private NavigationHandleVisibility() { }
 
@@ -9,7 +9,7 @@ final class NavigationHandleVisibility {
         if (returningHome) return true;
         // Launcher can take focus and set the Overview flags while the app is still under the finger.
         if (carriedByApp) return home && iosOverview && alreadyHidden;
-        if (overview) return home && iosOverview;
+        if (overview) return iosOverview;
         return home;
     }
 

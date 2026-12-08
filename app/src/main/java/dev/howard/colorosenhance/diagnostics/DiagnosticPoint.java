@@ -2,6 +2,8 @@ package dev.howard.colorosenhance.diagnostics;
 
 /** Only these identifiers may cross a scope boundary or be written to a diagnostic file. */
 public enum DiagnosticPoint {
+    CRASH_SYSTEM_UI(Scope.UI, "crash_safety", "system_ui", "系统界面安全模式"),
+    CRASH_LAUNCHER(Scope.LAUNCHER, "crash_safety", "launcher", "系统桌面安全模式"),
     BATTERY(Scope.UI, "battery", "enabled", "电池图标字重、字号与位置"),
     ICONS(Scope.UI, "icons", "enabled", "图标布局、排序与下拉显示"),
     ICON_SHADE_HANDOFF(Scope.UI, "icons", "order_enabled", "通知中心与控制中心的图标衔接"),
@@ -57,11 +59,14 @@ public enum DiagnosticPoint {
 
     public enum State {
         INSTALLED("Hook 已安装"), READY("接口已匹配"), ACTIVE("已观测到运行"),
+        SAFE_MODE("安全模式 · 模块功能已暂停"),
         NATIVE("当前交由系统"), WAITING("等待触发"), RESTART("等待作用域重载"), PARTIAL("部分接口已回退"),
         UNSUPPORTED("接口不可用，已回退"), FAILED("运行异常，已回退");
         public final String label;
         State(String label) { this.label = label; }
     }
+
+    public boolean isCrashGuard() { return this == CRASH_SYSTEM_UI || this == CRASH_LAUNCHER; }
 
     public final Scope scope;
     public final String group, key, label;

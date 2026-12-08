@@ -38,22 +38,27 @@ final class NativeInstantCameraCard {
         this.touchWriter = touchWriter;
         type = lookup.load(NativeCameraCard.VIEWS + "InstantContainer");
         if (!FrameLayout.class.isAssignableFrom(type)) throw new NoSuchMethodException("Instant container type");
-        Class<?> model = lookup.load(cards.alternateLegacy ? "t4.n"
-                : cards.legacy ? "h5.n" : "com.oplus.systemui.plugins.seedling.card.ui.model.n");
-        state = Reflect.method(type, "k", void.class, model, boolean.class, boolean.class);
-        position = Reflect.method(type, cards.legacy ? "q" : "s", void.class);
+        Class<?> model = cards.flattened ? type.getDeclaredMethod("getUiState").getReturnType()
+                : lookup.load(cards.alternateLegacy ? "t4.n"
+                        : cards.legacy ? "h5.n" : "com.oplus.systemui.plugins.seedling.card.ui.model.n");
+        state = cards.flattened ? Reflect.signature(type, void.class, model, boolean.class, boolean.class)
+                : Reflect.method(type, "k", void.class, model, boolean.class, boolean.class);
+        position = Reflect.method(type, cards.flattened ? "t" : cards.legacy ? "q" : "s", void.class);
         draw = Reflect.method(type, "dispatchDraw", void.class, android.graphics.Canvas.class);
         detach = Reflect.method(type, "onDetachedFromWindow", void.class);
-        expanded = Reflect.method(type, "l", boolean.class);
+        expanded = Reflect.method(type, cards.flattened ? "m" : "l", boolean.class);
         current = Reflect.method(type, "getInstantView", View.class);
-        blur = Reflect.method(type, cards.legacy ? "o" : "p", void.class,
+        blur = Reflect.method(type, cards.flattened ? "q" : cards.legacy ? "o" : "p", void.class,
                 View.class, Rect.class, float.class, int.class, int.class);
         Method region = null;
         for (Method method : type.getDeclaredMethods()) {
-            if (!java.lang.reflect.Modifier.isStatic(method.getModifiers()) || method.getReturnType() != Region.class
-                    || !java.util.Arrays.equals(method.getParameterTypes(), new Class<?>[]{type})) continue;
+            boolean staticMethod = java.lang.reflect.Modifier.isStatic(method.getModifiers());
+            if (staticMethod == cards.flattened || method.getReturnType() != Region.class
+                    || !java.util.Arrays.equals(method.getParameterTypes(),
+                            cards.flattened ? new Class<?>[0] : new Class<?>[]{type})) continue;
             if (region != null) throw new NoSuchMethodException("Ambiguous instant input region");
-            method.setAccessible(true); region = method;
+            method.setAccessible(true);
+            region = method;
         }
         if (region == null) throw new NoSuchMethodException("Instant input region contract");
         touchRegion = region;
@@ -185,11 +190,14 @@ final class NativeInstantCameraCard {
         // current transformed region before that frame, never a full-screen one.
         Region region = inputRegion(container, null, Boolean.TRUE.equals(containers.get(container)));
         boolean adapted = region != null;
-        if (region == null) region = (Region) Reflect.call(touchRegion, null, container);
+        if (region == null) region = nativeTouchRegion(container);
         if (!region.equals(writtenRegions.get(container)) && touchWriter.write(container, region))
             writtenRegions.put(container, new Region(region));
         if (!adapted || !Boolean.TRUE.equals(containers.get(container)) || !(boolean) Reflect.call(expanded, container))
             stopTouch(container);
+    }
+    private Region nativeTouchRegion(ViewGroup container) {
+        return (Region) (cards.flattened ? Reflect.call(touchRegion, container) : Reflect.call(touchRegion, null, container));
     }
     private void stopTouch(ViewGroup container) {
         var check = touchChecks.remove(container);
@@ -199,7 +207,7 @@ final class NativeInstantCameraCard {
     private void restoreTouch(ViewGroup container) {
         try {
             if (touchChecks.containsKey(container)) {
-                Region nativeRegion = (Region) Reflect.call(touchRegion, null, container);
+                Region nativeRegion = nativeTouchRegion(container);
                 touchWriter.write(container, nativeRegion);
             }
         } finally { stopTouch(container); }

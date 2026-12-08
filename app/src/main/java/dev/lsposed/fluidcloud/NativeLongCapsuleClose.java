@@ -35,36 +35,38 @@ final class NativeLongCapsuleClose {
     NativeLongCapsuleClose(Class<?> capsule, Class<?> container, Class<?> context, NativeCameraCard cards)
             throws ReflectiveOperationException {
         ClassLoader loader = capsule.getClassLoader();
+        boolean flat = cards.flattened;
+        String r8 = CapsulePluginContract.FLATTENED;
         fade = new CapsuleCardFade(cards::updateHandoffMaterial);
         containerType = container;
         selectedCapsule = Reflect.method(container, "f", capsule, String.class);
-        selectedKey = Reflect.field(container, "l", String.class);
-        Class<?> state = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.animation.c");
+        selectedKey = Reflect.field(container, flat ? "m" : "l", String.class);
+        Class<?> state = Reflect.type(loader, flat ? r8 + "c5" : "com.oplus.systemui.plugins.seedling.capsule.animation.c");
         cardState = Reflect.method(cards.cardType, "getAnimatorState", state);
         stateWidth = Reflect.field(state, "a", float.class);
         stateHeight = Reflect.field(state, "b", float.class);
 
-        Class<?> scale = Reflect.type(loader, CARD_ANIMATION + "b");
+        Class<?> scale = Reflect.type(loader, flat ? r8 + "c3" : CARD_ANIMATION + "b");
         buildScale = Reflect.signature(scale, Animator.class, context);
-        scaleVariant = Reflect.field(scale, "d", int.class);
-        scaleView = Reflect.field(scale, "e", Object.class);
-        scaleFrom = Reflect.field(scale, "f", float.class);
-        scaleTo = Reflect.field(scale, "g", float.class);
-        scaleDuration = Reflect.field(scale, "h", long.class);
-        scaleCurve = Reflect.field(scale, "i", PathInterpolator.class);
+        scaleVariant = Reflect.field(scale, flat ? "e" : "d", flat ? byte.class : int.class);
+        scaleView = Reflect.field(scale, flat ? "f" : "e", flat ? View.class : Object.class);
+        scaleFrom = Reflect.field(scale, flat ? "g" : "f", float.class);
+        scaleTo = Reflect.field(scale, flat ? "h" : "g", float.class);
+        scaleDuration = Reflect.field(scale, flat ? "i" : "h", long.class);
+        scaleCurve = Reflect.field(scale, flat ? "j" : "i", PathInterpolator.class);
         scaleConstructor = scale.getDeclaredConstructor(View.class, float.class, float.class,
                 long.class, PathInterpolator.class, int.class);
         scaleConstructor.setAccessible(true);
 
-        Class<?> size = Reflect.type(loader, CARD_ANIMATION + "J");
+        Class<?> size = Reflect.type(loader, flat ? r8 + "jf1" : CARD_ANIMATION + "J");
         buildSize = Reflect.signature(size, Animator.class, context);
-        sizeView = Reflect.field(size, "d", View.class);
-        widthFrom = Reflect.field(size, "e", float.class);
-        heightFrom = Reflect.field(size, "g", float.class);
-        sizeDuration = Reflect.field(size, "i", long.class);
-        sizeCurve = Reflect.field(size, "j", PathInterpolator.class);
-        sizeMode = Reflect.field(size, "k", int.class);
-        sizeAlpha = Reflect.field(size, "l", int.class);
+        sizeView = Reflect.field(size, flat ? "e" : "d", View.class);
+        widthFrom = Reflect.field(size, flat ? "f" : "e", float.class);
+        heightFrom = Reflect.field(size, flat ? "h" : "g", float.class);
+        sizeDuration = Reflect.field(size, flat ? "j" : "i", long.class);
+        sizeCurve = Reflect.field(size, flat ? "k" : "j", PathInterpolator.class);
+        sizeMode = Reflect.field(size, flat ? "l" : "k", int.class);
+        sizeAlpha = Reflect.field(size, flat ? "m" : "l", int.class);
         sizeConstructor = size.getDeclaredConstructor(View.class, float.class, float.class, float.class,
                 float.class, long.class, PathInterpolator.class, int.class, int.class);
         sizeConstructor.setAccessible(true);
@@ -125,7 +127,7 @@ final class NativeLongCapsuleClose {
             Target target = current.get();
             Object fragment = chain.getThisObject();
             if (target == null || Reflect.get(scaleView, fragment) != target.card()
-                    || (int) Reflect.get(scaleVariant, fragment) != 2
+                    || scaleVariant.getInt(fragment) != 2
                     || (float) Reflect.get(scaleTo, fragment) != STOCK_SCALE) return chain.proceed();
             Object replacement = scaleConstructor.newInstance(target.card(), Reflect.get(scaleFrom, fragment),
                     target.shape().scale(), Reflect.get(scaleDuration, fragment), Reflect.get(scaleCurve, fragment), 0);

@@ -37,24 +37,35 @@ final class NativeCardCorners {
         // ColorOS 17 uses this same tuple for blur, material tint, pressed glow,
         // steady outlines and animated masks. The notification path has its own factory.
         Class<?> tuple = Reflect.type(loader, "kotlin.Triple");
-        Class<?> util = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.util.c");
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> util = Reflect.type(loader, cards.flattened ? r8 + "tj" : "com.oplus.systemui.plugins.seedling.util.c");
         Method factory = Reflect.method(util, "f", tuple);
         var constructor = tuple.getDeclaredConstructor(Object.class, Object.class, Object.class);
         constructor.setAccessible(true);
         Class<?> manager = Reflect.type(loader, "com.oplus.view.ViewRootManager");
-        Class<?> background = Reflect.type(loader, "com.heytap.log.nx.obus.a");
-        Class<?> spotlight = PluginClasses.of(cards.cardType).unique(NativeCameraCard.VIEWS, type ->
+        Class<?> background = Reflect.type(loader, cards.flattened ? r8 + "t41" : "com.heytap.log.nx.obus.a");
+        Class<?> spotlight = cards.flattened ? Reflect.type(loader, r8 + "qg1")
+                : PluginClasses.of(cards.cardType).unique(NativeCameraCard.VIEWS, type ->
                 PluginClasses.has(type,void.class,android.graphics.Canvas.class,int.class,int.class)
                         && PluginClasses.has(type,void.class,FrameLayout.class));
         for (Method caller : background.getDeclaredMethods())
             if(caller.getReturnType()==void.class && caller.getParameterCount()>=2
                     && caller.getParameterTypes()[0]==View.class && caller.getParameterTypes()[1]==manager)
                 module.deoptimize(caller);
-        for (Method caller : new Method[]{
-                Reflect.method(cards.cardType,"g",void.class),Reflect.method(cards.cardType,"k",void.class),
-                Reflect.method(instantType,"g",void.class)}) module.deoptimize(caller);
+        if (cards.flattened) {
+            module.deoptimize(Reflect.method(cards.cardType, "e", void.class));
+            module.deoptimize(Reflect.method(cards.cardType, "i", void.class));
+            module.deoptimize(Reflect.method(cards.cardType, "k", void.class, cards.cardType));
+            module.deoptimize(Reflect.method(instantType, "f", void.class));
+            module.deoptimize(Reflect.method(Reflect.type(loader, r8 + "qm"), "onAnimationUpdate", void.class,
+                    android.animation.ValueAnimator.class));
+        } else {
+            for (Method caller : new Method[]{
+                    Reflect.method(cards.cardType,"g",void.class),Reflect.method(cards.cardType,"k",void.class),
+                    Reflect.method(instantType,"g",void.class)}) module.deoptimize(caller);
+        }
         for (var caller : spotlight.getDeclaredConstructors()) module.deoptimize(caller);
-        Class<?> fragment = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.animation.x");
+        Class<?> fragment = Reflect.type(loader, cards.flattened ? r8 + "gq" : "com.oplus.systemui.plugins.seedling.card.animation.x");
         module.deoptimize(Reflect.uniqueMethod(fragment,method->method.getReturnType()==void.class
                 && method.getParameterCount()==3 && method.getParameterTypes()[1]==float.class
                 && method.getParameterTypes()[0]==method.getParameterTypes()[2]));

@@ -27,16 +27,19 @@ final class NativeNotificationReminders {
     NativeNotificationReminders(Class<?> model, Field metadata) throws ReflectiveOperationException {
         this.metadata = metadata;
         revision = Reflect.field(model, "g", long.class);
-        remindType = Reflect.method(model, "d", int.class);
-        modelRevision = Reflect.method(model, "u", long.class);
+        boolean flat = model.getName().startsWith(CapsulePluginContract.FLATTENED);
+        remindType = Reflect.method(model, flat ? "l" : "d", int.class);
+        modelRevision = Reflect.method(model, flat ? "j" : "u", long.class);
     }
 
     void installDuration(NotificationCloudFeature feature, ClassLoader loader, Class<?> wrapped) throws ReflectiveOperationException {
         String plugin = "com.oplus.systemui.plugins.";
-        Class<?> card = Reflect.type(loader, plugin + "seedling.card.data.model.a");
-        Class<?> action = Reflect.type(loader, plugin + "seedling.capsule.data.repo.c");
+        String r8 = CapsulePluginContract.FLATTENED;
+        boolean flat = wrapped.getName().startsWith(r8);
+        Class<?> card = Reflect.type(loader, flat ? r8 + "wp" : plugin + "seedling.card.data.model.a");
+        Class<?> action = Reflect.type(loader, flat ? r8 + "bn" : plugin + "seedling.capsule.data.repo.c");
         Field actionModel = Reflect.field(action, "a", wrapped);
-        Field sourceModel = Reflect.field(wrapped, "a", Reflect.type(loader, plugin + "livealert.lib.m"));
+        Field sourceModel = Reflect.field(wrapped, "a", Reflect.type(loader, flat ? r8 + "rl0" : plugin + "livealert.lib.m"));
         Constructor<?> constructor = null;
         for (Constructor<?> candidate : card.getDeclaredConstructors()) {
             Class<?>[] parameters = candidate.getParameterTypes();

@@ -3,6 +3,7 @@ package dev.howard.aodenhance;
 import dev.howard.colorosenhance.BuildConfig;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 
 import android.content.SharedPreferences;
 import android.util.Log;
@@ -28,6 +29,7 @@ public final class AodModule extends XposedModule {
     }
     @Override public void onPackageReady(PackageReadyParam param) {
         if (!allowed || initialized || !"com.android.systemui".equals(param.getPackageName()) || !param.isFirstPackage()) return;
+        if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
         try {
             views = new ViewOverrides(this);

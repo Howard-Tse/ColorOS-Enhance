@@ -96,7 +96,7 @@ final class ShadeIconOrder {
     void notificationFraction(float fraction) {
         notificationFraction = bounded(fraction);
         if (notificationFraction < HOME_HANDOFF_FRACTION)
-            for (Row row : rows.values()) if (!row.controls) row.releaseHome();
+            for (Row row : rows.values()) if (!row.controls) row.releaseHome(notificationFraction == 0);
     }
 
     void controlsFraction(View mirror, float fraction) {
@@ -106,7 +106,7 @@ final class ShadeIconOrder {
             float next = bounded(fraction);
             if (row.controlsFraction == 0 && next > 0) row.closeFollowsCarrier = false;
             row.controlsFraction = next;
-            if (row.controlsFraction < HOME_HANDOFF_FRACTION) row.releaseHome();
+            if (next < HOME_HANDOFF_FRACTION) row.releaseHome(next == 0);
         }
     }
 
@@ -367,6 +367,14 @@ final class ShadeIconOrder {
             if (blend == 0) overlay.handedBack.clear();
             List<OverlayIcon> overlayIcons = new ArrayList<>();
             Map<String, Integer> counts = new HashMap<>();
+            List<View> matchedSources = new ArrayList<>(members.size());
+            for (Member member : members) {
+                Key key = new Key(member.slot, counts.merge(member.slot, 1, Integer::sum) - 1);
+                matchedSources.add(originals.remove(key));
+            }
+            boolean hasHomeOnlyRightIcon = !switching && !keyguard && originals.values().stream()
+                    .anyMatch(view -> !home.onLeft(view) && !home.overflowedOnLeft(view)
+                            && visibleAlpha(view, original) > 0);
             float mirrorX = original == null ? 0 : screenX(fake)
                     + (fake.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? 0 : (fake.getWidth() - original.getWidth()) * scaleX(fake));
             View rightParent = parent(rightView);
@@ -376,8 +384,7 @@ final class ShadeIconOrder {
             if (!carrierDriven && positions.size() != members.size()) { reset(); return; }
             for (int i = 0; i < members.size(); i++) {
                 Member member = members.get(i);
-                Key key = new Key(member.slot, counts.merge(member.slot, 1, Integer::sum) - 1);
-                View from = originals.remove(key);
+                View from = matchedSources.get(i);
                 View parent = member.view.getParent() instanceof View view ? view : null;
                 if (parent == null) continue;
                 if (carrierDriven && saved.onLeft(member.slot)) {
@@ -434,7 +441,11 @@ final class ShadeIconOrder {
                 // Cell width includes spacing. Only the rendered view needs to
                 // fit, and screen-coordinate rounding must not change draw ownership.
                 float clipLeft = hostX + parentX * hostScale;
-                boolean drawOverlay = position.onLeft() || borrowed && home.onLeft(from)
+                // A HOME-only icon leaves different spacing in the two native rows.
+                // Keep shared right icons on one path until the HOME mirror fades out.
+                boolean sharedRightHandoff = borrowed && !position.onLeft() && !home.onLeft(from)
+                        && hasHomeOnlyRightIcon && visibleAlpha(fake, host) > 0;
+                boolean drawOverlay = sharedRightHandoff || position.onLeft() || borrowed && home.onLeft(from)
                         || outsideIconGroup(destination, member.view.getWidth() * scaleX(member.view),
                                 clipLeft, parent.getWidth() * parentScale);
                 if (controlRight && "wifi".equals(member.slot) && Log.isLoggable("COSIconDraw", Log.DEBUG)) {
@@ -444,6 +455,7 @@ final class ShadeIconOrder {
                             + " fakeAlpha=" + visibleAlpha(fake, host));
                 }
                 if (drawOverlay) {
+                    if (sharedRightHandoff) copy.remove(from);
                     suppressReal.put(member.view, true);
                     float blendToHome = borrowed && home.onLeft(from) ? blend : 0;
                     if (borrowed) {
@@ -563,9 +575,13 @@ final class ShadeIconOrder {
             overlay.updateNotificationMotion(host, fake, source, notificationInset);
         }
 
-        void releaseHome() {
+        void releaseHome(boolean closed) {
             // Invalidate the status-bar window from the OEM progress callback,
             // before the shade's own traversal can retire its last frame.
+            if (closed) {
+                replaceTransfers(java.util.Set.of());
+                return;
+            }
             if (transferring.stream().noneMatch(home::onLeft)) return;
             var stillCovered = java.util.Collections.newSetFromMap(new IdentityHashMap<View, Boolean>());
             for (View source : transferring) if (!home.onLeft(source)) stillCovered.add(source);

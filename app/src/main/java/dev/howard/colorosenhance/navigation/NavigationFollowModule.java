@@ -8,6 +8,7 @@ import android.view.View;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 import dev.howard.colorosenhance.migration.PackageActivation;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import io.github.libxposed.api.XposedModule;
@@ -58,16 +59,19 @@ public final class NavigationFollowModule extends XposedModule {
     @Override public void onSystemServerStarting(SystemServerStartingParam param) {
         if (!systemServer || initialized) return;
         initialized = true;
+        NativeNavigationSnapshotExclusions.install(this, param.getClassLoader());
         install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_FOLLOW);
     }
 
     @Override public void onPackageReady(PackageReadyParam param) {
         if (launcher && !initialized && param.isFirstPackage() && LAUNCHER.equals(param.getPackageName())) {
+            if (!ProcessCrashGuard.allowHooks(this, param)) return;
             initialized = true;
             install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_LAUNCHER);
             return;
         }
         if (!systemUi || initialized || !param.isFirstPackage() || !SYSTEM_UI.equals(param.getPackageName())) return;
+        if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
         install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_HANDLE);
         appearance = new NativeNavigationAppearance(this);
@@ -101,6 +105,10 @@ public final class NavigationFollowModule extends XposedModule {
     boolean canSampleHandle(View view) { return insets != null && insets.canSample(view); }
 
     View renderedHandle() { return overview == null ? null : overview.renderedHandle(); }
+
+    android.graphics.Rect restingHandlePaintBounds(View view, android.graphics.Rect viewport) {
+        return appearance == null ? null : appearance.restingPaintBounds(view, viewport);
+    }
 
     int transitionHandleWidth(View view, boolean landscape) {
         return appearance == null ? view.getWidth() : appearance.transitionWidth(view, landscape);

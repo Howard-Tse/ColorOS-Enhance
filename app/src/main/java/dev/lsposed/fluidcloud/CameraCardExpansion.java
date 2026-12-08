@@ -136,15 +136,24 @@ final class CameraCardExpansion {
                     });
                     return result;
                 }));
-                hooks.add(module.hook(nativeCard.measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                    if (!failed && nativeCard.cardType.isInstance(chain.getThisObject())
-                            && Looper.myLooper() == Looper.getMainLooper()) {
-                        View card = (View) chain.getThisObject();
-                        safe(() -> nativeCard.beforeMeasure(card, enabled()));
-                        nativeCard.measureSpacing(card);
-                    }
-                    return chain.proceed();
-                }));
+                if (nativeCard.measure != null) {
+                    hooks.add(module.hook(nativeCard.measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                prepareCardMeasurement(nativeCard, chain.getThisObject());
+                                return chain.proceed();
+                            }));
+                } else {
+                    // RecyclerView attaches the holder before measuring its margins.
+                    Method attach = Reflect.method(nativeCard.containerType, "onViewAdded", void.class, View.class);
+                    if (attach.getDeclaringClass() != nativeCard.containerType)
+                        throw new NoSuchMethodException("Native card attachment callback");
+                    hooks.add(module.hook(attach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                prepareCardMeasurement(nativeCard, chain.getArg(0));
+                                return result;
+                            }));
+                }
                 hooks.add(module.hook(nativeCard.intrinsicHeight).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     int nativeHeight = (int) chain.proceed();
                     int[] result = {nativeHeight};
@@ -252,11 +261,22 @@ final class CameraCardExpansion {
             }
         }
     }
+    private void prepareCardMeasurement(NativeCameraCard cards, Object child) {
+        if (!failed && cards.cardType.isInstance(child) && Looper.myLooper() == Looper.getMainLooper()) {
+            View card = (View) child;
+            safe(() -> {
+                cards.beforeMeasure(card, enabled());
+                cards.measureSpacing(card);
+            });
+        }
+    }
+
     private void installCapsuleHandoff(ClassLoader loader, NativeCameraCard cards, View capsuleRoot,
                                        ArrayList<XposedInterface.HookHandle> hooks) {
         int start = hooks.size();
         try {
-            new NativeCapsuleCardHandoff(loader).install(module, cards, capsuleRoot, this::enabled, hooks);
+            new NativeCapsuleCardHandoff(loader, cards.flattened)
+                    .install(module, cards, capsuleRoot, this::enabled, hooks);
             module.info("Native camera capsule handoff installed");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             while (hooks.size() > start) hooks.removeLast().unhook();
@@ -269,7 +289,7 @@ final class CameraCardExpansion {
         try {
             var instant = new NativeInstantCameraCard(name -> Reflect.type(loader, name), cards);
             if (!cards.legacy) {
-                Method updater = Reflect.method(instant.type, "u", void.class);
+                Method updater = Reflect.method(instant.type, cards.flattened ? "v" : "u", void.class);
                 if (!module.deoptimize(updater)) throw new IllegalStateException("Instant input-region updater could not be deoptimized");
             }
             for (Method method : new Method[]{instant.state, instant.position})
@@ -315,22 +335,27 @@ final class CameraCardExpansion {
                 android.graphics.Region original = (android.graphics.Region) chain.proceed();
                 if (failed || !enabled() || Looper.myLooper() != Looper.getMainLooper()) return original;
                 android.graphics.Region[] result = {original};
-                safe(() -> result[0] = instant.inputRegion((ViewGroup) chain.getArg(0), original, true));
+                Object container = cards.flattened ? chain.getThisObject() : chain.getArg(0);
+                safe(() -> result[0] = instant.inputRegion((ViewGroup) container, original, true));
                 return result[0];
             }));
             if (!cards.legacy) try {
                 // Discover the native InstantCardAppearScene by its constructor,
                 // not its obfuscated class/method name. Older paths keep their
                 // existing layout/blur hooks if this optional contract is absent.
-                Class<?> scene = PluginClasses.of(instant.type).unique(
+                Class<?> scene = cards.flattened ? Reflect.type(loader, CapsulePluginContract.FLATTENED + "bf0")
+                        : PluginClasses.of(instant.type).unique(
                         "com.oplus.systemui.plugins.seedling.card.animation.", candidate -> {
                             try { candidate.getDeclaredConstructor(instant.type, boolean.class, View.class); return true; }
                             catch (NoSuchMethodException missing) { return false; }
                         });
-                var owner = Reflect.uniqueField(scene, field -> Reflect.instance(field) && field.getType() == instant.type);
-                Method build = Reflect.uniqueMethod(scene, method -> !java.lang.reflect.Modifier.isStatic(method.getModifiers())
-                        && method.getParameterCount() == 0 && method.getReturnType().getName()
-                        .startsWith("com.oplus.systemui.plugins.seedling.engine.animatorengine."));
+                scene.getDeclaredConstructor(instant.type, boolean.class, View.class);
+                var owner = CapsulePluginContract.instanceField(scene, instant.type);
+                Method build = cards.flattened
+                        ? Reflect.signature(scene, Reflect.type(loader, CapsulePluginContract.FLATTENED + "z4"))
+                        : Reflect.uniqueMethod(scene, method -> !java.lang.reflect.Modifier.isStatic(method.getModifiers())
+                                && method.getParameterCount() == 0 && method.getReturnType().getName()
+                                .startsWith("com.oplus.systemui.plugins.seedling.engine.animatorengine."));
                 if (!module.deoptimize(build)) throw new IllegalStateException("Instant appear builder could not be deoptimized");
                 pending.add(module.hook(build).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     if (!failed && Looper.myLooper() == Looper.getMainLooper()) safe(() -> {

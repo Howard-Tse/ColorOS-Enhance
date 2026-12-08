@@ -58,12 +58,13 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
             throws ReflectiveOperationException {
         ClassLoader loader = cards.containerType.getClassLoader();
         Class<?> host = Reflect.type(loader, NativeCameraCard.VIEWS + "InstantContainer");
-        Class<?> model = Reflect.type(loader, cards.alternateLegacy ? "t4.n" : cards.legacy ? "h5.n"
-                : "com.oplus.systemui.plugins.seedling.card.ui.model.n");
-        Method state = Reflect.method(host, "k", void.class, model, boolean.class, boolean.class);
-        Method position = Reflect.method(host, cards.legacy ? "q" : "s", void.class);
+        Class<?> model = cards.flattened ? host.getDeclaredMethod("getUiState").getReturnType()
+                : Reflect.type(loader, cards.alternateLegacy ? "t4.n" : cards.legacy ? "h5.n"
+                        : "com.oplus.systemui.plugins.seedling.card.ui.model.n");
+        Method state = Reflect.method(host, cards.flattened ? "l" : "k", void.class, model, boolean.class, boolean.class);
+        Method position = Reflect.method(host, cards.flattened ? "t" : cards.legacy ? "q" : "s", void.class);
         instantView = Reflect.method(host, "getInstantView", View.class);
-        instantExpanded = Reflect.method(host, "l", boolean.class);
+        instantExpanded = Reflect.method(host, cards.flattened ? "m" : "l", boolean.class);
         for (Method change : List.of(state, position))
             hooks.add(module.hook(change).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();

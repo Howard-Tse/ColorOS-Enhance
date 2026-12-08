@@ -5,6 +5,7 @@ import android.view.View;
 import dev.howard.colorosenhance.notifications.NotificationCloudStore;
 import io.github.libxposed.api.XposedInterface;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,26 +14,38 @@ import java.util.Map;
 final class NativeShadeNotificationDismissal {
     private final NotificationCloudFeature feature;
     private final List<XposedInterface.HookHandle> hooks = new ArrayList<>();
-    private volatile Map<Object, List<NotificationCloudStore.Entry<StatusBarNotification>>> rows = Map.of();
+    private record PublishedRows(Map<Object, List<NotificationCloudStore.Entry<StatusBarNotification>>> models,
+                                 Map<String, List<NotificationCloudStore.Entry<StatusBarNotification>>> keys) { }
+    private static final PublishedRows EMPTY = new PublishedRows(Map.of(), Map.of());
+    private final java.lang.reflect.Method nativeKey;
+    private volatile PublishedRows rows = EMPTY;
 
     NativeShadeNotificationDismissal(NotificationCloudFeature feature, ClassLoader plugin, ClassLoader host, Class<?> model)
             throws ReflectiveOperationException {
         this.feature = feature;
-        Class<?> entry = Reflect.type(plugin, "com.oplus.systemui.plugins.seedling.notification.data.model.c");
-        Class<?> core = Reflect.type(plugin, "com.oplus.systemui.plugins.livealert.lib.m");
+        String r8 = CapsulePluginContract.FLATTENED;
+        boolean flat = model.getName().startsWith(r8);
+        Class<?> entry = Reflect.type(plugin, flat ? r8 + "dy0" : "com.oplus.systemui.plugins.seedling.notification.data.model.c");
+        Class<?> core = Reflect.type(plugin, flat ? r8 + "rl0" : "com.oplus.systemui.plugins.livealert.lib.m");
         var wrapped = Reflect.field(model, "a", core);
         var entryModel = Reflect.uniqueField(entry, field -> Reflect.instance(field) && field.getType() == model);
-        var create = RowConstructor.resolve(entry, model);
+        nativeKey = flat ? Reflect.method(core, "getKey", String.class) : null;
+        var create = flat ? RowConstructor.inlined(entry.getSuperclass()) : RowConstructor.resolve(entry, model);
         String customCard = "com.oplus.systemui.statusbar.notification.customcard.";
         Class<?> hostRow = Reflect.type(host, customCard + "OplusCustomRow");
         var getEntry = Reflect.method(hostRow, "getEntry", entry.getSuperclass());
         Class<?> manager = Reflect.type(host, customCard + "OplusCustomRowControllerManager");
         var dismiss = Reflect.method(manager, "dissmissCustomRow", void.class, hostRow, String.class);
+        if (flat) {
+            Class<?> publisher = Reflect.type(plugin, r8 + "ww0");
+            feature.module.deoptimize(Reflect.method(publisher, "f", void.class, String.class, List.class, boolean.class));
+        }
         try {
             hooks.add(feature.module.hook(create.constructor()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 var currentRows = rows;
-                if (currentRows.isEmpty()) return chain.proceed();
-                var group = currentRows.get(Reflect.get(wrapped, chain.getArg(create.model())));
+                if (currentRows.models().isEmpty() || flat && !entry.isInstance(chain.getThisObject())) return chain.proceed();
+                var group = flat ? currentRows.keys().get(chain.getArg(0))
+                        : currentRows.models().get(Reflect.get(wrapped, chain.getArg(create.model())));
                 if (group == null) return chain.proceed();
                 boolean clearable = clearable(group);
                 if (clearable == (boolean) chain.getArg(create.deleteMenu())) return chain.proceed();
@@ -42,10 +55,10 @@ final class NativeShadeNotificationDismissal {
             }));
             hooks.add(feature.module.hook(dismiss).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 var currentRows = rows;
-                if (currentRows.isEmpty()) return chain.proceed();
+                if (currentRows.models().isEmpty()) return chain.proceed();
                 Object row = Reflect.call(getEntry, chain.getArg(0));
                 var group = entry.isInstance(row)
-                        ? currentRows.get(Reflect.get(wrapped, Reflect.get(entryModel, row))) : null;
+                        ? currentRows.models().get(Reflect.get(wrapped, Reflect.get(entryModel, row))) : null;
                 Object result = chain.proceed();
                 // The stock callback clears the representative. A converted grouped row also
                 // covers the remaining members, which would otherwise immediately rebuild it.
@@ -60,6 +73,10 @@ final class NativeShadeNotificationDismissal {
     }
 
     record RowConstructor(java.lang.reflect.Constructor<?> constructor, int model, int deleteMenu) {
+        static RowConstructor inlined(Class<?> base) throws NoSuchMethodException {
+            return new RowConstructor(base.getDeclaredConstructor(String.class, View.class, List.class, int.class,
+                    String.class, String.class, boolean.class, boolean.class, String.class, boolean.class), -1, 6);
+        }
         static RowConstructor resolve(Class<?> entry, Class<?> model) throws NoSuchMethodException {
             try {
                 return new RowConstructor(entry.getDeclaredConstructor(String.class, View.class, int.class,
@@ -78,12 +95,14 @@ final class NativeShadeNotificationDismissal {
 
     void publish(Map<String, Object> models, Map<String, List<NotificationCloudStore.Entry<StatusBarNotification>>> coverage) {
         var next = new IdentityHashMap<Object, List<NotificationCloudStore.Entry<StatusBarNotification>>>();
+        var keys = new HashMap<String, List<NotificationCloudStore.Entry<StatusBarNotification>>>();
         models.forEach((key, model) -> {
             var group = coverage.get(key);
-            if (group != null && !group.isEmpty())
-                next.put(model, group);
+            if (group == null || group.isEmpty()) return;
+            next.put(model, group);
+            if (nativeKey != null && Reflect.call(nativeKey, model) instanceof String rowKey) keys.put(rowKey, group);
         });
-        rows = next;
+        rows = new PublishedRows(next, keys);
     }
 
     static void dismissOtherMembers(NotificationCloudFeature feature,
@@ -97,7 +116,7 @@ final class NativeShadeNotificationDismissal {
     }
 
     void close() {
-        rows = Map.of();
+        rows = EMPTY;
         hooks.forEach(XposedInterface.HookHandle::unhook);
         hooks.clear();
     }

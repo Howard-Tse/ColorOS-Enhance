@@ -20,8 +20,10 @@ final class NativeMediaShadeStyle {
     NativeMediaShadeStyle(HookEntry module, Class<?> entryType, BooleanSupplier unlocked)
             throws ReflectiveOperationException {
         ClassLoader loader = entryType.getClassLoader();
-        Class<?> wrapper = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.h");
-        wrapperType = Reflect.type(loader, "com.oplus.systemui.livealert.classic.origin.o");
+        String r8 = CapsulePluginContract.FLATTENED;
+        boolean flat = entryType.getName().equals(r8 + "dy0");
+        Class<?> wrapper = Reflect.type(loader, flat ? r8 + "rb0" : "com.oplus.systemui.plugins.livealert.lib.h");
+        wrapperType = Reflect.type(loader, flat ? r8 + "j00" : "com.oplus.systemui.livealert.classic.origin.o");
         model = Reflect.field(entryType, "a", Object.class);
         wrapperForView = Reflect.signature(model.getType(), wrapper, View.class);
         config = Reflect.uniqueField(wrapperType, f -> Reflect.instance(f) && f.getType() == Bundle.class);

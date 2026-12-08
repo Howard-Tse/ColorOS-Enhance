@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.view.View;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 import java.lang.reflect.Method;
 import java.util.Map;
 import io.github.libxposed.api.XposedInterface;
@@ -66,6 +67,7 @@ public final class HookEntry extends XposedModule {
 
     @Override public void onPackageReady(PackageReadyParam param) {
         if (!allowed || initialized || !param.isFirstPackage() || !SYSTEM_UI.equals(param.getPackageName())) return;
+        if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
         try {
             observePreferences();

@@ -73,11 +73,36 @@ public class NotificationPluginContractTest {
         CurrentRow(String id, View view, ArrayList<?> icons, int order, String a, String b, boolean locked,
                    boolean clear, String c, Wrapped wrapped) { }
     }
+    static class InlinedRow {
+        InlinedRow(String id, View view, List<?> icons, int order, String a, String b, boolean clear, boolean settings,
+                   String c, boolean debug) { }
+    }
+
     @Test public void swipeUsesDeleteMenuFlagAndWrappedModelForEachConstructor() throws Exception {
         var old = NativeShadeNotificationDismissal.RowConstructor.resolve(PreviousRow.class, Wrapped.class);
         var next = NativeShadeNotificationDismissal.RowConstructor.resolve(CurrentRow.class, Wrapped.class);
         assertEquals(6, old.deleteMenu()); assertEquals(8, old.model());
         assertEquals(7, next.deleteMenu()); assertEquals(9, next.model());
+        var inlined = NativeShadeNotificationDismissal.RowConstructor.inlined(InlinedRow.class);
+        assertEquals(6, inlined.deleteMenu());
+        assertEquals(-1, inlined.model());
+    }
+
+    static abstract class RecordParent { final List<String> parent = List.of("from constructor"); }
+    static final class RecordChild extends RecordParent {
+        int child;
+        RecordChild(int value) { child = value; }
+    }
+
+    @Test public void inlinedRecordRequiresEveryInheritedInstanceField() throws Exception {
+        var parent = Reflect.field(RecordParent.class, "parent", List.class);
+        var child = Reflect.field(RecordChild.class, "child", int.class);
+        assertThrows(NoSuchFieldException.class, () -> NativePluginRecord.bind(RecordChild.class, child));
+        var record = NativePluginRecord.bind(RecordChild.class, parent, child).create();
+        parent.set(record, List.of("from native binding"));
+        child.setInt(record, 2);
+        assertEquals(List.of("from native binding"), ((RecordChild) record).parent);
+        assertEquals(2, ((RecordChild) record).child);
     }
 
     static class Material {
@@ -88,7 +113,7 @@ public class NotificationPluginContractTest {
     }
     static class WrongSignature { static void a(boolean visible) { } }
     @Test public void materialPathMatchesStaticBoundsWriterInEitherUtility() throws Exception {
-        for (String correct : List.of(".l", ".k")) {
+        for (String correct : List.of(".l", ".k", ".bg1")) {
             var path = PluginClasses.materialPath(name -> name.endsWith(correct) ? Material.class : WrongSignature.class, Action.class);
             assertEquals(Material.class, path.getDeclaringClass());
         }

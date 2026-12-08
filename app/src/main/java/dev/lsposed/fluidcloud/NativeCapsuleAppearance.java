@@ -35,25 +35,29 @@ final class NativeCapsuleAppearance {
         if(!ViewGroup.class.isAssignableFrom(capsule)||!ViewGroup.class.isAssignableFrom(container))
             throw new NoSuchMethodException("Capsule view types");
         boolean alternate = ColorOs16Plugin.capsule(container);
+        boolean flattened = CapsulePluginContract.flattened(container);
         Field foreground;boolean old;
         if (alternate) {
             foreground = Reflect.field(capsule, "p", GradientDrawable.class);
             old = true;
+        } else if (flattened) {
+            foreground = CapsulePluginContract.instanceField(capsule, GradientDrawable.class);
+            old = false;
         } else try{foreground=Reflect.field(capsule,"f",GradientDrawable.class);old=false;}
         catch(NoSuchFieldException missing){foreground=Reflect.field(capsule,"q",GradientDrawable.class);old=true;}
         legacy=old;drawable=foreground;
-        intensity=Reflect.field(capsule,alternate?"n":old?"o":"d",float.class);
-        color=Reflect.field(capsule,alternate?"o":old?"p":"e",int.class);
+        intensity=Reflect.field(capsule,flattened?"e":alternate?"n":old?"o":"d",float.class);
+        color=Reflect.field(capsule,flattened?"f":alternate?"o":old?"p":"e",int.class);
         dark=Reflect.method(capsule,"b",void.class,float.class);inflated=Reflect.method(capsule,"onFinishInflate",void.class);
         moons=Reflect.method(container,"setMoonViewShown",void.class,boolean.class);
         left=Reflect.method(container,"getLeftMoon",ImageView.class);right=Reflect.method(container,"getRightMoon",ImageView.class);
-        contentState=Reflect.field(container,alternate?"v":old?"x":"m",Enum.class);
-        stateChanged=Reflect.method(container,old?"i":"h",void.class,
-                lookup.load(alternate?"k4.f":old?"y4.f":"com.oplus.systemui.plugins.seedling.capsule.ui.model.f"),boolean.class);
-        // This version delivers sampled colors through CapsuleView.b(float) itself.
-        Class<?> callback=alternate?null:lookup.load(old?"w4.d":"com.oplus.systemui.plugins.seedling.capsule.data.repo.d");
-        colorChanged=callback==null?null:Reflect.method(callback,old?"b":"m",void.class,Bundle.class);
-        callbackView=callback==null?null:Reflect.field(callback,old?"b":"c",Object.class);
+        contentState = CapsulePluginContract.state(container, old);
+        stateChanged = CapsulePluginContract.bind(container, old, lookup);
+        // The flattened callback is shared with other OEM callbacks. Only its CapsuleView branch is used.
+        Class<?> callback=alternate?null:lookup.load(flattened?CapsulePluginContract.FLATTENED+"f8":
+                old?"w4.d":"com.oplus.systemui.plugins.seedling.capsule.data.repo.d");
+        colorChanged=callback==null?null:Reflect.method(callback,flattened?"l":old?"b":"m",void.class,Bundle.class);
+        callbackView=callback==null?null:Reflect.field(callback,flattened?"f":old?"b":"c",Object.class);
         if(inflated.getDeclaringClass()!=capsule||dark.getDeclaringClass()!=capsule||moons.getDeclaringClass()!=container)
             throw new NoSuchMethodException("Inherited capsule hook is not supported");
     }

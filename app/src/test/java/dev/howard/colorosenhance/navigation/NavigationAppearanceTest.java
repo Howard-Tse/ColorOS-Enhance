@@ -10,6 +10,13 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, manifest = Config.NONE)
 public class NavigationAppearanceTest {
+    @Test public void hardwareThumbnailReadbackRequiresSrgb() {
+        assertTrue(NavigationAppearance.canReadHardwareTone(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)));
+        assertFalse(NavigationAppearance.canReadHardwareTone(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.BT2020_PQ)));
+        assertFalse(NavigationAppearance.canReadHardwareTone(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.BT2020_HLG)));
+        assertFalse(NavigationAppearance.canReadHardwareTone(null));
+    }
+
     @Test public void windowFlagsAndOpaqueTaskColorsDescribeTheTargetBar() {
         assertTrue(NavigationAppearance.lightNavigationBackground(16 | 8));
         assertFalse(NavigationAppearance.lightNavigationBackground(8));

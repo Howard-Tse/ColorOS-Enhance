@@ -19,9 +19,11 @@ final class NativeMediaShadeText {
 
     private record Firmware(String section, String model, String keyguard, String sectionState,
                             String textCollector, String lyricCollector, String textUpdate, String lyricUpdate,
-                            String showingLyrics, String immersive, String lyricLines) { }
-    private static final Firmware CURRENT = new Firmware("x1", "l", "P", "d", "8$2", "11$2", "Q", "L", "g0", "R", "p");
-    private static final Firmware EARLIER = new Firmware("s1", "k", "O", "c", "7$2", "10$2", "O", "J", "d0", "Q", "o");
+                            String showingLyrics, String immersive, String lyricLines,
+                            String view, String notification, String alternateFlow) { }
+    private static final Firmware CURRENT = new Firmware("x1", "l", "P", "d", "8$2", "11$2", "Q", "L", "g0", "R", "p", "h", "o", "g");
+    private static final Firmware EARLIER = new Firmware("s1", "k", "O", "c", "7$2", "10$2", "O", "J", "d0", "Q", "o", "h", "o", "g");
+    private static final Firmware FLATTENED = new Firmware("g2", "l", "P", "d", "8$2", "11$2", "R", "L", "f0", "R", "p", "g", "p", "n");
 
     private final HookEntry module;
     private final Field model, keyguardFlow, sectionState;
@@ -42,11 +44,17 @@ final class NativeMediaShadeText {
 
     static NativeMediaShadeText install(HookEntry module, ClassLoader loader, List<XposedInterface.HookHandle> handles)
             throws ReflectiveOperationException {
-        NativeMediaShadeText adapter;
-        try { adapter = new NativeMediaShadeText(module, loader, CURRENT); }
-        catch (ReflectiveOperationException unavailable) { adapter = new NativeMediaShadeText(module, loader, EARLIER); }
-        adapter.install(handles);
-        return adapter;
+        ReflectiveOperationException failure = null;
+        for (Firmware firmware : List.of(CURRENT, EARLIER, FLATTENED)) {
+            NativeMediaShadeText adapter;
+            try { adapter = new NativeMediaShadeText(module, loader, firmware); }
+            catch (ReflectiveOperationException unavailable) { failure = unavailable; continue; }
+            adapter.install(handles);
+            return adapter;
+        }
+        var unavailable = new NoSuchMethodException("Native media shade text");
+        unavailable.initCause(failure);
+        throw unavailable;
     }
 
     private NativeMediaShadeText(HookEntry module, ClassLoader loader, Firmware firmware) throws ReflectiveOperationException {
@@ -56,10 +64,10 @@ final class NativeMediaShadeText {
         keyguardFlow = Reflect.field(model.getType(), firmware.keyguard, Object.class);
         keyguardValue = Reflect.method(keyguardFlow.getType(), "getValue", Object.class);
         sectionState = Reflect.field(model.getType(), firmware.sectionState, Object.class);
-        alternateFlow = sectionState.getType().getMethod("g");
+        alternateFlow = sectionState.getType().getMethod(firmware.alternateFlow);
         alternateValue = alternateFlow.getReturnType().getMethod("getValue");
-        view = Reflect.method(section, "h", ViewGroup.class);
-        notification = Reflect.method(section, "o", boolean.class);
+        view = Reflect.method(section, firmware.view, ViewGroup.class);
+        notification = Reflect.method(section, firmware.notification, boolean.class);
         // Optional on other ROMs. Both the mode and timed lines use the same native state-flow type.
         LyricMode mode;
         try {

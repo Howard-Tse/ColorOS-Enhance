@@ -17,6 +17,7 @@ import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -24,6 +25,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
@@ -42,7 +44,8 @@ final class NavigationCardCrop {
     private final boolean launcher;
     private final Method layerId;
     private final Method layerName;
-    private final Method setScale;
+    private final Method setScale, setRelativeLayer;
+    private static final String REDIRECT_SOURCE = "opening_redirect_source";
     private final SharedPreferences preferences;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final HashMap<Integer, Anchor> sources = new HashMap<>();
@@ -136,6 +139,8 @@ final class NavigationCardCrop {
         boolean openingFromOverview;
         long frameTime;
         NavigationTransitionMotion.Frame frame, continuation;
+        AppFrames appFrames;
+        volatile int redirectSource = -1;
 
         CardSize(Kind kind, boolean gesture, NavigationTransitionMotion motion, int width, int height,
                  NavigationTransitionEdge edge) {
@@ -152,6 +157,19 @@ final class NavigationCardCrop {
             if (next == kind) return;
             kind = next;
             continuation = frame != null && frame.width() < 1f && frame.width() > 0f ? frame : null;
+        }
+    }
+
+    private static final class AppFrames {
+        final WeakReference<SurfaceControl.Transaction> start, finish;
+        final Runnable firstCommit;
+        final AtomicBoolean committed = new AtomicBoolean();
+        WeakReference<SurfaceControl.Transaction> observing;
+
+        AppFrames(SurfaceControl.Transaction start, SurfaceControl.Transaction finish, Runnable firstCommit) {
+            this.start = new WeakReference<>(start);
+            this.finish = new WeakReference<>(finish);
+            this.firstCommit = firstCommit;
         }
     }
 
@@ -251,6 +269,12 @@ final class NavigationCardCrop {
         layerName = method(SurfaceControl.class, "getName", String.class);
         setScale = method(SurfaceControl.Transaction.class, "setScale", SurfaceControl.Transaction.class,
                 SurfaceControl.class, float.class, float.class);
+        Method relative;
+        try {
+            relative = method(SurfaceControl.Transaction.class, "setRelativeLayer", SurfaceControl.Transaction.class,
+                    SurfaceControl.class, SurfaceControl.class, int.class);
+        } catch (NoSuchMethodException unavailable) { relative = null; }
+        setRelativeLayer = relative;
         preferences = module.getRemotePreferences(NavigationFollowModule.GROUP);
     }
 
@@ -267,7 +291,7 @@ final class NavigationCardCrop {
                 geometry.installFrameworkTargetAliases(module, loader, installed);
                 geometry.installLauncherTargetAliases(module, loader, installed);
                 geometry.installGestureTarget(module, loader, installed);
-            }
+            } else geometry.installAppFrames(loader, installed);
             hooks.addAll(installed);
             if (launcher) {
                 DiagnosticReporter.detail(LAUNCHER_POINT, DiagnosticPoint.State.READY, "TransitionInfo / SurfaceControl");
@@ -310,6 +334,7 @@ final class NavigationCardCrop {
             int taskId = task != null && (opening || closing || preview) ? task.taskId : -1;
             var flat = data.getParcelable("flat", SurfaceControl.class);
             var anchor = remoteAnchor(source, layer, flat, width, height, taskId, readKind(data), recentsCarrier, readEdge(data));
+            if (anchor.cardSize() != null) anchor.cardSize().redirectSource = data.getInt(REDIRECT_SOURCE, -1);
             if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
                 Log.d(NativeNavigationLaunch.TRACE, "Launcher received card-edge layer " + name
                         + " task=" + taskId + " mode=" + mode + " recents=" + recentsCarrier);
@@ -352,6 +377,112 @@ final class NavigationCardCrop {
         }));
     }
 
+    boolean watchAppFrames(SurfaceControl source, SurfaceControl.Transaction start,
+                           SurfaceControl.Transaction finish, Runnable firstCommit) {
+        try {
+            Anchor anchor = lookup(source);
+            if (anchor == null || anchor.cardSize() == null) return false;
+            synchronized (anchor.cardSize()) {
+                anchor.cardSize().appFrames = new AppFrames(start, finish, firstCommit);
+            }
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    private void observeAppFrameCommit(SurfaceControl.Transaction transaction, CardSize size) {
+        AppFrames frames;
+        synchronized (size) {
+            frames = size.appFrames;
+            if (frames == null || frames.firstCommit == null || frames.committed.get()
+                    || frames.start.get() == transaction || frames.finish.get() == transaction
+                    || frames.observing != null && frames.observing.get() == transaction) return;
+            frames.observing = new WeakReference<>(transaction);
+        }
+        try {
+            transaction.addTransactionCommittedListener(ui::post, () -> {
+                if (frames.committed.compareAndSet(false, true)) frames.firstCommit.run();
+            });
+        } catch (RuntimeException | LinkageError unavailable) {
+            // A missing acknowledgement leaves the real handle in place.
+        }
+    }
+
+    private void installAppFrames(ClassLoader loader, ArrayList<HookHandle> hooks) {
+        try {
+            Class<?> info = Class.forName("android.window.TransitionInfo", false, loader);
+            Class<?> change = Class.forName(info.getName() + "$Change", false, loader);
+            Class<?> util = Class.forName("com.android.wm.shell.shared.TransitionUtil", false, loader);
+            var getLeash = method(change, "getLeash", SurfaceControl.class);
+            var create = method(util, "createLeash", SurfaceControl.class, info, change, int.class,
+                    SurfaceControl.Transaction.class);
+            hooks.add(module.hook(create).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (result instanceof SurfaceControl wrapper && wrapper.isValid()) {
+                    var source = (SurfaceControl) getLeash.invoke(chain.getArg(1));
+                    var anchor = lookup(source);
+                    if (tracksAppFrames(anchor) && lookup(wrapper) == null) alias(wrapper, anchor);
+                }
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Paired window wrapper unavailable", unavailable);
+        }
+        try {
+            Class<?> applier = Class.forName("android.view.SyncRtSurfaceTransactionApplier", false, loader);
+            Class<?> params = Class.forName(applier.getName() + "$SurfaceParams", false, loader);
+            var surface = field(params, "surface", SurfaceControl.class);
+            var transform = field(params, "matrix", Matrix.class);
+            var crop = field(params, "windowCrop", Rect.class);
+            var flags = field(params, "flags", int.class);
+            int matrixBit = field(applier, "FLAG_MATRIX", int.class).getInt(null);
+            int cropBit = field(applier, "FLAG_WINDOW_CROP", int.class).getInt(null);
+            int alphaBit = field(applier, "FLAG_ALPHA", int.class).getInt(null);
+            Class<?> batch = Array.newInstance(params, 0).getClass();
+            var apply = method(applier, "applyParams", void.class, SurfaceControl.Transaction.class, batch);
+            module.deoptimize(method(applier, "scheduleApply", void.class, batch));
+            hooks.add(module.hook(apply).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (!module.transitionOptimizationsEnabled()) return result;
+                var tx = (SurfaceControl.Transaction) chain.getArg(0);
+                Object[] frames = (Object[]) chain.getArg(1);
+                float[] values = null;
+                for (int i = frames.length - 1; i >= 0; i--) {
+                    Object frame = frames[i];
+                    int updated = flags.getInt(frame);
+                    if ((updated & (matrixBit | cropBit | alphaBit)) == 0) continue;
+                    Anchor anchor = lookup((SurfaceControl) surface.get(frame));
+                    if (!tracksAppFrames(anchor)) continue;
+                    CardSize size = anchor.cardSize();
+                    synchronized (size) {
+                        if ((updated & matrixBit) != 0 && transform.get(frame) instanceof Matrix matrix) {
+                            if (values == null) values = new float[9];
+                            matrix.getValues(values);
+                            float scale = (float) Math.hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y]);
+                            if (Float.isFinite(scale) && scale > 0f) size.scale = scale;
+                        }
+                        if ((updated & cropBit) != 0) {
+                            Rect area = (Rect) crop.get(frame);
+                            updateCropBounds(anchor, area == null ? 0 : area.left, area == null ? 0 : area.top,
+                                    area == null ? 0 : area.right, area == null ? 0 : area.bottom);
+                        }
+                        updateCard(tx, anchor);
+                    }
+                    observeAppFrameCommit(tx, size);
+                }
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Paired window frame batch unavailable", unavailable);
+        }
+    }
+
+    private static boolean tracksAppFrames(Anchor anchor) {
+        if (anchor == null || !anchor.layer().isValid() || anchor.cardSize() == null) return false;
+        synchronized (anchor.cardSize()) { return anchor.cardSize().appFrames != null; }
+    }
+
     private void updateScale(SurfaceControl.Transaction transaction, SurfaceControl source, float scaleX, float scaleY)
             throws ReflectiveOperationException {
         if (!module.transitionOptimizationsEnabled()) return;
@@ -374,6 +505,7 @@ final class NavigationCardCrop {
             anchor.cardSize().scale = scale;
             updateCard(transaction, anchor);
         }
+        observeAppFrameCommit(transaction, anchor.cardSize());
     }
 
     private void updateCard(SurfaceControl.Transaction transaction, Anchor anchor) throws ReflectiveOperationException {
@@ -461,7 +593,11 @@ final class NavigationCardCrop {
                 try { return chain.proceed(); }
                 finally {
                     recentsTargets.remove();
-                    if (quickSwitchPreview != null) quickSwitchPreview.recentsStarted(recentsSourceTask(targets));
+                    if (quickSwitchPreview != null) {
+                        Anchor source = recentsSource(targets);
+                        if (source == null) quickSwitchPreview.recentsStarted(-1, 0, 0);
+                        else quickSwitchPreview.recentsStarted(source.taskId(), source.width(), source.height());
+                    }
                 }
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
@@ -484,15 +620,15 @@ final class NavigationCardCrop {
             Log.d(NativeNavigationLaunch.TRACE, "Launcher received parallel opening card edge");
     }
 
-    private int recentsSourceTask(HashMap<Integer, SurfaceControl> targets) {
+    private Anchor recentsSource(HashMap<Integer, SurfaceControl> targets) {
         synchronized (sources) {
             for (int id : targets.keySet()) {
                 Anchor anchor = taskOwners.get(id);
                 if (anchor != null && anchor.cardSize() != null && anchor.cardSize().gesture
-                        && anchor.layer().isValid()) return id;
+                        && anchor.layer().isValid()) return anchor;
             }
         }
-        return -1;
+        return null;
     }
 
     private static Kind readKind(Bundle data) {
@@ -679,11 +815,34 @@ final class NavigationCardCrop {
             SurfaceControl parent = (SurfaceControl) chain.getArg(1);
             Anchor anchor = lookup(source);
             if (anchor != null && parent != null && parent.isValid()) {
-                String wrapped = wrappedLayerName((String) layerName.invoke(parent));
-                if (wrapped != null && wrapped.equals(layerName.invoke(source))) alias(parent, anchor);
+                Anchor owner = lookup(parent);
+                if (launcher && owner != null && owner != anchor && anchor.cardSize() != null
+                        && setRelativeLayer != null && owner.layer().isValid()
+                        && anchor.cardSize().redirectSource == (int) layerId.invoke(owner.layer())) {
+                    setRelativeLayer.invoke(chain.getThisObject(), owner.layer(), source, 1);
+                } else if (owner == null) {
+                    String wrapped = wrappedLayerName((String) layerName.invoke(parent));
+                    if (wrapped != null && wrapped.equals(layerName.invoke(source))) alias(parent, anchor);
+                }
             }
             return result;
         }));
+    }
+
+    void markOpeningRedirect(Registration registration, SurfaceControl source) throws ReflectiveOperationException {
+        if (setRelativeLayer != null && source.isValid())
+            registration.carrier().putInt(REDIRECT_SOURCE, (int) layerId.invoke(source));
+    }
+
+    boolean placeHandleAboveMerge(SurfaceControl handle, SurfaceControl destination) {
+        if (setRelativeLayer == null || !handle.isValid() || !destination.isValid()) return false;
+        try (var tx = new SurfaceControl.Transaction()) {
+            setRelativeLayer.invoke(tx, handle, destination, 1);
+            tx.apply();
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
     }
 
     private void installLauncherTargetAliases(NavigationFollowModule module, ClassLoader loader,
@@ -886,6 +1045,7 @@ final class NavigationCardCrop {
                 updateCropBounds(anchor, left, top, right, bottom);
                 updateCard(transaction, anchor);
             }
+            observeAppFrameCommit(transaction, size);
         }
         if (delta.y() != 0 && Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, "Card-edge layer follows crop y=" + delta.y());

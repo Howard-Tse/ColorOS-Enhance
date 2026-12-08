@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance.navigation;
 
 import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
 import androidx.core.graphics.ColorUtils;
 import java.util.List;
 import java.util.Locale;
@@ -159,7 +160,20 @@ public record NavigationAppearance(boolean enabled, int lengthPercent, int thick
     }
 
     static Boolean sampleTaskFooter(Bitmap bitmap) {
+        var tones = sampleThumbnailTones(bitmap);
+        return tones == null ? null : tones.footer();
+    }
+
+    record ThumbnailTones(Boolean footer, Boolean rotatedEdge, Boolean cardFooter) { }
+
+    static boolean canReadHardwareTone(ColorSpace colorSpace) {
+        // Some vendor RenderThreads abort when readback tries to tone-map unfamiliar transfer functions.
+        return colorSpace != null && colorSpace.isSrgb();
+    }
+
+    static ThumbnailTones sampleThumbnailTones(Bitmap bitmap) {
         if (bitmap.isRecycled() || bitmap.getWidth() < 24 || bitmap.getHeight() < 48) return null;
+        if (bitmap.getConfig() == Bitmap.Config.HARDWARE && !canReadHardwareTone(bitmap.getColorSpace())) return null;
         Bitmap scaled = Bitmap.createScaledBitmap(bitmap, 24, 64, true);
         Bitmap pixels = scaled;
         try {
@@ -167,11 +181,29 @@ public record NavigationAppearance(boolean enabled, int lengthPercent, int thick
             if (pixels == null) return null;
             var footer = new int[48];
             pixels.getPixels(footer, 0, 24, 0, 62, 24, 2);
-            return footerTone(footer);
+            var cardFooter = new int[48];
+            // Keep the two samples distinct: the app snapshot's bottom two
+            // rows can contain a navigation-bar background omitted by Recents.
+            pixels.getPixels(cardFooter, 0, 24, 0, 59, 24, 2);
+            var left = new int[48];
+            var right = new int[48];
+            pixels.getPixels(left, 0, 3, 1, 18, 3, 16);
+            pixels.getPixels(right, 0, 3, 20, 18, 3, 16);
+            Boolean footerHint = footerTone(footer);
+            Boolean cardHint = footerTone(cardFooter);
+            return new ThumbnailTones(footerHint, matchingSideTone(left, right),
+                    cardHint != null ? cardHint : footerHint);
         } finally {
             if (pixels != null && pixels != scaled) pixels.recycle();
             if (scaled != bitmap) scaled.recycle();
         }
+    }
+
+    static Boolean matchingSideTone(int[] left, int[] right) {
+        // With a thumbnail from another display pose either vertical edge can
+        // become the visible footer. The two edges must agree before using it.
+        Boolean a = renderedFooterTone(left);
+        return a != null && a.equals(renderedFooterTone(right)) ? a : null;
     }
 
     static Boolean footerTone(int[] footer) {

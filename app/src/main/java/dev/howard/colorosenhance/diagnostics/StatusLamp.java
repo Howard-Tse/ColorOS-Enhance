@@ -17,7 +17,7 @@ enum StatusLamp {
             case INSTALLED, READY, WAITING -> WAIT;
             case FAILED, UNSUPPORTED -> FAIL;
             case PARTIAL -> PARTIAL;
-            case NATIVE -> NATIVE;
+            case NATIVE, SAFE_MODE -> NATIVE;
             case RESTART -> RELOAD;
         };
     }

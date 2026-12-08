@@ -30,6 +30,7 @@ public class NativeVisibilityProbeTest {
                 if(name.endsWith("pipeline.shared.ui.model.VisibilityModel"))return Model.class;
                 if(name.endsWith("CommandQueue"))return Queue.class;
                 if(name.endsWith("Continuation"))return Continuation.class;
+                if(name.equals("kotlin.Pair"))return ChipPair.class;
                 if(name.endsWith("CollapsedStatusBarFragmentExImpl"))return Extension.class;
                 if(name.endsWith("CollapsedStatusBarFragment"))return Fragment.class;
                 if(name.endsWith("StatusBarVisibilityModelEx$Companion"))return Companion.class;
@@ -53,6 +54,24 @@ public class NativeVisibilityProbeTest {
             });assertSame(original,result);return original;
         }
     }
+    @Test public void nativeCapsuleCanAnimateInsideAStillVisibleContainer() throws Exception {
+        Fixture fixture = new Fixture(true);
+        fixture.inputs(0, true, false, false);
+        fixture.emit(View.VISIBLE);
+        fixture.probe.recordDisable(0, 0x00920001, 0);
+        Flags disabled = new Flags(false, true);
+        fixture.probe.recordBase(fixture.base, new Object[]{true, false, disabled, null});
+        fixture.probe.recordSeed(fixture.seed, new Object[]{true, new ChipPair(false, true), false, disabled, false, null});
+        fixture.emit(View.VISIBLE);
+        assertEquals(CloudScene.OTHER, fixture.snapshot().scene());
+        assertFalse(fixture.snapshot().protectedState());
+        assertEquals(View.VISIBLE, fixture.host.getVisibility());
+
+        fixture.probe.recordSeed(fixture.seed, new Object[]{true, new ChipPair(true, true), false, disabled, false, null});
+        fixture.emit(View.INVISIBLE);
+        assertTrue(fixture.snapshot().protectedState());
+    }
+
     @Test public void pipelineOnlyObservesAndDoesNotMutateNativeModelOrHost()throws Exception{
         Fixture f=new Fixture(true);f.inputs(0x00920000,false,false,false);Model model=new Model(4);
         f.probe.observeEmission(f.collector,model);assertEquals(4,model.getVisibility());assertEquals(View.VISIBLE,f.host.getVisibility());
@@ -119,7 +138,20 @@ public class NativeVisibilityProbeTest {
     public static class SeedOwner{Object homeStatusBarViewModel=new BaseOwner();}
     public static class BaseLambda{BaseOwner this$0=new BaseOwner();public Object invoke(Object a,Object b,Object c,Object d){return null;}}
     public static class SeedLambda{SeedOwner this$0=new SeedOwner();public Object invoke(Object a,Object b,Object c,Object d,Object e,Object f){return null;}}
-    public static class Flags{boolean isClockAllowed,areNotificationIconsAllowed,isSystemInfoAllowed;Flags(boolean shown){isClockAllowed=areNotificationIconsAllowed=isSystemInfoAllowed=shown;}}
+    public static class Flags {
+        boolean isClockAllowed, areNotificationIconsAllowed, isSystemInfoAllowed;
+        final boolean animate;
+        Flags(boolean shown) { this(shown, false); }
+        Flags(boolean shown, boolean animate) {
+            isClockAllowed = areNotificationIconsAllowed = isSystemInfoAllowed = shown;
+            this.animate = animate;
+        }
+        public boolean getAnimate() { return animate; }
+    }
+    record ChipPair(boolean visible, boolean allowed) {
+        public Object getFirst() { return visible; }
+        public Object getSecond() { return allowed; }
+    }
     public static class Queue{public void setDisabled(int d,int a,int b){}}
     public interface Continuation{}
     public static class Collector{View $seedlingContainer;int $displayId;public Object emit(Object value,Continuation c){return null;}}

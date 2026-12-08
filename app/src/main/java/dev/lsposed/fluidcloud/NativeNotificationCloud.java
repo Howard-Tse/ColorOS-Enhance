@@ -21,10 +21,11 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     final ClassLoader loader;
     private final Context host;
     private final NotificationCloudFeature feature;
+    private final boolean flattened;
     private final Object parser, entry, listener;
     private final Object shadeEntry, shadeListener;
     private final Constructor<?> modelConstructor;
-    private final Method parse, changed, prepare, updateViews, wrappers;
+    private final Method parse, changed, prepare, updateViews, wrappers, releaseModel;
     private final Field source, ui, wrapperSize, wrapperView;
     private final Method rebindWrapper;
     private final Field placementMetadata;
@@ -56,23 +57,27 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         this.feature = feature; this.host = host; loader = root.getClass().getClassLoader();
         Class<?> entryType = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.EntryType");
         entry = enumValue(entryType, "ENTRY_STATUS_BAR");
-        Class<?> data = Reflect.type(loader, "com.oplus.systemui.plugins.shared.api.d");
-        Class<?> model = Reflect.type(loader, "com.oplus.systemui.livealert.notification.origin.d");
+        Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        flattened = CapsulePluginContract.flattened(container);
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> data = Reflect.type(loader, flattened ? r8 + "yi0" : "com.oplus.systemui.plugins.shared.api.d");
+        Class<?> model = Reflect.type(loader, flattened ? r8 + "ix0" : "com.oplus.systemui.livealert.notification.origin.d");
         modelConstructor = model.getDeclaredConstructor(StatusBarNotification.class, data, entryType);
-        Class<?> parserType = Reflect.type(loader, "com.oplus.systemui.plugins.shared.data.parse.r");
+        Class<?> parserType = Reflect.type(loader, flattened ? r8 + "yw0" : "com.oplus.systemui.plugins.shared.data.parse.r");
         parser = parserType.getDeclaredConstructor(Context.class, Context.class).newInstance(root.getContext(), host);
         parse = Reflect.signature(parserType, data, StatusBarNotification.class);
         source = Reflect.field(model, "a", StatusBarNotification.class); ui = Reflect.field(model, "b", data);
         placementMetadata = Reflect.field(model, "d", org.json.JSONObject.class);
         prepare = Reflect.method(model, "A", void.class); updateViews = Reflect.method(model, "B", void.class);
-        wrappers = Reflect.method(model, "j", List.class);
+        wrappers = flattened ? Reflect.signature(model, List.class) : Reflect.method(model, "j", List.class);
+        releaseModel = Reflect.method(model, flattened ? "v" : "x", void.class);
         Field size = null, view = null;
         Method rebind = null;
         try {
-            Class<?> wrapper = Reflect.type(loader, "com.oplus.systemui.livealert.notification.origin.e");
+            Class<?> wrapper = Reflect.type(loader, flattened ? r8 + "by0" : "com.oplus.systemui.livealert.notification.origin.e");
             size = Reflect.field(wrapper, "d", Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.ViewSize"));
             view = Reflect.field(wrapper, "c", Object.class);
-            rebind = Reflect.method(view.getType(), "o", void.class, data);
+            rebind = Reflect.method(view.getType(), flattened ? "r" : "o", void.class, data);
         } catch (ReflectiveOperationException unavailable) { /* The stock whole-model refresh remains available. */ }
         wrapperSize = size;
         wrapperView = view;
@@ -85,7 +90,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         try {
             shade = enumValue(entryType, "ENTRY_NOTIFICATION");
             shadeUpdates = binding.listener().newInstance(repository, shade);
-            installShadeLaunchObserver(feature, loader);
+            installShadeLaunchObserver(feature, loader, flattened);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Notification-center native card entry unavailable", unavailable);
         }
@@ -253,8 +258,8 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         removed.addAll(removedFromShade);
         for (Object obsolete : removed) {
             if (reminders != null) reminders.forget(obsolete);
-            try { Reflect.call(Reflect.method(obsolete.getClass(), "x", void.class), obsolete); }
-            catch (ReflectiveOperationException | RuntimeException unavailable) { feature.module.info("Notification template cleanup deferred to native renderer"); }
+            try { Reflect.call(releaseModel, obsolete); }
+            catch (RuntimeException unavailable) { feature.module.info("Notification template cleanup deferred to native renderer"); }
         }
         if (listChanged || placementChanged) {
             cancelReadiness();
@@ -349,15 +354,16 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         var updated = NotificationLockscreenCards.placement(current, shade, lockCards);
         if (updated != current) placementMetadata.set(model, updated);
     }
-    private static void installShadeLaunchObserver(NotificationCloudFeature feature, ClassLoader loader)
+    private static void installShadeLaunchObserver(NotificationCloudFeature feature, ClassLoader loader, boolean flattened)
             throws ReflectiveOperationException {
-        Class<?> callback = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.notification.l");
-        Class<?> model = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.m");
-        Method launch = Reflect.method(callback, "f", boolean.class, model, View.class, List.class, boolean.class,
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> callback = Reflect.type(loader, flattened ? r8 + "cw0" : "com.oplus.systemui.plugins.seedling.notification.l");
+        Class<?> model = Reflect.type(loader, flattened ? r8 + "rl0" : "com.oplus.systemui.plugins.livealert.lib.m");
+        Method launch = Reflect.method(callback, flattened ? "g" : "f", boolean.class, model, View.class, List.class, boolean.class,
                 android.app.PendingIntent.class, Bundle.class);
         Method key = Reflect.method(model, "getKey", String.class);
         Class<?> entrance = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.EntryType");
-        Method origin = Reflect.method(model, "k", entrance);
+        Method origin = Reflect.signature(model, entrance);
         Object notification = enumValue(entrance, "ENTRY_NOTIFICATION");
         feature.module.hook(launch).setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             if (feature.enabled() && feature.rules().shadeCards() && chain.getArg(4) instanceof android.app.PendingIntent target
@@ -391,12 +397,14 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
             for (String preferred : List.of("VIEW_SIZE_LG", "VIEW_SIZE_SM")) for (Object view : views) {
                 Object size = Reflect.call(Reflect.method(view.getClass(), "d", Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.ViewSize")), view);
                 if (!size.toString().equals(preferred)) continue;
-                Object callback = Reflect.get(Reflect.field(view.getClass(), "e", Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.i")), view);
+                String r8 = CapsulePluginContract.FLATTENED;
+                Class<?> action = Reflect.type(loader, flattened ? r8 + "nc0" : "com.oplus.systemui.plugins.livealert.lib.i");
+                Object callback = Reflect.get(Reflect.field(view.getClass(), "e", action), view);
                 if (callback == null) continue;
                 Object nativeView = anchor == null
                         ? Reflect.call(Reflect.method(view.getClass(), "f", View.class, boolean.class), view, true) : anchor;
                 var original = feature.store.get(key); if (original == null || original.value().getNotification().contentIntent == null) return false;
-                Class<?> base = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.m");
+                Class<?> base = Reflect.type(loader, flattened ? r8 + "rl0" : "com.oplus.systemui.plugins.livealert.lib.m");
                 Method launch = Reflect.signature(callback.getClass(), boolean.class, base, View.class, List.class, boolean.class, android.app.PendingIntent.class, Bundle.class);
                 // OEM callback's Bundle is a distinct launch command, not ActivityOptions.
                 // A non-null options bundle masks the PendingIntent and opens nothing.

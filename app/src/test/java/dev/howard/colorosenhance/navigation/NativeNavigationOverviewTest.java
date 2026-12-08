@@ -1,19 +1,26 @@
 package dev.howard.colorosenhance.navigation;
 
+import android.content.ComponentName;
+import android.graphics.Rect;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Looper;
+import android.view.View;
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.function.BooleanSupplier;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.util.ReflectionHelpers;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
@@ -115,6 +122,285 @@ public class NativeNavigationOverviewTest {
         assertTrue(overview.endLaunch(new Binder(), order, true, Float.NaN, Float.NaN, 1, null));
         assertTrue(overview.isRestingHandleVisible());
         assertFalse(overview.supersededByHome(order));
+    }
+
+    @Test public void directAppReturnCanFollowAnOpeningWithAnUnfinishedRecentsRestore() {
+        var overview = overview();
+        var parent = new ComponentName("example.app", "Main");
+        var child = new ComponentName("example.app", "Child");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, parent));
+        long order = overview.nextTransitionOrder();
+        overview.beginLaunch(order);
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 4, child));
+        ReflectionHelpers.setField(overview, "nativeNavigationRestored", false);
+        ReflectionHelpers.setField(overview, "appHandoff", true);
+
+        assertTrue(overview.endLaunch(new Binder(), order, false, Float.NaN, 1f, 4, child, true));
+        assertFalse(overview.waitsForOpeningCarrier(true));
+        assertTrue(overview.waitsForOpeningCarrier(false));
+        assertFalse(ReflectionHelpers.getField(overview, "appHandoff"));
+
+        ReflectionHelpers.setField(overview, "carriedByApp", true);
+        assertTrue(overview.waitsForOpeningCarrier(true));
+        assertFalse(overview.canFinishPresentedOpening());
+    }
+
+    @Test public void externalLaunchKeepsTheHiddenHandleUntilTheMatchingOpeningStarts() {
+        var overview = overview(false, true);
+        var destination = new ComponentName("example.target", "Entry");
+        var earlier = new Object();
+        var action = new Object();
+        ReflectionHelpers.setField(overview, "notificationFlag", true);
+        overview.beginExternalOpening(new NavigationLaunchEntry.Request(earlier, "example.target", -1));
+        overview.beginExternalOpening(new NavigationLaunchEntry.Request(action, "example.target", 3));
+        ReflectionHelpers.setField(overview, "notificationFlag", false);
+
+        var token = new Binder();
+        long order = overview.nextTransitionOrder();
+        overview.failExternalOpening(earlier);
+        overview.adoptExternalOpening(new Binder(), order, 4, destination);
+        assertFalse(overview.waitsForExternalFrame(order));
+        overview.adoptExternalOpening(token, order, 3, destination);
+        assertTrue(overview.waitsForExternalFrame(order));
+        overview.finishExternalOpening(new Binder());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        assertFalse(overview.isRestingHandleVisible());
+
+        assertEquals(0f, overview.beginLaunch(order, true), 0f);
+        assertFalse(overview.waitsForExternalFrame(order));
+        assertTrue(overview.endLaunch(token, order, false, Float.NaN, Float.NaN, 3, destination));
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void failedExternalDispatchReleasesOnlyItsOwnRequest() {
+        var overview = overview(false, true);
+        var destination = new ComponentName("example.target", "Entry");
+        var action = new Object();
+        ReflectionHelpers.setField(overview, "controlsFlag", true);
+        overview.beginExternalOpening(new NavigationLaunchEntry.Request(action, "example.target", 3));
+        ReflectionHelpers.setField(overview, "controlsFlag", false);
+        long order = overview.nextTransitionOrder();
+        overview.adoptExternalOpening(new Binder(), order, 3, destination);
+        assertTrue(overview.waitsForExternalFrame(order));
+        overview.failExternalOpening(action);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void aMergedOpeningCanChangeTasksWithinTheSameApp() {
+        var dispatcher = new ComponentName("example.app", "Dispatcher");
+        var target = new ComponentName("example.app", "Target");
+        var other = new ComponentName("example.other", "Entry");
+        assertTrue(NativeNavigationLaunch.sameAppTaskRedirect(3, dispatcher, 4, target));
+        assertFalse(NativeNavigationLaunch.sameAppTaskRedirect(3, dispatcher, 3, target));
+        assertFalse(NativeNavigationLaunch.sameAppTaskRedirect(3, dispatcher, 4, other));
+        assertFalse(NativeNavigationLaunch.sameAppTaskRedirect(-1, dispatcher, 4, target));
+    }
+
+    @Test public void overviewBackgroundDismissalStaysHiddenBeforeHomeTakesFocus() {
+        var overview = overview();
+        var app = new ComponentName("example.app", "Entry");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, app));
+        long oldOpening = overview.nextTransitionOrder();
+        overview.beginLaunch(oldOpening, true);
+        overview.launcherOverviewSettled(true);
+        overview.beginOverviewReturnHome();
+        overview.launcherOverviewSettled(false);
+
+        assertFalse(overview.endLaunch(new Binder(), oldOpening, false, Float.NaN, 1f, 3, app));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        assertFalse(overview.isRestingHandleVisible());
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(true, 2, new ComponentName("example.launcher", "Home")));
+        assertFalse(overview.isRestingHandleVisible());
+        assertFalse(ReflectionHelpers.getField(overview, "overviewReturningHome"));
+    }
+
+    @Test public void selectingAnOverviewCardRestoresTheHandleAfterTheDestinationOwnsIt() {
+        var overview = overview();
+        var app = new ComponentName("example.app", "Entry");
+        overview.launcherOverviewTarget(true);
+        overview.launcherOverviewSettled(true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertFalse(overview.isRestingHandleVisible());
+        long opening = overview.nextTransitionOrder();
+        overview.beginLaunch(opening, true);
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, app));
+        assertTrue(overview.endLaunch(new Binder(), opening, false, Float.NaN, 1f, 3, app));
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void nativeCarrierRestoreWaitsForItsOwnFinishTransaction() {
+        var overview = overview();
+        var token = new Binder();
+        assertTrue(overview.startNativeRecents(token, overview.nextTransitionOrder(), true, Float.NaN, true));
+        ReflectionHelpers.callInstanceMethod(overview, "onLumaSampling", from(boolean.class, false));
+        shadowOf(Looper.getMainLooper()).idle();
+        ReflectionHelpers.callInstanceMethod(overview, "onLumaSampling", from(boolean.class, true));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertFalse(overview.isNativeNavigationRestored());
+        overview.nativeCarrierTransactionCommitted(new Binder());
+        assertFalse(overview.isNativeNavigationRestored());
+        overview.nativeCarrierTransactionCommitted(token);
+        assertTrue(overview.isNativeNavigationRestored());
+    }
+
+    @Test public void openingToneNeedsItsOwnCommittedFrameBeforeAcceptingASample() {
+        var overview = overview();
+        var destination = new ComponentName("example.target", "Entry");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, destination));
+        navigationOwner(overview, destination.getPackageName());
+        var token = new Binder();
+        long order = overview.nextTransitionOrder();
+        overview.beginLaunch(order, true);
+        assertTrue(overview.endLaunch(token, order, false, Float.NaN, 1f, 3, destination));
+        overview.openingFrameCommitted(new Binder());
+        ReflectionHelpers.callInstanceMethod(overview, "acceptNavigationSample",
+                from(boolean.class, false), from(long.class, android.os.SystemClock.uptimeMillis()));
+        assertNull(ReflectionHelpers.getField(overview, "navigationSample"));
+        overview.openingFrameCommitted(token);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+        ReflectionHelpers.callInstanceMethod(overview, "acceptNavigationSample",
+                from(boolean.class, false), from(long.class, android.os.SystemClock.uptimeMillis()));
+        assertNotNull(ReflectionHelpers.getField(overview, "navigationSample"));
+    }
+
+    @Test public void changingPagesWithinOneTaskKeepsTheSystemHandle() {
+        var overview = overview();
+        var orders = new ComponentName("example.app", "Orders");
+        var home = new ComponentName("example.app", "Home");
+        var other = new ComponentName("example.other", "Entry");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, orders));
+
+        assertEquals(NativeNavigationOverview.AppSwitchScope.IN_TASK, overview.appSwitchScope(3, home, 3, orders));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.IN_TASK, overview.appSwitchScope(3, home, -1, null));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.UNCONFIRMED_SAME_PACKAGE,
+                overview.appSwitchScope(-1, home, -1, orders));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.DISTINCT, overview.appSwitchScope(4, home, 3, orders));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.DISTINCT, overview.appSwitchScope(3, home, 3, other));
+
+        // Focus still supplies the task pair when no visible glyph needed to be captured.
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, home));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.IN_TASK,
+                overview.appSwitchScope(-1, home, -1, orders));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.UNCONFIRMED_SAME_PACKAGE,
+                overview.appSwitchScope(-1, home, -1, home));
+    }
+
+    @Test public void returningToAnotherTaskKeepsTheClosingHandleAfterFocusMoves() {
+        var overview = overview();
+        var parent = new ComponentName("example.app", "Main");
+        var child = new ComponentName("example.app", "Child");
+        var other = new ComponentName("example.app", "Other");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 4, child));
+        View handle = new View(RuntimeEnvironment.getApplication()) {
+            @Override public boolean isShown() { return true; }
+        };
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(handle));
+        ReflectionHelpers.setField(overview, "alpha", .7f);
+        ReflectionHelpers.setField(overview, "nativeHandleTone", 1f);
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, parent));
+        ReflectionHelpers.setField(overview, "nativeHandleTone", 0f);
+        long order = overview.nextTransitionOrder();
+
+        assertNull(overview.applicationSource(order, 3, parent, 3, other));
+        assertNull(overview.applicationSource(order, 3, parent, 5, child));
+        assertEquals(NativeNavigationOverview.AppSwitchScope.DISTINCT,
+                overview.appSwitchScope(-1, parent, -1, child));
+        var source = overview.applicationSource(order, -1, parent, -1, child);
+        assertNotNull(source);
+        assertEquals(.7f, source.alpha(), 0f);
+        assertEquals(1f, source.tone(), 0f);
+        overview.beginLaunch(order);
+        assertNull(overview.applicationSource(order, 3, parent, 4, child));
+    }
+
+    @Test public void anOpeningPresentationLosesOwnershipWhenTheDestinationChanges() {
+        var overview = overview();
+        long order = overview.nextTransitionOrder();
+        overview.beginLaunch(order);
+        assertFalse(overview.ownsOpeningPresentation(order));
+        overview.endLaunch(new Binder(), order, false, Float.NaN, Float.NaN, 2, null);
+        assertTrue(overview.ownsOpeningPresentation(order));
+        ReflectionHelpers.setField(overview, "controlsFlag", true);
+        assertFalse(overview.ownsOpeningPresentation(order));
+        ReflectionHelpers.setField(overview, "controlsFlag", false);
+        assertTrue(commitHome(overview, new Binder(), overview.nextTransitionOrder()));
+        assertFalse(overview.ownsOpeningPresentation(order));
+    }
+
+    @Test public void floatOverHomeStaysHiddenUntilTheSameTaskBecomesFullscreen() {
+        var overview = overview();
+        var launcher = new ComponentName("example.launcher", "Home");
+        var app = new ComponentName("example.app", "Entry");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(true, 2, launcher));
+        navigationOwner(overview, launcher.getPackageName());
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, app, true));
+        navigationOwner(overview, app.getPackageName());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertFalse(overview.isRestingHandleVisible());
+
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, app));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void aFloatingMenuDoesNotChangeWhetherTheUnderlyingWindowIsHome() {
+        var overview = overview();
+        var launcher = new ComponentName("example.launcher", "Home");
+        var app = new ComponentName("example.app", "Entry");
+        var floating = new ComponentName("example.float", "Entry");
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(true, 2, launcher));
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 3, app));
+        navigationOwner(overview, app.getPackageName());
+        overview.onFocusedTaskChanged(new NavigationHomeTask.Focus(false, 4, floating, true));
+        navigationOwner(overview, "com.android.systemui");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(overview.isRestingHandleVisible());
+
+        navigationOwner(overview, launcher.getPackageName());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertFalse(overview.isRestingHandleVisible());
+        navigationOwner(overview, "com.android.systemui");
+        navigationOwner(overview, floating.getPackageName());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertFalse(overview.isRestingHandleVisible());
+
+        navigationOwner(overview, app.getPackageName());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void floatingExchangeChangesToneAsTheNewTaskCoversTheHandleAndIgnoresOldTokens() {
+        var overview = overview();
+        var first = new Binder();
+        var second = new Binder();
+        var app = new ComponentName("example.app", "Entry");
+        var handle = new Rect(100, 200, 200, 210);
+        var view = new View(RuntimeEnvironment.getApplication());
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(view));
+        overview.beginFloatingExchange(first, 3, app, 0f, 1f);
+        assertEquals(0f, overview.handleToneIntensity(view, 1f), 0f);
+        float coverage = NativeNavigationLaunch.floatingExchangeFooterCoverage(handle, 110, 190, 150, 220);
+        assertEquals(.4f, coverage, .0001f);
+        assertEquals(0f, NativeNavigationLaunch.floatingExchangeFooterCoverage(handle, 0, 0, 300, 199), 0f);
+        overview.floatingExchangeFooter(first, coverage);
+        assertEquals(.4f, overview.handleToneIntensity(view, 0f), .0001f);
+
+        overview.beginFloatingExchange(second, 4, app, 1f, 1f);
+        overview.floatingExchangeDestinationTone(second, false, true);
+        overview.floatingExchangeDestinationTone(second, true, false);
+        overview.floatingExchangeFooter(first, 1f);
+        overview.finishFloatingExchange(first, true);
+        assertEquals(1f, overview.handleToneIntensity(view, 0f), 0f);
+        overview.floatingExchangeFooter(second, coverage);
+        assertEquals(.6f, overview.handleToneIntensity(view, 0f), .0001f);
+        overview.floatingExchangeFooter(second, 1f);
+        overview.finishFloatingExchange(second, true);
+        assertEquals(0f, overview.handleToneIntensity(view, 1f), 0f);
+    }
+
+    private static void navigationOwner(NativeNavigationOverview overview, String owner) {
+        ReflectionHelpers.callInstanceMethod(overview, "updateNavigationOwner", from(String.class, owner));
     }
 
     private static NativeNavigationOverview overview() { return overview(true); }

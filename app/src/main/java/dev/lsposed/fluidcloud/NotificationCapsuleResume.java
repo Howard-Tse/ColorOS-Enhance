@@ -47,13 +47,18 @@ final class NotificationCapsuleResume {
         entry = new CapsuleUnlockEvent(feature.main);
         container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
         boolean legacy = ColorOs16Plugin.capsule(container);
-        state = Reflect.field(container, legacy ? "v" : "m", Enum.class);
+        boolean flattened = CapsulePluginContract.flattened(container);
+        CapsulePluginContract nativeCapsule = flattened
+                ? CapsulePluginContract.resolve(container, false, name -> Reflect.type(loader, name)) : null;
+        state = CapsulePluginContract.state(container, legacy);
         normalState = ColorOs16Plugin.state(state.getType(), "NORMAL");
-        key = Reflect.field(container, legacy ? "u" : "l", String.class);
-        owner = Reflect.field(container, legacy ? "w" : "n", Object.class);
+        key = flattened ? nativeCapsule.key() : Reflect.field(container, legacy ? "u" : "l", String.class);
+        owner = flattened ? nativeCapsule.owner() : Reflect.field(container, legacy ? "w" : "n", Object.class);
         Class<?> vm = owner.getType();
-        Class<?> item = Reflect.type(loader, legacy ? "h4.a" : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
-        Class<?> ui = Reflect.type(loader, legacy ? "k4.f" : "com.oplus.systemui.plugins.seedling.capsule.ui.model.f");
+        Class<?> item = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "el"
+                : legacy ? "h4.a" : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
+        Class<?> ui = flattened ? nativeCapsule.bind().getParameterTypes()[0]
+                : Reflect.type(loader, legacy ? "k4.f" : "com.oplus.systemui.plugins.seedling.capsule.ui.model.f");
         boolean earlier = !legacy && vm.getSimpleName().equals("u");
         candidates = Reflect.field(vm, earlier ? "m" : "l", List.class);
         selectedKey = Reflect.field(vm, earlier ? "n" : "m", String.class);
@@ -68,9 +73,11 @@ final class NotificationCapsuleResume {
             findSelected = Reflect.signature(container, capsule, String.class);
         } catch (ReflectiveOperationException unavailable) { /* Older contracts still confirm the selection on pre-draw. */ }
         selectedCapsule = findSelected;
-        select = Reflect.method(vm, "G", void.class, String.class, String.class, boolean.class, boolean.class);
-        create = Reflect.method(vm, legacy ? "i" : "j", ui, state.getType());
-        bind = Reflect.method(container, legacy ? "i" : "h", void.class, ui, boolean.class);
+        select = flattened ? Reflect.signature(vm, void.class, String.class, String.class, boolean.class, boolean.class)
+                : Reflect.method(vm, "G", void.class, String.class, String.class, boolean.class, boolean.class);
+        create = flattened ? Reflect.signature(vm, ui, state.getType())
+                : Reflect.method(vm, legacy ? "i" : "j", ui, state.getType());
+        bind = flattened ? nativeCapsule.bind() : Reflect.method(container, legacy ? "i" : "h", void.class, ui, boolean.class);
         createHook = feature.module.hook(create).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             if (waiting != null && normal(chain.getArg(0)) && Reflect.get(owner, waiting) == chain.getThisObject())
                 restoreSelection(chain.getThisObject());
@@ -86,8 +93,8 @@ final class NotificationCapsuleResume {
             createHook.unhook();
             throw failure;
         }
-        entryHook = installNativeEntry(loader);
-        restoredCandidateHooks = installRestoredCandidateGuard(vm, legacy, earlier);
+        entryHook = installNativeEntry(loader, flattened);
+        restoredCandidateHooks = flattened ? List.of() : installRestoredCandidateGuard(vm, legacy, earlier);
     }
 
     private List<XposedInterface.HookHandle> installRestoredCandidateGuard(Class<?> vm, boolean legacy, boolean earlier) {
@@ -141,13 +148,16 @@ final class NotificationCapsuleResume {
         }
     }
 
-    private XposedInterface.HookHandle installNativeEntry(ClassLoader loader) {
+    private XposedInterface.HookHandle installNativeEntry(ClassLoader loader, boolean flattened) {
         try {
-            Class<?> handler = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.plugin.process.RequestHandler");
-            Method change = Reflect.method(handler, "onKeyguardStateChanged", Bundle.class, Bundle.class);
+            String process = "com.oplus.systemui.plugins.seedling.plugin.process.";
+            Class<?> handler = Reflect.type(loader, process + (flattened ? "b" : "RequestHandler"));
+            Method change = flattened ? Reflect.signature(handler.getSuperclass(), Object.class, Bundle.class)
+                    : Reflect.method(handler, "onKeyguardStateChanged", Bundle.class, Bundle.class);
             return feature.module.hook(change).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (entry.replaying() || Looper.myLooper() != feature.main.getLooper()
                         || !(chain.getArg(0) instanceof Bundle args)
+                        || flattened && (!handler.isInstance(chain.getThisObject()) || !"keyguardChanged".equals(args.getString("method")))
                         || !args.containsKey("isKeyguardVisible") || !args.containsKey("isKeyguardOccluded"))
                     return chain.proceed();
                 if (args.getBoolean("isKeyguardVisible") || args.getBoolean("isKeyguardOccluded")) {

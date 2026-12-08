@@ -29,10 +29,7 @@ final class NavigationPanelProgress {
             module.log(Log.DEBUG, "COSNavigation", "Notification panel progress unavailable", unavailable);
         }
         try {
-            Class<?> type = Class.forName(
-                    "com.oplus.systemui.separate.OplusSeparateNotificationAndQSExImpl", false, loader);
-            var changed = method(type, "updateQSExpandFraction", void.class,
-                    float.class, float.class, float.class, boolean.class);
+            var changed = dev.howard.colorosenhance.controlcenter.NativePanelExpansion.controls(loader);
             hooks.add(module.hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 listener.changed(true, (float) chain.getArg(0));

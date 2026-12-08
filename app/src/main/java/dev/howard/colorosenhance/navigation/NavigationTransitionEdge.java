@@ -39,6 +39,19 @@ enum NavigationTransitionEdge {
         return Math.floorMod(contentRotation - coordinateRotation, 4) == 1 ? LEFT : RIGHT;
     }
 
+    static NavigationTransitionEdge previewEdge(int viewWidth, int viewHeight, int displayWidth, int displayHeight,
+                                               int displayRotation) {
+        // ColorOS can rotate a portrait Launcher thumbnail as one surface in a
+        // landscape gesture. Its local bottom then maps to a display side.
+        if (orientation(viewWidth, viewHeight) != Configuration.ORIENTATION_PORTRAIT
+                || orientation(displayWidth, displayHeight) != Configuration.ORIENTATION_LANDSCAPE) return BOTTOM;
+        return switch (displayRotation) {
+            case Surface.ROTATION_90 -> LEFT;
+            case Surface.ROTATION_270 -> RIGHT;
+            default -> BOTTOM;
+        };
+    }
+
     boolean vertical() { return this != BOTTOM; }
 
     Rect centeredHandle(Rect task, int length, int depth, int windowInset) {

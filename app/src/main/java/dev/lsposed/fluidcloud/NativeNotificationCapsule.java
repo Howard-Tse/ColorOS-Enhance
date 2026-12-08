@@ -38,16 +38,29 @@ final class NativeNotificationCapsule {
             throws ReflectiveOperationException {
         this.plugin = plugin;
         this.feature = feature;
-        Class<?> parser = Reflect.type(loader, "com.oplus.systemui.plugins.shared.data.parse.s");
-        Class<?> label = Reflect.type(loader, "com.oplus.systemui.plugins.shared.template.component.model.r");
-        Method caption = Reflect.method(parser, "i", label, Notification.class);
-        Class<?> capsule = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.ui.view.CapsuleView");
-        Class<?> item = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.ui.model.g");
-        viewItem = Reflect.method(capsule, "getViewItem", item);
+        Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        boolean flattened = CapsulePluginContract.flattened(container);
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> parser = Reflect.type(loader, flattened ? r8 + "ay0" : "com.oplus.systemui.plugins.shared.data.parse.s");
+        Class<?> label = Reflect.type(loader, flattened ? r8 + "zw" : "com.oplus.systemui.plugins.shared.template.component.model.r");
+        var captions = new ArrayList<Method>();
+        captions.add(Reflect.method(parser, "i", label, Notification.class));
+        if (flattened) {
+            Class<?> specialized = Reflect.type(loader, r8 + "pu0");
+            if (parser.isAssignableFrom(specialized)) {
+                Method override = Reflect.method(specialized, "i", label, Notification.class);
+                if (override.getDeclaringClass() == specialized) captions.add(override);
+            }
+        }
+        Class<?> capsule = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleView");
+        viewItem = capsule.getDeclaredMethod("getViewItem");
+        viewItem.setAccessible(true);
+        Class<?> item = viewItem.getReturnType();
         key = Reflect.field(item, "a", String.class);
         var measure = Reflect.method(capsule, "onMeasure", void.class, int.class, int.class);
         try {
-            hooks.add(feature.module.hook(caption).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            for (Method caption : captions) hooks.add(feature.module.hook(caption)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Render render = parsing.get();
                 if (render == null || render.notification() != chain.getArg(0) || Build.VERSION.SDK_INT < 36) return chain.proceed();
                 return readWithCaption(plugin, render.notification(), render.caption(), input ->
@@ -68,7 +81,7 @@ final class NativeNotificationCapsule {
                 int requested = (int) chain.getArg(0), bounded = Math.min(requested, widthLimit((View) chain.getThisObject()));
                 return requested == bounded ? chain.proceed() : chain.proceed(new Object[]{bounded});
             }));
-            installWidthAnimation(loader, capsule);
+            installWidthAnimation(loader, capsule, flattened);
         }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Notification capsule width-animation adapter unavailable", unavailable);
@@ -94,20 +107,21 @@ final class NativeNotificationCapsule {
         return reader.read(input);
     }
 
-    private void installWidthAnimation(ClassLoader loader, Class<?> capsule) throws ReflectiveOperationException {
+    private void installWidthAnimation(ClassLoader loader, Class<?> capsule, boolean flattened) throws ReflectiveOperationException {
         String base = "com.oplus.systemui.plugins.seedling.capsule.";
-        Class<?> callback = Reflect.type(loader, base + "data.repo.d");
-        var owner = Reflect.field(callback, "c", Reflect.type(loader, base + "data.model.e"));
-        Field templateView = templateViewField(callback);
-        var start = Reflect.method(callback, "x", void.class, Bundle.class);
+        Class<?> callback = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "f8" : base + "data.repo.d");
+        var owner = flattened ? Reflect.field(callback, "f", Object.class)
+                : Reflect.field(callback, "c", Reflect.type(loader, base + "data.model.e"));
+        Field templateView = flattened ? Reflect.field(callback, "e", Object.class) : templateViewField(callback);
+        var start = Reflect.method(callback, flattened ? "A" : "x", void.class, Bundle.class);
         hooks.add(feature.module.hook(start).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object bound = Reflect.get(owner, chain.getThisObject());
             if (!capsule.isInstance(bound)) return chain.proceed();
             int limit = widthLimit((View) bound);
             if (limit == Integer.MAX_VALUE) return chain.proceed();
             Bundle params = (Bundle) chain.getArg(0);
-            View template = templateView == null ? null : (View) Reflect.get(templateView, chain.getThisObject());
-            Bundle capped = constrainWidthAnimation(params, limit, template);
+            Object template = templateView == null ? null : Reflect.get(templateView, chain.getThisObject());
+            Bundle capped = constrainWidthAnimation(params, limit, template instanceof View view ? view : null);
             if (capped == null) return null;
             return capped == params ? chain.proceed() : chain.proceed(new Object[]{capped});
         }));

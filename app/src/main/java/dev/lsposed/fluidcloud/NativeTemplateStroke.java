@@ -30,7 +30,10 @@ final class NativeTemplateStroke {
 
     static PathSource materialPath(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> tuple = Reflect.type(loader, "kotlin.Triple");
-        var factory = Reflect.method(Reflect.type(loader, "com.oplus.systemui.plugins.seedling.util.c"), "f", tuple);
+        Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        String utility = CapsulePluginContract.flattened(container) ? CapsulePluginContract.FLATTENED + "tj"
+                : "com.oplus.systemui.plugins.seedling.util.c";
+        var factory = Reflect.method(Reflect.type(loader, utility), "f", tuple);
         var draw = PluginClasses.materialPath(name -> Reflect.type(loader, name), tuple);
         return (path, bounds) -> Reflect.call(draw, null, path, bounds.left, bounds.top, bounds.right, bounds.bottom,
                 Reflect.call(factory, null));

@@ -11,6 +11,22 @@ final class NativeCapsuleCycle {
     java.util.function.Consumer<String> trace=value->{};
     private final Field owner,items;
     NativeCapsuleCycle(NativeCapsuleAppearance.Lookup lookup,boolean legacy)throws ReflectiveOperationException{
+        Class<?> nativeContainer;
+        try { nativeContainer = lookup.load(NativeCapsuleAppearance.VIEWS + "CapsuleContainer"); }
+        catch (ClassNotFoundException missing) { nativeContainer = null; }
+        if (nativeContainer != null && CapsulePluginContract.flattened(nativeContainer)) {
+            Class<?> helper = lookup.load(CapsulePluginContract.FLATTENED + "hb");
+            Class<?> model = CapsulePluginContract.resolve(nativeContainer, false, lookup).owner().getType();
+            // This synthetic capture is the owner of all three transition callbacks.
+            owner = Reflect.field(helper, "a", model);
+            Contract binding = semantic(helper, model, lookup.load(CapsulePluginContract.CONTENT_STATE));
+            semanticTransitions = true;
+            hide = binding.hide();
+            show = binding.show();
+            slide = binding.slide();
+            items = binding.items();
+            return;
+        }
         boolean alternate = false;
         if (legacy) try {
             alternate = ColorOs16Plugin.capsule(lookup.load(NativeCapsuleAppearance.VIEWS+"CapsuleContainer"));

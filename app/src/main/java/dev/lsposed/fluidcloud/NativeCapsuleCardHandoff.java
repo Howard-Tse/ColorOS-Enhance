@@ -22,7 +22,8 @@ final class NativeCapsuleCardHandoff {
     private static final String ENGINE = SEEDLING + "engine.animatorengine.";
     private static final String ANIMATION = SEEDLING + "capsule.animation.";
     private static final String CAPSULE_VIEWS = SEEDLING + "capsule.ui.view.";
-    private final Class<?> capsuleType, containerType, contextType, stateType;
+    private final Class<?> capsuleType, containerType, contextType;
+    private final boolean flattened;
     private final Method buildScene, playScene, boundsAnimator, cameraEdges, setFrame;
     private final Field sceneName, capsule, cameraTop, cameraBottom;
     private final Field alpha, scale, translationX, translationY, left, top, right, bottom;
@@ -52,14 +53,19 @@ final class NativeCapsuleCardHandoff {
     private record CameraBand(View view, View parent, int top, int bottom, int restTop, int restHeight,
                               int restWidth, int holeWidth) { }
 
-    NativeCapsuleCardHandoff(ClassLoader loader) throws ReflectiveOperationException {
+    NativeCapsuleCardHandoff(ClassLoader loader, boolean flattened) throws ReflectiveOperationException {
+        this.flattened = flattened;
+        String r8 = CapsulePluginContract.FLATTENED;
         capsuleType = Reflect.type(loader, CAPSULE_VIEWS + "CapsuleView");
         containerType = Reflect.type(loader, CAPSULE_VIEWS + "CapsuleContainer");
-        Class<?> scene = Reflect.type(loader, ENGINE + "h");
-        contextType = Reflect.type(loader, ENGINE + "o");
-        buildScene = Reflect.signature(scene, Animator.class, contextType);
-        playScene = Reflect.method(scene, "s", void.class, Object.class);
-        sceneName = Reflect.uniqueField(scene, field -> Reflect.instance(field) && field.getType() == String.class);
+        Class<?> scene = Reflect.type(loader, flattened ? r8 + "z4" : ENGINE + "h");
+        contextType = Reflect.type(loader, flattened ? r8 + "t11" : ENGINE + "o");
+        // The flattened engine shares r() between both native animator entry points.
+        buildScene = flattened ? Reflect.method(scene, "r", Animator.class, contextType)
+                : Reflect.signature(scene, Animator.class, contextType);
+        playScene = Reflect.method(scene, flattened ? "q" : "s", void.class, Object.class);
+        sceneName = flattened ? Reflect.field(scene, "j", String.class)
+                : Reflect.uniqueField(scene, field -> Reflect.instance(field) && field.getType() == String.class);
 
         Class<?> pair = Reflect.type(loader, "kotlin.Pair");
         cameraEdges = Reflect.method(containerType, "g", pair, int.class);
@@ -68,11 +74,11 @@ final class NativeCapsuleCardHandoff {
         setFrame = Reflect.method(View.class, "setLeftTopRightBottom", void.class,
                 int.class, int.class, int.class, int.class);
 
-        Class<?> builder = Reflect.type(loader, "com.heytap.log.collect.auto.d");
-        stateType = Reflect.type(loader, ANIMATION + "q");
-        Class<?> properties = Reflect.type(loader, ANIMATION + "b");
+        Class<?> builder = Reflect.type(loader, flattened ? r8 + "dw0" : "com.heytap.log.collect.auto.d");
+        Class<?> stateType = Reflect.type(loader, flattened ? r8 + "om" : ANIMATION + "q");
+        Class<?> properties = Reflect.type(loader, flattened ? r8 + "w4" : ANIMATION + "b");
         boundsAnimator = Reflect.signature(builder, ValueAnimator.class, stateType, stateType, properties);
-        capsule = Reflect.field(builder, "d", Object.class);
+        capsule = Reflect.field(builder, flattened ? "e" : "d", Object.class);
         stateConstructor = stateType.getDeclaredConstructor(float.class, float.class, float.class, float.class,
                 int.class, int.class, int.class, int.class);
         stateConstructor.setAccessible(true);
@@ -90,6 +96,13 @@ final class NativeCapsuleCardHandoff {
                  ArrayList<XposedInterface.HookHandle> hooks) throws ReflectiveOperationException {
         if (!module.deoptimize(playScene) || !module.deoptimize(buildScene))
             throw new IllegalStateException("Native capsule handoff scene could not be deoptimized");
+        if (flattened) {
+            Class<?> scene = buildScene.getDeclaringClass();
+            Class<?> interruptContext = Reflect.type(scene.getClassLoader(), CapsulePluginContract.FLATTENED + "pu");
+            if (!module.deoptimize(Reflect.method(scene, "e", Animator.class, contextType))
+                    || !module.deoptimize(Reflect.method(scene, "g", Animator.class, interruptContext)))
+                throw new IllegalStateException("Native capsule scene entry could not be deoptimized");
+        }
 
         NativeLongCapsuleClose longClose = installLongClose(module, cards, hooks);
         hooks.add(module.hook(buildScene).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -174,14 +187,15 @@ final class NativeCapsuleCardHandoff {
             throws ReflectiveOperationException {
         // This firmware shares the fragment class with two other transitions.
         // Variant 1 is DisappearByInterruptAnimatorFragment.
-        Class<?> type = Reflect.type(capsuleType.getClassLoader(), ANIMATION + "s");
+        String name = flattened ? CapsulePluginContract.FLATTENED + "rt" : ANIMATION + "s";
+        Class<?> type = Reflect.type(capsuleType.getClassLoader(), name);
         Method build = Reflect.signature(type, Animator.class, contextType);
-        Field variant = Reflect.field(type, "d", int.class);
+        Field variant = Reflect.field(type, flattened ? "e" : "d", flattened ? byte.class : int.class);
         Reflect.uniqueField(type, field -> Reflect.instance(field) && field.getType() == capsuleType);
         if (!module.deoptimize(build)) throw new IllegalStateException("Native interrupted fragment is inlined");
         hooks.add(module.hook(build).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             if (scene != Scene.OPEN || failed || Looper.myLooper() != Looper.getMainLooper()
-                    || (int) Reflect.get(variant, chain.getThisObject()) != 1) return chain.proceed();
+                    || variant.getInt(chain.getThisObject()) != 1) return chain.proceed();
             boolean previous = interruptedOpen;
             interruptedOpen = true;
             try { return chain.proceed(); }

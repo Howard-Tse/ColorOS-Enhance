@@ -25,7 +25,53 @@ final class NativeNotificationControls {
     NativeNotificationControls(NotificationCloudFeature feature, NativeNotificationCloud cloud, View root,
             NotificationPluginRepository binding) throws ReflectiveOperationException {
         this.feature = feature; ClassLoader loader = root.getClass().getClassLoader();
-        Class<?> container = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.ui.view.CapsuleContainer");
+        Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        if (CapsulePluginContract.flattened(container)) {
+            String r8 = CapsulePluginContract.FLATTENED;
+            Class<?> owner = CapsulePluginContract.resolve(container, false, name -> Reflect.type(loader, name))
+                    .owner().getType();
+            Class<?> cardContainer = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.view.CardContainer");
+            Class<?> card = Reflect.field(cardContainer, "c", Reflect.type(loader, r8 + "vo")).getType();
+            cardSingleton = Reflect.uniqueField(card, field -> !Reflect.instance(field) && field.getType() == card);
+            timeout = Reflect.method(card, "w", boolean.class, String.class);
+            cardShowing = Reflect.method(card, "y", boolean.class);
+            Class<?> cardItem = Reflect.type(loader, r8 + "os1");
+            Method close = null, transition = null;
+            Field currentState = null;
+            try {
+                Class<?> stateType = Reflect.type(loader, r8 + "so");
+                currentState = Reflect.field(card, "h", String.class);
+                transition = Reflect.method(card, "v", stateType, card, boolean.class, cardItem, int.class);
+                if (!java.lang.reflect.Modifier.isStatic(transition.getModifiers()))
+                    throw new NoSuchMethodException("card transition");
+                close = Reflect.method(card, "q", boolean.class, String.class, stateType);
+            } catch (ReflectiveOperationException unavailable) { /* Keep the native automatic expiry. */ }
+            autoCardClose = close;
+            autoCardTransition = transition;
+            cardState = currentState;
+            Method click = Reflect.method(owner, "C", void.class, String.class, boolean.class);
+            Method expand = Reflect.method(owner, "J", void.class, String.class);
+            Method normal = Reflect.method(owner, "I", void.class, owner, String.class);
+            installCapsuleControls(binding, click, expand, normal);
+            int start = hooks.size();
+            try {
+                new NativeNotificationCards(name -> Reflect.type(loader, name), card, true).install(feature, hooks);
+                feature.module.info("Native notification card capacity installed");
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                while (hooks.size() > start) hooks.removeLast().unhook();
+                feature.module.error("Native notification card capacity unavailable", unavailable);
+            }
+            try { installCurrentCapsuleCapacity(loader, owner, binding.wrapped()); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                feature.failure("Native notification capsule capacity unavailable", unavailable);
+            }
+            try { installCardClick(cloud, loader, card, true); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                feature.failure("Native notification card click unavailable", unavailable);
+            }
+            cardTouch = installCardTouch(loader, cardContainer, cardItem);
+            return;
+        }
         Class<?> owner = Reflect.field(container, "n", Object.class).getType();
         Class<?> capsule = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
         Method update = Reflect.method(owner, "a", void.class, ArrayList.class);
@@ -53,7 +99,7 @@ final class NativeNotificationControls {
         Comparator<Object> comparator = (Comparator<Object>) tie.newInstance(4, tie.newInstance(3, priority));
         Class<?> cardContainer = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.view.CardContainer");
         Class<?> card = Reflect.field(cardContainer, "b", Object.class).getType();
-        NativeNotificationCards capacity = new NativeNotificationCards(loader, card);
+        NativeNotificationCards capacity = new NativeNotificationCards(name -> Reflect.type(loader, name), card, false);
         cardSingleton = Reflect.uniqueField(card, field -> java.lang.reflect.Modifier.isStatic(field.getModifiers()) && field.getType() == card);
         timeout = Reflect.method(card, "k", boolean.class, String.class);
         cardShowing = Reflect.method(card, "m", boolean.class);
@@ -71,25 +117,8 @@ final class NativeNotificationControls {
         autoCardClose = close;
         autoCardTransition = transition;
         cardState = currentState;
-        Class<?> interactor = binding.singleton().getType();
-        Method dismiss = Reflect.method(interactor, "b", void.class, wrapped, boolean.class);
-        Method key = Reflect.method(wrapped, "getKey", String.class);
         try {
-            hooks.add(feature.module.hook(capacity.filter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                List<?> data = (List<?>) chain.getArg(0);
-                if (data.size() <= 4 || !capacity.contains(feature, data)
-                        || !Boolean.TRUE.equals(Reflect.call(capacity.manual, chain.getThisObject()))) return chain.proceed();
-                // Preserve the firmware's own eligibility checks in each bounded batch.
-                var selected = new ArrayList<Object>();
-                for (int start = 0; start < data.size(); start += 4)
-                    selected.addAll((List<?>) chain.proceed(new Object[]{data.subList(start, Math.min(start + 4, data.size()))}));
-                return selected;
-            }));
-            hooks.add(feature.module.hook(capacity.present).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                List<?> data = (List<?>) chain.getArg(0);
-                if (data.size() <= 4 || !capacity.contains(feature, data)) return chain.proceed();
-                return capacity.present(chain.getThisObject(), data);
-            }));
+            capacity.install(feature, hooks);
             hooks.add(feature.module.hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object instance = chain.getThisObject();
                 List<?> input = (List<?>) chain.getArg(0);
@@ -112,6 +141,129 @@ final class NativeNotificationControls {
                 Reflect.call(apply, instance, Reflect.call(state, instance, next), fields.force().getBoolean(instance) && !fields.blocked().getBoolean(instance));
                 fields.force().setBoolean(instance, false); return null;
             }));
+            installCapsuleControls(binding, click, expand, normal);
+            installCardClick(cloud, loader, card, false);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) { close(); throw failure; }
+        cardTouch = installCardTouch(loader, cardContainer, null);
+    }
+
+    private NativeNotificationCardTouch installCardTouch(ClassLoader loader, Class<?> container, Class<?> flatItem) {
+        try {
+            if (flatItem == null) return new NativeNotificationCardTouch(feature, loader);
+            Class<?> cardView = Reflect.type(loader, NativeCameraCard.VIEWS + "CardView");
+            Field item = Reflect.uniqueField(cardView, f -> Reflect.instance(f) && f.getType() == flatItem);
+            return new NativeNotificationCardTouch(feature, container, cardView, flatItem, item.getName());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            feature.failure("Native notification card swipe callbacks unavailable", failure);
+            return null;
+        }
+    }
+
+    private void installCardClick(NativeNotificationCloud cloud, ClassLoader loader, Class<?> card, boolean flat)
+            throws ReflectiveOperationException {
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> actionEvent = Reflect.type(loader, flat ? r8 + "fv1" : "com.heytap.log.strategy.f");
+        Class<?> clickEvent = Reflect.type(loader, flat ? r8 + "jr" : "com.oplus.systemui.plugins.seedling.card.ui.model.c");
+        Class<?> cardItem = Reflect.type(loader, flat ? r8 + "os1" : "com.oplus.systemui.plugins.seedling.card.ui.model.o");
+        Field clickedItem = Reflect.uniqueField(clickEvent, f -> Reflect.instance(f) && f.getType() == cardItem);
+        Field cardKey = Reflect.field(cardItem, "a", String.class);
+        Method dispatch = Reflect.method(card, flat ? "t" : "h", void.class, actionEvent);
+        hooks.add(feature.module.hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object event = chain.getArg(0);
+            if (!feature.enabled() || !feature.unlocked() || !clickEvent.isInstance(event)) return chain.proceed();
+            Object item = Reflect.get(clickedItem, event);
+            String selected = (String) Reflect.get(cardKey, item);
+            if (!feature.store.ready(selected)) return chain.proceed();
+            var page = feature.expandedPage(selected);
+            if (page != null) {
+                if (page.historical() || !feature.canRenderExpandedPage(page)) return null;
+                var member = page.member();
+                var target = member.value().getNotification().contentIntent;
+                if (target == null) return null;
+                feature.armOpen(member.key(), target);
+                return cloud.openFromNativeCard(selected, target, chain);
+            }
+            feature.armGroupOpen(selected);
+            return chain.proceed();
+        }));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void installCurrentCapsuleCapacity(ClassLoader loader, Class<?> owner, Class<?> wrapped)
+            throws ReflectiveOperationException {
+        String r8 = CapsulePluginContract.FLATTENED;
+        Class<?> candidate = Reflect.type(loader, r8 + "el");
+        Class<?> controller = Reflect.type(loader, r8 + "an");
+        Class<?> handler = Reflect.type(loader, r8 + "cw0");
+        Class<?> viewType = Reflect.type(loader, r8 + "rb0");
+        Class<?> callbackType = Reflect.type(loader, r8 + "nc0");
+        Class<?> viewSize = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.ViewSize");
+        Class<?> callback = Reflect.type(loader, r8 + "f8");
+        if (!callbackType.isAssignableFrom(callback)) throw new NoSuchMethodException("Capsule action");
+        var fields = CapsuleFields.resolve(owner, handler);
+        Method update = Reflect.method(owner, "O", void.class, ArrayList.class);
+        Method accepts = Reflect.method(owner, "V", boolean.class, candidate);
+        Method state = Reflect.method(owner, "A", int.class, ArrayList.class);
+        Method apply = Reflect.method(owner, "q", void.class, int.class, boolean.class);
+        Field key = Reflect.field(candidate, "a", String.class);
+        Field candidateOwner = Reflect.field(candidate, "n", controller);
+        Field source = Reflect.field(controller, "a", wrapped);
+        Field repository = Reflect.field(controller, "b", Reflect.type(loader, r8 + "dn"));
+        Method view = Reflect.method(wrapped, "C", viewType, viewSize);
+        Method setCallback = Reflect.method(viewType, "i", void.class, callbackType);
+        Object small = enumValue(viewSize, "VIEW_SIZE_SM");
+        Constructor<?> callbackConstructor = callback.getDeclaredConstructor(byte.class);
+        Field callbackHandler = Reflect.field(callback, "d", Object.class);
+        Field callbackRepository = Reflect.field(callback, "e", Object.class);
+        Field callbackSource = Reflect.field(callback, "f", Object.class);
+
+        Class<?> tie = Reflect.type(loader, r8 + "h5");
+        Constructor<?> comparatorConstructor = tie.getDeclaredConstructor(byte.class);
+        Field lowerPriority = Reflect.field(tie, "b", Object.class);
+        Object primary = Reflect.type(loader, r8 + "f4").getDeclaredConstructor(byte.class).newInstance((byte) 3);
+        Object priority = comparatorConstructor.newInstance((byte) 3);
+        Object order = comparatorConstructor.newInstance((byte) 4);
+        lowerPriority.set(priority, primary);
+        lowerPriority.set(order, priority);
+        Comparator<Object> comparator = (Comparator<Object>) order;
+
+        hooks.add(feature.module.hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            List<?> input = (List<?>) chain.getArg(0);
+            if (!feature.enabled() || input.size() <= 4 || input.stream()
+                    .noneMatch(item -> feature.store.get((String) Reflect.get(key, item)) != null)) return chain.proceed();
+            Object instance = chain.getThisObject();
+            var next = new ArrayList<>();
+            for (Object item : input) if (Boolean.TRUE.equals(Reflect.call(accepts, instance, item))) next.add(item);
+            next.sort(comparator);
+            Object nativeAction = Reflect.get(fields.action(), instance);
+            for (Object item : next) {
+                Object itemController = Reflect.get(candidateOwner, item);
+                Object model = Reflect.get(source, itemController);
+                Object nativeView = Reflect.call(view, model, small);
+                if (nativeView == null) continue;
+                Object action = nativeAction == null ? null : callbackConstructor.newInstance((byte) 6);
+                if (action != null) {
+                    callbackHandler.set(action, nativeAction);
+                    callbackRepository.set(action, Reflect.get(repository, itemController));
+                    callbackSource.set(action, model);
+                }
+                Reflect.call(setCallback, nativeView, action);
+            }
+            fields.list().set(instance, next);
+            Reflect.call(apply, instance, Reflect.call(state, instance, next),
+                    fields.force().getBoolean(instance) && !fields.blocked().getBoolean(instance));
+            fields.force().setBoolean(instance, false);
+            return null;
+        }));
+    }
+
+    private void installCapsuleControls(NotificationPluginRepository binding, Method click, Method expand, Method normal)
+            throws ReflectiveOperationException {
+        Class<?> interactor = binding.singleton().getType();
+        Method dismiss = Reflect.method(interactor, "b", void.class, binding.wrapped(), boolean.class);
+        Method key = Reflect.method(binding.wrapped(), "getKey", String.class);
+        int start = hooks.size();
+        try {
             hooks.add(feature.module.hook(click).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 String selected = (String) chain.getArg(0);
                 if (!feature.enabled() || !feature.unlocked() || feature.store.get(selected) == null) return chain.proceed();
@@ -127,39 +279,12 @@ final class NativeNotificationControls {
                 // The synthetic model is owned by the active Android notification, not the OEM timeout.
                 return null;
             }));
-            Class<?> actionEvent = Reflect.type(loader, "com.heytap.log.strategy.f");
-            Class<?> clickEvent = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.c");
-            Class<?> cardItem = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.o");
-            Field clickedItem = Reflect.uniqueField(clickEvent, f -> Reflect.instance(f) && f.getType() == cardItem);
-            Field cardKey = Reflect.field(cardItem, "a", String.class);
-            Method dispatch = Reflect.method(card, "h", void.class, actionEvent);
-            hooks.add(feature.module.hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object event = chain.getArg(0);
-                if (!feature.enabled() || !feature.unlocked() || !clickEvent.isInstance(event)) return chain.proceed();
-                Object item = Reflect.get(clickedItem, event);
-                String selected = (String) Reflect.get(cardKey, item);
-                if (!feature.store.ready(selected)) return chain.proceed();
-                var page = feature.expandedPage(selected);
-                if (page != null) {
-                    if (page.historical() || !feature.canRenderExpandedPage(page)) return null;
-                    var member = page.member();
-                    var target = member.value().getNotification().contentIntent;
-                    if (target == null) return null;
-                    feature.armOpen(member.key(), target);
-                    return cloud.openFromNativeCard(selected, target, chain);
-                }
-                feature.armGroupOpen(selected);
-                return chain.proceed();
-            }));
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) { close(); throw failure; }
-        NativeNotificationCardTouch touch;
-        try { touch = new NativeNotificationCardTouch(feature, loader); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            feature.failure("Native notification card swipe callbacks unavailable", failure);
-            touch = null;
+        } catch (RuntimeException | LinkageError error) {
+            while (hooks.size() > start) hooks.removeLast().unhook();
+            throw error;
         }
-        cardTouch = touch;
     }
+
     record CapsuleFields(Field list, Field force, Field blocked, Field action) {
         static CapsuleFields resolve(Class<?> owner, Class<?> handler) throws NoSuchFieldException {
             try { return bind(owner, handler, "g", "y", "j", "E"); }

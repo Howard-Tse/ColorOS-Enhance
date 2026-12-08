@@ -35,6 +35,7 @@ final class NativeVisibilityProbe {
     private final Field baseOwner, seedOwner, homeOwner, displayId, hostField, hostDisplay, fragmentField;
     private final Field flagClock, flagNotifications, flagSystem;
     private final Method visibility, showClock, showNotifications, showSystem, primary;
+    private final Method chipVisible, chipAllowed, animate;
     Consumer<Throwable> failure = error -> { };
     private volatile boolean failed;
     interface NativeCall { Object run() throws Throwable; }
@@ -67,6 +68,15 @@ final class NativeVisibilityProbe {
             flagClock = Reflect.field(flags,"isClockAllowed",boolean.class);
             flagNotifications = Reflect.field(flags,"areNotificationIconsAllowed",boolean.class);
             flagSystem = Reflect.field(flags,"isSystemInfoAllowed",boolean.class);
+            Class<?> pair;
+            try { pair = lookup.load("kotlin.Pair"); }
+            catch (ClassNotFoundException unavailable) { pair = null; }
+            chipVisible = pair == null ? null : Reflect.method(pair,"getFirst",Object.class);
+            chipAllowed = pair == null ? null : Reflect.method(pair,"getSecond",Object.class);
+            Method nativeAnimation;
+            try { nativeAnimation = Reflect.method(flags,"getAnimate",boolean.class); }
+            catch (NoSuchMethodException unavailable) { nativeAnimation = null; }
+            animate = nativeAnimation;
             visibility = Reflect.method(model,"getVisibility",int.class);
             hidden = showClock = showNotifications = showSystem = primary = null; fragmentField = null;
         } else {
@@ -89,6 +99,7 @@ final class NativeVisibilityProbe {
             primary = Reflect.method(model,"getShowPrimaryOngoingActivityChip",boolean.class);
             baseOwner = seedOwner = homeOwner = displayId = hostDisplay = null;
             flagClock = flagNotifications = flagSystem = null;
+            chipVisible = chipAllowed = animate = null;
         }
     }
     void install(HookEntry module, java.util.List<XposedInterface.HookHandle> handles) {
@@ -153,8 +164,12 @@ final class NativeVisibilityProbe {
     }
     synchronized void recordSeed(Object receiver,Object[] args) {
         int display=(int)Reflect.get(displayId,Reflect.get(homeOwner,Reflect.get(seedOwner,receiver)));Inputs old=at(display);
+        boolean paired = chipAllowed != null && chipAllowed.getDeclaringClass().isInstance(args[1]);
+        boolean chipPresent = paired && Boolean.TRUE.equals(Reflect.call(chipVisible, args[1]));
+        boolean allowed = paired ? Boolean.TRUE.equals(Reflect.call(chipAllowed, args[1])) : Boolean.TRUE.equals(args[1]);
+        boolean nativeTransition = paired && animate != null && Boolean.TRUE.equals(Reflect.call(animate, args[3]));
         inputs.put(display,new Inputs(old.first(),old.second(),old.base(),new PipelineVisibilityPolicy.Capsule(
-                (boolean)args[1],(boolean)args[2],(boolean)args[4],flags(args[3]))));
+                allowed && !chipPresent,(boolean)args[2],(boolean)args[4],flags(args[3]),nativeTransition)));
     }
     synchronized void observeEmission(Object receiver,Object model) {
         View host=(View)Reflect.get(hostField,receiver);

@@ -17,7 +17,11 @@ import java.util.concurrent.TimeUnit;
 
 /** Process-local, batched diagnostics. Hook and frame callbacks never perform I/O. */
 public final class DiagnosticReporter {
-    private record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long elapsed, String detail) { }
+    private record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long elapsed, String detail, long historyTime) {
+        Signal(DiagnosticPoint point, DiagnosticPoint.State state, long elapsed, String detail) {
+            this(point, state, elapsed, detail, 0);
+        }
+    }
     private record Detail(DiagnosticPoint point, DiagnosticPoint.State state, String text) { }
     static final int MAX_DETAIL = 700;
     private static final int MAX_PENDING = 96;
@@ -70,6 +74,11 @@ public final class DiagnosticReporter {
         enqueue(new Signal(point, state, now, detail));
     }
 
+    static synchronized void history(DiagnosticPoint point, DiagnosticPoint.State state, long time, String detail) {
+        if (!point.isCrashGuard() || time <= 0 || !validDetail(detail) || detail.isEmpty()) return;
+        enqueue(new Signal(point, state, SystemClock.elapsedRealtime(), detail, time));
+    }
+
     public static void failure(DiagnosticPoint point, Throwable error) {
         if (error == null) return;
         try { detail(point, DiagnosticPoint.State.FAILED, DiagnosticFailure.describe(error)); }
@@ -113,15 +122,17 @@ public final class DiagnosticReporter {
                 Bundle request = new Bundle();
                 String[] points = new String[batch.size()], states = new String[points.length];
                 String[] details = new String[points.length];
-                long[] times = new long[points.length];
+                long[] times = new long[points.length], historyTimes = new long[points.length];
                 for (int i = 0; i < batch.size(); i++) {
                     Signal signal = batch.get(i);
                     points[i] = signal.point.name(); states[i] = signal.state.name(); times[i] = signal.elapsed;
                     details[i] = signal.detail;
+                    historyTimes[i] = signal.historyTime;
                 }
                 request.putStringArray("points", points); request.putStringArray("states", states);
                 request.putStringArray("details", details);
-                request.putLongArray("times", times); request.putBinder("process", PROCESS);
+                request.putLongArray("times", times); request.putLongArray("history_times", historyTimes);
+                request.putBinder("process", PROCESS);
                 Bundle response = context.getContentResolver().call(DiagnosticProvider.URI, "record",
                         batch.getFirst().point.scope.name(), request);
                 sent = response != null;

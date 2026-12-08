@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.controlcenter;
 
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -30,6 +31,7 @@ public final class ControlCenterModule extends XposedModule {
     }
     @Override public void onPackageReady(PackageReadyParam param){
         if(!allowed || initialized || !param.isFirstPackage() || !"com.android.systemui".equals(param.getPackageName()))return;
+        if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized=true;
         try {
             preferences=getRemotePreferences(ControlCenterConfig.GROUP);listener=(prefs,key)->reload();

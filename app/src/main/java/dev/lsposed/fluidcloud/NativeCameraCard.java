@@ -22,7 +22,7 @@ final class NativeCameraCard {
     interface Lookup { Class<?> load(String name) throws ClassNotFoundException; }
     final Class<?> containerType, cardType, rootType;
     final Method layout, measure, cardLayout, intrinsicHeight, centers, detach, rootUpdate, windowAdd, blurBounds, outline, foreground, cardAlpha;
-    final boolean legacy;
+    final boolean legacy, flattened;
     final NativeCardSpacing spacing = new NativeCardSpacing();
     private final Field capsuleRect, content, outlineRect;
     final Field windowRoot;
@@ -82,15 +82,15 @@ final class NativeCameraCard {
         containerType = lookup.load(VIEWS + "CardContainer");
         cardType = lookup.load(VIEWS + "CardView");
         alternateLegacy = ColorOs16Plugin.cards(cardType);
-        Class<?> root; boolean old;
-        if (alternateLegacy) { root = lookup.load(ColorOs16Plugin.CARD_ROOT); old = true; }
-        else try { root = lookup.load(VIEWS + "e"); old = false; }
-        catch (ClassNotFoundException missing) { root = lookup.load("i5.d"); old = true; }
-        legacy = old; rootType = root;
+        CardPluginContract contract = CardPluginContract.resolve(containerType, cardType, lookup::load);
+        rootType = contract.root();
+        legacy = contract.legacy();
+        flattened = contract.flattened();
         if (!ViewGroup.class.isAssignableFrom(containerType) || !FrameLayout.class.isAssignableFrom(cardType)
                 || !FrameLayout.class.isAssignableFrom(rootType)) throw new NoSuchMethodException("Card view types");
-        capsuleRect = Reflect.field(rootType, alternateLegacy ? "r" : legacy ? "s" : "h", Rect.class);
-        content = Reflect.field(cardType, alternateLegacy ? "r" : legacy ? "s" : "i", View.class);
+        capsuleRect = contract.capsuleRect();
+        content = contract.flattened() ? CapsulePluginContract.instanceField(cardType, View.class)
+                : Reflect.field(cardType, alternateLegacy ? "r" : legacy ? "s" : "i", View.class);
         layout = Reflect.method(containerType, legacy ? "i" : "k", void.class);
         centers = Reflect.method(containerType, "getItemViewsCenter", List.class);
         Reflect.method(rootType, "getCardStartLocation", int.class);
@@ -98,13 +98,12 @@ final class NativeCameraCard {
         adapterPosition = Reflect.method(containerType, "getChildAdapterPosition", int.class, View.class);
         layoutPosition = Reflect.method(containerType, "getChildLayoutPosition", int.class, View.class);
         setFrame = Reflect.method(View.class, "setLeftTopRightBottom", void.class, int.class, int.class, int.class, int.class);
-        measure = Reflect.method(cardType, "onMeasure", void.class, int.class, int.class);
+        Method measureOverride = Reflect.method(cardType, "onMeasure", void.class, int.class, int.class);
+        measure = measureOverride.getDeclaringClass() == cardType ? measureOverride : null;
         cardLayout = Reflect.method(cardType, "onLayout", void.class, boolean.class, int.class, int.class, int.class, int.class);
         intrinsicHeight = Reflect.method(cardType, "getIntrinsicHeight", int.class);
         blurBounds = Reflect.method(cardType, "setLeftTopRightBottomForBlur", void.class, Rect.class);
-        Class<?> outlineType = lookup.load(alternateLegacy ? ColorOs16Plugin.CARD_OUTLINE
-                : legacy ? "j6.h" : "com.oplus.systemui.plugins.common.util.j");
-        if (!android.view.ViewOutlineProvider.class.isAssignableFrom(outlineType)) outlineType = PluginClasses.outline(cardType);
+        Class<?> outlineType = contract.outline();
         Field rect;
         try{rect=Reflect.field(outlineType,legacy?"c":"a",Rect.class);}
         catch(NoSuchFieldException missing){rect=Reflect.uniqueField(outlineType,field->Reflect.instance(field)&&field.getType()==Rect.class);}
@@ -119,9 +118,8 @@ final class NativeCameraCard {
         try{update=Reflect.method(rootType,legacy?"e":"d",void.class);}
         catch(NoSuchMethodException changed){update=Reflect.signature(rootType,void.class,String.class);}
         rootUpdate=update;
-        windowAdd = Reflect.method(lookup.load(alternateLegacy ? ColorOs16Plugin.CARD_WINDOW : legacy ? "l5.h"
-                : "com.oplus.systemui.plugins.seedling.card.window.i"), "a", void.class, boolean.class);
-        windowRoot = Reflect.field(windowAdd.getDeclaringClass(), legacy ? "f" : "g", rootType);
+        windowAdd = Reflect.method(contract.window(), "a", void.class, boolean.class);
+        windowRoot = contract.windowRoot();
         Class<?> media;
         try { media = lookup.load("com.oplus.systemui.plugins.shared.template.component.media.view.MediaBackGroundView"); }
         catch (ClassNotFoundException missing) { media = null; }

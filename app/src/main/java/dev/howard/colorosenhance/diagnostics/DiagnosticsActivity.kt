@@ -64,7 +64,8 @@ class DiagnosticsActivity : AppCompatActivity() {
 private data class PointStatus(val point: DiagnosticPoint, val configured: Boolean?, val lamp: StatusLamp, val summary: String)
 private data class FeatureStatus(val route: String, val key: String, val title: String, val lamp: StatusLamp,
                                  val points: List<PointStatus>, val tab: Int = 0, val section: String? = null)
-private data class ModuleStatus(val environment: String, val service: String, val rows: List<PointStatus>, val features: List<FeatureStatus>)
+private data class ModuleStatus(val environment: String, val service: String, val rows: List<PointStatus>,
+                                val features: List<FeatureStatus>, val safety: Map<DiagnosticPoint, DiagnosticStore.Latest>)
 private data class ExportOptions(val duration: Duration, val interfaces: Boolean)
 private val reportRanges = listOf("15 分钟" to Duration.ofMinutes(15), "1 小时" to Duration.ofHours(1), "24 小时" to Duration.ofHours(24))
 private val reportTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss XXX").withZone(ZoneId.systemDefault())
@@ -160,7 +161,8 @@ private fun status(app: EnhanceApplication): ModuleStatus {
     }
 
     val connection = if (app.frameworkService() == null) "LSPosed 服务未连接" else "LSPosed 服务已连接"
-    return ModuleStatus(DiagnosticEnvironment.summary(), connection, rows, features)
+    return ModuleStatus(DiagnosticEnvironment.summary(), connection, rows, features,
+        reports.filterKeys { it.isCrashGuard })
 }
 
 @Composable
@@ -197,6 +199,8 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
     var showDisabled by rememberSaveable { mutableStateOf(false) }
     var includeInterfaces by rememberSaveable { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
+    val retryRequests = remember { mutableStateMapOf<DiagnosticPoint.Scope, Long>() }
+    val retryInProgress = remember { mutableStateMapOf<DiagnosticPoint.Scope, Boolean>() }
     DisposableEffect(app) {
         val observer = Runnable { revision++ }
         val handler = Handler(Looper.getMainLooper())
@@ -236,6 +240,18 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                         appendLine(current.service)
                         appendLine()
                         append(DiagnosticEnvironment.describe(app, sdk))
+                        appendLine("\n崩溃保护")
+                        for (point in DiagnosticPoint.entries.filter { it.isCrashGuard }) {
+                            val last = current.safety[point]?.signal()
+                            val state = when (last?.state()) {
+                                DiagnosticPoint.State.SAFE_MODE -> "已暂停模块功能"
+                                DiagnosticPoint.State.READY -> "保护已启用"
+                                DiagnosticPoint.State.PARTIAL -> "保护部分不可用"
+                                else -> "暂无运行报告"
+                            }
+                            appendLine("${point.scope.label} · $state" +
+                                (last?.let { " · ${reportTime.format(Instant.ofEpochMilli(it.time()))}" }.orEmpty()))
+                        }
                         appendLine("\n关键 Hook 状态")
                         for (host in DiagnosticPoint.Scope.entries) {
                             val permission = when (grantedScopes?.contains(host.requestName())) {
@@ -245,7 +261,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                             }
                             val live = if (DiagnosticProvider.live(host)) "当前进程已报告" else "当前进程尚未确认"
                             appendLine("${host.label} (${host.packageName}) · $permission · $live")
-                            current.rows.filter { it.point.scope == host }.forEach {
+                            current.rows.filter { it.point.scope == host && !it.point.isCrashGuard }.forEach {
                                 val configuration = when (it.configured) { true -> "开启"; false -> "关闭"; null -> "未确认" }
                                 appendLine("  ${it.point.name} ${it.point.label} · 配置$configuration · ${it.summary.replace('\n', ' ')}")
                             }
@@ -308,6 +324,41 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                 }
             }
         }
+        item("crash_safety_heading") { SectionHeading("安全模式") }
+        item("crash_safety") { Card(Modifier.fillMaxWidth()) {
+            for (point in DiagnosticPoint.entries.filter { it.isCrashGuard }) {
+                val last = snapshot?.safety?.get(point)?.signal()
+                val paused = last?.state() == DiagnosticPoint.State.SAFE_MODE
+                val retryPending = paused && retryRequests[point.scope] == last.time()
+                val summary = when {
+                    retryPending -> "下次重载此作用域时重试"
+                    paused -> "检测到连续崩溃，已暂停此作用域的模块功能"
+                    last?.state() == DiagnosticPoint.State.READY -> "2 分钟内连续崩溃 3 次，下次启动时暂停模块功能"
+                    last?.state() == DiagnosticPoint.State.PARTIAL -> "崩溃保护部分不可用，可查看诊断日志"
+                    else -> "等待此作用域上报"
+                }
+                BasicComponent(title = point.scope.label, summary = summary)
+                if (paused && !retryPending) {
+                    BasicComponent(title = "下次启动时重试", enabled = retryInProgress[point.scope] != true,
+                        onClick = {
+                            retryInProgress[point.scope] = true
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        app.frameworkService()?.getRemotePreferences(CrashLoopPolicy.PREFERENCES)
+                                            ?.edit()?.putString(CrashLoopPolicy.retryKey(point.scope),
+                                                java.util.UUID.randomUUID().toString())?.commit() == true
+                                    }.getOrDefault(false)
+                                }
+                                retryInProgress.remove(point.scope)
+                                if (saved) retryRequests[point.scope] = last.time()
+                                Toast.makeText(activity, if (saved) "已安排重试，重载此作用域后生效"
+                                    else "无法写入 LSPosed 配置，请检查模块连接", Toast.LENGTH_SHORT).show()
+                            }
+                        })
+                }
+            }
+        } }
         item("export_heading") { SectionHeading("诊断") }
         item("export") { Card(Modifier.fillMaxWidth()) {
             SettingsChoice("日志范围", reportRanges.map { "最近 ${it.first}" }, range, { range = it })

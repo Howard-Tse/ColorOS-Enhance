@@ -38,6 +38,7 @@ final class ColorOsAdapter {
     private final Field hostField,fakeHostField,managerField,windowField,stateField;
     private final Method attach,added,detach,removed,connected,handoff,addState,removeState;
     private final Method qsExpanded,keyguardShowing,statusBarState,panel,notificationFraction,qsFraction;
+    private final Method nativeCapsuleEnabled;
     private final List<Method> stateSetters=new ArrayList<>();
     private final Class<?> listenerType;
     private final boolean pipeline;
@@ -79,6 +80,10 @@ final class ColorOsAdapter {
             if(Looper.myLooper()==Looper.getMainLooper() && host==current.host)current.refreshNow();else current.signal();
         });
         visibility.failure=error->{if(Looper.myLooper()==Looper.getMainLooper())disable(error);else main.post(()->disable(error));};
+        Method toggle;
+        try { toggle = Reflect.method(manager, "notifyEnableLAState", void.class, boolean.class); }
+        catch (NoSuchMethodException unavailable) { toggle = null; }
+        nativeCapsuleEnabled = toggle;
     }
     void install(){
         try{
@@ -87,6 +92,14 @@ final class ColorOsAdapter {
             if(connected!=null)after(connected,chain->{Object pending=pendingController;if(pending!=null && Reflect.get(managerField,pending)==chain.getThisObject())capture(pending);});
             for(Method setter:stateSetters)after(setter,chain->{Session current=session;if(current!=null && current.state==chain.getThisObject())current.shadeProgressChanged();});
             before(detach,chain->release(chain.getThisObject()));before(removed,chain->release(chain.getThisObject()));
+            if (nativeCapsuleEnabled != null) hooks.add(module.hook(nativeCapsuleEnabled)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                        Session current = session;
+                        if (!disabled && current != null && current.manager == chain.getThisObject()
+                                && Looper.myLooper() == main.getLooper()
+                                && current.deferNativeCapsuleState((boolean) chain.getArg(0))) return null;
+                        return chain.proceed();
+                    }));
             installKeyguardHandoff();
             installSleepHandoff();
             hooks.add(module.hook(handoff).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
@@ -201,7 +214,7 @@ final class ColorOsAdapter {
     }
 
     private final class Session implements CloudPresentationCoordinator.Port {
-        final Object controller,state;
+        final Object controller,state,manager;
         final ViewGroup host;
         final Context context;
         final NativeWindowState nativeWindow;
@@ -232,9 +245,10 @@ final class ColorOsAdapter {
         int cameraRotation=-1;
         boolean cameraDirty=true;
         boolean closed,queued,contentActive,refreshing;
+        private boolean deferredNativeCollapse;
 
         Session(Object controller,ViewGroup host,Object manager)throws ReflectiveOperationException{
-            this.controller=controller;this.host=host;context=host.getContext();
+            this.controller=controller;this.host=host;this.manager=manager;context=host.getContext();
             state=Reflect.get(stateField,manager);Object source=Reflect.get(windowField,manager);ClassLoader loader=manager.getClass().getClassLoader();
             nativeWindow=pipeline?NativeWindowState.repository(source,
                     Reflect.type(loader,"com.android.systemui.statusbar.window.data.repository.StatusBarWindowStatePerDisplayRepositoryImpl"),
@@ -373,16 +387,20 @@ final class ColorOsAdapter {
                 catch(RuntimeException|LinkageError error){windowFailure(error);}
                 return original==presented?chain.proceed():chain.proceed(new Object[]{presented});
             }));
-            Class<?> change=Reflect.type(loader,"com.oplus.systemui.plugins.seedling.plugin.process.StateChangeHandler");
-            Method panelChange=Reflect.method(change,"onPanelExpandFractionChange",void.class,Bundle.class);
-            Method seamless=Reflect.method(change,"onSeamlessExpandStart",void.class,Bundle.class);
-            retention=new NativeShadeRetention(panelChange);
-            pluginHooks.add(module.hook(panelChange).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+            NativeShadeCallbacks events = NativeShadeCallbacks.resolve(loader);
+            retention=new NativeShadeRetention(events.panel());
+            pluginHooks.add(module.hook(events.panel()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Bundle original=(Bundle)chain.getArg(0),adjusted=original;
-                try{adjusted=retention.filter(chain.getThisObject(),original,retainShade());}catch(RuntimeException|LinkageError error){windowFailure(error);}
+                Object owner = chain.getThisObject();
+                if (events.dispatcherOwner() != null && events.seamlessEvent(owner, original) && retainShade())
+                    return events.skippedResult();
+                if (!events.panelEvent(owner, original)) return chain.proceed();
+                try{adjusted=retention.filter(owner,original,retainShade());}catch(RuntimeException|LinkageError error){windowFailure(error);}
                 return adjusted==original?chain.proceed():chain.proceed(new Object[]{adjusted});
             }));
-            pluginHooks.add(module.hook(seamless).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->retainShade()?null:chain.proceed()));
+            if (events.dispatcherOwner() == null)
+                pluginHooks.add(module.hook(events.seamless()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> retainShade() ? events.skippedResult() : chain.proceed()));
             pluginHooks.add(module.hook(interaction.touch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 NativeShadeInteraction.Gate gate=null;
                 try{if(forwardingShade())gate=interaction.allowClick(chain.getThisObject(),(MotionEvent)chain.getArg(0),()->!retainShade() && (boolean)Reflect.call(qsExpanded,state));}
@@ -515,6 +533,27 @@ final class ColorOsAdapter {
             return cameraAnchor;
         }
         int capsuleOverflowY() { return module.capsuleOverflowY(root(host)); }
+        boolean deferNativeCapsuleState(boolean enabled) {
+            if (enabled) {
+                deferredNativeCollapse = false;
+                return false;
+            }
+            var facts = visibility.snapshot(host);
+            deferredNativeCollapse = controlsNativeScene(facts, sceneConfig());
+            return deferredNativeCollapse;
+        }
+        private boolean controlsNativeScene(NativeVisibilityProbe.Snapshot facts, CloudConfig config) {
+            CloudScene scene = facts.scene();
+            return !closed && scene != null && !facts.protectedState() && allowed() && !shadeActive()
+                    && coordinator.ownsContent() && config.mode(scene) != CloudSceneMode.OEM
+                    && (config.mode(scene) != CloudSceneMode.ANIMATE || camera() != null);
+        }
+        private void restoreNativeCapsuleState() {
+            if (!deferredNativeCollapse) return;
+            deferredNativeCollapse = false;
+            try { Reflect.call(nativeCapsuleEnabled, manager, false); }
+            catch (RuntimeException | LinkageError error) { module.error("Native capsule scene state restore", error); }
+        }
         void runRefresh(){
             queued=false;if(closed)return;if(refreshing){signal();return;}refreshing=true;
             try{
@@ -547,6 +586,12 @@ final class ColorOsAdapter {
                 coordinator.update(new CloudPresentationCoordinator.Input(host,host.getDisplay()==null?-1:host.getDisplay().getDisplayId(),identity,identity!=null,
                         effective,landscape(),fullscreen,facts.scene(),shadeExpanded,protectedState,
                         facts.visible() || visibleHost,extendedPlacement));
+                if (deferredNativeCollapse && !controlsNativeScene(facts, effective)) {
+                    if (!facts.protectedState() && facts.scene() == null && facts.visible()) {
+                        // The system is returning to its visible state and will send enable itself.
+                        deferredNativeCollapse = false;
+                    } else restoreNativeCapsuleState();
+                }
                 if(android.util.Log.isLoggable("COSPresentation",android.util.Log.DEBUG)){
                     var output=coordinator.current();
                     String diagnostic="Presentation state visible="+facts.visible()+" protected="+protectedState+" scene="+facts.scene()+" content="+(identity!=null)+" shade="+shadeExpanded+" retain="+retainShade()+" owned="+coordinator.ownsContent()+" output="+output.owner()+" fraction="+Math.round(output.fraction()*1000)/1000d;
@@ -599,6 +644,7 @@ final class ColorOsAdapter {
         @Override public void failure(Throwable error){
             cardLaunch.cancel();
             if(shadeLaunch!=null)shadeLaunch.cancel();
+            restoreNativeCapsuleState();
             module.error("Presentation session failed; restoring native content",error);
             try{stopWindow();}finally{
                 try{if(interaction!=null)interaction.presentQs(false,()->(boolean)Reflect.call(qsExpanded,state));}
@@ -612,6 +658,7 @@ final class ColorOsAdapter {
         void refreshNow(){if(Looper.myLooper()!=Looper.getMainLooper()){signal();return;}if(closed)return;environment.invalidate();if(refreshing || window!=null && window.isBusy()){signal();return;}main.removeCallbacks(refresh);runRefresh();}
         void close(){
             if(closed)return;closed=true;main.removeCallbacks(refresh);shadeOpen.cancel();cardLaunch.cancel();if(shadeLaunch!=null)shadeLaunch.cancel();
+            restoreNativeCapsuleState();
             try{coordinator.close();}catch(RuntimeException|LinkageError error){module.error("Presentation close",error);}
             try{stopWindow();}catch(RuntimeException|LinkageError error){module.error("Presentation window close",error);}
             try{if(retention!=null)retention.restore();}catch(RuntimeException|LinkageError error){module.error("Panel input restore",error);}

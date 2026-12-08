@@ -54,6 +54,13 @@ public class NavigationHandleVisibilityTest {
     }
 
     @Test
+    public void overviewHideDoesNotRequireDesktopFocusAfterRestore() {
+        assertTrue(hideAtRest(false, false, true, true, false, false));
+        assertFalse(hideAtRest(false, false, true, false, false, false));
+        assertFalse(hideAtRest(false, false, true, true, true, false));
+    }
+
+    @Test
     public void desktopReturnStaysHiddenAcrossDetachAndLateHomeFocus() {
         assertFalse(hideAtRest(false, false, false, true, true, false));
         assertFalse(hideAtRest(true, false, false, true, true, false));
@@ -191,10 +198,11 @@ public class NavigationHandleVisibilityTest {
 
     @Test
     public void quickSwitchFromHomeCanBeginBeforeLauncherRegainsWindowFocus() {
-        assertFalse(NavigationQuickSwitchPreview.hasHomeFocusGrace(-1L, 1_300L));
-        assertFalse(NavigationQuickSwitchPreview.hasHomeFocusGrace(1_000L, 999L));
-        assertTrue(NavigationQuickSwitchPreview.hasHomeFocusGrace(1_000L, 1_300L));
-        assertFalse(NavigationQuickSwitchPreview.hasHomeFocusGrace(1_000L, 1_900L));
+        assertFalse(NavigationQuickSwitchPreview.isHomeGestureSource(false, false, true, true));
+        assertFalse(NavigationQuickSwitchPreview.isHomeGestureSource(true, true, false, false));
+        assertTrue(NavigationQuickSwitchPreview.isHomeGestureSource(false, true, false, true));
+        assertTrue(NavigationQuickSwitchPreview.isHomeGestureSource(true, false, false, true));
+        assertTrue(NavigationQuickSwitchPreview.isHomeGestureSource(true, false, true, false));
     }
 
     @Test

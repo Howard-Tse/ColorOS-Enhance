@@ -42,11 +42,18 @@ public class NavigationTransitionEdgeTest {
     }
 
     @Test public void aStationaryHandleIsOnlyRequestedForASwipeFromHome() {
-        assertTrue(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, 60f, 8f, 3f));
-        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, -60f, 8f, 3f));
-        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, 60f, 90f, 3f));
-        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(false, 60f, 8f, 3f));
-        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(false, -60f, 8f, 3f));
+        assertTrue(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, false, 60f, 8f, 3f));
+        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, true, 60f, 8f, 3f));
+        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, false, -60f, 8f, 3f));
+        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(true, false, 60f, 90f, 3f));
+        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(false, false, 60f, 8f, 3f));
+        assertFalse(NavigationQuickSwitchPreview.shouldRequestBottomPanel(false, false, -60f, 8f, 3f));
+    }
+
+    @Test public void rotatedArrivalRejectsBoundsFromThePreviousDisplayPose() {
+        assertTrue(NavigationQuickSwitchHandle.onLogicalBottom(2400, 1080, 900, 1020, 600, 52, 3f));
+        assertFalse(NavigationQuickSwitchHandle.onLogicalBottom(2400, 1080, 280, 1020, 600, 52, 3f));
+        assertFalse(NavigationQuickSwitchHandle.onLogicalBottom(2400, 1080, 900, 620, 600, 52, 3f));
     }
 
     @Test public void crossOrientationSwitchesExcludeOnlyKnownMismatches() {

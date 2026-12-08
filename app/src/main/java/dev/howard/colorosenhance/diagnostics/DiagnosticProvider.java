@@ -42,11 +42,12 @@ public final class DiagnosticProvider extends ContentProvider {
             if (!isHost(context, scope, uid)) throw new SecurityException("Diagnostic host denied");
             String[] points = extras.getStringArray("points"), states = extras.getStringArray("states");
             String[] details = extras.getStringArray("details");
-            long[] times = extras.getLongArray("times");
+            long[] times = extras.getLongArray("times"), historyTimes = extras.getLongArray("history_times");
             IBinder process = extras.getBinder("process");
             if (process == null || !process.isBinderAlive() || points == null || states == null || times == null
                     || points.length == 0 || points.length > 96 || states.length != points.length
-                    || times.length != points.length || details != null && details.length != points.length) return null;
+                    || times.length != points.length || details != null && details.length != points.length
+                    || historyTimes != null && historyTimes.length != points.length) return null;
             long now = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
             ArrayList<DiagnosticStore.Signal> signals = new ArrayList<>();
             for (int i = 0; i < points.length; i++) {
@@ -54,8 +55,11 @@ public final class DiagnosticProvider extends ContentProvider {
                 String detail = details == null ? "" : details[i];
                 if (scope != point.scope || times[i] < 0 || times[i] > elapsed
                         || !DiagnosticReporter.validDetail(detail)) return null;
+                long history = historyTimes == null ? 0 : historyTimes[i];
+                if (history != 0 && (!point.isCrashGuard() || detail.isEmpty() || history < 0 || history > now))
+                    return null;
                 signals.add(new DiagnosticStore.Signal(point, DiagnosticPoint.State.valueOf(states[i]),
-                        now - (elapsed - times[i]), detail));
+                        history == 0 ? now - (elapsed - times[i]) : history, detail));
             }
             DiagnosticStore.get(context).record(signals, DiagnosticStore.boot(context), now);
             synchronized (processes) {

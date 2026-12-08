@@ -137,8 +137,11 @@ final class NativeMediaWave implements AutoCloseable {
         ClassLoader loader = lottieViewType.getClassLoader();
         String template = "com.oplus.systemui.plugins.shared.template.component.";
         try {
-            Class<?> binder = Reflect.type(loader, template + "module.p");
-            Class<?> model = Reflect.type(loader, template + "model.L");
+            Class<?> capsule = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+            boolean flat = CapsulePluginContract.flattened(capsule);
+            String r8 = CapsulePluginContract.FLATTENED;
+            Class<?> binder = Reflect.type(loader, flat ? r8 + "m11" : template + "module.p");
+            Class<?> model = Reflect.type(loader, flat ? r8 + "f11" : template + "model.L");
             Field target = Reflect.uniqueField(binder, field -> field.getType() == lottieViewType
                     && !java.lang.reflect.Modifier.isStatic(field.getModifiers()));
             Method rebind = Reflect.method(binder, "p", void.class, model);

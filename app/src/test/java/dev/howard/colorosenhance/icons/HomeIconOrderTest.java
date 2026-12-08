@@ -1091,6 +1091,87 @@ public class HomeIconOrderTest {
         }
     }
 
+    @Test public void aHomeOnlyRightIconDoesNotSplitWifiIntoTwoCopiesDuringEitherShadeHandoff() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("location", "mute"),
+                            List.of("mobile", "wifi", "voice_effect")).encode()));
+            NativeIcon voice = new NativeIcon(f.activity.get(), "voice_effect");
+            f.icons.addView(voice);
+            voice.layout(0, 0, 35, 40);
+            f.mobile.available = false;
+            f.adapter.refresh();
+
+            for (boolean controls : new boolean[]{false, true}) {
+                FrameLayout panel = new FrameLayout(f.activity.get());
+                FrameLayout right = new FrameLayout(f.activity.get());
+                NativeGroup group = new NativeGroup(f.activity.get());
+                NativeIcon wifi = new NativeIcon(f.activity.get(), "wifi");
+                NativeIcon mobile = new NativeIcon(f.activity.get(), "mobile");
+                NativeIcon blockedVoice = new NativeIcon(f.activity.get(), "voice_effect");
+                TextView label = new TextView(f.activity.get());
+                Mirror mirror = new Mirror(f.activity.get(), f.icons);
+                panel.addView(label);
+                panel.addView(right);
+                panel.addView(mirror);
+                right.addView(group);
+                group.addView(mobile);
+                group.addView(wifi);
+                group.addView(blockedVoice);
+                f.root.addView(panel);
+                panel.layout(0, 0, 1000, 80);
+                label.layout(20, 0, 280, 40);
+                right.layout(500, 0, 900, 40);
+                group.layout(0, 0, 400, 40);
+                mobile.layout(240, 0, 280, 40);
+                wifi.layout(280, 0, 310, 40);
+                blockedVoice.layout(310, 0, 345, 40);
+                mirror.layout(500, 0, 900, 40);
+
+                var shade = new ShadeIconOrder(() -> StatusIconConfig.from(f.prefs), f.adapter, unused -> 1f,
+                        f.failures::add);
+                shade.group(group, new NativeIconPolicy(List.of(List.of(voice.slot)), true));
+                for (NativeIcon icon : List.of(wifi, mobile, blockedVoice))
+                    shade.icon(icon, icon.slot, NativeIcon.class.getMethod("isIconVisible"),
+                            NativeIcon.class.getMethod("isIconBlocked"));
+                shade.register(right, label, mirror, null, Mirror.class.getMethod("getMView"), controls, () -> false);
+                assertEquals(1f, f.adapter.alpha(voice), .01f);
+                int[] xy = new int[2];
+                f.wifi.getLocationOnScreen(xy);
+                float fromX = xy[0] + f.adapter.offset(f.wifi, 0);
+                wifi.getLocationOnScreen(xy);
+                float nativeX = xy[0];
+                right.getLocationOnScreen(xy);
+                float expectedPanelX = xy[0] + right.getWidth() - wifi.getWidth();
+
+                for (float fraction : new float[]{.15f, .3f, .8f, 1f, .6f}) {
+                    mirror.setAlpha(fraction == 1f ? 0f : 1f - fraction);
+                    right.setAlpha(fraction < .2f ? 0f : fraction);
+                    if (controls) shade.controlsFraction(mirror, fraction);
+                    else shade.notificationFraction(fraction);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    boolean overlap = fraction < 1f;
+                    assertEquals(overlap, shade.suppressed(wifi));
+                    assertFalse(shade.suppressed(mobile));
+                    assertEquals(ShadeIconOrder.interpolate(fromX, expectedPanelX, fraction),
+                            nativeX + shade.offset(wifi), .01f);
+                    assertNull(shade.offset(blockedVoice));
+                    var scope = shade.enterMirror(mirror);
+                    try {
+                        assertEquals(overlap, shade.suppressed(f.wifi));
+                        assertFalse(shade.suppressed(voice));
+                    } finally { shade.exitMirror(scope); }
+                }
+                assertTrue(shade.suppressed(f.wifi));
+                if (controls) shade.controlsFraction(mirror, 0f);
+                else shade.notificationFraction(0f);
+                assertFalse(shade.suppressed(f.wifi));
+                f.root.removeView(panel);
+            }
+            assertTrue(f.failures.isEmpty());
+        }
+    }
+
     @Test public void subpixelRoundingAtTheIconGroupEdgeKeepsDrawingInTheNativeRow() {
         assertFalse(ShadeIconOrder.outsideIconGroup(943.6f, 56f, 764.8f, 234f));
         assertFalse(ShadeIconOrder.outsideIconGroup(764.35f, 56f, 764.8f, 234f));

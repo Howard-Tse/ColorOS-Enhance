@@ -95,10 +95,11 @@ final class PluginClasses {
 
     static Method materialPath(NativeCameraCard.Lookup lookup, Class<?> tuple) throws ReflectiveOperationException {
         Method matched = null;
-        for (String helper : List.of("l", "k")) {
+        for (String helper : List.of("com.oplus.systemui.plugins.common.util.l", "com.oplus.systemui.plugins.common.util.k",
+                CapsulePluginContract.FLATTENED + "bg1")) {
             Method path;
             try {
-                path = Reflect.method(lookup.load("com.oplus.systemui.plugins.common.util." + helper),
+                path = Reflect.method(lookup.load(helper),
                         "a", void.class, android.graphics.Path.class, int.class, int.class, int.class, int.class, tuple);
             } catch (ClassNotFoundException | NoSuchMethodException absent) { continue; }
             if (!java.lang.reflect.Modifier.isStatic(path.getModifiers())) continue;

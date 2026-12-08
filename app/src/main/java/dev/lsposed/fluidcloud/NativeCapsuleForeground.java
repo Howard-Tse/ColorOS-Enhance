@@ -18,12 +18,16 @@ final class NativeCapsuleForeground {
                             java.util.List<XposedInterface.HookHandle> hooks) throws ReflectiveOperationException {
         this.enabled = enabled;
         String prefix = "com.oplus.systemui.plugins.";
-        boolean alternate = ColorOs16Plugin.capsule(Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer"));
+        Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        boolean alternate = ColorOs16Plugin.capsule(container);
+        boolean flattened = CapsulePluginContract.flattened(container);
         Class<?> entryType = Reflect.type(loader, alternate ? "x3.a" : prefix + "livealert.lib.EntryType");
         var binding = alternate ? null : NotificationPluginRepository.resolve(loader, entryType);
         Class<?> model = alternate ? Reflect.type(loader, "a5.i") : binding.wrapped();
         String filters = prefix + "seedling.data.interceptor.";
-        FrontFilter front = alternate ? new FrontFilter(Reflect.type(loader, "b5.a"), null)
+        Class<?> multiplex = flattened ? Reflect.type(loader, CapsulePluginContract.FLATTENED + "y7") : null;
+        FrontFilter front = flattened ? new FrontFilter(multiplex, Reflect.field(multiplex, "a", byte.class))
+                : alternate ? new FrontFilter(Reflect.type(loader, "b5.a"), null)
                 : FrontFilter.resolve(Reflect.type(loader, filters + "a"), Reflect.type(loader, filters + "b"),
                         Reflect.type(loader, filters + "c"));
         Method filter = Reflect.uniqueMethod(front.owner(), method -> method.getName().equals("a")
@@ -33,9 +37,9 @@ final class NativeCapsuleForeground {
         statusBar = java.util.Arrays.stream(entryType.getEnumConstants())
                 .filter(value -> value instanceof Enum<?> item && item.name().equals("ENTRY_STATUS_BAR"))
                 .findFirst().orElseThrow(() -> new NoSuchFieldException("Status-bar entry"));
-        Method entry = Reflect.method(model, "k", entryType);
+        Method entry = flattened ? Reflect.signature(model, entryType) : Reflect.method(model, "k", entryType);
         Field suppressed = Reflect.field(model, "e", boolean.class);
-        Method proceed = Reflect.method(filter.getParameterTypes()[1], alternate ? "c" : "g", boolean.class, model);
+        Method proceed = Reflect.method(filter.getParameterTypes()[1], flattened ? "f" : alternate ? "c" : "g", boolean.class, model);
         Class<?> repositoryType = alternate ? Reflect.type(loader, "a5.h") : binding.singleton().getType();
         repository = alternate ? Reflect.uniqueField(repositoryType,
                 field -> !Reflect.instance(field) && field.getType() == repositoryType) : binding.singleton();

@@ -36,6 +36,9 @@ final class NativeNotificationShadePaging {
     private final Method setAdapter, limit, transformer, current, scrollState, jump;
     private final Method count, selected, offset, replace, location, closeAdapter;
     private final Constructor<?> adapter, spacing;
+    private final boolean flattened;
+    private final NativePluginRecord nativeSpacing;
+    private final Field spacingGap;
     private final Map<ViewGroup, Host> hosts = new IdentityHashMap<>();
     private ExpandedRow expandedRow;
     private ExpandedActions expandedActions;
@@ -51,19 +54,33 @@ final class NativeNotificationShadePaging {
         pagerId = id(res, "id", "music_viewpager");
         dotsId = id(res, "id", "page_indicator");
         gap = res.getDimensionPixelSize(id(res, "dimen", "media_card_view_pager_item_spacing"));
+        Class<?> capsule = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        flattened = CapsulePluginContract.flattened(capsule);
         Class<?> pager = Reflect.type(loader, "androidx.viewpager2.widget.ViewPager2");
         Class<?> dots = Reflect.type(loader, "com.coui.appcompat.indicator.COUIPageIndicator");
         Class<?> nativeAdapter = Reflect.type(loader, "androidx.recyclerview.widget.RecyclerView$Adapter");
         setAdapter = Reflect.method(pager, "setAdapter", void.class, nativeAdapter);
         limit = Reflect.method(pager, "setOffscreenPageLimit", void.class, int.class);
         transformer = Reflect.uniqueMethod(pager, m -> m.getName().equals("setPageTransformer") && m.getParameterCount() == 1);
-        spacing = mediaTransformer(loader, transformer.getParameterTypes()[0]);
+        if (flattened) {
+            Class<?> spacingType = Reflect.type(loader, CapsulePluginContract.FLATTENED + "s90");
+            if (!transformer.getParameterTypes()[0].isAssignableFrom(spacingType))
+                throw new NoSuchMethodException("Native media page spacing");
+            spacingGap = Reflect.field(spacingType, "c", int.class);
+            nativeSpacing = NativePluginRecord.bind(spacingType, spacingGap);
+            spacing = null;
+        } else {
+            spacing = mediaTransformer(loader, transformer.getParameterTypes()[0]);
+            nativeSpacing = null;
+            spacingGap = null;
+        }
         current = Reflect.method(pager, "getCurrentItem", int.class);
         scrollState = Reflect.method(pager, "getScrollState", int.class);
-        jump = Reflect.method(pager, "c", void.class, int.class, boolean.class);
+        jump = Reflect.method(pager, flattened ? "d" : "c", void.class, int.class, boolean.class);
         count = Reflect.method(dots, "setDotsCount", void.class, int.class);
         selected = Reflect.method(dots, "setCurrentPosition", void.class, int.class);
-        offset = Reflect.method(dots, "a", void.class, float.class, int.class);
+        offset = flattened ? Reflect.method(dots, "a", void.class, int.class, float.class)
+                : Reflect.method(dots, "a", void.class, float.class, int.class);
         Class<?> bridge;
         try {
             String apk = system.getPackageManager().getApplicationInfo(BuildConfig.PUBLIC_APPLICATION_ID, 0).sourceDir;
@@ -91,7 +108,7 @@ final class NativeNotificationShadePaging {
         disallow = Reflect.field(swipeHelper.getReturnType(), "requestDisallowInterceptTouchEvent", boolean.class);
         var rowLayout = row.getDeclaredMethod("onLayout", boolean.class, int.class, int.class, int.class, int.class);
         var intercept = row.getDeclaredMethod("requestDisallowInterceptTouchEvent", boolean.class);
-        templates = new NativeNotificationPageTemplates(feature, loader);
+        templates = new NativeNotificationPageTemplates(feature, loader, flattened);
         try {
             for (String name : List.of("childNeedsClipping", "getCustomClipPath")) {
                 var clip = row.getDeclaredMethod(name, View.class);
@@ -118,7 +135,7 @@ final class NativeNotificationShadePaging {
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) { close(); throw failure; }
         try {
-            expandedRow = ExpandedRow.resolve(loader);
+            expandedRow = ExpandedRow.resolve(loader, flattened);
             hooks.add(feature.module.hook(expandedRow.layout()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 observeExpanded((FrameLayout) chain.getThisObject());
@@ -129,23 +146,44 @@ final class NativeNotificationShadePaging {
             feature.failure("Expanded notification group pager unavailable", unavailable);
         }
         if (expandedRow != null) try {
-            expandedActions = ExpandedActions.resolve(loader, expandedRow);
+            expandedActions = ExpandedActions.resolve(loader, expandedRow, flattened);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Expanded notification group native actions unavailable", unavailable);
         }
     }
 
-    private record ExpandedActions(Constructor<?> longPress, Constructor<?> click, Field item, Field owner,
+    private interface CardEvent {
+        Object create(Object item) throws ReflectiveOperationException;
+
+        static CardEvent bind(Class<?> event, Class<?> item, boolean flat) throws ReflectiveOperationException {
+            if (!flat) {
+                Constructor<?> constructor = event.getConstructor(item);
+                return constructor::newInstance;
+            }
+            Field itemField = Reflect.field(event, "V0", item);
+            NativePluginRecord allocate = NativePluginRecord.bind(event, itemField);
+            return row -> {
+                Object action = allocate.create();
+                itemField.set(action, row);
+                return action;
+            };
+        }
+    }
+
+    private record ExpandedActions(CardEvent longPress, CardEvent click, Field item, Field owner,
                                    Method blocked, Method dispatch) {
-        static ExpandedActions resolve(ClassLoader loader, ExpandedRow card) throws ReflectiveOperationException {
+        static ExpandedActions resolve(ClassLoader loader, ExpandedRow card, boolean flat) throws ReflectiveOperationException {
             String base = PLUGIN + ".seedling.card.ui.";
-            Class<?> hold = Reflect.type(loader, base + "model.e");
-            Class<?> tap = Reflect.type(loader, base + "model.c");
-            Field owner = Reflect.field(Reflect.type(loader, base + "view.CardContainer"), "b", Object.class);
+            String r8 = CapsulePluginContract.FLATTENED;
+            Class<?> hold = Reflect.type(loader, flat ? r8 + "lr" : base + "model.e");
+            Class<?> tap = Reflect.type(loader, flat ? r8 + "jr" : base + "model.c");
+            Field owner = Reflect.field(Reflect.type(loader, base + "view.CardContainer"),
+                    flat ? "c" : "b", Object.class);
             Method blocked = Reflect.method(card.item().getDeclaringClass(), "getBlockViewState", boolean.class);
             Class<?> model = card.item().getType();
-            return new ExpandedActions(hold.getConstructor(model), tap.getConstructor(model), card.item(), owner, blocked,
-                    Reflect.method(owner.getType(), "f", void.class, hold.getSuperclass()));
+            return new ExpandedActions(CardEvent.bind(hold, model, flat), CardEvent.bind(tap, model, flat),
+                    card.item(), owner, blocked, Reflect.method(owner.getType(), flat ? "t" : "f", void.class,
+                            hold.getSuperclass()));
         }
         boolean send(View row, boolean menu) throws ReflectiveOperationException {
             if (!(row.getParent() instanceof View list) || !owner.getDeclaringClass().isInstance(list)
@@ -153,19 +191,19 @@ final class NativeNotificationShadePaging {
             Object viewModel = Reflect.get(owner, list), rowItem = Reflect.get(item, row);
             if (viewModel == null || rowItem == null) return false;
             if (menu) row.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            Reflect.call(dispatch, viewModel, (menu ? longPress : click).newInstance(rowItem));
+            Reflect.call(dispatch, viewModel, (menu ? longPress : click).create(rowItem));
             return true;
         }
     }
 
     private record ExpandedRow(Method layout, Method content, Field item, Field key) {
-        static ExpandedRow resolve(ClassLoader loader) throws ReflectiveOperationException {
+        static ExpandedRow resolve(ClassLoader loader, boolean flat) throws ReflectiveOperationException {
             String base = PLUGIN + ".seedling.card.ui.";
             Class<?> card = Reflect.type(loader, base + "view.CardView");
-            Class<?> model = Reflect.type(loader, base + "model.o");
+            Class<?> model = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "os1" : base + "model.o");
             return new ExpandedRow(Reflect.method(card, "onLayout", void.class, boolean.class,
                     int.class, int.class, int.class, int.class),
-                    Reflect.method(card, "getContentView", View.class), Reflect.field(card, "h", model),
+                    Reflect.method(card, "getContentView", View.class), Reflect.field(card, flat ? "i" : "h", model),
                     Reflect.field(model, "a", String.class));
         }
     }
@@ -199,6 +237,13 @@ final class NativeNotificationShadePaging {
         if (value == 0) throw new Resources.NotFoundException(name);
         return value;
     }
+    private Object newSpacing() throws ReflectiveOperationException {
+        if (!flattened) return spacing.newInstance(gap, 1);
+        Object nativeTransformer = nativeSpacing.create();
+        spacingGap.setInt(nativeTransformer, gap);
+        return nativeTransformer;
+    }
+
     private static Constructor<?> mediaTransformer(ClassLoader loader, Class<?> contract) throws NoSuchMethodException {
         for (String owner : List.of("j1", "e1")) try {
             Class<?> section = Reflect.type(loader, PLUGIN + ".shared.template.section.media." + owner);
@@ -297,7 +342,7 @@ final class NativeNotificationShadePaging {
                     Reflect.call(setAdapter, pager, bridge);
                     Reflect.call(limit, pager, expanded ? 1 : 3);
                     pager.setClipChildren(false);
-                    Reflect.call(transformer, pager, spacing.newInstance(gap, 1));
+                    Reflect.call(transformer, pager, newSpacing());
                     dots.setVisibility(View.VISIBLE);
                 }
                 if (mount == null) {
@@ -445,7 +490,8 @@ final class NativeNotificationShadePaging {
                     else resize();
                 }
                 float fraction = at - (int) at;
-                Reflect.call(offset, dots, fraction, (int) at);
+                if (flattened) Reflect.call(offset, dots, (int) at, fraction);
+                else Reflect.call(offset, dots, fraction, (int) at);
                 View pages = pager.getChildAt(0);
                 float scale = mediaScale(fraction);
                 if (pages.getScaleX() != scale) {
