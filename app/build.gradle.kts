@@ -22,8 +22,8 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 89
-        versionName = "1.33.5"
+        versionCode = 90
+        versionName = "1.33.6"
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
         buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")
         manifestPlaceholders["publicApplicationId"] = publicApplicationId

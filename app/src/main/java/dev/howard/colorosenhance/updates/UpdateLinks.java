@@ -12,6 +12,7 @@ import dev.howard.colorosenhance.BuildConfig;
 public final class UpdateLinks {
     private static final String COOLAPK_FEEDBACK =
             "https://www.coolapk.com/feed/75414856?s=NDMxNjM3ZDNkMzUzMWc2YjExYTc5Y3oa1674";
+    private static final String QQ_GROUP = "https://qm.qq.com/q/I75BAhu9ak";
     private UpdateLinks() { }
     public static void check(Context context) {
         launch(context, new Intent().setComponent(new ComponentName(BuildConfig.PUBLIC_APPLICATION_ID,
@@ -19,6 +20,7 @@ public final class UpdateLinks {
     }
     public static void repository(Context context) { browser(context, ReleaseInfo.SOURCE_URL); }
     public static void coolapkFeedback(Context context) { browser(context, COOLAPK_FEEDBACK); }
+    public static void joinQqGroup(Context context) { browser(context, QQ_GROUP); }
     static void browser(Context context, String url) {
         launch(context, new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
     }

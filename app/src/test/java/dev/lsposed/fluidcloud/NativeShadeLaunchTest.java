@@ -3,12 +3,14 @@ package dev.lsposed.fluidcloud;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.SurfaceControl;
+import android.view.WindowManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -52,6 +54,25 @@ public class NativeShadeLaunchTest {
         layer.completions.removeFirst().run();
         assertEquals(List.of("layer","collapse","native-window-cleanup","native-remote-finish"),events);
         assertFalse(bridge.busy());
+    }
+    @Test public void flattenedPluginResolvesTheReadyAndFinishRolesAndSkipsTheNavigationTarget() throws Exception {
+        var contract=NativeShadeLaunch.resolveFromLauncher(RelocatedLauncher.class,TypedTarget.class,RemoteFinish.class,
+                method->switch(method.getName()){
+                    case "dispatch" -> Set.of(RelocatedLauncher.class.getDeclaredField("handler"));
+                    case "complete" -> Set.of(RelocatedListener.class.getDeclaredField("remote"));
+                    default -> Set.of();
+                });
+        assertEquals("dispatch",contract.ready().getName());
+        assertEquals("complete",contract.finished().getName());
+        var data=new RelocatedData(() -> root);
+        assertSame(data.application,contract.applicationTarget(data));
+        var relocated=new NativeShadeLaunch(contract,new Handler(Looper.getMainLooper()),layer,()->events.add("collapse"),errors::add);
+        assertTrue(relocated.begin(root,shade,()->valid));
+        assertSame(data.source,relocated.ready(data));
+        assertFalse(relocated.finishSurface(data.navigation.value,()->fail("Ignored target")));
+        assertTrue(relocated.finish(data.listener,()->events.add("native-finish")));
+        assertEquals(List.of("layer","collapse","native-finish"),events);
+        assertTrue(errors.isEmpty());
     }
     @Test public void unrelatedNativeAnimationCannotAdoptOurPanelOrCompleteOurLaunch(){
         bridge.begin(root,shade,()->valid);Data other=new Data(new FrameLayout(root.getContext()));
@@ -134,4 +155,30 @@ public class NativeShadeLaunchTest {
     public static class Callback{public void b(){}}
     public static class Target{final SurfaceControl value=org.robolectric.shadow.api.Shadow.newInstanceOf(SurfaceControl.class);public SurfaceControl getLeash(){return value;}}
     public static class Data{public final Controller a;public final Target b=new Target();public final Callback g=new Callback();Data(ViewGroup root){a=new Controller(root);}}
+    public static class RelocatedLauncher {
+        Handler handler;
+        RelocatedData pending;
+        public void dispatch(RelocatedData data) { }
+        public void reset(RelocatedData data) { }
+        public void release(SurfaceControl leash,boolean cancelled) { }
+    }
+    public interface RelocatedSource { ViewGroup rootView(); }
+    public interface RemoteFinish { void onAnimationFinished(); }
+    public static class RelocatedListener {
+        RemoteFinish remote;
+        public void started() { }
+        public void complete() { }
+    }
+    public static class TypedTarget extends Target {
+        private final int windowType;
+        TypedTarget(int windowType) { this.windowType=windowType; }
+        public int getWindowType(){return windowType;}
+    }
+    public static class RelocatedData {
+        public final TypedTarget navigation=new TypedTarget(NativeShadeLaunch.TYPE_NAVIGATION_BAR);
+        public final TypedTarget application=new TypedTarget(WindowManager.LayoutParams.TYPE_APPLICATION);
+        public final RelocatedListener listener=new RelocatedListener();
+        public final RelocatedSource source;
+        RelocatedData(RelocatedSource source) { this.source=source; }
+    }
 }

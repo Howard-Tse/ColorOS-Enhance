@@ -1,7 +1,9 @@
 package dev.lsposed.fluidcloud;
 
 import android.app.Application;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -13,6 +15,26 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, application = Application.class)
 public class MediaWaveViewWidthTest {
+    @Test public void theFirstCapsuleMeasureIncludesTheCustomWidthBeforeTheDrawableLoads() {
+        var context = RuntimeEnvironment.getApplication();
+        var capsule = new FrameLayout(context);
+        capsule.setPadding(6, 0, 6, 0);
+        var view = new ImageView(context);
+        capsule.addView(view, new FrameLayout.LayoutParams(32, 20));
+        var width = new MediaWaveViewWidth(view);
+        int atMost = View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.AT_MOST);
+
+        assertNull(view.getDrawable());
+        width.apply(80);
+        capsule.measure(atMost, atMost);
+        assertEquals(92, capsule.getMeasuredWidth());
+        assertNull(view.getDrawable());
+
+        width.restore();
+        capsule.measure(atMost, atMost);
+        assertEquals(44, capsule.getMeasuredWidth());
+    }
+
     @Test public void aNativeTrackRebindReappliesTheSameCustomWidthAndRestoresTheLatestStockWidth() {
         var view = new ImageView(RuntimeEnvironment.getApplication());
         view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);

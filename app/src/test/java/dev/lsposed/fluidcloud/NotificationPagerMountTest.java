@@ -55,6 +55,21 @@ public class NotificationPagerMountTest {
         assertTrue(NotificationPagerMount.settled(1, 1, 0));
     }
 
+    @Test public void detachingAPagerRetainsTheHeightChosenByTheNativeLayoutAfterRotation() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var original = new FrameLayout(ctx);
+        row.addView(original, new FrameLayout.LayoutParams(-1, 120));
+        original.layout(0, 0, 500, 120);
+        var mount = new NotificationPagerMount(row, original, new FrameLayout(ctx), new ArrayList<>());
+        mount.present(280);
+        original.setLayoutParams(new FrameLayout.LayoutParams(-1, 184));
+        mount.present(220);
+        mount.remove();
+        assertEquals(184, original.getLayoutParams().height);
+        assertEquals(View.VISIBLE, original.getVisibility());
+    }
+
     @Test public void heightFollowsActualPageFractionInBothDirectionsWithoutGuessingMissingSizes() {
         assertEquals(120, NotificationPagerMount.between(120, 0, 0));
         assertEquals(160, NotificationPagerMount.between(120, 280, .25f));

@@ -13,6 +13,8 @@ import java.util.function.Consumer;
 final class NotificationLockscreenPolicy {
     private final Method locked, hidden, redaction, currentUser, userId;
     private final Field manager;
+    private final Field showNotifications, allowNotifications;
+    private final Method allowPrivateNotifications;
     private final NotificationCloneProfiles cloneProfiles;
     private Object provider;
     private final NotificationCloudFeature feature;
@@ -27,6 +29,16 @@ final class NotificationLockscreenPolicy {
         manager = Reflect.field(type, "lockscreenUserManager", Object.class);
         currentUser = Reflect.method(users, "getCurrentUserId", int.class);
         userId = Reflect.method(UserHandle.class, "getIdentifier", int.class);
+        Field show = null, allow = null;
+        Method privateContent = null;
+        try {
+            show = Reflect.field(users, "mShowLockscreenNotifications", boolean.class);
+            allow = Reflect.field(users, "mKeyguardAllowingNotifications", boolean.class);
+            privateContent = Reflect.method(users, "userAllowsPrivateNotificationsInPublic", boolean.class, int.class);
+        } catch (ReflectiveOperationException unavailable) { /* The system retains the original lockscreen alerts. */ }
+        showNotifications = show;
+        allowNotifications = allow;
+        allowPrivateNotifications = privateContent;
         NotificationCloneProfiles profiles = null;
         try { profiles = new NotificationCloneProfiles(users, currentUser, userId); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
@@ -84,6 +96,20 @@ final class NotificationLockscreenPolicy {
             return Boolean.FALSE.equals(privacy) || Integer.valueOf(0).equals(privacy);
         } catch (RuntimeException | LinkageError unavailable) {
             return false;
+        }
+    }
+
+    Boolean alertPrivateContentAllowed() {
+        if (provider == null || showNotifications == null || allowNotifications == null) return null;
+        try {
+            if (!Boolean.TRUE.equals(Reflect.call(locked, provider))) return null;
+            Object users = Reflect.get(manager, provider);
+            if (users == null || !showNotifications.getBoolean(users) || !allowNotifications.getBoolean(users)
+                    || !Reflect.call(userId, android.os.Process.myUserHandle()).equals(Reflect.call(currentUser, users))) return null;
+            return allowPrivateNotifications != null && Boolean.TRUE.equals(Reflect.call(allowPrivateNotifications,
+                    users, Reflect.call(currentUser, users)));
+        } catch (IllegalAccessException | RuntimeException | LinkageError unavailable) {
+            return null;
         }
     }
 

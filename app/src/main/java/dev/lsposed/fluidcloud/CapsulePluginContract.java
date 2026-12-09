@@ -64,7 +64,17 @@ record CapsulePluginContract(Field state, Field key, Field owner, Method bind) {
     }
 
     static Field instanceField(Class<?> owner, Class<?> type) throws NoSuchFieldException {
-        return Reflect.uniqueField(owner, field -> Reflect.instance(field) && field.getType() == type);
+        // Fields in flattened plugin classes belong to the concrete owner. A framework
+        // superclass can independently declare the same type (for example View's Rect).
+        Field match = null;
+        for (Field field : owner.getDeclaredFields()) {
+            if (field.isSynthetic() || !Reflect.instance(field) || field.getType() != type) continue;
+            if (match != null) throw new NoSuchFieldException("Ambiguous declared field in " + owner.getName());
+            match = field;
+        }
+        if (match == null) throw new NoSuchFieldException("No matching declared field in " + owner.getName());
+        match.setAccessible(true);
+        return match;
     }
 
     private static boolean hasState(Class<?> type, Class<?> state) {

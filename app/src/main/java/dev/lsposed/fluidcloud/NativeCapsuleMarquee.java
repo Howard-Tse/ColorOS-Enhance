@@ -10,6 +10,7 @@ import android.text.StaticLayout;
 import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.text.method.SingleLineTransformationMethod;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,7 +29,8 @@ final class NativeCapsuleMarquee {
     // Canvas. Only replace the standard TextView draw of plugin text components.
     private static final ClassValue<Boolean> standardDraw = new ClassValue<>() {
         @Override protected Boolean computeValue(Class<?> type) {
-            if (!type.getName().startsWith("com.oplus.systemui.plugins.shared.")) return false;
+            if (type != TextView.class && !type.getName().startsWith("com.oplus.systemui.plugins.")
+                    && !type.getName().equals("androidx.appcompat.widget.AppCompatTextView")) return false;
             for (Class<?> current = type; current != TextView.class; current = current.getSuperclass()) {
                 try {
                     current.getDeclaredMethod("onDraw", Canvas.class);
@@ -194,14 +196,15 @@ final class NativeCapsuleMarquee {
                     && includePad == textView.getIncludeFontPadding() && paint.equalsForTextMeasurement(textView.getPaint())) return;
             stop();
             label = TextUtils.stringOrSpannedString(text);
+            CharSequence fullLine = SingleLineTransformationMethod.getInstance().getTransformation(label, textView);
             viewport = width;
             rtl = rtlText;
             includePad = textView.getIncludeFontPadding();
             paint.set(textView.getPaint());
             layout = null;
-            float naturalWidth = Layout.getDesiredWidth(label, paint);
+            float naturalWidth = Layout.getDesiredWidth(fullLine, paint);
             if (!(naturalWidth > viewport + 1) || naturalWidth > 65_536) return;
-            layout = StaticLayout.Builder.obtain(label, 0, label.length(), paint, (int) Math.ceil(naturalWidth) + 1)
+            layout = StaticLayout.Builder.obtain(fullLine, 0, fullLine.length(), paint, (int) Math.ceil(naturalWidth) + 1)
                     .setTextDirection(rtl ? TextDirectionHeuristics.RTL : TextDirectionHeuristics.LTR)
                     .setIncludePad(includePad).setMaxLines(1).build();
             distance = layout.getLineWidth(0) - viewport;

@@ -7,7 +7,7 @@ public final class NotificationSettingsOptions {
     public record Option(String section, String key, String title, String summary, List<String> labels, List<String> values) {
         public boolean available(NotificationCloudRules rules) {
             return switch (key) {
-                case "lockCards" -> rules.retainOnLock();
+                case "lockCards", "keepAlertsOnLock" -> rules.retainOnLock();
                 case "suppressOriginalBanner" -> rules.original() == NotificationCloudRules.Original.KEEP;
                 default -> true;
             };
@@ -34,9 +34,10 @@ public final class NotificationSettingsOptions {
             mode("ongoing", "持续／进度通知"), mode("ordinary", "普通通知"), mode("silent", "静默通知"), mode("calls", "第三方标准通话通知"),
             choice("原通知处理", "original", "转换成功后的原通知", "保留原通知", "收纳到“已转为流体云”", "隐藏显示，保留系统记录"),
             flag("原通知处理", "suppressOriginalBanner", "禁止原通知横幅", "选择「保留原通知」时可用。成功转为流体云后，仍在通知中心保留原通知。"),
-            flag("原通知处理", "keepAlerts", "保留通知响铃和震动", "开启时跟随系统渠道及勿扰设置。关闭仅影响参与转换的系统通知提醒。关闭后首次加载需要系统框架作用域和重启手机。"),
+            flag("原通知处理", "keepAlerts", "解锁时保留通知响铃和震动", "开启时跟随系统渠道及勿扰设置。关闭仅影响参与转换的系统通知提醒。关闭后首次加载需要系统框架作用域和重启手机。"),
             flag("原通知处理", "shadeCards", "在通知中心显示流体云卡片", "为通知中心额外构建和更新一份卡片，频繁更新时会增加 SystemUI 负载。原通知仍按上面的方式处理。"),
             flag("原通知处理", "retainOnLock", "锁屏时保留通知转流体云", "锁屏时继续转换系统允许完整显示的通知，并沿用原通知的收纳或隐藏设置。关闭后，锁屏时恢复原通知。"),
+            flag("原通知处理", "keepAlertsOnLock", "锁屏时保留通知响铃和震动", "默认开启，跟随系统通知渠道及勿扰设置。关闭后，允许在锁屏完整转换的通知可静音。首次使用静音需启用系统框架作用域并重启手机。"),
             flag("原通知处理", "lockCards", "锁屏时显示通知流体云卡片", "原通知可在锁屏完整展示时，卡片会保留在锁屏通知列表，直到被清除或原通知结束。"),
             choice("胶囊外观", "capsuleText", "胶囊右侧内容", "通知内容", "应用名称"),
             choice("卡片与交互", "style", "卡片样式", "自动适配", "玻璃卡片", "紧凑消息", "进度卡片（有进度时）"),
@@ -52,7 +53,7 @@ public final class NotificationSettingsOptions {
             case "groupApps" -> r.groupApps(); case "directOpen" -> r.directOpen(); case "floating" -> r.floating();
             case "capsuleText" -> r.capsuleText(); case "afterOpen" -> r.afterOpen(); case "keepAlerts" -> r.keepAlerts();
             case "suppressOriginalBanner" -> r.suppressOriginalBanner();
-            case "shadeCards" -> r.shadeCards();
+            case "shadeCards" -> r.shadeCards(); case "keepAlertsOnLock" -> r.keepAlertsOnLock();
             case "swipeDismiss" -> r.swipeDismiss();
             case "history" -> r.history();
             case "retainOnLock" -> r.retainOnLock(); case "lockCards" -> r.lockCards();

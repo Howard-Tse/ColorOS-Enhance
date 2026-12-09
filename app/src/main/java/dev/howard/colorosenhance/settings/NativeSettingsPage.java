@@ -149,6 +149,9 @@ final class NativeSettingsPage {
             Object repository=jump(about,"github_repository","GitHub 仓库",()->dev.howard.colorosenhance.updates.UpdateLinks.repository(context));
             host.call(repository,"setSummary","源码、使用说明与问题反馈");
             jump(about,"coolapk_feedback","酷安反馈",()->dev.howard.colorosenhance.updates.UpdateLinks.coolapkFeedback(context));
+            Object qqGroup = jump(about, "qq_group", "QQ 交流群",
+                    () -> dev.howard.colorosenhance.updates.UpdateLinks.joinQqGroup(context));
+            host.call(qqGroup, "setSummary", "模块交流与问题反馈");
         } else {
             SettingsCatalog.Group group=SettingsCatalog.find(route,context);
             if(group==null) throw new IllegalArgumentException("Unknown page");

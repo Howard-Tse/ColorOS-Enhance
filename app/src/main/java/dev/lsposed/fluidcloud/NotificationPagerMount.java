@@ -16,7 +16,8 @@ final class NotificationPagerMount {
     private final FrameLayout row;
     private final View original, pages;
     private final List<View> translated;
-    private final int originalHeight, originalVisibility;
+    private int originalHeight, displayedHeight;
+    private final int originalVisibility;
     private boolean showing;
 
     NotificationPagerMount(FrameLayout row, View original, View pages, List<View> translated) {
@@ -37,8 +38,11 @@ final class NotificationPagerMount {
 
     void present(int height) {
         if (height <= 0 || original.getParent() != row || pages.getParent() != row) return;
+        int currentHeight = original.getLayoutParams().height;
+        if (showing && currentHeight != displayedHeight) originalHeight = currentHeight;
         setHeight(original, height);
         setHeight(pages, height);
+        displayedHeight = height;
         if (!showing) {
             showing = true;
             original.setVisibility(View.INVISIBLE);
@@ -48,8 +52,8 @@ final class NotificationPagerMount {
 
     void remove() {
         translated.remove(pages);
-        if (showing) {
-            setHeight(original, originalHeight);
+        if (showing && original.getParent() == row) {
+            if (original.getLayoutParams().height == displayedHeight) setHeight(original, originalHeight);
             original.setVisibility(originalVisibility);
         }
         if (pages.getParent() == row) row.removeView(pages);
@@ -84,7 +88,6 @@ final class NotificationPagerMount {
         Expanded(View row, View original) {
             this.row = row;
             this.original = original;
-            rows.put(row, new WeakReference<>(this));
         }
 
         static Expanded find(View row, View body) {
@@ -93,7 +96,10 @@ final class NotificationPagerMount {
             return placement != null && placement.original == body ? placement : null;
         }
 
-        void mount(ViewGroup pages) { shell = pages; }
+        void mount(ViewGroup pages) {
+            shell = pages;
+            rows.put(row, new WeakReference<>(this));
+        }
         boolean owns(View view) { return shell == view; }
         boolean showing() { return shell != null && shell.getVisibility() == View.VISIBLE; }
         void matchBody() {

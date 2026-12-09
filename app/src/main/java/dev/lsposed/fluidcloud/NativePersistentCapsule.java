@@ -34,6 +34,11 @@ final class NativePersistentCapsule implements ComponentCallbacks {
     private final Method desiredHeight, blankWidth;
     private final int userId;
     private Context context;
+    private Context callbacksContext;
+    private int orientation;
+    private final View.OnLayoutChangeListener configurationLayout =
+            (view, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                    onConfigurationChanged(view.getResources().getConfiguration());
     private Object listener, model;
     private Content content;
     private ViewGroup container;
@@ -117,14 +122,20 @@ final class NativePersistentCapsule implements ComponentCallbacks {
         return key;
     }
 
-    void bind(View root) {
+    void bind(View root, Context hostContext) {
         ViewGroup host = findContainer(root);
         if (host == null) return;
-        container = host;
         if (context == null) {
             context = host.getContext();
-            context.registerComponentCallbacks(this);
+            // Some plugin view contexts do not have an attached application.
+            callbacksContext = hostContext.getApplicationContext();
+            if (callbacksContext != null) callbacksContext.registerComponentCallbacks(this);
             module.report(POINT, DiagnosticPoint.State.READY);
+        }
+        if (container != host) {
+            if (container != null) container.removeOnLayoutChangeListener(configurationLayout);
+            container = host;
+            if (callbacksContext == null) host.addOnLayoutChangeListener(configurationLayout);
         }
         refresh();
     }
@@ -150,12 +161,15 @@ final class NativePersistentCapsule implements ComponentCallbacks {
         if (context != null && !failed && !main.hasCallbacks(update)) main.post(update);
     }
 
-    @Override public void onConfigurationChanged(Configuration configuration) { refresh(); }
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        if (orientation != configuration.orientation) refresh();
+    }
     @Override public void onLowMemory() { }
 
     private void publish() {
         var options = module.config.persistentCapsule();
-        boolean landscape = context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        orientation = container.getResources().getConfiguration().orientation;
+        boolean landscape = orientation == Configuration.ORIENTATION_LANDSCAPE;
         boolean show = options.showsIn(landscape);
         if (content != null) content.requestLayout();
         if (published == show) return;
@@ -193,8 +207,10 @@ final class NativePersistentCapsule implements ComponentCallbacks {
 
     void close() {
         main.removeCallbacks(update);
-        if (context != null) context.unregisterComponentCallbacks(this);
+        if (callbacksContext != null) callbacksContext.unregisterComponentCallbacks(this);
+        if (container != null) container.removeOnLayoutChangeListener(configurationLayout);
         withdraw();
+        callbacksContext = null;
         context = null;
         container = null;
     }

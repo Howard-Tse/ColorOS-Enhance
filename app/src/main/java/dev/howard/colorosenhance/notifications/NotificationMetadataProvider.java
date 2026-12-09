@@ -45,6 +45,8 @@ public final class NotificationMetadataProvider extends ContentProvider {
             Bundle state = new Bundle();
             if (extras != null && extras.getBinder("renderer") != null) {
                 state.putBinder("renderer", extras.getBinder("renderer"));
+                state.putBoolean("lockscreen", extras.getBoolean("lockscreen"));
+                state.putBoolean("allow_private", extras.getBoolean("allow_private"));
                 state.putParcelableArrayList("clone_users", extras.getParcelableArrayList("clone_users", UserHandle.class));
                 state.putIntArray("clone_serials", extras.getIntArray("clone_serials"));
             }

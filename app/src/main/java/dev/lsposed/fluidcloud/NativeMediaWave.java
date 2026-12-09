@@ -43,6 +43,7 @@ final class NativeMediaWave implements AutoCloseable {
     private final ArrayList<XposedInterface.HookHandle> hooks=new ArrayList<>();
     private XposedInterface.HookHandle drawHook;
     private final WeakHashMap<ImageView,String> models=new WeakHashMap<>();
+    private final WeakHashMap<ImageView,MediaWaveViewWidth> widths = new WeakHashMap<>();
     private final WeakHashMap<ImageView,NativeMediaWaveIdentity.Presentation> presentations = new WeakHashMap<>();
     private final WeakHashMap<View,WeakReference<ImageView>> covers = new WeakHashMap<>();
     private final WeakHashMap<Resources,Map<String,MediaWaveStyle>> assets=new WeakHashMap<>();
@@ -103,24 +104,34 @@ final class NativeMediaWave implements AutoCloseable {
     void install(){
         try{
             hooks.add(module.hook(json).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                Object result=chain.proceed();
-                if(chain.getThisObject() instanceof ImageView view){
-                    boolean previous=models.containsKey(view);
-                    String value=(String)chain.getArg(0);
-                    if(value!=null && value.length()<=262144 && assetStyle(view,value)!=null){models.put(view,value);rememberRoot(view);}
-                    else models.remove(view);
-                    // The same ImageView may receive a new composition without replacing its
-                    // Drawable. Keep ownership until the new model has been identified.
-                    if (enabled && (previous || models.containsKey(view))) {
-                        prepareWidth(view);
-                        feature.changed();
-                    }
+                if (!(chain.getThisObject() instanceof ImageView view)) return chain.proceed();
+                boolean previous = models.containsKey(view);
+                String value = (String) chain.getArg(0);
+                boolean wave = value != null && value.length() <= 262144 && assetStyle(view, value) != null;
+                if (wave) {
+                    models.put(view, value);
+                    rememberRoot(view);
+                    // The native size animator can measure before asynchronous Lottie loading finishes.
+                    prepareWidth(view);
+                } else if (previous) {
+                    forgetModel(view);
                 }
+                Object result = chain.proceed();
+                if (enabled && (previous || wave)) feature.changed();
                 return result;
             }));
             hooks.add(module.hook(image).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();
-                if(chain.getThisObject() instanceof ImageView view)loaded(view);
+                if (chain.getThisObject() instanceof ImageView view) {
+                    Drawable current = view.getDrawable();
+                    // The native binder temporarily clears the image while loading the next wave.
+                    if (current != null && current != Reflect.get(lottie, view)) {
+                        if (models.containsKey(view)) {
+                            forgetModel(view);
+                            if (enabled) feature.changed();
+                        }
+                    } else loaded(view);
+                }
                 return result;
             }));
             if(completed!=null)hooks.add(module.hook(completed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
@@ -172,7 +183,7 @@ final class NativeMediaWave implements AutoCloseable {
                 return result;
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            // The bound view's layout listener also works on alternate template contracts.
+            // Exact JSON loading and capsule measurement also cover alternate binders.
         }
     }
     private NativeMediaWaveIdentity installIdentity(ClassLoader loader, Class<?> model) {
@@ -197,27 +208,47 @@ final class NativeMediaWave implements AutoCloseable {
             Method measure = Reflect.method(capsule, "onMeasure", void.class, int.class, int.class);
             if (measure.getDeclaringClass() != capsule) return;
             hooks.add(module.hook(measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (enabled && (feature.canPrepare() || !active.isEmpty()) && chain.getThisObject() instanceof View view) {
-                    // The unfold animator captures the native measured width. Its first
-                    // target must already include the waveform width even if the view
-                    // has not drawn or resumed audio since leaving the foreground app.
-                    for (ImageView model : new ArrayList<>(models.keySet()))
-                        if (containingCapsule(model) == view) prepareWidth(model);
-                }
+                if (chain.getThisObject() instanceof View view) prepareMeasuredWidth(view);
                 return chain.proceed();
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            // Exact-model bind and the layout listener remain available.
+            // Exact-model loading and rebind remain available.
         }
     }
 
+    void prepareMeasuredWidth(View root) {
+        if (!enabled) return;
+        // Both the native capsule and direct template probes can pick the
+        // destination width before the waveform's first draw.
+        for (ImageView model : new ArrayList<>(models.keySet()))
+            for (View view = model; view != null; view = view.getParent() instanceof View parent ? parent : null) {
+                if (view != root) continue;
+                prepareWidth(model);
+                break;
+            }
+    }
+
     private void prepareWidth(ImageView view) {
-        if (containingCapsule(view) == null) return;
-        Drawable drawable = view.getDrawable();
-        if (drawable == null || !matches(view, drawable)) return;
-        Binding binding = active.get(drawable);
-        if (binding == null && canDraw(view)) binding = bind(view, drawable);
-        if (binding != null && binding.view == view) binding.applyWidth();
+        if (!enabled || !models.containsKey(view) || containingCapsule(view) == null) return;
+        var look = feature.appearance();
+        float density = view.getResources().getDisplayMetrics().density;
+        float bars = look.count() * look.widthTenths() * (look.spring() ? 1.145f : 1f);
+        float gaps = (look.count() - 1) * look.gapTenths();
+        int desired = Math.max(1, Math.round(density * Math.min(96, 4 + (bars + gaps) / 10)));
+        var width = widths.computeIfAbsent(view, MediaWaveViewWidth::new);
+        if (width.needsUpdate(desired)) {
+            width.apply(desired);
+            if (android.util.Log.isLoggable("COSMediaWave", android.util.Log.DEBUG))
+                android.util.Log.d("COSMediaWave", "Reserved waveform width=" + desired
+                        + " drawableReady=" + (view.getDrawable() != null && view.getDrawable() == Reflect.get(lottie, view)));
+        }
+    }
+
+    private void forgetModel(ImageView view) {
+        models.remove(view);
+        restoreView(view);
+        var width = widths.remove(view);
+        if (width != null) width.restore();
     }
 
     void enabled(boolean value){
@@ -270,7 +301,11 @@ final class NativeMediaWave implements AutoCloseable {
             });
         }else{
             visibilityWake.clear();
-            try{restore();}finally{if(drawHook!=null){drawHook.unhook();drawHook=null;}}
+            try {
+                restore();
+                for (var width : widths.values()) width.restore();
+                widths.clear();
+            } finally {if(drawHook!=null){drawHook.unhook();drawHook=null;}}
         }
     }
     ArrayList<ImageView> visible(){
@@ -368,19 +403,19 @@ final class NativeMediaWave implements AutoCloseable {
         for(Binding binding:new ArrayList<>(active.values()))if(!capsule(binding.view)
                 || !matches(binding.view,binding.original))restoreView(binding.view);
         for(ImageView view:new ArrayList<>(models.keySet())){
-            if(!capsule(view) || !canDraw(view) || assetStyle(view,models.get(view))==null)continue;
+            if(!capsule(view))continue;
+            prepareWidth(view);
+            if(!canDraw(view) || assetStyle(view,models.get(view))==null)continue;
             Drawable original=view.getDrawable();
             // A composition must have finished loading; never replace an image or fallback drawable.
             if(original==null || original!=Reflect.get(lottie,view) || !(original instanceof Animatable animation))continue;
             Binding existing = active.get(original);
             if (existing != null && existing.view == view) {
                 if (owns(view)) tail.forget(view);
-                existing.applyWidth();
             }
             else {
                 Binding binding = bind(view, original);
                 if (binding == null) continue;
-                binding.applyWidth();
                 view.invalidate();
                 feature.pixels(view);
             }
@@ -395,11 +430,10 @@ final class NativeMediaWave implements AutoCloseable {
         restoreView(view, false);
         MediaWaveStyle style=assetStyle(view,models.get(view));
         Binding binding=new Binding(view,drawable,animation.isRunning(),style);active.put(drawable,binding);
-        binding.resize();
         Reflect.call(pause,drawable);return binding;
     }
     void reconfigure() {
-        for (Binding binding : active.values()) binding.resize();
+        for (ImageView view : new ArrayList<>(models.keySet())) prepareWidth(view);
         invalidate();
     }
     void invalidate(){
@@ -429,7 +463,6 @@ final class NativeMediaWave implements AutoCloseable {
         if(forgetTail)tail.forget(view);
         for(var entry:new ArrayList<>(active.entrySet()))if(entry.getValue().view==view){
             Binding binding=entry.getValue();active.remove(entry.getKey());
-            binding.restoreWidth();
             if(view.isAttachedToWindow() && view.getDrawable()==binding.original){
                 if(binding.wasRunning && feature.resumeOem() && binding.original instanceof Animatable animation)animation.start();
                 view.invalidate();feature.pixels(view);
@@ -454,11 +487,10 @@ final class NativeMediaWave implements AutoCloseable {
         }
         return known.get(json);
     }
-    private final class Binding implements View.OnLayoutChangeListener {
+    private final class Binding {
         final ImageView view;final Drawable original;final MediaWaveStyle style;
         boolean wasRunning;
         final float maximumHeight;
-        private final MediaWaveViewWidth width;
         private final MediaWaveLevels rest;
         private Bitmap artwork;
         private String displayedPlayer, retiredPlayer;
@@ -468,48 +500,12 @@ final class NativeMediaWave implements AutoCloseable {
         private final Rect artworkBounds = new Rect();
         private float artworkSide;
         private final Matrix artworkTransform = new Matrix();
-        private boolean resizeQueued;
         Binding(ImageView view,Drawable original,boolean running,MediaWaveStyle style){
             this.view=view;this.original=original;wasRunning=running;this.style=style;
-            width = new MediaWaveViewWidth(view);
             rest = MediaWaveLevels.silent(feature.appearance().count());
-            view.addOnLayoutChangeListener(this);
             float highest = 0;
             for (var bar : style.bars()) highest = Math.max(highest, bar.max());
             maximumHeight = highest;
-        }
-
-        @Override public void onLayoutChange(View v, int left, int top, int right, int bottom,
-                int oldLeft, int oldTop, int oldRight, int oldBottom) {
-            resize();
-        }
-
-        void resize() {
-            if (resizeQueued || !width.needsUpdate(desiredWidth())) return;
-            resizeQueued = true;
-            view.post(() -> {
-                resizeQueued = false;
-                if (active.get(original) != this || !matches(view, original)) return;
-                applyWidth();
-            });
-        }
-
-        private int desiredWidth() {
-            var look = feature.appearance();
-            float density = view.getResources().getDisplayMetrics().density;
-            float bars = look.count() * look.widthTenths() * (look.spring() ? 1.145f : 1f);
-            float gaps = (look.count() - 1) * look.gapTenths();
-            return Math.max(1, Math.round(density * Math.min(96, 4 + (bars + gaps) / 10)));
-        }
-
-        void applyWidth() {
-            int desired = desiredWidth();
-            if (width.needsUpdate(desired)) width.apply(desired);
-        }
-
-        void restoreWidth() {
-            view.removeOnLayoutChangeListener(this);
-            width.restore();
         }
 
         void draw(Canvas canvas,Drawable drawable){

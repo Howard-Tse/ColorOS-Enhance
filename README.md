@@ -16,7 +16,7 @@
 
 模块包含系统私有接口适配，不同机型、主题及系统更新后的效果可能不同。本项目不是 OPPO 或 OnePlus 官方产品。
 
-下载与反馈：[Release 下载](https://github.com/Howard-Tse/ColorOS-Enhance/releases) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.howard_tse.colorosenhance) · [GitHub Issues](https://github.com/Howard-Tse/ColorOS-Enhance/issues)。提交前请阅读[问题反馈规则](#问题反馈)。
+下载与反馈：[Release 下载](https://github.com/Howard-Tse/ColorOS-Enhance/releases) · [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.howard_tse.colorosenhance) · [GitHub Issues](https://github.com/Howard-Tse/ColorOS-Enhance/issues) · [QQ 交流群](https://qm.qq.com/q/I75BAhu9ak)。提交前请阅读[问题反馈规则](#问题反馈)。
 
 ## 功能
 
@@ -101,6 +101,8 @@ Debug 与正式 Release 签名不同。自行构建的 APK 不能用来直接覆
 
 ## 适配与验证
 
+1.33.6 预发布版补充 ColorOS 17.0.2.301 上从下拉面板点流体云卡片打开应用的动画，并修正小横条在浅滑回撤及面板收起时的显隐。
+
 1.33.5 预发布版补充部分 ColorOS 17.0.2.301 固件的流体云兼容，包含状态栏解绑、通知转换、媒体卡片和摄像头区域动画。不同机型仍需实测。
 
 「模块状态 → 安全模式」可查看系统界面和系统桌面的崩溃保护状态。对应进程在 2 分钟内连续崩溃 3 次时，模块会在该作用域的下次启动时暂停功能。可选择「下次启动时重试」，随后重载该作用域。诊断 ZIP 可记录崩溃及暂停原因。
@@ -118,6 +120,8 @@ Debug 与正式 Release 签名不同。自行构建的 APK 不能用来直接覆
 1.29.2 针对摄像头区域展开时自动弹出卡片的顶部定位增加补正，1.31.1 进一步修正首次尺寸准备和轮廓材质。耳机、低电量等即现卡片在原厂状态机稳定前可能不响应收起手势，目前保留这项系统限制。版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 问题反馈
+
+可加入 QQ 交流群讨论模块使用和反馈问题。1.33.6 预发布版可在「管理 → 关于」打开加群邀请。[加入 QQ 交流群](https://qm.qq.com/q/I75BAhu9ak)
 
 提交前请搜索已有 Issue。同一问题已有记录时，请在原 Issue 补充。每个新 Issue 聚焦一个问题。功能建议请说明使用场景和期望行为。
 

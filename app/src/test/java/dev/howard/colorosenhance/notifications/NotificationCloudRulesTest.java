@@ -23,7 +23,7 @@ public class NotificationCloudRulesTest {
                 NotificationCloudRules.Original.COLLECT, NotificationCloudRules.Style.AUTO, true, false, false,
                 Map.of("test.app", NotificationCloudRules.Mode.EXPAND, "test.app/quiet", NotificationCloudRules.Mode.NATIVE,
                         "other.app", NotificationCloudRules.Mode.EXPAND), Map.of(), NotificationCloudRules.CapsuleText.CONTENT,
-                NotificationCloudRules.AfterOpen.KEEP, true, false, false, false, Map.of(), true, false, false);
+                NotificationCloudRules.AfterOpen.KEEP, true, false, false, false, Map.of(), true, false, false, true);
         assertEquals(NotificationCloudRules.Mode.EXPAND, rules.mode("test.app", "news", NotificationCloudRules.Kind.SILENT));
         assertEquals(NotificationCloudRules.Mode.NATIVE, rules.mode("test.app", "quiet", NotificationCloudRules.Kind.ORDINARY));
         assertEquals(NotificationCloudRules.Mode.NATIVE, rules.mode("other.app", "news", NotificationCloudRules.Kind.ORDINARY));
@@ -50,6 +50,25 @@ public class NotificationCloudRulesTest {
         assertTrue(option.available(rules));
         assertTrue(NotificationCloudRules.parse(rules.encode()).lockCards());
         assertFalse(rules.shadeCards());
+    }
+
+    @Test public void lockscreenSoundAndVibrationStayIndependentOfUnlockedSettings() throws Exception {
+        var saved = new org.json.JSONObject(NotificationCloudRules.DEFAULT.with("keepAlerts", false).encode());
+        saved.remove("keepAlertsOnLock");
+        var legacy = NotificationCloudRules.parse(saved.toString());
+        assertTrue(legacy.keepAlertsOnLock());
+        assertTrue(legacy.muteAlerts(false));
+        assertFalse(legacy.muteAlerts(true));
+
+        var option = NotificationSettingsOptions.ALL.stream().filter(row -> row.key().equals("keepAlertsOnLock"))
+                .findFirst().orElseThrow();
+        assertFalse(option.available(legacy));
+        var locked = option.change(legacy.with("retainOnLock", true).with("keepAlerts", true), 0)
+                .editApp("test.app", true, false, null, Map.of());
+        assertFalse(locked.muteAlerts(false));
+        assertTrue(locked.muteAlerts(true));
+        assertFalse(locked.with("retainOnLock", false).muteAlerts(true));
+        assertEquals(locked, NotificationCloudRules.parse(locked.encode()));
     }
 
     @Test public void expandedSwipeDismissDefaultsOnAndCanBeDisabledWithoutDisablingGrouping() throws Exception {

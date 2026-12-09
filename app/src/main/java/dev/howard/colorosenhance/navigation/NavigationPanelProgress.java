@@ -3,6 +3,7 @@ package dev.howard.colorosenhance.navigation;
 import android.util.Log;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedInterface.HookHandle;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
@@ -37,6 +38,26 @@ final class NavigationPanelProgress {
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             module.log(Log.DEBUG, "COSNavigation", "Control center progress unavailable", unavailable);
+        }
+        installCollapse(module, loader, hooks, listener, false);
+        installCollapse(module, loader, hooks, listener, true);
+    }
+
+    private static void installCollapse(NavigationFollowModule module, ClassLoader loader,
+                                        ArrayList<HookHandle> hooks, Listener listener, boolean controls) {
+        try {
+            Class<?> window = Class.forName("com.android.systemui.shade.NotificationShadeWindowControllerImpl",
+                    false, loader);
+            Method visible = method(window, controls ? "setQSPanelVisible" : "setPanelVisible",
+                    void.class, boolean.class);
+            hooks.add(module.hook(visible).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                // Back and other immediate dismissals can skip the last expansion callback.
+                if (Boolean.FALSE.equals(chain.getArg(0))) listener.changed(controls, 0f);
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Panel window close signal unavailable", unavailable);
         }
     }
 }

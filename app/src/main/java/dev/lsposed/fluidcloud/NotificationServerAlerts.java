@@ -23,9 +23,10 @@ import java.util.HashMap;
 
 /** Scope muting to the native sound/vibration getters inside one eligible attention dispatch. */
 final class NotificationServerAlerts {
-    private record Renderer(IBinder token, Map<UserHandle, Integer> clones) { }
+    private record Renderer(IBinder token, Map<UserHandle, Integer> clones, boolean lockscreen, boolean allowPrivate) { }
     private final ThreadLocal<Object> quiet = new ThreadLocal<>();
     private final Method sbn, importance, channel;
+    private final Method visibilityOverride, sensitiveContent, channelVisibility;
     private volatile Context context;
     private volatile Renderer renderer;
     private volatile NotificationCloudRules rules = NotificationCloudRules.DEFAULT;
@@ -41,6 +42,15 @@ final class NotificationServerAlerts {
         sbn = Reflect.method(record, "getSbn", StatusBarNotification.class);
         importance = Reflect.method(record, "getImportance", int.class);
         channel = Reflect.method(record, "getChannel", NotificationChannel.class);
+        Method visibility = null, sensitive = null, lockscreenChannel = null;
+        try {
+            visibility = Reflect.method(record, "getPackageVisibilityOverride", int.class);
+            sensitive = Reflect.method(record, "hasSensitiveContent", boolean.class);
+            lockscreenChannel = Reflect.method(NotificationChannel.class, "getLockscreenVisibility", int.class);
+        } catch (ReflectiveOperationException unavailable) { /* Keep original alerts on unsupported lock screens. */ }
+        visibilityOverride = visibility;
+        sensitiveContent = sensitive;
+        channelVisibility = lockscreenChannel;
         var sound = Reflect.method(record, "getSound", Uri.class);
         var vibration = Reflect.method(record, "getVibration", VibrationEffect.class);
         var contextField = Reflect.field(type, "mContext", Context.class);
@@ -78,7 +88,7 @@ final class NotificationServerAlerts {
     void update(Map<String, ?> values) {
         NotificationCloudRules next = NotificationCloudRules.from(values);
         rules = next;
-        boolean desired = !next.keepAlerts() && Boolean.TRUE.equals(values.get("enabled"))
+        boolean desired = (next.muteAlerts(false) || next.muteAlerts(true)) && Boolean.TRUE.equals(values.get("enabled"))
                 && Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
         if (enabled == desired) return;
         enabled = desired;
@@ -122,7 +132,8 @@ final class NotificationServerAlerts {
             if (clones != null && serials != null && clones.size() == serials.length)
                 for (int i = 0; i < serials.length; i++) if (serials[i] >= 0) profiles.put(clones.get(i), serials[i]);
             renderer = token != null && token.isBinderAlive()
-                    ? new Renderer(token, Map.copyOf(profiles)) : null;
+                    ? new Renderer(token, Map.copyOf(profiles), result.getBoolean("lockscreen"),
+                            result.getBoolean("allow_private")) : null;
         } catch (RuntimeException unavailable) { renderer = null; }
     }
 
@@ -131,14 +142,27 @@ final class NotificationServerAlerts {
         if (!enabled || context == null || state == null || !state.token().isBinderAlive()) return false;
         PowerManager power = context.getSystemService(PowerManager.class);
         KeyguardManager lock = context.getSystemService(KeyguardManager.class);
-        if (power == null || !power.isInteractive() || lock == null || lock.isKeyguardLocked()) return false;
+        if (power == null || lock == null) return false;
+        boolean locked = lock.isKeyguardLocked();
+        NotificationCloudRules policy = rules;
+        if (locked != state.lockscreen() || !policy.muteAlerts(locked) || !locked && !power.isInteractive()) return false;
         StatusBarNotification original = (StatusBarNotification) Reflect.call(sbn, item);
         if (original == null || Notification.CATEGORY_CALL.equals(original.getNotification().category)) return false;
         NotificationChannel rowChannel = (NotificationChannel) Reflect.call(channel, item);
         int channelImportance = rowChannel == null ? android.app.NotificationManager.IMPORTANCE_UNSPECIFIED : rowChannel.getImportance();
+        if (locked && !visibleOnLock(item, original, rowChannel, state)) return false;
         int serial = state.clones().getOrDefault(original.getUser(), NotificationCloudRules.MAIN_APP);
         boolean acceptedUser = android.os.Process.myUserHandle().equals(original.getUser()) || serial >= 0;
         return NotificationCloudPolicy.evaluate(original, acceptedUser, serial,
-                (int) Reflect.call(importance, item), channelImportance, false, rules) != NotificationCloudRules.Mode.NATIVE;
+                (int) Reflect.call(importance, item), channelImportance, false, policy) != NotificationCloudRules.Mode.NATIVE;
+    }
+
+    private boolean visibleOnLock(Object record, StatusBarNotification source, NotificationChannel rowChannel, Renderer state) {
+        if (visibilityOverride == null || sensitiveContent == null || channelVisibility == null || rowChannel == null
+                || !android.os.Process.myUserHandle().equals(source.getUser())
+                || !Boolean.FALSE.equals(Reflect.call(sensitiveContent, record))) return false;
+        return NotificationCloudPolicy.mayMuteWhileLocked(source.getNotification().visibility,
+                (int) Reflect.call(visibilityOverride, record), (int) Reflect.call(channelVisibility, rowChannel),
+                state.allowPrivate());
     }
 }

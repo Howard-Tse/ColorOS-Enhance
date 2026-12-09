@@ -5,6 +5,18 @@ import android.app.NotificationManager;
 import android.service.notification.StatusBarNotification;
 
 public final class NotificationCloudPolicy {
+    private static final int VISIBILITY_NO_OVERRIDE = -1000;
+
+    public static boolean mayMuteWhileLocked(int original, int appOverride, int channelOverride, boolean allowPrivate) {
+        // A private/secret channel or app override may be redacted regardless of the original notification.
+        return (original == Notification.VISIBILITY_PUBLIC || original == Notification.VISIBILITY_PRIVATE && allowPrivate)
+                && publicOrUnspecified(appOverride) && publicOrUnspecified(channelOverride);
+    }
+
+    private static boolean publicOrUnspecified(int visibility) {
+        return visibility == Notification.VISIBILITY_PUBLIC || visibility == VISIBILITY_NO_OVERRIDE;
+    }
+
     public static NotificationCloudRules.Mode evaluate(StatusBarNotification sbn, boolean acceptedUser, int importance,
             int channelImportance, boolean suspended, NotificationCloudRules rules) {
         return evaluate(sbn, acceptedUser, NotificationCloudRules.MAIN_APP, importance, channelImportance, suspended, rules);

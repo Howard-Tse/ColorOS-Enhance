@@ -2626,7 +2626,7 @@ final class NativeNavigationLaunch {
                 try {
                     snapshotExclusions.unregister(layer);
                 } finally {
-                    layer.release();
+                    releaseCardLayer(layer);
                 }
             }
         };
@@ -2655,7 +2655,12 @@ final class NativeNavigationLaunch {
         try (var t = new SurfaceControl.Transaction()) {
             if (layer.isValid()) t.reparent(layer, null).apply();
         } catch (RuntimeException | LinkageError error) { report(error); }
-        finally { layer.release(); }
+        finally { releaseCardLayer(layer); }
+    }
+
+    private void releaseCardLayer(SurfaceControl layer) {
+        if (geometry == null) layer.release();
+        else geometry.releaseLayer(layer);
     }
 
     private void report(Throwable error) {

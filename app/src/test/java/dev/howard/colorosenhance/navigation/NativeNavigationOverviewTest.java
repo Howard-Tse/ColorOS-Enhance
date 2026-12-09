@@ -104,6 +104,53 @@ public class NativeNavigationOverviewTest {
         assertTrue(overview.isRestingHandleVisible());
     }
 
+    @Test public void shallowSwipeReturnKeepsTheHandleDuringStaleLauncherFocusAndOverviewFlags() {
+        for (boolean hideHome : new boolean[]{true, false}) {
+            var overview = overview(hideHome);
+            var recents = new Binder();
+            assertTrue(overview.startNativeRecents(recents, overview.nextTransitionOrder(), true, Float.NaN));
+            ReflectionHelpers.setField(overview, "atHome", true);
+            ReflectionHelpers.setField(overview, "overviewRequested", true);
+            overview.launcherOverviewSettled(true);
+
+            overview.finishOriginalAppReturn(recents);
+            overview.finishNativeRecents(recents);
+            overview.launcherOverviewSettled(true);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+            assertTrue(overview.isRestingHandleVisible());
+
+            assertTrue(overview.startNativeRecents(new Binder(), overview.nextTransitionOrder(), true, Float.NaN));
+            overview.launcherOverviewTarget(true);
+            overview.launcherOverviewSettled(true);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+            assertFalse(overview.isRestingHandleVisible());
+        }
+    }
+
+    @Test public void samplingMayResumeBeforeTheAppGestureFinishesWithoutHidingTheHandle() {
+        var overview = overview();
+        var gesture = new Binder();
+        assertTrue(overview.startNativeRecents(gesture, overview.nextTransitionOrder(), true, Float.NaN));
+        ReflectionHelpers.setField(overview, "atHome", true);
+        ReflectionHelpers.setField(overview, "carriedByApp", false);
+        ReflectionHelpers.callInstanceMethod(overview, "updateIdleAlpha");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+        assertTrue(overview.isRestingHandleVisible());
+
+        overview.finishOriginalAppReturn(gesture);
+        overview.finishNativeRecents(gesture);
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void supersededShallowSwipeReturnCannotRevealTheHandleOverHome() {
+        var overview = overview();
+        var gesture = new Binder();
+        assertTrue(overview.startNativeRecents(gesture, overview.nextTransitionOrder(), true, Float.NaN));
+        assertTrue(commitHome(overview, new Binder(), overview.nextTransitionOrder()));
+        overview.finishOriginalAppReturn(gesture);
+        assertFalse(overview.isRestingHandleVisible());
+    }
+
     @Test public void openingReversalReturnsToTheAppWithoutAHomeCommit() {
         var overview = overview();
         var preview = new Binder();

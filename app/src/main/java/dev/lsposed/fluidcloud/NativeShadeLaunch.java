@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.view.Choreographer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.ArrayList;
@@ -18,7 +19,10 @@ import java.util.IdentityHashMap;
 /** Keeps native card business/animation, adding only the QS launch layer and completion. */
 final class NativeShadeLaunch {
     private static final String PREFIX="com.oplus.systemui.plugins.seedling.common.transition.";
+    private static final String WRAPPER="com.oplus.wrapper.";
+    static final int TYPE_NAVIGATION_BAR=2019; // Framework-only WindowManager.LayoutParams constant.
     interface Lookup{Class<?> load(String name)throws ClassNotFoundException;}
+    interface FieldReferences{Set<Field> read(Method method)throws ReflectiveOperationException;}
     interface Layer{
         Object anchor(View shade);
         void raise(SurfaceControl application,Object anchor);
@@ -27,8 +31,7 @@ final class NativeShadeLaunch {
         default void afterDismiss(Object anchor,Runnable committed){committed.run();}
     }
     final Method ready,finished,windowFinished;
-    private final Field controller,target,callback;
-    private final Method sourceRoot,leash;
+    private final Contract contract;
     private final Handler main;
     private final Layer layer;
     private final Runnable dismiss;
@@ -51,32 +54,104 @@ final class NativeShadeLaunch {
         this(name->Reflect.type(plugin,name),main,new SurfaceLayer(system),dismiss,failed);
     }
     NativeShadeLaunch(Lookup lookup,Handler main,Layer layer,Runnable dismiss,Consumer<Throwable> failed)throws ReflectiveOperationException{
-        Class<?> animation=lookup.load("com.oplus.wrapper.view.RemoteAnimationTarget");
-        Class<?> data=lookup.load(PREFIX+"w"),owner=lookup.load(PREFIX+"r"),source=lookup.load(PREFIX+"e"),end=lookup.load(PREFIX+"c");
-        if(!PluginClasses.has(owner,void.class,SurfaceControl.class,boolean.class)){
-            Class<?> anchor=lookup.load(NativeCameraCard.VIEWS+"CardView");
-            owner=PluginClasses.of(anchor).unique(PREFIX,type->PluginClasses.has(type,void.class,SurfaceControl.class,boolean.class)
-                    && java.util.Arrays.stream(type.getDeclaredFields()).anyMatch(field->field.getType()==Handler.class));
-            data=Reflect.uniqueField(owner,field->Reflect.instance(field)
-                    && field.getType().getName().startsWith(PREFIX)
-                    && java.util.Arrays.stream(field.getType().getDeclaredFields()).anyMatch(member->member.getType()==animation)).getType();
-        }
-        ready=readyMethod(owner,data);finished=Reflect.method(end,"b",void.class);
-        windowFinished=Reflect.signature(owner,void.class,SurfaceControl.class,boolean.class);
-        controller=Reflect.field(data,"a",source);target=Reflect.field(data,"b",animation);callback=Reflect.field(data,"g",end);
-        sourceRoot=Reflect.method(source,"e",ViewGroup.class);leash=Reflect.method(animation,"getLeash",SurfaceControl.class);
+        this(resolve(lookup),main,layer,dismiss,failed);
+    }
+    NativeShadeLaunch(Contract contract,Handler main,Layer layer,Runnable dismiss,Consumer<Throwable> failed){
+        this.contract=contract;
+        ready=contract.ready();finished=contract.finished();windowFinished=contract.windowFinished();
         this.main=main;this.layer=layer;this.dismiss=dismiss;this.failed=failed;
     }
-    private static Method readyMethod(Class<?> owner,Class<?> data)throws ReflectiveOperationException{
+    record Contract(Method ready,Method finished,Method windowFinished,Field controller,List<Field> targets,
+                    Field callback,Method sourceRoot,Method leash,Method windowType){
+        Object applicationTarget(Object data){
+            Object application=null;
+            for(Field field:targets){
+                Object candidate=Reflect.get(field,data);
+                if(candidate==null || windowType!=null
+                        && (int)Reflect.call(windowType,candidate)==TYPE_NAVIGATION_BAR)continue;
+                if(application!=null)throw new IllegalStateException("Ambiguous card application target");
+                application=candidate;
+            }
+            return application;
+        }
+    }
+    private static Contract resolve(Lookup lookup)throws ReflectiveOperationException{
+        Class<?> animation=lookup.load(WRAPPER+"view.RemoteAnimationTarget");
+        Method leash=Reflect.method(animation,"getLeash",SurfaceControl.class);
+        try{
+            Class<?> owner=lookup.load(PREFIX+"r"),data=lookup.load(PREFIX+"w");
+            Class<?> source=lookup.load(PREFIX+"e"),end=lookup.load(PREFIX+"c");
+            return new Contract(readyMethod(owner,data,DexFieldUse::fields),Reflect.method(end,"b",void.class),
+                    Reflect.signature(owner,void.class,SurfaceControl.class,boolean.class),Reflect.field(data,"a",source),
+                    List.of(Reflect.field(data,"b",animation)),Reflect.field(data,"g",end),
+                    Reflect.method(source,"e",ViewGroup.class),leash,null);
+        }catch(ReflectiveOperationException oldContract){
+            try{
+                Class<?> runner=lookup.load(PREFIX+"RemoteAnimationRunnerCompat$1");
+                Method merge=Reflect.method(runner,"mergeAnimation",void.class,android.os.IBinder.class,
+                        lookup.load(WRAPPER+"window.TransitionInfo"),SurfaceControl.Transaction.class,
+                        android.os.IBinder.class,lookup.load(WRAPPER+"window.IRemoteTransitionFinishedCallback"));
+                // The native merge adapter holds a reference to the launcher clearing the window leash.
+                Class<?> owner=null;
+                for(Field member:DexFieldUse.fields(merge)){
+                    Class<?> candidate=member.getDeclaringClass();
+                    String name=candidate.getName();
+                    if(!name.startsWith(CapsulePluginContract.FLATTENED) && !name.startsWith(PREFIX))continue;
+                    if(!PluginClasses.has(candidate,void.class,SurfaceControl.class,boolean.class))continue;
+                    if(owner!=null && owner!=candidate)throw new NoSuchMethodException("Ambiguous card launcher");
+                    owner=candidate;
+                }
+                if(owner==null)throw new NoSuchMethodException("Card launcher absent from native merge adapter");
+                return resolveFromLauncher(owner,animation,lookup.load(WRAPPER+"view.IRemoteAnimationFinishedCallback"),
+                        DexFieldUse::fields);
+            }catch(ReflectiveOperationException updatedContract){
+                updatedContract.addSuppressed(oldContract);
+                throw updatedContract;
+            }
+        }
+    }
+    static Contract resolveFromLauncher(Class<?> owner,Class<?> animation,Class<?> remoteFinish,
+                                        FieldReferences references)throws ReflectiveOperationException{
+        CapsulePluginContract.instanceField(owner,Handler.class);
+        Class<?> data=Reflect.uniqueField(owner,field->Reflect.instance(field)
+                && java.util.Arrays.stream(field.getType().getDeclaredFields())
+                        .anyMatch(member->Reflect.instance(member) && member.getType()==animation)).getType();
+        Field controller=Reflect.uniqueField(data,field->Reflect.instance(field) && field.getType().isInterface()
+                && PluginClasses.has(field.getType(),ViewGroup.class));
+        Field callback=Reflect.uniqueField(data,field->Reflect.instance(field)
+                && java.util.Arrays.stream(field.getType().getDeclaredFields())
+                        .anyMatch(member->Reflect.instance(member) && member.getType()==remoteFinish));
+        List<Field> targets=new ArrayList<>();
+        for(Field field:data.getDeclaredFields())if(Reflect.instance(field) && field.getType()==animation){
+            field.setAccessible(true);targets.add(field);
+        }
+        if(targets.size()!=2)throw new NoSuchFieldException("Native card application and navigation targets");
+        Method finished=null;
+        for(Method method:callback.getType().getDeclaredMethods()){
+            if(Modifier.isStatic(method.getModifiers()) || method.getReturnType()!=void.class || method.getParameterCount()!=0)
+                continue;
+            if(references.read(method).stream().noneMatch(field->field.getDeclaringClass()==callback.getType()
+                    && Reflect.instance(field) && field.getType()==remoteFinish))continue;
+            if(finished!=null)throw new NoSuchMethodException("Ambiguous native card finish callback");
+            finished=method;
+        }
+        if(finished==null)throw new NoSuchMethodException("Native card finish callback");
+        finished.setAccessible(true);
+        return new Contract(readyMethod(owner,data,references),finished,
+                Reflect.signature(owner,void.class,SurfaceControl.class,boolean.class),controller,List.copyOf(targets),callback,
+                Reflect.signature(controller.getType(),ViewGroup.class),Reflect.method(animation,"getLeash",SurfaceControl.class),
+                Reflect.method(animation,"getWindowType",int.class));
+    }
+    private static Method readyMethod(Class<?> owner,Class<?> data,FieldReferences references)throws ReflectiveOperationException{
         try{return Reflect.signature(owner,void.class,data);}
         catch(NoSuchMethodException ambiguous){
             Method found=null;
             for(Method method:owner.getDeclaredMethods()){
-                if(java.lang.reflect.Modifier.isStatic(method.getModifiers()) || method.getReturnType()!=void.class
+                if(Modifier.isStatic(method.getModifiers()) || method.getReturnType()!=void.class
                         || !java.util.Arrays.equals(method.getParameterTypes(),new Class<?>[]{data}))continue;
                 // The ready callback cancels the launch timeout; the same-signature
                 // reset method only clears data. Resolve by that dependency once.
-                boolean timeoutOwner=DexFieldUse.fields(method).stream().anyMatch(field->field.getDeclaringClass()==owner
+                boolean timeoutOwner=references.read(method).stream().anyMatch(field->field.getDeclaringClass()==owner
                         && field.getType()==Handler.class && Reflect.instance(field));
                 if(timeoutOwner){if(found!=null)throw ambiguous;found=method;}
             }
@@ -93,13 +168,16 @@ final class NativeShadeLaunch {
     }
     Object ready(Object data){
         Pending current=pending;if(current==null || current.completing || current.callback!=null || data==null)return null;
-        Object source=Reflect.get(controller,data);
-        if(Reflect.call(sourceRoot,source)!=current.root)return null;
+        Object source=Reflect.get(contract.controller(),data);
+        if(source==null || Reflect.call(contract.sourceRoot(),source)!=current.root)return null;
         if(!current.valid.getAsBoolean()){cancel();return null;}
         try{
-            SurfaceControl application=(SurfaceControl)Reflect.call(leash,Reflect.get(target,data));
+            Object activation=contract.applicationTarget(data);
+            Object finishedCallback=Reflect.get(contract.callback(),data);
+            if(activation==null || finishedCallback==null)throw new IllegalStateException("Native card launch target unavailable");
+            SurfaceControl application=(SurfaceControl)Reflect.call(contract.leash(),activation);
             // Native QS uses this relative layer before the application becomes visible.
-            layer.raise(application,current.anchor);current.application=application;current.controller=source;current.callback=Reflect.get(callback,data);
+            layer.raise(application,current.anchor);current.application=application;current.controller=source;current.callback=finishedCallback;
             trace("application layer raised above shade before native animation");
             main.removeCallbacks(timeout);main.postDelayed(timeout,3000);
             return source;

@@ -1,6 +1,7 @@
 package dev.lsposed.fluidcloud;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.view.LayoutInflater;
@@ -275,7 +276,7 @@ final class NativeNotificationShadePaging {
             hosts.put(row, host);
             row.addOnAttachStateChangeListener(host);
         }
-        if (host.page == page && host.mount != null) return;
+        if (host.page == page && host.mount != null && !host.configurationChanged()) return;
         if (expanded) host.pendingPage = page;
         else host.page = page;
         host.schedule();
@@ -308,6 +309,7 @@ final class NativeNotificationShadePaging {
         NotificationShadePages.Page page, pendingPage;
         ViewGroup shell, pager;
         View dots;
+        Configuration configuration;
         Object prototype, bridge;
         List<String> keys = List.of();
         boolean queued, resizeQueued, disposed, failed, changing;
@@ -317,6 +319,9 @@ final class NativeNotificationShadePaging {
             expandedGeometry = expanded ? new NotificationPagerMount.Expanded(row, body) : null;
         }
         boolean active() { return !failed && !disposed && mount != null && shell != null && shell.isShown(); }
+        boolean configurationChanged() {
+            return configuration != null && !configuration.equals(body.getResources().getConfiguration());
+        }
         void schedule() {
             if (queued || disposed || failed) return;
             queued = true; body.post(syncTask);
@@ -325,14 +330,20 @@ final class NativeNotificationShadePaging {
         void sync() {
             queued = false;
             if (disposed || failed || !body.isAttachedToWindow()) return;
-            if (expanded && pager != null && (int) Reflect.call(scrollState, pager) != 0) return;
+            boolean recreate = configurationChanged();
+            if (!recreate && expanded && pager != null && (int) Reflect.call(scrollState, pager) != 0) return;
             if (pendingPage != null) { page = pendingPage; pendingPage = null; }
             changing = true;
             try {
+                if (recreate) {
+                    unmount();
+                    keys = List.of();
+                }
                 if (shell == null) {
                     var wrappers = expanded ? cloud.expandedWrappers(page.rowKey()) : cloud.shadeWrappers(page.rowKey());
                     prototype = templates.prototype(wrappers, body);
                     if (prototype == null) return;
+                    configuration = new Configuration(body.getResources().getConfiguration());
                     shell = (ViewGroup) LayoutInflater.from(plugin).inflate(layout, body, false);
                     pager = shell.findViewById(pagerId);
                     dots = shell.findViewById(dotsId);
@@ -537,6 +548,8 @@ final class NativeNotificationShadePaging {
         }
         void unmount() {
             row.removeCallbacks(resizeTask);
+            body.removeCallbacks(commitTask);
+            resizeQueued = false;
             if (expandedGeometry != null) {
                 row.getViewTreeObserver().removeOnPreDrawListener(mirror);
                 expandedGeometry.close();
@@ -549,6 +562,8 @@ final class NativeNotificationShadePaging {
             for (FrameLayout host : List.copyOf(cells.keySet())) release(host);
             if (mount != null) { mount.remove(); mount = null; }
             shell = null;
+            pager = null;
+            configuration = null;
         }
         void close() {
             if (disposed) return;

@@ -107,6 +107,7 @@ final class NativeNavigationOverview {
     private NativeNavigationLockscreen lockscreenWindow;
     private IBinder homeHandoff;
     private boolean appHandoff;
+    private boolean returningToOriginalApp;
     private volatile IBinder nativeRecentsFromApp;
     private long nativeRecentsOrder;
     private float carriedAppTone = Float.NaN;
@@ -327,10 +328,9 @@ final class NativeNavigationOverview {
                         return chain.proceed();
                     boolean entersFloat = finishing && requestedFinish && floatingFinish != null
                             && floatingFinish.entersFloatingWindow(owner);
-                    if (returning && !entersFloat && finishState.returnsToOriginalApp(owner))
-                        ui.post(() -> preserveReturningAppTone(token));
-                    if (!home && !overview && !homeMayCancel && !mayDetachEarly) return chain.proceed();
-                    if (homeMayCancel && !overview && !entersFloat) {
+                    boolean originalApp = returning && !entersFloat && finishState.returnsToOriginalApp(owner);
+                    if (!originalApp && !home && !overview && !homeMayCancel && !mayDetachEarly) return chain.proceed();
+                    if (!originalApp && homeMayCancel && !overview && !entersFloat) {
                         ui.post(() -> finishRecentsWithoutHome(token, toLauncher));
                         return chain.proceed();
                     }
@@ -353,6 +353,12 @@ final class NativeNavigationOverview {
                             if (caller == null || caller == Looper.myLooper()) resume.run();
                             else new Handler(caller).post(resume);
                         };
+                        if (originalApp) {
+                            // Prepare the glyph before Shell can finish and release the app's carrier.
+                            try { finishOriginalAppReturn(token); }
+                            finally { restore.run(); }
+                            return;
+                        }
                         if (!finishing && hideHome.getAsBoolean() && !locked && token.equals(nativeRecentsFromApp)) {
                             // The Overview flags can appear mid-gesture even when the user reverses back into the app.
                             traceHandoff("held early detach");
@@ -495,11 +501,8 @@ final class NativeNavigationOverview {
             ui.postDelayed(releaseDesktopDeparture, APP_START_GRACE_MS);
         } else if (home) clearDesktopDeparture();
         atHome = home;
-        if (!home && appHandoff) {
-            // An app focus callback can be followed by a stale Launcher focus during the same restore.
-            ui.removeCallbacks(expireAppHandoff);
-            ui.postDelayed(expireAppHandoff, FOCUS_STABLE_MS);
-        }
+        if (!home && appHandoff && (!returningToOriginalApp || isNativeNavigationRestored()))
+            settleAppHandoff();
         if (home && !carriedByApp) confirmHomeFocus();
         updateIdleAlpha();
     }
@@ -1127,7 +1130,8 @@ final class NativeNavigationOverview {
 
     private boolean overviewOwnsRestingHandle() {
         var selection = overviewSelection;
-        return inOverview() && (selection == null || !matchesAppFocus(focusedWindow, selection.taskId, selection.activity));
+        return !returningToOriginalApp && inOverview()
+                && (selection == null || !matchesAppFocus(focusedWindow, selection.taskId, selection.activity));
     }
 
     private boolean hidesRestingOverview() {
@@ -1243,6 +1247,7 @@ final class NativeNavigationOverview {
         invalidateAppearance();
         if (launch != null) launch.navigationSurfaceRestored();
         if (quickSwitchBottom != null) quickSwitchBottom.nativeRestored();
+        if (returningToOriginalApp && !atHome) settleAppHandoff();
         if (phase == Phase.WAITING_FOR_RESTORE) {
             ui.removeCallbacks(reveal);
             finishRestore();
@@ -1278,8 +1283,9 @@ final class NativeNavigationOverview {
                 }
             } else launch.cacheQuickSwitchFrame();
         }
+        if (!optimizeTransitions.getAsBoolean() && returningToOriginalApp) clearAppHandoff();
         if (!hideHome.getAsBoolean()) {
-            clearAppHandoff();
+            if (!returningToOriginalApp) clearAppHandoff();
             sleepingFromHiddenHome = false;
             unlocking = false;
             unlockTransition = null;
@@ -1295,10 +1301,12 @@ final class NativeNavigationOverview {
     }
 
     private float idleAlpha() {
-        boolean carryingFromApp = carriedByApp && nativeRecentsFromApp != null;
+        // Luma sampling can resume while Launcher still temporarily owns focus and
+        // the gesture's finish has yet to be applied.
+        boolean recentsFromApp = nativeRecentsFromApp != null && !supersededByHome(nativeRecentsOrder);
         boolean hideDesktop = hideHome.getAsBoolean();
         boolean hidden = externalOpening != null || NavigationHandleVisibility.hideAtRest(
-                hideDesktop && !carryingFromApp && !appHandoff && (atHome || desktopDeparture),
+                hideDesktop && !recentsFromApp && !appHandoff && (atHome || desktopDeparture),
                 hideDesktop && (homeHandoff != null || overviewReturningHome), overviewOwnsRestingHandle(),
                 enabled.getAsBoolean() && iosStyle.getAsBoolean(), carriedByApp, targetAlpha == 0f);
         float panel = hideControlCenter.getAsBoolean() ? 0f : panelAlpha();
@@ -1377,6 +1385,7 @@ final class NativeNavigationOverview {
 
     boolean startNativeRecents(IBinder token, long order, boolean fromApp, float tone, boolean tracksCommit) {
         if (supersededByHome(order)) return false;
+        if (returningToOriginalApp) clearAppHandoff();
         nativeRestoreGeneration++;
         waitingNativeRestore = nativeRestoreDrawPending = false;
         nativeCarrierToken = tracksCommit ? token : null;
@@ -1507,6 +1516,28 @@ final class NativeNavigationOverview {
                 && !supersededByHome(nativeRecentsOrder) && !supersededByOverview(nativeRecentsOrder)) prepareAppHandoff();
     }
 
+    void finishOriginalAppReturn(IBinder token) {
+        if (!token.equals(nativeRecentsFromApp) || locked || unlocking
+                || homeHandoff != null || overviewReturningHome || supersededByHome(nativeRecentsOrder)
+                || launchOrder > nativeRecentsOrder || launching
+                || overviewGestureTarget && overviewGestureOrder > nativeRecentsOrder) {
+            traceHandoff("skipped stale original-app finish");
+            return;
+        }
+        if (pendingHomeDetach != null && token.equals(pendingHomeDetach.token)) takeHomeDetach();
+        // Shell has decided to return to the original app. Temporary Launcher
+        // focus and Overview flags no longer own the bar while its surface returns.
+        launcherOverviewVisible = false;
+        returningToOriginalApp = true;
+        activateAppHandoff();
+        preserveReturningAppTone(token);
+        phase = Phase.IDLE;
+        ui.removeCallbacks(reveal);
+        resumeNative();
+        animate(idleAlpha(), 0, null);
+        traceHandoff("prepared original-app finish");
+    }
+
     private void rememberHomeHandoff(IBinder token) {
         homeHandoff = token;
         ui.removeCallbacks(expireHomeHandoff);
@@ -1521,6 +1552,11 @@ final class NativeNavigationOverview {
 
     private void prepareAppHandoff() {
         if (!hideHome.getAsBoolean() || locked || unlocking || overviewReturningHome || hidesRestingOverview()) return;
+        activateAppHandoff();
+        updateIdleAlpha();
+    }
+
+    private void activateAppHandoff() {
         // Recents has selected the app, but the focus query may still see Launcher until finish applies.
         appHandoff = true;
         clearDesktopDeparture();
@@ -1528,12 +1564,18 @@ final class NativeNavigationOverview {
         ui.postDelayed(expireAppHandoff, HOME_HANDOFF_TIMEOUT_MS);
         traceHandoff("committed app");
         keepActiveAppearance();
-        updateIdleAlpha();
+    }
+
+    private void settleAppHandoff() {
+        // App focus may be followed by stale Launcher focus while the carrier is restoring.
+        ui.removeCallbacks(expireAppHandoff);
+        ui.postDelayed(expireAppHandoff, FOCUS_STABLE_MS);
     }
 
     private void clearAppHandoff() {
         if (!appHandoff) return;
         appHandoff = false;
+        returningToOriginalApp = false;
         ui.removeCallbacks(expireAppHandoff);
         updateIdleAlpha();
     }
@@ -1579,7 +1621,8 @@ final class NativeNavigationOverview {
     private void traceHandoff(String stage) {
         if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, stage + " carried=" + carriedByApp + " home=" + atHome
-                    + " recentsFromApp=" + (nativeRecentsFromApp != null) + " alpha=" + alpha);
+                    + " recentsFromApp=" + (nativeRecentsFromApp != null) + " alpha=" + alpha
+                    + " applied=" + panelAdjustedAlpha(alpha) + " panel=" + panelAlpha());
     }
 
     private void prepareToRestore(Runnable resume) {
@@ -1775,6 +1818,7 @@ final class NativeNavigationOverview {
     float beginLaunch(long order) { return beginLaunch(order, false); }
 
     float beginLaunch(long order, boolean opening) {
+        if (returningToOriginalApp && order > nativeRecentsOrder) clearAppHandoff();
         if (opening && !supersededByHome(order)) {
             if (overviewReturningHome) overviewReturningHome = false;
             if (inOverview()) overviewSelectionOrder = order;

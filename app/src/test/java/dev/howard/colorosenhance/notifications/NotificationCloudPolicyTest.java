@@ -12,6 +12,18 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class NotificationCloudPolicyTest {
+    @Test public void privateOrSecretLockscreenOverridesKeepTheOriginalAlert() {
+        int stock = -1000;
+        assertTrue(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_PUBLIC, stock, stock, false));
+        assertTrue(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_PRIVATE, stock, stock, true));
+        assertFalse(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_PRIVATE, stock, stock, false));
+        assertFalse(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_SECRET, stock, stock, true));
+        assertFalse(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_PUBLIC,
+                Notification.VISIBILITY_SECRET, stock, true));
+        assertFalse(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_PUBLIC, stock,
+                Notification.VISIBILITY_PRIVATE, true));
+    }
+
     private StatusBarNotification notification(String pkg, String category) {
         var n = new Notification.Builder(RuntimeEnvironment.getApplication(), "test").setSmallIcon(android.R.drawable.stat_notify_more)
                 .setContentTitle("Test").setCategory(category).build();

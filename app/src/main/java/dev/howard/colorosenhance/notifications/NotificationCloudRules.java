@@ -16,7 +16,7 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
         boolean groupApps, boolean directOpen, boolean floating, Map<String, Mode> overrides,
         Map<String, Floating> appFloating, CapsuleText capsuleText, AfterOpen afterOpen,
         boolean keepAlerts, boolean shadeCards, boolean retainOnLock, boolean lockCards, Map<String, CloneRule> clones,
-        boolean swipeDismiss, boolean history, boolean suppressOriginalBanner) {
+        boolean swipeDismiss, boolean history, boolean suppressOriginalBanner, boolean keepAlertsOnLock) {
     public static final String KEY = "notification_cloud_rules";
     public static final String ENABLED = "notification_cloud_enabled";
     public enum Mode { NATIVE, CAPSULE, EXPAND }
@@ -33,7 +33,8 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
     public record CloneRule(boolean inherit, AppRule app) { }
     public static final NotificationCloudRules DEFAULT = new NotificationCloudRules(false, Set.of(), Set.of(),
             Mode.CAPSULE, Mode.CAPSULE, Mode.NATIVE, Mode.NATIVE, Original.COLLECT, Style.AUTO,
-            true, false, false, Map.of(), Map.of(), CapsuleText.CONTENT, AfterOpen.KEEP, true, false, false, false, Map.of(), true, false, false);
+            true, false, false, Map.of(), Map.of(), CapsuleText.CONTENT, AfterOpen.KEEP, true, false, false, false,
+            Map.of(), true, false, false, true);
 
     public NotificationCloudRules {
         allowed = Set.copyOf(allowed); denied = Set.copyOf(denied); overrides = Map.copyOf(overrides);
@@ -58,6 +59,9 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
     }
     public boolean hideOriginal() { return original != Original.KEEP; }
     public boolean replaceHeadsUp() { return hideOriginal() || suppressOriginalBanner; }
+    public boolean muteAlerts(boolean locked) {
+        return locked ? retainOnLock && !keepAlertsOnLock : !keepAlerts;
+    }
     public Mode mode(String pkg, String channel, Kind kind) {
         return mode(pkg, MAIN_APP, channel, kind);
     }
@@ -103,7 +107,7 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
                     AfterOpen.valueOf(o.optString("afterOpen", "KEEP")), o.optBoolean("keepAlerts", true),
                     o.optBoolean("shadeCards", false), o.optBoolean("retainOnLock", false), o.optBoolean("lockCards", false),
                     parseClones(o.optJSONObject("clones")), o.optBoolean("swipeDismiss", true), o.optBoolean("history", false),
-                    o.optBoolean("suppressOriginalBanner", false));
+                    o.optBoolean("suppressOriginalBanner", false), o.optBoolean("keepAlertsOnLock", true));
         } catch (JSONException | IllegalArgumentException failure) { return null; }
     }
     private static Map<String, CloneRule> parseClones(JSONObject object) throws JSONException {
@@ -165,7 +169,7 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
                     .put("shadeCards", shadeCards).put("retainOnLock", retainOnLock).put("lockCards", lockCards)
                     .put("appFloating", encodeEnums(appFloating)).put("overrides", encodeEnums(overrides))
                     .put("clones", encodeClones()).put("swipeDismiss", swipeDismiss).put("history", history)
-                    .put("suppressOriginalBanner", suppressOriginalBanner).toString();
+                    .put("suppressOriginalBanner", suppressOriginalBanner).put("keepAlertsOnLock", keepAlertsOnLock).toString();
             if (text.length() > 16384) throw new IllegalArgumentException("Too many notification rules");
             return text;
         } catch (JSONException failure) { throw new IllegalArgumentException(failure); }
@@ -195,7 +199,7 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
         nextClones.put(serial + ":" + pkg, rule);
         return new NotificationCloudRules(denylist, allowed, denied, ongoing, ordinary, silent, calls, original,
                 style, groupApps, directOpen, floating, overrides, appFloating, capsuleText, afterOpen,
-                keepAlerts, shadeCards, retainOnLock, lockCards, nextClones, swipeDismiss, history, suppressOriginalBanner);
+                keepAlerts, shadeCards, retainOnLock, lockCards, nextClones, swipeDismiss, history, suppressOriginalBanner, keepAlertsOnLock);
     }
     private static JSONObject encodeEnums(Map<String, ? extends Enum<?>> values) throws JSONException {
         JSONObject object = new JSONObject();
@@ -216,7 +220,7 @@ public record NotificationCloudRules(boolean denylist, Set<String> allowed, Set<
         nextModes.putAll(modes);
         return new NotificationCloudRules(denylist, nextAllowed, nextDenied, ongoing, ordinary, silent, calls, original,
                 style, groupApps, directOpen, this.floating, nextModes, nextFloating, capsuleText, afterOpen,
-                keepAlerts, shadeCards, retainOnLock, lockCards, clones, swipeDismiss, history, suppressOriginalBanner);
+                keepAlerts, shadeCards, retainOnLock, lockCards, clones, swipeDismiss, history, suppressOriginalBanner, keepAlertsOnLock);
     }
     public List<String> summary() {
         return List.of(denylist ? "黑名单 · " + denied.size() + " 个应用" : "白名单 · " + allowed.size() + " 个应用",

@@ -184,6 +184,8 @@ public final class ProcessCrashGuard {
                 var kind = switch (exit.getReason()) {
                     case ApplicationExitInfo.REASON_CRASH -> CrashLoopPolicy.Kind.JAVA;
                     case ApplicationExitInfo.REASON_CRASH_NATIVE -> CrashLoopPolicy.Kind.NATIVE;
+                    case ApplicationExitInfo.REASON_SIGNALED -> nativeCrashSignal(exit.getStatus())
+                            ? CrashLoopPolicy.Kind.NATIVE : CrashLoopPolicy.Kind.OTHER;
                     default -> CrashLoopPolicy.Kind.OTHER;
                 };
                 exits.add(new CrashLoopPolicy.Exit(exit.getPid(), exit.getTimestamp(), kind, exit.getStatus(), ""));
@@ -192,6 +194,13 @@ public final class ProcessCrashGuard {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             return null;
         }
+    }
+
+    private static boolean nativeCrashSignal(int signal) {
+        // Some firmware records native aborts as a signal exit before crash reporting catches up.
+        return signal == android.system.OsConstants.SIGABRT || signal == android.system.OsConstants.SIGSEGV
+                || signal == android.system.OsConstants.SIGBUS || signal == android.system.OsConstants.SIGILL
+                || signal == android.system.OsConstants.SIGFPE || signal == android.system.OsConstants.SIGTRAP;
     }
 
     @SuppressLint("PrivateApi") // Keep Android's original fatal handler and observe it before process death.

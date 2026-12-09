@@ -6,6 +6,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.TimeInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.WeakReference;
@@ -110,6 +111,14 @@ final class NativeCardHeightReflow {
      */
     static final class NativeResize {
         private record Size(WeakReference<View> body, int width, int height) { }
+        private record Outline(ViewOutlineProvider provider, boolean clip) {
+            Outline(View view) { this(view.getOutlineProvider(), view.getClipToOutline()); }
+            void restore(View view, ViewOutlineProvider animated) {
+                if (animated == null || view.getOutlineProvider() != animated) return;
+                view.setOutlineProvider(provider);
+                view.setClipToOutline(clip);
+            }
+        }
         private final HookEntry module;
         private final Class<?> row;
         private final NativeCameraCard cards;
@@ -141,7 +150,7 @@ final class NativeCardHeightReflow {
                     field.getDeclaringClass() == row && Modifier.isStatic(field.getModifiers())
                             && TimeInterpolator.class.isAssignableFrom(field.getType())), null);
             Method cleanup;
-            try { cleanup = Reflect.method(row, cards.alternateLegacy ? "l" : "m", void.class); }
+            try { cleanup = Reflect.method(row, cards.flattened || cards.alternateLegacy ? "l" : "m", void.class); }
             catch (NoSuchMethodException unavailable) { cleanup = null; }
             finish = cleanup;
             blur = cards.blurBounds;
@@ -158,8 +167,13 @@ final class NativeCardHeightReflow {
                 if (previous != null && previous.body().get() == content && previous.width() == card.getWidth()
                         && previous.height() == card.getHeight()) continue;
                 sizes.put(card, new Size(new WeakReference<>(content), card.getWidth(), card.getHeight()));
-                if (previous == null || previous.body().get() != content || previous.width() != card.getWidth()
-                        || moving || Math.abs(previous.height() - card.getHeight()) < 3
+                if (previous == null) continue;
+                if (previous.body().get() != content || previous.width() != card.getWidth()) {
+                    ValueAnimator running = animations.get(card);
+                    if (running != null) running.cancel();
+                    continue;
+                }
+                if (moving || Math.abs(previous.height() - card.getHeight()) < 3
                         || card.getScaleX() != 1f || card.getScaleY() != 1f || !card.isShown()
                         || Boolean.TRUE.equals(Reflect.call(blocked, card)) || !ValueAnimator.areAnimatorsEnabled()) continue;
                 try { animate(card, list, visibleHeights.getOrDefault(card, previous.height())); }
@@ -183,6 +197,7 @@ final class NativeCardHeightReflow {
             ValueAnimator previous = animations.remove(card);
             if (previous != null) previous.cancel();
             if (Reflect.get(animator, card) instanceof ValueAnimator nativeAnimation) nativeAnimation.cancel();
+            Outline original = new Outline(card);
             visibleHeights.put(card, start);
             ValueAnimator next = ValueAnimator.ofInt(start, card.getHeight());
             // A shared-template page swap has a 300 ms native content crossfade.
@@ -190,30 +205,34 @@ final class NativeCardHeightReflow {
             boolean shared = cards.sharedTemplateTransition(card);
             next.setDuration(shared ? 300 : 200);
             next.setInterpolator(easing);
-            next.addUpdateListener(frame -> {
-                if (card.getParent() != list || !list.isAttachedToWindow()
-                        || card.getScaleX() != 1f || card.getScaleY() != 1f || card.getAlpha() < 1f) {
-                    frame.cancel();
-                    return;
-                }
-                try {
-                    int height = (int) frame.getAnimatedValue();
-                    visibleHeights.put(card, height);
-                    Reflect.call(draw, null, card, frame);
-                    if (shared) cards.resizeSharedMaterials((ViewGroup) card, height);
-                    applyFrame(card, list);
-                    if (!reported && height != start && height != card.getHeight()) {
-                        reported = true;
-                        module.info("Native card height reflow rendered an intermediate height");
+            class HeightFrame extends AnimatorListenerAdapter implements ValueAnimator.AnimatorUpdateListener {
+                private ViewOutlineProvider animatedOutline;
+
+                @Override public void onAnimationUpdate(ValueAnimator frame) {
+                    if (card.getParent() != list || !list.isAttachedToWindow()
+                            || card.getScaleX() != 1f || card.getScaleY() != 1f || card.getAlpha() < 1f) {
+                        frame.cancel();
+                        return;
+                    }
+                    try {
+                        int height = (int) frame.getAnimatedValue();
+                        visibleHeights.put(card, height);
+                        Reflect.call(draw, null, card, frame);
+                        animatedOutline = card.getOutlineProvider();
+                        if (shared) cards.resizeSharedMaterials((ViewGroup) card, height);
+                        applyFrame(card, list);
+                        if (!reported && height != start && height != card.getHeight()) {
+                            reported = true;
+                            module.info("Native card height reflow rendered an intermediate height");
+                        }
+                    } catch (RuntimeException | LinkageError failure) {
+                        disable(failure);
+                        frame.cancel();
                     }
                 }
-                catch (RuntimeException | LinkageError failure) {
-                    disable(failure);
-                    frame.cancel();
-                }
-            });
-            next.addListener(new AnimatorListenerAdapter() {
+
                 @Override public void onAnimationEnd(Animator animation) {
+                    original.restore(card, animatedOutline);
                     if (animations.remove(card, next)) {
                         visibleHeights.remove(card);
                         try {
@@ -226,7 +245,10 @@ final class NativeCardHeightReflow {
                         applyFrame(card, list);
                     }
                 }
-            });
+            }
+            var frames = new HeightFrame();
+            next.addUpdateListener(frames);
+            next.addListener(frames);
             animations.put(card, next);
             next.start(); // ValueAnimator outputs the start value in this frame.
         }
@@ -238,7 +260,9 @@ final class NativeCardHeightReflow {
 
         private void finishFrame(View card) {
             if (finish != null) Reflect.call(finish, card);
-            else Reflect.call(blur, card, new android.graphics.Rect(0, 0, card.getWidth(), card.getHeight()));
+            // The native listener resets both the blur bounds and the temporary clip.
+            // Reset the animator's rectangle even when the firmware exposes a cleanup method.
+            Reflect.call(blur, card, new android.graphics.Rect(0, 0, card.getWidth(), card.getHeight()));
             card.invalidateOutline();
         }
 

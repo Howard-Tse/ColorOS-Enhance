@@ -85,7 +85,7 @@ final class CloudExtras {
             for(Session session:sessions)if(session.loader==root.getClass().getClassLoader()){existing=session;break;}
             if(existing==null){existing=new Session(root);sessions.add(existing);}
             existing.roots.add(root);
-            if(existing.persistent!=null)existing.persistent.bind(root);
+            if(existing.persistent!=null)existing.persistent.bind(root, view.getContext());
             if(existing.wave!=null)existing.wave.root(root);
             View fake=fakeHost==null?null:(View)Reflect.get(fakeHost,owner);
             if(fake!=null){existing.roots.add(fake);if(existing.wave!=null)existing.wave.root(fake);}
@@ -224,6 +224,7 @@ final class CloudExtras {
                                 View template = (View) chain.getThisObject();
                                 if (closing || !size.isTemplateWidthProbe(template, (int) chain.getArg(0), (int) chain.getArg(1)))
                                     return chain.proceed();
+                                if (wave != null) wave.prepareMeasuredWidth(template);
                                 Object result = chain.proceed();
                                 int[] specs = size.templateProbeSpecs(template);
                                 return specs == null ? result : chain.proceed(new Object[]{specs[0], specs[1]});

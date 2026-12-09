@@ -452,22 +452,25 @@ final class NavigationCardCrop {
                     Object frame = frames[i];
                     int updated = flags.getInt(frame);
                     if ((updated & (matrixBit | cropBit | alphaBit)) == 0) continue;
-                    Anchor anchor = lookup((SurfaceControl) surface.get(frame));
-                    if (!tracksAppFrames(anchor)) continue;
-                    CardSize size = anchor.cardSize();
-                    synchronized (size) {
-                        if ((updated & matrixBit) != 0 && transform.get(frame) instanceof Matrix matrix) {
-                            if (values == null) values = new float[9];
-                            matrix.getValues(values);
-                            float scale = (float) Math.hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y]);
-                            if (Float.isFinite(scale) && scale > 0f) size.scale = scale;
+                    CardSize size;
+                    synchronized (sources) {
+                        Anchor anchor = lookup((SurfaceControl) surface.get(frame));
+                        if (!tracksAppFrames(anchor)) continue;
+                        size = anchor.cardSize();
+                        synchronized (size) {
+                            if ((updated & matrixBit) != 0 && transform.get(frame) instanceof Matrix matrix) {
+                                if (values == null) values = new float[9];
+                                matrix.getValues(values);
+                                float scale = (float) Math.hypot(values[Matrix.MSCALE_X], values[Matrix.MSKEW_Y]);
+                                if (Float.isFinite(scale) && scale > 0f) size.scale = scale;
+                            }
+                            if ((updated & cropBit) != 0) {
+                                Rect area = (Rect) crop.get(frame);
+                                updateCropBounds(anchor, area == null ? 0 : area.left, area == null ? 0 : area.top,
+                                        area == null ? 0 : area.right, area == null ? 0 : area.bottom);
+                            }
+                            updateCard(tx, anchor);
                         }
-                        if ((updated & cropBit) != 0) {
-                            Rect area = (Rect) crop.get(frame);
-                            updateCropBounds(anchor, area == null ? 0 : area.left, area == null ? 0 : area.top,
-                                    area == null ? 0 : area.right, area == null ? 0 : area.bottom);
-                        }
-                        updateCard(tx, anchor);
                     }
                     observeAppFrameCommit(tx, size);
                 }
@@ -486,9 +489,9 @@ final class NavigationCardCrop {
     private void updateScale(SurfaceControl.Transaction transaction, SurfaceControl source, float scaleX, float scaleY)
             throws ReflectiveOperationException {
         if (!module.transitionOptimizationsEnabled()) return;
-        Anchor anchor;
+        CardSize size;
         synchronized (sources) {
-            anchor = cropAnchor(source);
+            Anchor anchor = cropAnchor(source);
             if (anchor == null) {
                 PendingLeash pending = pendingWrapperLeash(source);
                 if (pending != null) {
@@ -497,15 +500,16 @@ final class NavigationCardCrop {
                 }
                 return;
             }
+            size = anchor.cardSize();
+            if (size == null || !anchor.layer().isValid()) return;
+            synchronized (size) {
+                float scale = size.edge.vertical() ? scaleY : scaleX;
+                if (!Float.isFinite(scale) || scale <= 0f) return;
+                size.scale = scale;
+                updateCard(transaction, anchor);
+            }
         }
-        if (anchor.cardSize() == null || !anchor.layer().isValid()) return;
-        synchronized (anchor.cardSize()) {
-            float scale = anchor.cardSize().edge.vertical() ? scaleY : scaleX;
-            if (!Float.isFinite(scale) || scale <= 0f) return;
-            anchor.cardSize().scale = scale;
-            updateCard(transaction, anchor);
-        }
-        observeAppFrameCommit(transaction, anchor.cardSize());
+        observeAppFrameCommit(transaction, size);
     }
 
     private void updateCard(SurfaceControl.Transaction transaction, Anchor anchor) throws ReflectiveOperationException {
@@ -813,16 +817,18 @@ final class NavigationCardCrop {
             if (!module.transitionOptimizationsEnabled()) return result;
             SurfaceControl source = (SurfaceControl) chain.getArg(0);
             SurfaceControl parent = (SurfaceControl) chain.getArg(1);
-            Anchor anchor = lookup(source);
-            if (anchor != null && parent != null && parent.isValid()) {
-                Anchor owner = lookup(parent);
-                if (launcher && owner != null && owner != anchor && anchor.cardSize() != null
-                        && setRelativeLayer != null && owner.layer().isValid()
-                        && anchor.cardSize().redirectSource == (int) layerId.invoke(owner.layer())) {
-                    setRelativeLayer.invoke(chain.getThisObject(), owner.layer(), source, 1);
-                } else if (owner == null) {
-                    String wrapped = wrappedLayerName((String) layerName.invoke(parent));
-                    if (wrapped != null && wrapped.equals(layerName.invoke(source))) alias(parent, anchor);
+            synchronized (sources) {
+                Anchor anchor = lookup(source);
+                if (anchor != null && parent != null && parent.isValid()) {
+                    Anchor owner = lookup(parent);
+                    if (launcher && owner != null && owner != anchor && anchor.cardSize() != null
+                            && setRelativeLayer != null && owner.layer().isValid()
+                            && anchor.cardSize().redirectSource == (int) layerId.invoke(owner.layer())) {
+                        setRelativeLayer.invoke(chain.getThisObject(), owner.layer(), source, 1);
+                    } else if (owner == null && anchor.layer().isValid()) {
+                        String wrapped = wrappedLayerName((String) layerName.invoke(parent));
+                        if (wrapped != null && wrapped.equals(layerName.invoke(source))) alias(parent, anchor);
+                    }
                 }
             }
             return result;
@@ -991,16 +997,28 @@ final class NavigationCardCrop {
                 openingTargets.anchors.values().removeIf(value -> value == anchor);
                 returnTargets.anchors.values().removeIf(value -> value == anchor);
                 if (anchor.taskId() >= 0) taskOwners.remove(anchor.taskId(), anchor);
-            }
-            if (anchor.owned()) {
-                anchor.layer().release();
-                if (anchor.flat() != null) anchor.flat().release();
+                if (anchor.owned()) {
+                    anchor.layer().release();
+                    if (anchor.flat() != null) anchor.flat().release();
+                }
             }
         }, KEEP_ALIASES_MS);
     }
 
+    void releaseLayer(SurfaceControl layer) {
+        // The Shell and render threads can still be recording a crop or scale operation
+        // while the UI thread retires the same Java SurfaceControl. isValid() alone
+        // does not retain the native object between that check and the JNI call.
+        synchronized (sources) {
+            sources.values().removeIf(anchor -> anchor.layer() == layer);
+            namedSources.values().removeIf(anchor -> anchor.layer() == layer);
+            layer.release();
+        }
+    }
+
     private void alias(SurfaceControl source, Anchor anchor) throws ReflectiveOperationException {
         synchronized (sources) {
+            if (!anchor.layer().isValid()) return;
             sources.put((int) layerId.invoke(source), anchor);
             namedSources.put((String) layerName.invoke(source), anchor);
         }
@@ -1023,9 +1041,10 @@ final class NavigationCardCrop {
     private void reposition(SurfaceControl.Transaction transaction, SurfaceControl source,
                             float left, float top, float right, float bottom) throws ReflectiveOperationException {
         if (!module.transitionOptimizationsEnabled()) return;
-        Anchor anchor;
+        CardSize size;
+        Offset delta;
         synchronized (sources) {
-            anchor = cropAnchor(source);
+            Anchor anchor = cropAnchor(source);
             if (anchor == null) {
                 PendingLeash pending = pendingWrapperLeash(source);
                 if (pending != null) {
@@ -1034,19 +1053,17 @@ final class NavigationCardCrop {
                 }
                 return;
             }
-        }
-        if (!anchor.layer().isValid()) return;
-        Offset delta = offset(left, top, right, bottom, anchor.width(), anchor.height());
-        if (launcher) module.observe(LAUNCHER_POINT);
-        var size = anchor.cardSize();
-        if (size == null) transaction.setPosition(anchor.layer(), delta.x(), delta.y());
-        else {
-            synchronized (size) {
+            if (!anchor.layer().isValid()) return;
+            delta = offset(left, top, right, bottom, anchor.width(), anchor.height());
+            size = anchor.cardSize();
+            if (size == null) transaction.setPosition(anchor.layer(), delta.x(), delta.y());
+            else synchronized (size) {
                 updateCropBounds(anchor, left, top, right, bottom);
                 updateCard(transaction, anchor);
             }
-            observeAppFrameCommit(transaction, size);
         }
+        if (size != null) observeAppFrameCommit(transaction, size);
+        if (launcher) module.observe(LAUNCHER_POINT);
         if (delta.y() != 0 && Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, "Card-edge layer follows crop y=" + delta.y());
     }

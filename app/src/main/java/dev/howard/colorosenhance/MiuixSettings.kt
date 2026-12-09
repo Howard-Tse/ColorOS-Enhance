@@ -480,6 +480,7 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                 NavigationRow("检查更新", "当前版本 ${BuildConfig.VERSION_NAME} · 手动检查与版本选项", { dev.howard.colorosenhance.updates.UpdateLinks.check(activity) })
                 NavigationRow("GitHub 仓库", "源码、使用说明与问题反馈", { dev.howard.colorosenhance.updates.UpdateLinks.repository(activity) })
                 NavigationRow("酷安反馈", null, { dev.howard.colorosenhance.updates.UpdateLinks.coolapkFeedback(activity) })
+                NavigationRow("QQ 交流群", "模块交流与问题反馈", { dev.howard.colorosenhance.updates.UpdateLinks.joinQqGroup(activity) })
                 NavigationRow("开源许可", "MIT · 第三方许可", { onModal(SettingsModal.Licenses) })
             }
         }

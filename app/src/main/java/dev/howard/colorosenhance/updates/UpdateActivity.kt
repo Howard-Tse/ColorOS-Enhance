@@ -120,6 +120,8 @@ private fun UpdateScreen(activity: UpdateActivity) {
                             })
                             BasicComponent(title = "GitHub 仓库", summary = "源码、使用说明与问题反馈", onClick = { UpdateLinks.repository(activity) })
                             BasicComponent(title = "酷安反馈", onClick = { UpdateLinks.coolapkFeedback(activity) })
+                            BasicComponent(title = "QQ 交流群", summary = "模块交流与问题反馈",
+                                onClick = { UpdateLinks.joinQqGroup(activity) })
                         }
                     }
                     item("privacy") {

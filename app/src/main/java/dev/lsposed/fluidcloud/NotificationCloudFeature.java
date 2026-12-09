@@ -62,8 +62,8 @@ final class NotificationCloudFeature {
     private final android.os.Binder alertRenderer = new android.os.Binder();
     private final java.util.concurrent.ExecutorService alertStatusWorker = java.util.concurrent.Executors.newSingleThreadExecutor(
             task -> new Thread(task, "coloros-notification-alert-status"));
-    private Boolean lastAlertStatus;
-    private Map<UserHandle, Integer> lastAlertClones = Map.of();
+    private record AlertStatus(boolean available, boolean lockscreen, boolean allowPrivate, Map<UserHandle, Integer> clones) { }
+    private AlertStatus lastAlertStatus;
     private volatile int alertStatusGeneration;
     private NotificationCloudRules rules = NotificationCloudRules.DEFAULT;
     private final Runnable refreshTask = () -> { scheduled = false; refresh(); };
@@ -418,7 +418,7 @@ final class NotificationCloudFeature {
         unlockedSnapshot = !screenBlocked && keyguard != null && !keyguard.isKeyguardLocked();
         boolean awake = unlocked();
         boolean nextActive = enabled() && (awake || rules.retainOnLock() && lockPolicy != null) && nativeCloud != null;
-        publishAlertStatus(nextActive && awake && collection != null && nativeCloud.available() && !rules.keepAlerts());
+        publishAlertStatus(nextActive && collection != null && nativeCloud.available() && rules.muteAlerts(!awake), !awake);
         if (!nextActive || collection == null) {
             if (presentation != null) presentation.clear();
             if (collectionPage != null) collectionPage.close();
@@ -487,15 +487,19 @@ final class NotificationCloudFeature {
             return false;
         }
     }
-    private void publishAlertStatus(boolean available) {
+    private void publishAlertStatus(boolean available, boolean lockscreen) {
         if (context == null) return;
-        Map<UserHandle, Integer> clones = available ? cloneUsers() : Map.of();
-        if (Boolean.valueOf(available).equals(lastAlertStatus) && clones.equals(lastAlertClones)) return;
-        lastAlertStatus = available;
-        lastAlertClones = clones;
+        Boolean allowPrivate = available && lockscreen ? lockPolicy.alertPrivateContentAllowed() : null;
+        if (lockscreen && allowPrivate == null) available = false;
+        Map<UserHandle, Integer> clones = available && !lockscreen ? cloneUsers() : Map.of();
+        var status = new AlertStatus(available, available && lockscreen, Boolean.TRUE.equals(allowPrivate), clones);
+        if (status.equals(lastAlertStatus)) return;
+        lastAlertStatus = status;
         int generation = ++alertStatusGeneration;
         android.os.Bundle args = new android.os.Bundle();
         args.putBinder("renderer", available ? alertRenderer : null);
+        args.putBoolean("lockscreen", status.lockscreen());
+        args.putBoolean("allow_private", status.allowPrivate());
         var users = new ArrayList<>(clones.keySet());
         args.putParcelableArrayList("clone_users", users);
         args.putIntArray("clone_serials", users.stream().mapToInt(clones::get).toArray());

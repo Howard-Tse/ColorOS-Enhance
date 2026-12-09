@@ -27,6 +27,14 @@ public class PluginContractTest {
         assertEquals(1, DexFieldUse.width(code, 0, 7));
     }
 
+    @Test public void resolvesPluginFieldsOnlyInTheirDeclaringView() throws Exception {
+        assertEquals("selectedKey", CapsulePluginContract.instanceField(PluginView.class, String.class).getName());
+        assertThrows(NoSuchFieldException.class,
+                () -> CapsulePluginContract.instanceField(PluginView.class, Number.class));
+        assertThrows(NoSuchFieldException.class,
+                () -> CapsulePluginContract.instanceField(Ambiguous.class, Number.class));
+    }
+
     @Test public void dexWalkerSkipsPayloadsAndWideMethodReferences() {
         ByteBuffer code = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
         code.putShort((short) 0x0100).putShort((short) 2);
@@ -48,5 +56,12 @@ public class PluginContractTest {
         Number first, second;
         void first(String a, String b) { }
         void second(String a, String b) { }
+    }
+    static class HostView {
+        String transitionName;
+        Number hostTag;
+    }
+    static final class PluginView extends HostView {
+        String selectedKey;
     }
 }
