@@ -23,6 +23,7 @@ interface NotificationCloudRenderer {
         throw new UnsupportedOperationException("Native grouped media layout unavailable");
     }
     int capsuleWidthLimit(View view);
+    boolean isConvertedCapsule(View view);
     boolean open(String key);
     default boolean open(String key, View anchor) { return open(key); }
     void closeCard(Runnable continuation);

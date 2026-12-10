@@ -1,6 +1,9 @@
 package dev.howard.colorosenhance.settings;
+import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.widget.Toast;
 import java.util.Set;
 import dev.howard.colorosenhance.SettingsCatalog;
 import dev.howard.colorosenhance.SettingsLayout;
@@ -11,6 +14,15 @@ public final class SettingsRoutes {
     static final String ROUNDED_PAGE_ENTER = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".rounded_page_enter";
     private static final String SOURCE_APP = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".notification_app";
     private static final Set<String> ROUTES = dev.howard.colorosenhance.SettingsLayout.routes();
+    public static void openBackup(Context context) {
+        Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
+                "dev.howard.colorosenhance.SettingsBackupActivity");
+        if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { context.startActivity(intent); }
+        catch (RuntimeException unavailable) {
+            Toast.makeText(context, "暂时无法打开设置备份与恢复。", Toast.LENGTH_SHORT).show();
+        }
+    }
     public static Intent intent(String route) {
         return intent(route, null, null);
     }

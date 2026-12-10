@@ -8,14 +8,18 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 
-/** The OEM RecyclerView remains the renderer; only its four-card presentation cap is removed. */
+/** Presents converted notification cards through the OEM RecyclerView. */
 final class NativeNotificationCards {
     private final Method filter, present, manual;
     private final Method showing, refresh, view, deliver, reapply;
     private final Field current, state, listener, blocked, key, service, creator, actions, lifecycle, reminder, shape, config, configShape;
+    private final Field stateRows, rowKey, rowView;
     private final Constructor<?> item, ui, refreshAction;
     private final FlattenedPresentation flattened;
 
@@ -39,6 +43,9 @@ final class NativeNotificationCards {
         reminder = Reflect.field(model, "d", boolean.class);
         view = Reflect.method(creator.getType(), flat ? "b" : "e", View.class);
         Class<?> itemType = lookup.load(flat ? r8 + "os1" : prefix + "ui.model.o");
+        stateRows = Reflect.field(uiType, "a", flat ? List.class : Object.class);
+        rowKey = Reflect.field(itemType, "a", String.class);
+        rowView = Reflect.field(itemType, "c", View.class);
         Class<?> action = lookup.load(flat ? r8 + "b1" : "com.oplus.systemui.livealert.classic.origin.a");
         reapply = Reflect.method(action, "invoke", Object.class);
         if (flat) {
@@ -98,6 +105,7 @@ final class NativeNotificationCards {
             Method update = Reflect.method(filter.getDeclaringClass(), "B", void.class, int.class, boolean.class);
             if (!feature.module.deoptimize(update)) throw new IllegalStateException("Native card capacity is inlined");
         }
+        boolean canRebind = installContentRebind(feature, hooks);
         hooks.add(feature.module.hook(filter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             List<?> data = (List<?>) chain.getArg(0);
             if (data.size() <= 4 || !contains(feature, data)
@@ -110,9 +118,36 @@ final class NativeNotificationCards {
         }));
         hooks.add(feature.module.hook(present).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             List<?> data = (List<?>) chain.getArg(0);
-            if (data.size() <= 4 || !contains(feature, data)) return chain.proceed();
+            if ((!canRebind && data.size() <= 4) || !contains(feature, data)) return chain.proceed();
             return present(chain.getThisObject(), data);
         }));
+    }
+
+    private boolean installContentRebind(NotificationCloudFeature feature, ArrayList<XposedInterface.HookHandle> hooks) {
+        try {
+            String name = flattened != null ? CapsulePluginContract.FLATTENED + "sp"
+                    : "com.oplus.systemui.plugins.seedling.card.ui.adapter.c";
+            Class<?> callback = Reflect.type(present.getDeclaringClass().getClassLoader(), name);
+            Method same = Reflect.method(callback, "areContentsTheSame", boolean.class, int.class, int.class);
+            Field adapter = Reflect.field(callback, "a", Object.class);
+            Field previous = Reflect.field(adapter.getType(), "b", List.class);
+            Field incoming = Reflect.field(callback, "b", Object.class);
+            hooks.add(feature.module.hook(same).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (!Boolean.TRUE.equals(result) || !feature.enabled()) return result;
+                Object diff = chain.getThisObject();
+                if (!(Reflect.get(previous, Reflect.get(adapter, diff)) instanceof List<?> oldRows)
+                        || !(Reflect.get(incoming, diff) instanceof List<?> newRows)) return result;
+                Object oldRow = oldRows.get((int) chain.getArg(0)), newRow = newRows.get((int) chain.getArg(1));
+                String selected = (String) Reflect.get(rowKey, newRow);
+                // The native comparison sees only the key, so it can keep a detached view.
+                return feature.store.get(selected) == null || sameRow(oldRow, newRow);
+            }));
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            feature.failure("Native notification card content comparison unavailable", unavailable);
+            return false;
+        }
     }
 
     private boolean contains(NotificationCloudFeature feature, List<?> models) {
@@ -122,15 +157,22 @@ final class NativeNotificationCards {
     }
     int present(Object owner, List<?> models) throws ReflectiveOperationException {
         var visible = new ArrayList<Object>(); var views = new ArrayList<Object>();
+        var keys = new HashSet<String>();
+        var contentViews = Collections.newSetFromMap(new IdentityHashMap<View, Boolean>());
         for (Object model : models) {
+            String cardKey = (String) Reflect.get(key, model);
+            if (cardKey == null || NativePersistentCapsule.KEY.equals(cardKey) || keys.contains(cardKey)) continue;
             View content = (View) Reflect.call(view, Reflect.get(creator, model));
-            if (content == null) continue;
+            // A native content View can be attached to only one card holder at a time.
+            if (content == null || !contentViews.add(content)) continue;
+            keys.add(cardKey);
             views.add(row(model, content));
             visible.add(model);
         }
         List<?> previous = Reflect.get(current, owner) instanceof List<?> old ? old : List.of();
+        Object oldState = Reflect.get(state, owner);
         boolean changed = !Boolean.TRUE.equals(Reflect.call(showing, owner))
-                || !keys(previous).equals(keys(visible));
+                || oldState == null || !sameRows(Reflect.get(stateRows, oldState), views);
         boolean nextReminder = hasReminder(visible), reminderChanged = hasReminder(previous) != nextReminder;
         Object next = changed || reminderChanged ? uiState(views, nextReminder) : null;
         current.set(owner, visible);
@@ -179,8 +221,14 @@ final class NativeNotificationCards {
         if (Looper.myLooper() == Looper.getMainLooper()) Reflect.call(reapply, action);
         else new Handler(Looper.getMainLooper()).post(() -> Reflect.call(reapply, action));
     }
-    private List<String> keys(List<?> models) {
-        return models.stream().map(model -> (String) Reflect.get(key, model)).toList();
+    private boolean sameRows(Object previous, List<?> next) {
+        if (!(previous instanceof List<?> old) || old.size() != next.size()) return false;
+        for (int i = 0; i < old.size(); i++) if (!sameRow(old.get(i), next.get(i))) return false;
+        return true;
+    }
+    private boolean sameRow(Object previous, Object next) {
+        return Objects.equals(Reflect.get(rowKey, previous), Reflect.get(rowKey, next))
+                && Reflect.get(rowView, previous) == Reflect.get(rowView, next);
     }
     private boolean hasReminder(List<?> models) {
         for (Object model : models) if (Boolean.TRUE.equals(Reflect.get(reminder, model))) return true;

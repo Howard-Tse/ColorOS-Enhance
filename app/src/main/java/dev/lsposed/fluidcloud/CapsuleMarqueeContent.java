@@ -1,0 +1,273 @@
+package dev.lsposed.fluidcloud;
+
+import android.content.res.Resources;
+import android.graphics.RectF;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.text.TextUtils;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Chronometer;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
+import android.widget.Space;
+import android.widget.TextView;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
+
+/** Recognizes the native compact caption template by its visible content. */
+final class CapsuleMarqueeContent {
+    private static final String TEMPLATE = "com.oplus.systemui.plugins.shared.template.component.view.";
+    private static final WeakHashMap<Resources, Map<Integer, String>> SLOT_NAMES = new WeakHashMap<>();
+    private static final ClassValue<Boolean> SMART_CAPTION = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            if (!Chronometer.class.isAssignableFrom(type) || !type.getName().startsWith("com.oplus.systemui.plugins."))
+                return false;
+            try {
+                return type.getMethod("getPlainText").getReturnType() == CharSequence.class
+                        && type.getMethod("setCustomFadingEdgeEnabled", boolean.class).getReturnType() == void.class;
+            } catch (NoSuchMethodException unsupported) {
+                return false;
+            }
+        }
+    };
+    TextView label;
+    ImageView icon;
+
+    static CapsuleMarqueeContent find(ViewGroup capsule) {
+        CapsuleMarqueeContent content = new CapsuleMarqueeContent();
+        return content.collectChildren(capsule) && content.label != null ? content : null;
+    }
+
+    static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected) {
+        View pictureArea = slot(capsule, "left_section");
+        View captionArea = slot(capsule, "right_section");
+        if (captionArea == null || !visible(captionArea)) return reject(rejected, "no visible right section");
+        View caption = slot(captionArea, "title");
+        if (caption == null) return legacyNotification(capsule, rejected);
+        View secondaryCaption = slot(captionArea, "content");
+
+        View actions = slot(pictureArea, "button_list");
+        if (actions instanceof ViewGroup buttons && visible(buttons) && hasVisibleChildren(buttons))
+            return reject(rejected, "visible actions");
+        View badge = slot(pictureArea, "img_secondary");
+        if (badge instanceof ImageView image && visible(image) && image.getDrawable() != null)
+            return reject(rejected, "visible secondary icon");
+        View picture = slot(pictureArea, "component_pic");
+        if (picture == null || !visible(picture)) picture = slot(pictureArea, "img_primary");
+        if (pictureArea == null || !visible(pictureArea)) picture = null;
+        else if (picture == null) return reject(rejected, "no primary icon slot");
+        return notificationContent(caption, secondaryCaption, picture, rejected);
+    }
+
+    private static CapsuleMarqueeContent legacyNotification(View capsule, Consumer<String> rejected) {
+        // The older normal capsule alternates two TextViews in the same caption slot.
+        View caption = slot(capsule, "capsule_text");
+        View nextCaption = slot(capsule, "capsule_text_next");
+        View picture = slot(capsule, "img_capsule");
+        if (!(caption instanceof TextView) || !(nextCaption instanceof TextView) || !(picture instanceof ImageView))
+            return reject(rejected, "no compatible notification template");
+        if (!visibleContent(caption)) {
+            View previous = caption;
+            caption = nextCaption;
+            nextCaption = previous;
+        }
+        if (visibleContent(nextCaption) || visibleContent(slot(capsule, "timer"))
+                || visibleContent(slot(capsule, "num_tip")) || visibleContent(slot(capsule, "avatars"))
+                || hasImage(slot(capsule, "img_mark")) || hasImage(slot(capsule, "lottie_view")))
+            return reject(rejected, "additional legacy capsule content");
+        return notificationContent(caption, null, picture, rejected);
+    }
+
+    private static boolean hasImage(View view) {
+        return view instanceof ImageView image && visibleContent(image) && image.getDrawable() != null;
+    }
+
+    private static boolean visibleContent(View view) {
+        return view != null && visible(view) && view.getWidth() > 0 && view.getHeight() > 0;
+    }
+
+    static CapsuleMarqueeContent notificationContent(View caption, View secondaryCaption, View picture,
+                                                      Consumer<String> rejected) {
+        if (caption == null || !visible(caption)) return reject(rejected, "title slot is hidden");
+        // Newer templates keep the unused secondary ContentSwitchView visible at width 0.
+        if (visibleContent(secondaryCaption))
+            return reject(rejected, "visible secondary caption");
+        CapsuleMarqueeContent content = new CapsuleMarqueeContent();
+        if (!content.collectCaption(caption, rejected)) return null;
+        if (content.label == null) return reject(rejected, "title content is empty");
+        if (picture != null && (!(picture instanceof ImageView) || !content.collect(picture)))
+            return reject(rejected, "unsupported primary icon");
+        return content;
+    }
+
+    private static CapsuleMarqueeContent reject(Consumer<String> rejected, String reason) {
+        if (rejected != null) rejected.accept(reason);
+        return null;
+    }
+
+    static boolean supportsLabel(TextView text) {
+        if (!NativeCapsuleMarquee.standardDraw.get(text.getClass()) || text.getBackground() != null
+                || text.getForeground() != null && trailingFade(text) == null) return false;
+        for (var drawable : text.getCompoundDrawables()) if (drawable != null) return false;
+        return true;
+    }
+
+    static boolean isSmartCaption(TextView text) {
+        return SMART_CAPTION.get(text.getClass());
+    }
+
+    private boolean collectCaption(View view, Consumer<String> rejected) {
+        if (!visible(view)) return true;
+        if (view instanceof TextView text) {
+            if (TextUtils.isEmpty(text.getText())) return true;
+            if (label == null && stableDrawing(text) && (isSmartCaption(text) || supportsLabel(text))) {
+                label = text;
+                return true;
+            }
+            reject(rejected, label != null ? "multiple title labels"
+                    : "title label cannot be drawn, view=" + text.getClass().getSimpleName()
+                    + ", stable=" + stableDrawing(text) + ", standard=" + NativeCapsuleMarquee.standardDraw.get(text.getClass()));
+            return false;
+        }
+        if (!(view instanceof ViewGroup group)) {
+            reject(rejected, "non-text title view=" + view.getClass().getSimpleName());
+            return false;
+        }
+        if (!stableDrawing(group)) return false;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            if (!collectCaption(group.getChildAt(i), rejected)) return false;
+        }
+        return true;
+    }
+
+    private static View slot(View view, String name) {
+        if (view == null) return null;
+        int id = view.getId();
+        if (id >>> 24 != 0 && id != View.NO_ID) {
+            var resources = view.getResources();
+            var names = SLOT_NAMES.computeIfAbsent(resources, unused -> new HashMap<>());
+            String entry = names.computeIfAbsent(id, key -> {
+                try { return resources.getResourceEntryName(key); }
+                catch (Resources.NotFoundException missing) { return ""; }
+            });
+            if (name.equals(entry)) return view;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = slot(group.getChildAt(i), name);
+                if (child != null) return child;
+            }
+        }
+        return null;
+    }
+
+    static View visiblePayload(ViewGroup parent) {
+        View payload = null;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (!visible(child)) continue;
+            if (payload != null) return null;
+            payload = child;
+        }
+        return payload;
+    }
+
+    /** The visible text interval in the label's own coordinates. */
+    static RectF visibleTextBounds(TextView label, ViewGroup capsule, RectF body) {
+        RectF text = new RectF(label.getCompoundPaddingLeft(), 0,
+                label.getWidth() - label.getCompoundPaddingRight(), label.getHeight());
+        int offset = 0;
+        for (View child = label; child.getParent() instanceof ViewGroup parent; child = parent) {
+            offset += child.getLeft() - parent.getScrollX();
+            float left = parent == capsule ? body.left : parent.getClipToPadding() ? parent.getPaddingLeft() : 0;
+            float right = parent == capsule ? body.right
+                    : parent.getWidth() - (parent.getClipToPadding() ? parent.getPaddingRight() : 0);
+            text.left = Math.max(text.left, left - offset);
+            text.right = Math.min(text.right, right - offset);
+            if (parent == capsule || text.isEmpty()) return text;
+        }
+        text.setEmpty();
+        return text;
+    }
+
+    static boolean captionSwitching(TextView label, ViewGroup capsule) {
+        for (View child = label; child.getParent() instanceof ViewGroup parent; child = parent) {
+            if (parent == capsule) return visiblePayload(capsule) != child;
+            if (parent.getClass().getName().equals(TEMPLATE + "ContentSwitchView")
+                    && visiblePayload(parent) != child) return true;
+        }
+        return false;
+    }
+
+    private boolean collectChildren(ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            if (!collect(group.getChildAt(i))) return false;
+        }
+        return true;
+    }
+
+    private boolean collect(View view) {
+        if (!visible(view)) return true;
+        if (!stableDrawing(view)) return false;
+        if (view instanceof TextView text) {
+            if (!supportsLabel(text)) return false;
+            if (TextUtils.isEmpty(text.getText())) return true;
+            if (label != null) return false;
+            label = text;
+            return true;
+        }
+        if (view instanceof ImageView image) {
+            var drawable = image.getDrawable();
+            if (drawable == null) return image.getBackground() == null && image.getForeground() == null;
+            if (icon != null || drawable instanceof Animatable) return false;
+            icon = image;
+            return true;
+        }
+        if (view.getBackground() != null || view.getForeground() != null) return false;
+        if (view instanceof LinearLayout buttons && view.getClass().getName().equals(TEMPLATE + "ButtonListView")) {
+            // The stock icon slot also inflates this list for notifications without actions.
+            if (buttons.getDividerDrawable() != null) return false;
+            return !hasVisibleChildren(buttons);
+        }
+        if (view instanceof ViewGroup group) return isLayout(group) && collectChildren(group);
+        return view.getClass() == View.class || view.getClass() == Space.class;
+    }
+
+    static boolean stableDrawing(View view) {
+        var animation = view.getAnimation();
+        return view.getAlpha() == 1f && view.getMatrix().isIdentity() && view.getClipBounds() == null
+                && (animation == null || !animation.hasStarted() || animation.hasEnded());
+    }
+
+    private static boolean hasVisibleChildren(ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            if (visible(group.getChildAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static boolean visible(View view) {
+        return view.getVisibility() == View.VISIBLE && view.getAlpha() > 0f;
+    }
+
+    private static boolean isLayout(ViewGroup group) {
+        Class<?> type = group.getClass();
+        if (type == LinearLayout.class) return ((LinearLayout) group).getDividerDrawable() == null;
+        if (type == FrameLayout.class || type == RelativeLayout.class) return true;
+        String name = type.getName();
+        return name.equals("androidx.constraintlayout.widget.ConstraintLayout")
+                || name.equals(TEMPLATE + "ContentSwitchView")
+                || name.equals(TEMPLATE + "IconLabelView");
+    }
+
+    static GradientDrawable trailingFade(TextView view) {
+        return view.getForeground() instanceof LayerDrawable layers && layers.getNumberOfLayers() == 1
+                && layers.getDrawable(0) instanceof GradientDrawable fade ? fade : null;
+    }
+}

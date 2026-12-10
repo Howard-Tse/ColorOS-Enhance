@@ -20,8 +20,8 @@ verified_pid() {
     echo "$candidate"
 }
 case "$operation" in
-    STANDARD) targets="systemui phone settings" ;;
-    ALL) targets="engine systemui phone settings" ;;
+    STANDARD) targets="launcher systemui phone settings" ;;
+    ALL) targets="engine launcher systemui phone settings" ;;
     SYSTEM_UI) targets="systemui" ;;
     NAVIGATION) targets="launcher systemui" ;;
     PHONE) targets="phone" ;;

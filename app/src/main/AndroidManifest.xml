@@ -31,6 +31,8 @@
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.INFO" /></intent-filter>
         </activity>
         <activity android:name=".migration.MigrationActivity" android:exported="false" />
+        <activity android:name=".SettingsBackupActivity" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS" />
         <activity android:name=".updates.UpdateActivity" android:exported="true" />
         <activity android:name=".diagnostics.DiagnosticsActivity" android:exported="true"
             android:permission="android.permission.WRITE_SECURE_SETTINGS" />

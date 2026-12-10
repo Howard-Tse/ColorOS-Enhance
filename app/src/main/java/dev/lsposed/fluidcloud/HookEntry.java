@@ -2,12 +2,15 @@ package dev.lsposed.fluidcloud;
 
 import android.util.Log;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.view.View;
+import android.view.ViewGroup;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
 import java.lang.reflect.Method;
 import java.util.Map;
+import java.util.function.Consumer;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
@@ -228,6 +231,10 @@ public final class HookEntry extends XposedModule {
 
     int capsuleOverflowY(View root) {
         return extras == null || config.capsulePosition(false).verticalDp() <= 0 ? 0 : extras.overflowY(root);
+    }
+
+    Consumer<Canvas> fullWidthCapsuleContent(ViewGroup capsule) {
+        return extras == null ? null : extras.marquee.fullWidthContent(capsule);
     }
 
     private static boolean requiresAdapter(CloudConfig config) {

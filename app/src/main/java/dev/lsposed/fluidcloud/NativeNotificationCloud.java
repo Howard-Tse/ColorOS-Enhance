@@ -44,7 +44,9 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     private final NativeNotificationCapsule capsule;
     private final NativeShadeNotificationDismissal shadeDismissal;
     private final NativeNotificationShadePaging paging;
-    private record Appearance(NotificationCloudRules.Style style, NotificationCloudRules.CapsuleText text, int limit, boolean marquee,
+    private record Appearance(NotificationCloudRules.Style style, NotificationCloudRules.CapsuleText text,
+            NotificationCloudRules.CapsuleIcon icon, Map<String, NotificationCloudRules.CapsuleAppearance> appCapsule,
+            int limit, boolean marquee,
             boolean floating, Map<String, NotificationCloudRules.Floating> appFloating,
             Map<String, NotificationCloudRules.CloneRule> clones) { }
     private Appearance appearance;
@@ -144,8 +146,8 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
 
     @Override public void update(List<NotificationCloudStore.Entry<StatusBarNotification>> notifications, NotificationCloudRules rules,
             Set<String> autoExpand) {
-        Appearance rendering = new Appearance(rules.style(), rules.capsuleText(), feature.capsuleMaxDp(), feature.capsuleMarquee(),
-                rules.floating(), rules.appFloating(), rules.clones());
+        Appearance rendering = new Appearance(rules.style(), rules.capsuleText(), rules.capsuleIcon(), rules.appCapsule(),
+                feature.capsuleMaxDp(), feature.capsuleMarquee(), rules.floating(), rules.appFloating(), rules.clones());
         boolean changedAppearance = !rendering.equals(appearance);
         boolean lockCards = !feature.unlocked() && rules.retainOnLock() && rules.lockCards();
         boolean placementChanged = lockCards != lockedPlacement;
@@ -184,9 +186,14 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                 Object template = null;
                 if (model == null || rerender || panelChanged && page == null) {
                     render = feature.renderNotification(group);
-                    String label = capsule == null ? "" : capsule.caption(render, host, rules, rendering.limit(), rendering.marquee());
+                    StatusBarNotification latest = group.getLast().value();
+                    var look = feature.capsuleAppearance(latest, rules);
+                    String label = capsule == null ? "" : capsule.caption(render, host, look.text(),
+                            rendering.limit(), rendering.marquee());
+                    Icon icon = capsule != null && capsule.supportsIconOverride() && (model == null || rerender)
+                            ? feature.capsuleIcon(latest, look.icon()) : null;
                     template = capsule == null ? Reflect.call(parse, parser, render)
-                            : capsule.parse(parse, parser, render, label);
+                            : capsule.parse(parse, parser, render, label, icon);
                     if (template == null) {
                         complete = false;
                         for (var member : group) feature.store.failed(member.key());
@@ -194,6 +201,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                     }
                     if (model == null || rerender) {
                         boolean keepCapsule = model != null && (rendering.limit() > 0 || rendering.marquee()) && !label.isEmpty()
+                                && look.icon() == NotificationCloudRules.CapsuleIcon.AUTO
                                 && !placementChanged && !changedAppearance && label.equals(captions.get(item.key()))
                                 && sameResourceIcon((StatusBarNotification) Reflect.get(source, model), render);
                         model = updateModel(model, render, template, entry, keepCapsule);
@@ -342,9 +350,15 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     }
     private static boolean sameResourceIcon(StatusBarNotification old, StatusBarNotification next) {
         Icon before = old.getNotification().getSmallIcon(), after = next.getNotification().getSmallIcon();
-        if (!android.os.Process.myUserHandle().equals(next.getUser())
-                && old.getNotification().extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class)
-                != next.getNotification().extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class)) return false;
+        var oldExtras = old.getNotification().extras;
+        var newExtras = next.getNotification().extras;
+        Icon oldOverride = oldExtras == null ? null : oldExtras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class);
+        Icon newOverride = newExtras == null ? null : newExtras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class);
+        if (oldOverride != newOverride && !sameResource(oldOverride, newOverride)) return false;
+        return sameResource(before, after);
+    }
+
+    private static boolean sameResource(Icon before, Icon after) {
         return before != null && after != null && before.getType() == Icon.TYPE_RESOURCE
                 && after.getType() == Icon.TYPE_RESOURCE && before.getResId() == after.getResId()
                 && java.util.Objects.equals(before.getResPackage(), after.getResPackage());
@@ -374,6 +388,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     }
     @Override public boolean available() { return controls != null; }
     @Override public int capsuleWidthLimit(View view) { return capsule == null ? Integer.MAX_VALUE : capsule.widthLimit(view); }
+    @Override public boolean isConvertedCapsule(View view) { return capsule != null && capsule.isConverted(view); }
     @Override public void closeCard(Runnable continuation) { if (controls != null) controls.closeCard(continuation); }
     Object openFromNativeCard(String rowKey, android.app.PendingIntent target,
             io.github.libxposed.api.XposedInterface.Chain chain) throws Throwable {

@@ -41,17 +41,13 @@ final class ControlCenterBackground {
 
     private void installPanelProgress(ControlCenterModule module, ClassLoader loader, ArrayList<HookHandle> hooks)
             throws ReflectiveOperationException {
-        Class<?> panel = Class.forName("com.android.systemui.shade.PanelType", false, loader);
-        Object qs = panel.getField("QS_PANEL").get(null);
-        Object notifications = panel.getField("NOTIFICATION_PANEL").get(null);
-        Method expansion = method(loader, "com.android.systemui.shade.ShadeExpansionStateManager",
-                "onPanelExpansionChanged", float.class, boolean.class, boolean.class, String.class, panel);
-        hooks.add(module.hook(expansion).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+        var shade = NativePanelExpansion.shade(loader);
+        hooks.add(module.hook(shade.callback()).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object panelType = chain.getArg(4);
             float fraction = (float) chain.getArg(0);
             if (Float.isFinite(fraction)) {
-                if (panelType == qs) controls = fraction;
-                else if (panelType == notifications) notification = fraction;
+                if (panelType == shade.quickSettingsPanel()) controls = fraction;
+                else if (panelType == shade.notificationPanel()) notification = fraction;
             }
             return chain.proceed();
         }));

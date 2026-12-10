@@ -2,6 +2,7 @@ package com.howard.batterypercentweight.hook;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 
@@ -58,11 +59,8 @@ public final class MethodResolver {
     public static Optional<Method> findPercentContentDrawer(Class<?> type) {
         if (type == null) return Optional.empty();
         Optional<Method> measure = findNearestExact(type, "updatePercentInTextBounds", Void.TYPE);
-        Optional<Method> draw = findNearestExact(
-                type, "drawContent", Void.TYPE, Canvas.class, RectF.class);
-        // Never hook the inherited base drawContent: that method draws charging icons.
-        if (measure.isEmpty() || measure.get().getDeclaringClass() != type
-                || draw.isEmpty() || draw.get().getDeclaringClass() != type) {
+        Optional<Method> draw = findDeclaredContentDrawer(type);
+        if (measure.isEmpty() || measure.get().getDeclaringClass() != type || draw.isEmpty()) {
             return Optional.empty();
         }
         try {
@@ -75,6 +73,31 @@ public final class MethodResolver {
             return draw;
         } catch (NoSuchFieldException | SecurityException ignored) {
             return Optional.empty();
+        }
+    }
+
+    static Optional<Method> findInsideTextDrawer(Class<?> type) {
+        if (type == null) return Optional.empty();
+        var draw = findDeclaredContentDrawer(type);
+        // Both OEM layout generations have these fields on the inside-text drawable.
+        if (draw.isEmpty() || !hasField(type, "levelString", String.class)
+                || !hasField(type, "isShowPercentIn", Boolean.TYPE)
+                || !hasField(type, "percentInPaint", Paint.class)) return Optional.empty();
+        return draw;
+    }
+
+    private static Optional<Method> findDeclaredContentDrawer(Class<?> type) {
+        // The inherited implementation draws charging icons.
+        return findNearestExact(type, "drawContent", Void.TYPE, Canvas.class, RectF.class)
+                .filter(method -> method.getDeclaringClass() == type);
+    }
+
+    private static boolean hasField(Class<?> owner, String name, Class<?> type) {
+        try {
+            Field field = owner.getDeclaredField(name);
+            return field.getType() == type && !Modifier.isStatic(field.getModifiers());
+        } catch (NoSuchFieldException | SecurityException unsupported) {
+            return false;
         }
     }
 

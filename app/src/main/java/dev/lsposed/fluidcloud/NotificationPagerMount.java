@@ -12,13 +12,14 @@ import java.util.WeakHashMap;
 
 /** Keep the live pager outside the native template's replaceable children. The native
  * row still measures and clips using its own content view and translates both on a swipe. */
-final class NotificationPagerMount {
+final class NotificationPagerMount implements View.OnAttachStateChangeListener {
     private final FrameLayout row;
     private final View original, pages;
     private final List<View> translated;
     private int originalHeight, displayedHeight;
     private final int originalVisibility;
-    private boolean showing;
+    private ViewGroup.LayoutParams appliedOriginalParams;
+    private boolean showing, detached;
 
     NotificationPagerMount(FrameLayout row, View original, View pages, List<View> translated) {
         this.row = row;
@@ -33,14 +34,21 @@ final class NotificationPagerMount {
         pages.setVisibility(View.INVISIBLE);
         pages.setTranslationX(original.getTranslationX());
         row.addView(pages, row.indexOfChild(original) + 1, params);
+        original.addOnAttachStateChangeListener(this);
+        pages.addOnAttachStateChangeListener(this);
         if (!translated.contains(pages)) translated.add(pages);
     }
 
+    boolean bound() {
+        return !detached && original.getParent() == row && pages.getParent() == row;
+    }
+
     void present(int height) {
-        if (height <= 0 || original.getParent() != row || pages.getParent() != row) return;
-        int currentHeight = original.getLayoutParams().height;
-        if (showing && currentHeight != displayedHeight) originalHeight = currentHeight;
+        if (height <= 0 || !bound()) return;
+        var params = original.getLayoutParams();
+        if (!showing || params != appliedOriginalParams || params.height != displayedHeight) originalHeight = params.height;
         setHeight(original, height);
+        appliedOriginalParams = original.getLayoutParams();
         setHeight(pages, height);
         displayedHeight = height;
         if (!showing) {
@@ -51,12 +59,31 @@ final class NotificationPagerMount {
     }
 
     void remove() {
+        detached = true;
+        original.removeOnAttachStateChangeListener(this);
+        pages.removeOnAttachStateChangeListener(this);
         translated.remove(pages);
-        if (showing && original.getParent() == row) {
-            if (original.getLayoutParams().height == displayedHeight) setHeight(original, originalHeight);
-            original.setVisibility(originalVisibility);
-        }
+        restoreOriginal();
         if (pages.getParent() == row) row.removeView(pages);
+    }
+
+    private void restoreOriginal() {
+        if (!showing) return;
+        showing = false;
+        var params = original.getLayoutParams();
+        if (params == appliedOriginalParams && params.height == displayedHeight) setHeight(original, originalHeight);
+        if (original.getVisibility() == View.INVISIBLE) original.setVisibility(originalVisibility);
+    }
+
+    @Override public void onViewAttachedToWindow(View view) { }
+
+    @Override public void onViewDetachedFromWindow(View view) {
+        // RecyclerView may replace either child before it detaches the row.
+        // The SDK can put the original template back in another holder immediately.
+        if (detached) return;
+        detached = true;
+        restoreOriginal();
+        if (view == original && pages.getParent() == row) pages.setVisibility(View.INVISIBLE);
     }
 
     private static void setHeight(View view, int height) {

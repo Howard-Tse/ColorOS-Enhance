@@ -733,6 +733,7 @@ public class NativeSettingsPageTest {
         Bundle state=new Bundle(); state.putString("status","ok"); state.putLong("management_revision",1);
         state.putBoolean("launcher_visible",true); state.putBoolean("restarting",false); f.backend.reply("management_status",state);
         Preference restart=f.host.screen.findPreference("restart_scopes");
+        assertTrue(restart.getSummary().toString().contains("系统桌面"));
         restart.getOnPreferenceClickListener().onPreferenceClick(restart);
         assertFalse(f.backend.pending.stream().anyMatch(p->"restart_scopes".equals(p.request.getString("op"))));
         var dialog=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();

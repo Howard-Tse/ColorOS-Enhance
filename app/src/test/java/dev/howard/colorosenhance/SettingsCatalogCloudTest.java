@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance;
 
+import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
 import org.junit.Test;
 
@@ -47,15 +48,39 @@ public class SettingsCatalogCloudTest {
             assertTrue(SettingsCoordinator.validValue(group, key, parameter.valueDefault()));
             assertFalse(SettingsCoordinator.validValue(group, key, parameter.max() + 1));
         }
+        var mode = item(CapsuleMarqueeOptions.MODE);
+        assertTrue(SettingsLayout.items(null, "cloud_capsule").contains(mode));
+        assertFalse(mode.visible(Map.of("enabled", true)));
+        assertTrue(mode.visible(enabled));
+        assertEquals(0, mode.selectedOption(Map.of()));
+        assertEquals(3, mode.options().size());
+        assertTrue(SettingsCoordinator.validValue(group, mode.key(), 1));
+        assertTrue(SettingsCoordinator.validValue(group, mode.key(), 2));
+        assertFalse(SettingsCoordinator.validValue(group, mode.key(), 3));
+        for (String key : List.of(CapsuleMarqueeOptions.REVERSE, CapsuleMarqueeOptions.STOP_AT_END)) {
+            var option = item(key);
+            assertTrue(SettingsLayout.items(null, "cloud_capsule").contains(option));
+            assertFalse(option.defaultFlag());
+            assertFalse(option.visible(Map.of("enabled", true)));
+            assertTrue(option.visible(enabled));
+            assertFalse(SettingsCatalog.controlEnabled(group, key, Map.of("enabled", true)));
+            assertTrue(SettingsCatalog.controlEnabled(group, key, enabled));
+            assertTrue(SettingsCoordinator.validValue(group, key, true));
+            assertFalse(SettingsCoordinator.validValue(group, key, 1));
+        }
     }
     @Test public void cloudCatalogContainsThreeScenePairsWithOemDefaults() {
         SettingsCatalog.Group cloud = SettingsCatalog.find("cloud");
         assertNotNull(cloud);
-        assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+        assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds",
+                dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND,
+                "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
                 MediaWaveOptions.REST_ON_FAILURE_KEY, "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
                 "capsule_size_enabled", "capsule_width_percent", "capsule_height_percent",
                 "capsule_fixed_size_enabled", "capsule_fixed_width_dp", "capsule_fixed_height_dp",
-                "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats", "hide_capsule_stroke", "hide_capsule_arrows",
+                "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats",
+                CapsuleMarqueeOptions.MODE, CapsuleMarqueeOptions.REVERSE, CapsuleMarqueeOptions.STOP_AT_END,
+                "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
                 "capsule_offset_x_dp", "capsule_offset_y_dp", "capsule_landscape_offset_x_dp", "capsule_landscape_offset_y_dp",
                 "persistent_empty_capsule", "persistent_capsule_width_dp", "persistent_capsule_landscape",
@@ -158,10 +183,12 @@ public class SettingsCatalogCloudTest {
 
     @Test public void notificationConversionControlsRespectTheirOwnSwitchAndTheCloudMaster() {
         String conversion = "notification_cloud_enabled";
-        var parameters = List.of("notification_popup_seconds", "notification_capsule_max_dp");
+        String landscape = dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND;
+        var parameters = List.of("notification_popup_seconds", landscape, "notification_capsule_max_dp");
         assertEquals("cloud", SettingsLayout.group("cloud_notifications"));
-        assertEquals(List.of(conversion, parameters.get(0), parameters.get(1)),
+        assertEquals(List.of(conversion, parameters.get(0), landscape, parameters.get(2)),
                 SettingsLayout.items(null, "cloud_notifications").stream().map(SettingsCatalog.Item::key).toList());
+        assertFalse(item(landscape).defaultFlag());
         assertTrue(SettingsCatalog.controlEnabled("cloud", conversion, Map.of("enabled", true)));
 
         for (boolean cloudEnabled : new boolean[]{false, true}) {

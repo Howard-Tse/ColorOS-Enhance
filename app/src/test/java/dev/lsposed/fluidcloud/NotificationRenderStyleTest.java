@@ -7,8 +7,13 @@ import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.os.Looper;
+import android.service.notification.StatusBarNotification;
 import android.widget.TextView;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import org.junit.Test;
@@ -113,6 +118,115 @@ public class NotificationRenderStyleTest {
         });
         assertEquals(expected, actual);
         assertEquals("Original", notification.getShortCriticalText());
+    }
+
+    @Test public void capsuleIconCopyKeepsTheOriginalAndCardIconFields() {
+        var context = RuntimeEnvironment.getApplication();
+        var small = Icon.createWithResource(context, dev.howard.colorosenhance.R.drawable.ic_notification_cloud);
+        var large = Icon.createWithBitmap(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888));
+        var original = new Notification.Builder(context, "test").setSmallIcon(small).setLargeIcon(large)
+                .setContentTitle("Card title").setContentText("Card body").build();
+        original.extras.putParcelable(NotificationCloneBadge.CAPSULE_ICON, small);
+        original.extras.putString("lottieRes", "original animation");
+        var sbn = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 1,
+                null, android.os.Process.myUid(), 0, 0, original, android.os.Process.myUserHandle(), 0);
+
+        var copy = NativeNotificationCapsule.copyWithIcon(sbn, large);
+        assertEquals(sbn.getKey(), copy.getKey());
+        assertSame(small, original.extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class));
+        assertSame(large, copy.getNotification().extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class));
+        assertEquals("original animation", original.extras.getString("lottieRes"));
+        assertFalse(copy.getNotification().extras.containsKey("lottieRes"));
+        assertEquals(small.getResId(), copy.getNotification().getSmallIcon().getResId());
+        assertEquals(Icon.TYPE_BITMAP, copy.getNotification().getLargeIcon().getType());
+        assertEquals("Card title", copy.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE));
+        assertEquals("Card body", copy.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT));
+    }
+
+    static class BridgedCapsuleParser {
+        String b(StatusBarNotification data, java.util.LinkedHashMap<?, ?> store) { return g(data, store); }
+        String g(StatusBarNotification data, java.util.Map<?, ?> store) { return ""; }
+    }
+
+    static class DirectCapsuleParser {
+        String b(StatusBarNotification data, java.util.Map<?, ?> store) { return ""; }
+    }
+
+    @Test public void capsuleIconHookResolvesTheImplementationBehindTheFirmwareBridge() throws Exception {
+        var bridged = NativeNotificationCapsule.capsuleIconParser(BridgedCapsuleParser.class, String.class);
+        assertEquals("g", bridged.getName());
+        assertEquals(java.util.Map.class, bridged.getParameterTypes()[1]);
+        var direct = NativeNotificationCapsule.capsuleIconParser(DirectCapsuleParser.class, String.class);
+        assertEquals("b", direct.getName());
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void choosesAnActualLargeIconOrFallsBackAndMarksCloneSelectionOnce() {
+        var context = RuntimeEnvironment.getApplication();
+        var badge = new NotificationCloneBadge(context);
+        var bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(Color.RED);
+        var icon = Icon.createWithBitmap(bitmap);
+        var notification = new Notification.Builder(context, "test").setSmallIcon(icon).build();
+        notification.extras.putParcelable(NotificationCloneBadge.CAPSULE_ICON,
+                Icon.createWithResource(context, context.getApplicationInfo().icon));
+        var sbn = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 1,
+                null, android.os.Process.myUid(), 0, 0, notification, android.os.Process.myUserHandle(), 0);
+        assertNull(badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.AUTO, -1));
+        assertNull(badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.LARGE, -1));
+        assertNotNull(badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.APP, -1));
+        var smallIcon = badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.SMALL, -1);
+        var small = ((BitmapDrawable) smallIcon.loadDrawable(context)).getBitmap();
+        assertEquals(Color.RED, small.getPixel(small.getWidth() / 2, small.getHeight() / 2));
+
+        var large = new Notification.Builder(context, "test").setLargeIcon(icon).build();
+        var picture = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 2,
+                null, android.os.Process.myUid(), 0, 0, large, android.os.Process.myUserHandle(), 0);
+        var plainIcon = badge.selectCapsuleIcon(picture, NotificationCloudRules.CapsuleIcon.LARGE, -1);
+        var plain = ((BitmapDrawable) plainIcon.loadDrawable(context)).getBitmap();
+        assertEquals(Color.RED, plain.getPixel(plain.getWidth() / 2, plain.getHeight() / 2));
+        var markedIcon = badge.selectCapsuleIcon(picture, NotificationCloudRules.CapsuleIcon.LARGE, 12);
+        var marked = ((BitmapDrawable) markedIcon.loadDrawable(context)).getBitmap();
+        assertEquals(Color.RED, marked.getPixel(marked.getWidth() / 4, marked.getHeight() / 4));
+        assertNotEquals(Color.RED, marked.getPixel(marked.getWidth() * 7 / 10, marked.getHeight() * 7 / 10));
+        assertNull(large.extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class));
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void prefersTheColorOsNotificationGlyphAndKeepsTheLauncherIconSeparate() {
+        var context = RuntimeEnvironment.getApplication();
+        var badge = new NotificationCloneBadge(context);
+        int appIconId = context.getApplicationInfo().icon;
+        assertNotEquals(0, appIconId);
+        var launcher = Icon.createWithResource(context, appIconId);
+        Bitmap glyph = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+        glyph.eraseColor(Color.MAGENTA);
+        var vendor = Icon.createWithBitmap(glyph);
+        var notification = new Notification.Builder(context, "test").setSmallIcon(launcher).build();
+        notification.extras.putParcelable(NotificationCloneBadge.CAPSULE_ICON, vendor);
+        var sbn = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 3,
+                null, android.os.Process.myUid(), 0, 0, notification, android.os.Process.myUserHandle(), 0);
+
+        var small = badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.SMALL, -1);
+        var app = badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.APP, -1);
+        var smallImage = ((BitmapDrawable) small.loadDrawable(context)).getBitmap();
+        var appImage = ((BitmapDrawable) app.loadDrawable(context)).getBitmap();
+        assertEquals(Color.MAGENTA, smallImage.getPixel(smallImage.getWidth() / 2, smallImage.getHeight() / 2));
+        assertFalse(smallImage.sameAs(appImage));
+        assertEquals(appIconId, notification.getSmallIcon().getResId());
+        assertSame(vendor, notification.extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class));
+
+        var distinctStandard = new Notification.Builder(context, "test")
+                .setSmallIcon(dev.howard.colorosenhance.R.drawable.ic_notification_cloud).build();
+        distinctStandard.extras.putParcelable(NotificationCloneBadge.CAPSULE_ICON, vendor);
+        var withTwoGlyphs = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 4,
+                null, android.os.Process.myUid(), 0, 0, distinctStandard, android.os.Process.myUserHandle(), 0);
+        var preferred = badge.selectCapsuleIcon(withTwoGlyphs, NotificationCloudRules.CapsuleIcon.SMALL, -1);
+        assertTrue(smallImage.sameAs(((BitmapDrawable) preferred.loadDrawable(context)).getBitmap()));
+
+        notification.extras.remove(NotificationCloneBadge.CAPSULE_ICON);
+        var withoutVendor = badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.SMALL, -1);
+        assertTrue(appImage.sameAs(((BitmapDrawable) withoutVendor.loadDrawable(context)).getBitmap()));
     }
     @Test public void moreBroadcastMatchesItsDataAndRejectsOtherSchemes() {
         var filter = NotificationCloudActions.menuFilter("test.more");

@@ -168,6 +168,7 @@ public final class BatteryHookInstaller {
             // Prefer the full new layout contract. A dedicated measurement helper alone
             // does not rule out a firmware that still uses the legacy margin accessor.
             Optional<Method> percentDrawer = MethodResolver.findPercentContentDrawer(targetClass);
+            Optional<Method> insideTextDrawer = MethodResolver.findInsideTextDrawer(targetClass);
             boolean modernLayout = percentDrawer.isPresent()
                     || (boundsUpdater.getName().equals("updatePercentInTextBounds")
                     && MethodResolver.findTextMarginTopAccessor(targetClass).isEmpty());
@@ -189,13 +190,17 @@ public final class BatteryHookInstaller {
                                     .orElseThrow(() -> new IllegalStateException(
                                             "setFontTypeface callback unavailable")),
                             field));
-            if (modernLayout) {
+            var contentDrawer = percentDrawer.or(() -> insideTextDrawer);
+            if (contentDrawer.isPresent() || modernLayout) {
                 installOptionalHook(candidate, "percentage drawContent(Canvas, RectF)",
                         () -> hookPercentContentDrawing(
-                                percentDrawer
+                                contentDrawer
                                         .orElseThrow(() -> new IllegalStateException(
-                                                "percentage content layout contract unavailable"))));
-            } else {
+                                                "percentage content layout contract unavailable")),
+                                percentDrawer.isPresent(),
+                                insideTextDrawer.isPresent()));
+            }
+            if (!modernLayout) {
                 installOptionalHook(
                         candidate,
                         "getOffsetX()",
@@ -302,11 +307,12 @@ public final class BatteryHookInstaller {
                 });
     }
 
-    private HookHandle hookPercentContentDrawing(Method method) {
+    private HookHandle hookPercentContentDrawing(Method method, boolean adjustPosition, boolean canHideText) {
         return module.hook(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
-                    if (!(chain.getArg(0) instanceof Canvas canvas)) {
+                    if (canHideText && controller.hidesInsideText()) return null;
+                    if (!adjustPosition || !(chain.getArg(0) instanceof Canvas canvas)) {
                         return chain.proceed();
                     }
                     float dx;
@@ -372,7 +378,8 @@ public final class BatteryHookInstaller {
                             PreferenceKeys.VERTICAL_OFFSET_ENABLED, false),
                     preferences.getInt(
                             PreferenceKeys.VERTICAL_OFFSET_TENTHS_DP,
-                            TextAdjustmentConfig.OFFSET_DEFAULT));
+                            TextAdjustmentConfig.OFFSET_DEFAULT),
+                    preferences.getBoolean(PreferenceKeys.HIDE_INSIDE_TEXT, false));
         } catch (RuntimeException | LinkageError error) {
             errorLogger.log("Unable to read battery typography preferences", error);
             return TypographySettings.defaults();

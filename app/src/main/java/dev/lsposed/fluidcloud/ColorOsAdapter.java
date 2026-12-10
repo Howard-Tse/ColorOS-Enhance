@@ -622,6 +622,7 @@ final class ColorOsAdapter {
                     };
                     window.source.recoverBlank=()->retainShade() && interaction.blankRecoverable(host);
                     window.source.retainRecovery=()->retainShade() && interaction.hasRecoverableItems(host);
+                    window.source.fullWidthContent = module::fullWidthCapsuleContent;
                 }
                 setContentActive(true);window.nativeTargets(scope.shade(),retainShade());window.prepare();
             }catch(ReflectiveOperationException error){throw new IllegalStateException("Content rendering capability unavailable",error);}

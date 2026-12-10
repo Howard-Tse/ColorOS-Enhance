@@ -14,6 +14,8 @@ public enum DiagnosticPoint {
     NAVIGATION_LAUNCHER(Scope.LAUNCHER, "navigation", "transition_optimizations", "桌面转场中小横条跟随卡片底边"),
     NAVIGATION_TRANSITION(Scope.UI, "navigation", "transition_optimizations", "系统界面小横条转场与取色"),
     NAVIGATION_HANDLE(Scope.UI, "navigation", "enabled", "小横条的独立上移动画"),
+    NAVIGATION_OCR_HOLD(Scope.UI, "navigation",
+            dev.howard.colorosenhance.navigation.NativeNavigationOcrHold.ENABLED, "小横条长按识屏"),
     NAVIGATION_APPEARANCE(Scope.UI, "navigation", "appearance_enabled", "小横条尺寸、位置、颜色与不透明度"),
     NAVIGATION_BACK_MATERIAL(Scope.UI, "navigation",
             dev.howard.colorosenhance.navigation.NavigationFollowModule.BACK_MATERIAL, "侧滑返回材质"),

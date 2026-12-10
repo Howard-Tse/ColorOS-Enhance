@@ -2,6 +2,7 @@ package com.howard.batterypercentweight.hook;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 
@@ -13,12 +14,31 @@ import static org.junit.Assert.assertTrue;
 public final class MethodResolverTest {
     // Signatures taken from the supplied ColorOS 17 HorizontalBatteryContentDrawable.
     private static final class ColorOs17Horizontal {
+        private Paint percentInPaint;
+        private String levelString;
+        private boolean isShowPercentIn;
         public float layoutTextX;
         public float layoutBaselineY;
         public void drawContent(Canvas canvas, RectF bounds) {}
         public void setFontTypeface(Typeface typeface, int weight) {}
         public void updatePercentInTextBounds() {}
         public void updateBatteryLevel() {}
+    }
+
+    private static final class ColorOs16Horizontal extends ChargingContent {
+        private Paint percentInPaint;
+        private String levelString;
+        private boolean isShowPercentIn;
+        @Override public void drawContent(Canvas canvas, RectF bounds) {}
+    }
+
+    @Test public void hidesOnlyDeclaredInsideTextDrawingAcrossBothLayoutGenerations() {
+        for (Class<?> type : new Class<?>[]{ColorOs16Horizontal.class, ColorOs17Horizontal.class}) {
+            assertEquals(type, MethodResolver.findInsideTextDrawer(type).orElseThrow().getDeclaringClass());
+        }
+        assertTrue(MethodResolver.findPercentContentDrawer(ColorOs16Horizontal.class).isEmpty());
+        assertTrue(MethodResolver.findInsideTextDrawer(ChargingContent.class).isEmpty());
+        assertTrue(MethodResolver.findInsideTextDrawer(InheritedChargingContent.class).isEmpty());
     }
 
     @Test public void modernPercentDrawingRequiresDedicatedLayoutContract() {
@@ -33,6 +53,9 @@ public final class MethodResolverTest {
     }
 
     private static final class InheritedChargingContent extends ChargingContent {
+        private Paint percentInPaint;
+        private String levelString;
+        private boolean isShowPercentIn;
         public float layoutTextX;
         public float layoutBaselineY;
         public void updatePercentInTextBounds() {}

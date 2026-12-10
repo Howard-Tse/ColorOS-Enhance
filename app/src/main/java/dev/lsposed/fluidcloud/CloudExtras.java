@@ -21,7 +21,7 @@ final class CloudExtras {
     private final Field host,fakeHost;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<Session> sessions=new ArrayList<>();
-    private final NativeCapsuleMarquee marquee;
+    final NativeCapsuleMarquee marquee;
     private WeakReference<Object> capsuleController = new WeakReference<>(null);
     private final Runnable refreshHost = this::refreshCapsuleHost;
     private void refreshCapsuleHost() {

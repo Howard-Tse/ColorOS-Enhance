@@ -6,6 +6,7 @@ public class BatteryDefaultOffTest {
         TypographySettings settings = TypographySettings.defaults();
         assertFalse(settings.enabled());
         assertFalse(settings.appliesWeight());
+        assertFalse(settings.hideInsideText());
         assertEquals(570, settings.weight());
     }
 }

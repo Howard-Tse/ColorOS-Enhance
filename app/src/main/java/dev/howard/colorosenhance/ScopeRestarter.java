@@ -6,8 +6,8 @@ import java.util.concurrent.TimeUnit;
 /** Executes a fixed set of packaged scope operations. */
 public final class ScopeRestarter {
     public enum Action {
-        STANDARD("systemui","phone","settings"),
-        ALL("engine","systemui","phone","settings"),
+        STANDARD("launcher","systemui","phone","settings"),
+        ALL("engine","launcher","systemui","phone","settings"),
         SYSTEM_UI("systemui"), NAVIGATION("launcher","systemui"), PHONE("phone"),
         AOD("engine","systemui"), SETTINGS("settings"), REBOOT("reboot");
 
@@ -16,6 +16,7 @@ public final class ScopeRestarter {
         public String menuTitle() {
             return switch(this) {
                 case REBOOT -> "重启手机";
+                case STANDARD -> "一键重启作用域";
                 case ALL -> "重启全部作用域进程";
                 default -> "重启此页作用域进程";
             };
@@ -37,12 +38,15 @@ public final class ScopeRestarter {
                 default -> null;
             };
         }
+        public String targetSummary() {
+            return String.join("、",targets.stream().map(ScopeRestarter::title).toList());
+        }
         public String confirmation() {
             if(this==REBOOT) return "手机将完整重启。请先保存工作并结束通话，重启后可能需要输入 SIM PIN。\n\n首次执行需在 KernelSU 中授权 root。";
-            String text = "将重启"+String.join("、",targets.stream().map(ScopeRestarter::title).toList())+"。";
+            String text = "将重启"+targetSummary()+"。";
             if (targets.contains("launcher")) text += "桌面和最近任务会短暂重新加载。";
             if (targets.contains("systemui")) text += "状态栏和锁屏会短暂重新加载。";
-            if (targets.contains("phone")) text += "电话和移动网络可能暂时中断，请先结束通话。";
+            if (targets.contains("phone")) text += "电话和移动网络可能暂时中断，请先结束通话。SIM PIN 开机验证需完整重启手机。";
             if (targets.contains("engine")) text += "多彩引擎由系统按需重新启动。";
             if (targets.contains("settings")) text += "系统设置将关闭后重新打开。";
             return text+"\n\n首次执行需在 KernelSU 中授权 root。系统框架作用域需要完整重启手机。";
@@ -54,7 +58,8 @@ public final class ScopeRestarter {
         public String message() {
             if(code==Code.SUCCESS) {
                 if (completed.equals(List.of("reboot"))) return "已请求重启手机。";
-                if (completed.equals(Action.STANDARD.targets)) return "系统界面、电话服务和设置已重启。SIM PIN 开机验证仍需完整重启手机。";
+                if (completed.equals(Action.STANDARD.targets))
+                    return Action.STANDARD.targetSummary()+"已重启。SIM PIN 开机验证仍需完整重启手机。";
                 return "已处理"+String.join("、",completed.stream().map(ScopeRestarter::title).toList())+"。"
                         +(completed.contains("engine") ? "多彩引擎由系统按需启动。" : "");
             }
@@ -69,7 +74,7 @@ public final class ScopeRestarter {
         }
     }
     public static String title(String target) {
-        return switch(target) { case "systemui" -> "系统界面"; case "phone" -> "电话服务"; case "settings" -> "设置";
+        return switch(target) { case "systemui" -> "系统界面"; case "phone" -> "电话服务"; case "settings" -> "系统设置";
             case "launcher" -> "系统桌面"; case "engine" -> "多彩引擎"; case "reboot" -> "手机"; default -> "作用域"; };
     }
     public static Outcome restart(File cache,String script,int userId) {

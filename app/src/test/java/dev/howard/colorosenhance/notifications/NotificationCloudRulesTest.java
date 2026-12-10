@@ -23,7 +23,8 @@ public class NotificationCloudRulesTest {
                 NotificationCloudRules.Original.COLLECT, NotificationCloudRules.Style.AUTO, true, false, false,
                 Map.of("test.app", NotificationCloudRules.Mode.EXPAND, "test.app/quiet", NotificationCloudRules.Mode.NATIVE,
                         "other.app", NotificationCloudRules.Mode.EXPAND), Map.of(), NotificationCloudRules.CapsuleText.CONTENT,
-                NotificationCloudRules.AfterOpen.KEEP, true, false, false, false, Map.of(), true, false, false, true);
+                NotificationCloudRules.AfterOpen.KEEP, true, false, false, false, Map.of(), true, false, false, true,
+                NotificationCloudRules.CapsuleIcon.AUTO, Map.of());
         assertEquals(NotificationCloudRules.Mode.EXPAND, rules.mode("test.app", "news", NotificationCloudRules.Kind.SILENT));
         assertEquals(NotificationCloudRules.Mode.NATIVE, rules.mode("test.app", "quiet", NotificationCloudRules.Kind.ORDINARY));
         assertEquals(NotificationCloudRules.Mode.NATIVE, rules.mode("other.app", "news", NotificationCloudRules.Kind.ORDINARY));
@@ -125,7 +126,8 @@ public class NotificationCloudRulesTest {
         int first = 14;
         int second = 15;
         var independent = new NotificationCloudRules.AppRule(true, true, NotificationCloudRules.Floating.ON,
-                NotificationCloudRules.Mode.NATIVE, Map.of("test", NotificationCloudRules.Mode.EXPAND));
+                NotificationCloudRules.Mode.NATIVE, Map.of("test", NotificationCloudRules.Mode.EXPAND),
+                NotificationCloudRules.CapsuleAppearance.INHERIT);
         var rules = NotificationCloudRules.DEFAULT.editClone(pkg, first, new NotificationCloudRules.CloneRule(false, independent));
         var ordinary = NotificationCloudRules.Kind.ORDINARY;
         assertFalse(rules.accepts(pkg));
@@ -146,5 +148,53 @@ public class NotificationCloudRulesTest {
         assertEquals(following, reloaded);
         assertEquals(independent, reloaded.cloneRule(pkg, first).app());
         assertNull(reloaded.cloneRule(pkg, second));
+    }
+
+    @Test public void legacyCapsuleTextAndMissingIconKeepThePreviousDefaults() {
+        var legacy = NotificationCloudRules.parse("{\"schema\":1,\"capsuleText\":\"APP\"}");
+        assertEquals(new NotificationCloudRules.CapsuleAppearance(NotificationCloudRules.CapsuleIcon.AUTO,
+                NotificationCloudRules.CapsuleText.APP), legacy.capsuleAppearance("test.app", NotificationCloudRules.MAIN_APP));
+        var option = NotificationSettingsOptions.ALL.stream().filter(row -> row.key().equals("capsuleIcon"))
+                .findFirst().orElseThrow();
+        assertEquals(0, option.selection(legacy));
+        assertEquals(NotificationCloudRules.CapsuleIcon.LARGE, option.change(legacy, 3).capsuleIcon());
+        assertEquals(NotificationCloudRules.CapsuleText.APP, option.change(legacy, 3).capsuleText());
+    }
+
+    @Test public void capsuleOverridesFollowGlobalIndependentlyAndKeepSelectionAndChannels() {
+        String pkg = "test.app";
+        var defaultIcon = NotificationCloudRules.CapsuleIcon.APP;
+        var appIcon = NotificationCloudRules.CapsuleIcon.SMALL;
+        var appText = NotificationCloudRules.CapsuleText.APP;
+        var globalText = NotificationCloudRules.CapsuleText.CONTENT;
+        var chosen = new NotificationCloudRules.CapsuleAppearance(appIcon, appText);
+        var rules = NotificationCloudRules.DEFAULT.with("capsuleIcon", defaultIcon.name())
+                .editApp(pkg, true, true, NotificationCloudRules.Floating.OFF,
+                        Map.of(pkg + "/work", NotificationCloudRules.Mode.EXPAND), chosen);
+        rules = NotificationCloudRules.parse(rules.encode());
+        assertEquals(chosen, rules.capsuleAppearance(pkg, NotificationCloudRules.MAIN_APP));
+        assertEquals(NotificationCloudRules.Mode.EXPAND, rules.mode(pkg, "work", NotificationCloudRules.Kind.ORDINARY));
+
+        var cloneChoice = new NotificationCloudRules.AppRule(false, false, null, null, Map.of(),
+                new NotificationCloudRules.CapsuleAppearance(null, appText));
+        rules = rules.editClone(pkg, 14, new NotificationCloudRules.CloneRule(false, cloneChoice))
+                .editClone(pkg, 15, new NotificationCloudRules.CloneRule(true, cloneChoice));
+        rules = NotificationCloudRules.parse(rules.encode());
+        assertEquals(new NotificationCloudRules.CapsuleAppearance(defaultIcon, appText), rules.capsuleAppearance(pkg, 14));
+        assertEquals(chosen, rules.capsuleAppearance(pkg, 15));
+
+        var onlyIcon = rules.editApp(pkg, false, false, null, Map.of(),
+                new NotificationCloudRules.CapsuleAppearance(appIcon, null));
+        assertFalse(onlyIcon.accepts(pkg));
+        assertTrue(onlyIcon.appCapsule().containsKey(pkg));
+        assertEquals(new NotificationCloudRules.CapsuleAppearance(appIcon, globalText),
+                onlyIcon.capsuleAppearance(pkg, NotificationCloudRules.MAIN_APP));
+        var onlyText = rules.editApp(pkg, true, true, NotificationCloudRules.Floating.OFF,
+                Map.of(pkg + "/work", NotificationCloudRules.Mode.EXPAND),
+                new NotificationCloudRules.CapsuleAppearance(null, appText));
+        assertEquals(new NotificationCloudRules.CapsuleAppearance(defaultIcon, appText),
+                onlyText.capsuleAppearance(pkg, NotificationCloudRules.MAIN_APP));
+        assertEquals(rules.mainRule(pkg).channels(), onlyText.mainRule(pkg).channels());
+        assertTrue(onlyText.denied().contains(pkg));
     }
 }

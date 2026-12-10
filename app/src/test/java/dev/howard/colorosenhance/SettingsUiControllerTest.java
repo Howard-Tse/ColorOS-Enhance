@@ -41,6 +41,26 @@ public class SettingsUiControllerTest {
         assertEquals("ok",f.ui.number("battery",item,700,revision));
         assertEquals(700,f.ui.state("battery").values().get("weight"));
     }
+    @Test public void batteryInsideTextSettingCanBeToggledAndDefaultsToVisible() {
+        var f = new Fixture();
+        String key = com.howard.batterypercentweight.PreferenceKeys.HIDE_INSIDE_TEXT;
+        assertFalse(item("battery", key).checked(f.ui.state("battery").values()));
+        assertEquals("ok", f.ui.toggle("battery", "enabled", true));
+        assertEquals("ok", f.ui.toggle("battery", key, true));
+        assertEquals(true, f.ui.state("battery").values().get(key));
+        assertEquals("ok", f.ui.toggle("battery", key, false));
+        assertEquals(false, f.ui.state("battery").values().get(key));
+    }
+    @Test public void bothWideCapsuleModesPersistThroughTheSettingsChoice() {
+        var f = new Fixture();
+        var cloud = f.store("cloud");
+        cloud.values.putAll(Map.of("enabled", true, dev.lsposed.fluidcloud.CapsuleMarqueeOptions.ENABLED, true));
+        String key = dev.lsposed.fluidcloud.CapsuleMarqueeOptions.MODE;
+        for (int mode = 1; mode <= 2; mode++) {
+            assertEquals("ok", f.ui.put("cloud", key, mode, f.ui.state("cloud").revision()));
+            assertEquals(mode, item("cloud", key).selectedOption(f.ui.state("cloud").values()));
+        }
+    }
     @Test public void aDisabledParameterCannotBeSavedBySliderOrGenericCommit(){
         var f=new Fixture();long revision=f.ui.state("battery").revision();
         assertEquals("invalid",f.ui.number("battery",item("battery","weight_enabled"),700,revision));

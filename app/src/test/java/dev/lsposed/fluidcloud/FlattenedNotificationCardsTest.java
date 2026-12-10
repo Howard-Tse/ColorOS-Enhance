@@ -67,20 +67,12 @@ public class FlattenedNotificationCardsTest {
     }
 
     @Test public void extendedPresentationKeepsNativeRowsAndOnlyReappliesReminderWhenNeeded() throws Exception {
-        var cards = new NativeNotificationCards(name -> switch (name.substring(name.lastIndexOf('.') + 1)) {
-            case "wp" -> Model.class;
-            case "os1" -> Row.class;
-            case "kw" -> State.class;
-            case "wk1" -> Receiver.class;
-            case "b1" -> Refresh.class;
-            default -> throw new ClassNotFoundException(name);
-        }, Owner.class, true);
+        var cards = cards();
         var owner = new Owner();
-        var first = new Model("first", new View(RuntimeEnvironment.getApplication()));
+        var first = card("first");
         var empty = new Model("empty", null);
-        var last = new Model("last", new View(RuntimeEnvironment.getApplication()));
-        var models = List.of(first, empty, new Model("two", first.i.view()), new Model("three", first.i.view()),
-                new Model("four", first.i.view()), new Model("five", first.i.view()), last);
+        var last = card("last");
+        var models = List.of(first, empty, card("two"), card("three"), card("four"), card("five"), last);
         assertEquals(4, cards.present(owner, models));
         assertEquals(6, owner.g.a.size());
         assertEquals("last", owner.g.a.getLast().a);
@@ -101,5 +93,46 @@ public class FlattenedNotificationCardsTest {
         assertTrue(owner.m.value.b);
         assertEquals(1, owner.refreshes);
         assertEquals(1, owner.reapplies);
+    }
+
+    @Test public void replacesThePresentedViewWhenTheNotificationKeyIsUnchanged() throws Exception {
+        var cards = cards();
+        var owner = new Owner();
+        var first = card("first");
+        var second = card("second");
+        assertEquals(4, cards.present(owner, List.of(first, second)));
+
+        var updated = card("second");
+        assertEquals(4, cards.present(owner, List.of(first, updated)));
+        assertSame(first.i.view(), owner.m.value.a.getFirst().c);
+        assertSame(updated.i.view(), owner.m.value.a.getLast().c);
+        assertEquals(3, cards.present(owner, List.of(first, updated)));
+    }
+
+    @Test public void sharedViewsAndCapsulePlaceholdersDoNotCreateEmptyCardHolders() throws Exception {
+        var cards = cards();
+        var owner = new Owner();
+        var first = card("first");
+        var second = card("second");
+        var shared = new Model("second", first.i.view());
+        var persistent = card(NativePersistentCapsule.KEY);
+        assertEquals(4, cards.present(owner, List.of(first, shared, card("first"), persistent, second)));
+        assertEquals(List.of(first, second), owner.f);
+        assertEquals(List.of(first.i.view(), second.i.view()), owner.m.value.a.stream().map(row -> row.c).toList());
+    }
+
+    private static Model card(String key) {
+        return new Model(key, new View(RuntimeEnvironment.getApplication()));
+    }
+
+    private static NativeNotificationCards cards() throws ReflectiveOperationException {
+        return new NativeNotificationCards(name -> switch (name.substring(name.lastIndexOf('.') + 1)) {
+            case "wp" -> Model.class;
+            case "os1" -> Row.class;
+            case "kw" -> State.class;
+            case "wk1" -> Receiver.class;
+            case "b1" -> Refresh.class;
+            default -> throw new ClassNotFoundException(name);
+        }, Owner.class, true);
     }
 }

@@ -5,9 +5,11 @@ import dev.howard.colorosenhance.navigation.BackGestureAppearance;
 import dev.howard.colorosenhance.navigation.NavigationBottomInset;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.navigation.NativeNavigationOcrHold;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
+import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import dev.lsposed.fluidcloud.CapsulePosition;
 import dev.lsposed.fluidcloud.CapsuleSize;
@@ -59,6 +61,7 @@ public final class SettingsCatalog {
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
         public List<String> options() {
             if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
+            if (CapsuleMarqueeOptions.MODE.equals(key)) return CapsuleMarqueeOptions.Mode.LABELS;
             return NavigationTransitionMotion.OPEN_CURVE.equals(key) || NavigationTransitionMotion.CLOSE_CURVE.equals(key)
                     ? NavigationTransitionMotion.Preset.LABELS : List.of();
         }
@@ -144,6 +147,9 @@ public final class SettingsCatalog {
         items.add(new Item("通知转流体云", "notification_popup_seconds", "自动展开停留时间",
                 "仅用于选择了自动展开的通知；不打断操作，勿扰或锁屏时不自动展开。", false,
                 "notification_popup_seconds", 3, 1, 15, 1, 1, "秒", new Visibility(NotificationCloudRules.ENABLED, true), null));
+        items.add(new Item("通知转流体云", NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND, "横屏时自动展开",
+                "默认横屏只显示胶囊。开启后，横屏也按通知种类、应用和渠道的规则自动展开。", false,
+                null, 0, 0, 0, 1, 1, "", new Visibility(NotificationCloudRules.ENABLED, true), null));
         items.add(new Item("通知转流体云", "notification_capsule_max_dp", "通知胶囊最大长度",
                 "0 dp 使用系统长度。开启固定尺寸后，通知胶囊也使用设定的固定长度。", false,
                 "notification_capsule_max_dp", 0, 0, 240, 1, 1, "dp", new Visibility(NotificationCloudRules.ENABLED, true), null));
@@ -220,7 +226,18 @@ public final class SettingsCatalog {
         items.add(marqueeNumber(marqueeSection, CapsuleMarqueeOptions.PAUSE, "首尾停留时间",
                 "每次滚动在开头和末尾各停留的时间。", marquee.pause(), 0, CapsuleMarqueeOptions.MAX_PAUSE, "ms"));
         items.add(marqueeNumber(marqueeSection, CapsuleMarqueeOptions.REPEATS, "滚动次数",
-                "达到次数后回到开头。0 为持续循环。", marquee.repeats(), 0, CapsuleMarqueeOptions.MAX_REPEATS, "次"));
+                "0 为持续循环。", marquee.repeats(), 0, CapsuleMarqueeOptions.MAX_REPEATS, "次"));
+        var marqueeVisible = new Visibility(CapsuleMarqueeOptions.ENABLED, true);
+        items.add(new Item(marqueeSection, CapsuleMarqueeOptions.MODE, "滚动方式",
+                "适用于单行文字和静态图标胶囊。复杂胶囊继续在原文字区域滚动。",
+                false, CapsuleMarqueeOptions.MODE, marquee.mode().ordinal(), 0, CapsuleMarqueeOptions.Mode.LABELS.size() - 1,
+                1, 1, "", marqueeVisible, null));
+        items.add(new Item(marqueeSection, CapsuleMarqueeOptions.REVERSE, "反向滚动",
+                "开启后从文字末尾滚向开头，关闭时从开头滚向末尾。", marquee.reverse(),
+                null, 0, 0, 0, 1, 1, "", marqueeVisible, null));
+        items.add(new Item(marqueeSection, CapsuleMarqueeOptions.STOP_AT_END, "滚动结束后停在末尾",
+                "完成设定次数后显示末尾，关闭时显示开头。持续循环时不生效。", marquee.stopAtEnd(),
+                null, 0, 0, 0, 1, 1, "", marqueeVisible, null));
         items.add(flag("小胶囊外观","hide_capsule_stroke","隐藏小胶囊边框",
                 "隐藏深色背景下的原生边框；关闭后按当前背景恢复系统处理。"));
         items.add(flag("小胶囊外观","hide_capsule_arrows","隐藏左右切换提示",
@@ -331,7 +348,7 @@ public final class SettingsCatalog {
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
         if ("notification_capsule_max_dp".equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED)) && !CapsuleSize.fixedEnabled(values);
-        if ("notification_popup_seconds".equals(key))
+        if ("notification_popup_seconds".equals(key) || NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND.equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
         if (key.startsWith("wave_")) {
             if (!Boolean.TRUE.equals(values.get("realtime_media_wave"))) return false;
@@ -378,7 +395,9 @@ public final class SettingsCatalog {
                 new Visibility(keepKey,false),summary));
     }
     public static final List<Group> GROUPS = List.of(
-        new Group("battery", "状态栏电池", "调整内显电量的字重、字号和位置", List.of(
+        new Group("battery", "状态栏电池", "隐藏或调整电池内显文字", List.of(
+            flag("内显文字",com.howard.batterypercentweight.PreferenceKeys.HIDE_INSIDE_TEXT,
+                "隐藏内显文字","只隐藏电池图标内部的电量数字。"),
             value("内显文字","weight_enabled","修改字重","关闭后恢复系统字体字重。","weight",570,100,1000,10,1,""),
             value("内显文字","text_size_enabled","修改字号","仅修改电池内部百分比。","text_size_tenths_dp",100,60,140,1,10,"dp"),
             value("文字位置","horizontal_offset_enabled","水平偏移","基于系统原位置叠加，正值向右。","horizontal_offset_tenths_dp",0,-30,30,1,10,"dp"),
@@ -457,6 +476,13 @@ public final class SettingsCatalog {
                     new Item(NAVIGATION_OPACITY_SECTION, NavigationAppearance.OPACITY_ANIMATION, "不透明度渐变",
                             "在交互和静止状态之间平滑过渡。", true, null, 0, 0, 0, 1, 1, "",
                             new Visibility(NavigationAppearance.OPACITY_ENABLED, true), null),
+                    flag("小布识屏", NativeNavigationOcrHold.ENABLED, "自定义识屏长按时间",
+                            "开启系统设置中的小布识屏功能后，可调整长按触发时间。"),
+                    new Item("小布识屏", NativeNavigationOcrHold.DURATION, "长按触发时间",
+                            "从按下小横条到触发小布识屏的时间。", false, NativeNavigationOcrHold.DURATION,
+                            NativeNavigationOcrHold.DEFAULT_MS, NativeNavigationOcrHold.MIN_MS,
+                            NativeNavigationOcrHold.MAX_MS, NativeNavigationOcrHold.STEP_MS, 1, "毫秒",
+                            new Visibility(NativeNavigationOcrHold.ENABLED, true), null),
                     flag(NAVIGATION_LAYOUT_SECTION, NavigationFollowModule.TRANSPARENT_BACKGROUND, "透明导航栏背景",
                             "手势导航时隐藏系统绘制的底色，露出下方的应用内容。"),
                     flag(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.LANDSCAPE_SAMPLING, "横屏小横条局部取色",

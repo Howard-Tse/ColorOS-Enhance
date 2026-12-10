@@ -1,7 +1,9 @@
 package dev.lsposed.fluidcloud;
 
+import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Context;
+import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 import android.view.View;
@@ -13,10 +15,12 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -33,6 +37,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private final Field source;
     private final Method changed, prepare, destroy, wrappers, ready, view, closeCard;
     private final List<XposedInterface.HookHandle> hooks = new ArrayList<>();
+    private final Map<Notification, Icon> capsuleIcons = Collections.synchronizedMap(new WeakHashMap<>());
     private volatile Map<String, Projection> projections = Map.of();
     private final Runnable poll = this::poll;
     private int remainingPolls;
@@ -42,6 +47,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private final Method viewItem;
     private final Field viewKey;
     private NativeNotificationCardTouch cardTouch;
+    private boolean iconOverride;
 
     LegacyNotificationCloud(NotificationCloudFeature feature, ClassLoader loader, Context host)
             throws ReflectiveOperationException {
@@ -146,6 +152,26 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             throw failure;
         }
         try {
+            var converter = Reflect.method(Reflect.type(loader, "z5.a"), "a", Object.class, Object.class);
+            var template = Reflect.type(loader, "a6.j");
+            hooks.add(feature.module.hook(converter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                if (!(chain.getArg(0) instanceof StatusBarNotification sbn)) return chain.proceed();
+                Icon icon = capsuleIcons.get(sbn.getNotification());
+                if (icon == null) return chain.proceed();
+                try {
+                    Object result = chain.proceed(new Object[]{NativeNotificationCapsule.copyWithIcon(sbn, icon)});
+                    if (template.isInstance(result)) return result;
+                } catch (RuntimeException | LinkageError unavailable) {
+                    // The same converter can still produce its original result.
+                }
+                return chain.proceed();
+            }));
+            iconOverride = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            feature.failure("Legacy notification capsule icon adapter unavailable", unavailable);
+        }
+        try {
             Class<?> container = Reflect.type(loader, NativeCameraCard.VIEWS + "CardContainer");
             Class<?> cardView = Reflect.type(loader, NativeCameraCard.VIEWS + "CardView");
             Field item = Reflect.uniqueField(cardView, f -> Reflect.instance(f) && f.getType() == cardItem);
@@ -185,7 +211,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         if (maximum <= 0 || !isConvertedCapsule(view)) return Integer.MAX_VALUE;
         return Math.round(Math.max(48, maximum) * view.getResources().getDisplayMetrics().density);
     }
-    private boolean isConvertedCapsule(View view) {
+    @Override public boolean isConvertedCapsule(View view) {
         if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return false;
         Object shown = Reflect.call(viewItem, view);
         return shown != null && projections.containsKey(Reflect.get(viewKey, shown));
@@ -227,8 +253,9 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
                 listChanged |= capsule == null || popup;
                 shadeChanged |= showShade != (shade != null);
                 boolean clearable = group.stream().allMatch(item -> item.value().isClearable());
-                capsule = updateModel(capsule, render, statusEntry, popup, clearable, rules, lockCards);
-                if (showShade) shade = updateModel(shade, render, shadeEntry, false, clearable, rules, lockCards);
+                var latest = group.getLast().value();
+                capsule = updateModel(capsule, render, statusEntry, popup, clearable, rules, lockCards, latest);
+                if (showShade) shade = updateModel(shade, render, shadeEntry, false, clearable, rules, lockCards, latest);
                 else if (shade != null) { retired.add(shade); shade = null; }
                 // A previously prepared capsule alone does not justify hiding this
                 // notification when its newly requested shade projection is still pending.
@@ -265,15 +292,18 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     }
 
     private Object updateModel(Object existing, StatusBarNotification sourceNotification, Object entry, boolean popup,
-            boolean clearable, NotificationCloudRules rules, boolean lockCards)
+            boolean clearable, NotificationCloudRules rules, boolean lockCards, StatusBarNotification latest)
             throws ReflectiveOperationException {
         StatusBarNotification render = sourceNotification.clone();
         var extras = render.getNotification().extras;
         extras.putString("oplusLiveAlertOptions", NotificationLockscreenCards.placement(metadata(popup, clearable), entry == shadeEntry, lockCards).toString());
         if (entry == statusEntry) {
-            String caption = NativeNotificationCapsule.captionText(render, host, rules);
+            var look = feature.capsuleAppearance(latest, rules);
+            String caption = NativeNotificationCapsule.captionText(render, host, look.text());
             if (caption.length() > 512) caption = caption.substring(0, caption.offsetByCodePoints(0, 256));
             extras.putString(NativeNotificationCapsule.SHORT_CRITICAL_TEXT, caption);
+            Icon icon = iconOverride ? feature.capsuleIcon(latest, look.icon()) : null;
+            if (icon != null) capsuleIcons.put(render.getNotification(), icon);
         }
         Object value = existing == null ? model.newInstance(render, entry) : existing;
         if (existing != null) source.set(value, render);
@@ -312,6 +342,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     }
 
     @Override public void close() {
+        capsuleIcons.clear();
         try { update(List.of(), NotificationCloudRules.DEFAULT); }
         finally {
             if (cardTouch != null) cardTouch.close();

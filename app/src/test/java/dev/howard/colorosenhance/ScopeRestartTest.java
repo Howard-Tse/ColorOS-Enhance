@@ -4,19 +4,20 @@ import java.util.*;
 import org.junit.Test;
 
 public class ScopeRestartTest {
-    private static final String SUCCESS="COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPE_OK phone 101 202\nCOLOROS_SCOPE_OK settings 102 203\nCOLOROS_SCOPES_DONE\n";
-    @Test public void successRequiresAllThreeVerifiedReplacements() {
+    private static final String LAUNCHER="COLOROS_SCOPE_OK launcher 103 204\n";
+    private static final String SUCCESS=LAUNCHER+"COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPE_OK phone 101 202\nCOLOROS_SCOPE_OK settings 102 203\nCOLOROS_SCOPES_DONE\n";
+    @Test public void successRequiresAllVerifiedReplacements() {
         assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,SUCCESS).code());
         for(String invalid:List.of(SUCCESS.replace("100 201","100 100"),SUCCESS.replace("101 202","1 202"),
-                SUCCESS.replace("COLOROS_SCOPE_OK phone 101 202\n",""),SUCCESS.replace("systemui","unknown"),
+                SUCCESS.replace(LAUNCHER,""),SUCCESS.replace("COLOROS_SCOPE_OK phone 101 202\n",""),SUCCESS.replace("systemui","unknown"),
                 SUCCESS.replace("COLOROS_SCOPES_DONE","")))
             assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,invalid).code());
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(1,SUCCESS).code());
         assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,SUCCESS.replace("settings 102","settings 0")).code());
     }
     @Test public void errorsRetainPartialCompletionAndDeniedRootCannotClaimSuccess() {
-        var result=ScopeRestarter.parse(13,"COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPE_ERROR phone TIMEOUT\n");
-        assertEquals(ScopeRestarter.Code.TIMEOUT,result.code()); assertEquals(List.of("systemui"),result.completed());
+        var result=ScopeRestarter.parse(13,LAUNCHER+"COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPE_ERROR phone TIMEOUT\n");
+        assertEquals(ScopeRestarter.Code.TIMEOUT,result.code()); assertEquals(List.of("launcher","systemui"),result.completed());
         assertEquals("phone",result.target());
         assertEquals(ScopeRestarter.Code.ROOT_DENIED,ScopeRestarter.parse(1,"Permission denied").code());
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,"COLOROS_SCOPE_ERROR phone TIMEOUT").code());
@@ -30,8 +31,15 @@ public class ScopeRestartTest {
         assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,one,ui).code());
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,SUCCESS,ui).code());
         String engine="COLOROS_SCOPE_OK engine 104 0\n";
-        assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,engine+SUCCESS,ScopeRestarter.Action.ALL).code());
-        assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,SUCCESS,ScopeRestarter.Action.ALL).code());
+        var all=ScopeRestarter.Action.ALL;
+        var result=ScopeRestarter.parse(0,engine+SUCCESS,all);
+        assertEquals(ScopeRestarter.Code.SUCCESS,result.code());
+        assertEquals(List.of("engine","launcher","systemui","phone","settings"),result.completed());
+        assertTrue(all.confirmation().contains("系统桌面"));
+        assertTrue(result.message().contains("系统桌面"));
+        assertTrue(ScopeRestarter.Action.STANDARD.confirmation().contains("系统桌面"));
+        assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,engine+SUCCESS.replace(LAUNCHER,""),all).code());
+        assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,SUCCESS,all).code());
         assertEquals(ScopeRestarter.Code.FAILED,ScopeRestarter.parse(0,engine+SUCCESS).code());
     }
     @Test public void navigationPageRestartsLauncherBeforeSystemUiAndChecksBothNewPids() {
@@ -67,8 +75,8 @@ public class ScopeRestartTest {
         assertTrue(controller.start()); assertFalse(controller.running()); assertEquals(ScopeRestarter.Code.FAILED,controller.result().code());
     }
     @Test public void outerTimeoutRetainsOnlyCompleteVerifiedRecordsAndNeverReportsSuccess() {
-        var timeout=ScopeRestarter.interrupted(ScopeRestarter.Code.TIMEOUT,"COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPE_OK phone 101 202\nCOLOROS_SCOPE_OK settings 0 ");
-        assertEquals(List.of("systemui","phone"),timeout.completed()); assertEquals("settings",timeout.target());
+        var timeout=ScopeRestarter.interrupted(ScopeRestarter.Code.TIMEOUT,LAUNCHER+"COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPE_OK phone 101 202\nCOLOROS_SCOPE_OK settings 0 ");
+        assertEquals(List.of("launcher","systemui","phone"),timeout.completed()); assertEquals("settings",timeout.target());
         assertEquals(ScopeRestarter.Code.TIMEOUT,timeout.code());
         assertEquals(ScopeRestarter.Code.TIMEOUT,ScopeRestarter.interrupted(ScopeRestarter.Code.TIMEOUT,SUCCESS).code());
         assertTrue(ScopeRestarter.interrupted(ScopeRestarter.Code.TIMEOUT,"COLOROS_SCOPE_OK systemui 100 100\n").completed().isEmpty());

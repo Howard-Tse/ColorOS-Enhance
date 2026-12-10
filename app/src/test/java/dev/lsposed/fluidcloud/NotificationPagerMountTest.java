@@ -1,10 +1,12 @@
 package dev.lsposed.fluidcloud;
 
+import android.app.Activity;
 import android.view.View;
 import android.widget.FrameLayout;
 import java.util.ArrayList;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
@@ -68,6 +70,73 @@ public class NotificationPagerMountTest {
         mount.remove();
         assertEquals(184, original.getLayoutParams().height);
         assertEquals(View.VISIBLE, original.getVisibility());
+    }
+
+    @Test public void recyclingAnExpandedCardMakesItsNativeContentVisibleBeforeTheNextBind() {
+        var activity = Robolectric.buildActivity(Activity.class).setup().get();
+        var list = new FrameLayout(activity);
+        var oldRow = new FrameLayout(activity);
+        var nextRow = new FrameLayout(activity);
+        list.addView(oldRow);
+        list.addView(nextRow);
+        activity.setContentView(list);
+        var original = new FrameLayout(activity);
+        var pages = new FrameLayout(activity);
+        oldRow.addView(original, new FrameLayout.LayoutParams(-1, 120));
+        var mount = new NotificationPagerMount(oldRow, original, pages, new ArrayList<>());
+        mount.present(240);
+        assertTrue(original.isAttachedToWindow());
+        assertEquals(View.INVISIBLE, original.getVisibility());
+
+        // Native CardView can clear its own children while the list holder stays attached.
+        oldRow.removeView(original);
+        assertFalse(mount.bound());
+        assertEquals(View.INVISIBLE, pages.getVisibility());
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(120, original.getLayoutParams().height);
+
+        nextRow.addView(original, new FrameLayout.LayoutParams(-1, 160));
+        var next = new NotificationPagerMount(nextRow, original, new FrameLayout(activity), new ArrayList<>());
+        next.present(280);
+        mount.remove();
+        assertEquals(View.INVISIBLE, original.getVisibility());
+        assertEquals(280, original.getLayoutParams().height);
+        next.remove();
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(160, original.getLayoutParams().height);
+    }
+
+    @Test public void losingThePagerShellRevealsTheNativeCardEvenWhenItsHolderStaysAttached() {
+        var activity = Robolectric.buildActivity(Activity.class).setup().get();
+        var row = new FrameLayout(activity);
+        activity.setContentView(row);
+        var original = new FrameLayout(activity);
+        var shell = new FrameLayout(activity);
+        row.addView(original, new FrameLayout.LayoutParams(-1, 120));
+        var mount = new NotificationPagerMount(row, original, shell, new ArrayList<>());
+        mount.present(240);
+        row.removeView(shell);
+
+        assertFalse(mount.bound());
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(120, original.getLayoutParams().height);
+        mount.present(260);
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(120, original.getLayoutParams().height);
+        mount.remove();
+    }
+
+    @Test public void lateUnmountRestoresDetachedContentWithItsOriginalLayoutParams() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var original = new FrameLayout(ctx);
+        row.addView(original, new FrameLayout.LayoutParams(-1, 120));
+        var mount = new NotificationPagerMount(row, original, new FrameLayout(ctx), new ArrayList<>());
+        mount.present(240);
+        row.removeView(original);
+        mount.remove();
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(120, original.getLayoutParams().height);
     }
 
     @Test public void heightFollowsActualPageFractionInBothDirectionsWithoutGuessingMissingSizes() {

@@ -9,12 +9,14 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.drawable.Icon;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.UserHandle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.view.View;
+import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudStore;
 import io.github.libxposed.api.XposedInterface;
@@ -86,7 +88,7 @@ final class NotificationCloudFeature {
         collectionObserver = Reflect.listener(observerType, (event, args) -> {
             if (!configured && !active) return;
             String name = event.getName();
-            if (name.equals("onEntryAdded") && enabled() && active && unlocked())
+            if (name.equals("onEntryAdded") && enabled() && active && unlocked() && allowsAutoExpansionInOrientation())
                 newNotificationKeys.add(notification(args[0]).getKey());
             if (historyEnabled() && (name.equals("onEntryAdded") || name.equals("onEntryUpdated")))
                 observeHistory(args[0]);
@@ -413,6 +415,7 @@ final class NotificationCloudFeature {
     int capsuleMaxDp() { return capsuleMaxDp; }
     boolean capsuleMarquee() { return capsuleMarquee; }
     int capsuleWidthLimit(View view) { return nativeCloud == null ? Integer.MAX_VALUE : nativeCloud.capsuleWidthLimit(view); }
+    boolean isConvertedCapsule(View view) { return nativeCloud != null && nativeCloud.isConvertedCapsule(view); }
     private void refresh() {
         KeyguardManager keyguard = context == null ? null : context.getSystemService(KeyguardManager.class);
         unlockedSnapshot = !screenBlocked && keyguard != null && !keyguard.isKeyguardLocked();
@@ -480,12 +483,18 @@ final class NotificationCloudFeature {
         }
     }
     private boolean permitsAutoExpansion() {
+        if (!allowsAutoExpansionInOrientation()) return false;
         try {
             NotificationManager manager = context.getSystemService(NotificationManager.class);
             return manager != null && manager.getCurrentInterruptionFilter() == NotificationManager.INTERRUPTION_FILTER_ALL;
         } catch (SecurityException unavailable) {
             return false;
         }
+    }
+    private boolean allowsAutoExpansionInOrientation() {
+        return context != null && NotificationCloudPolicy.allowsAutoExpansion(
+                context.getResources().getConfiguration().orientation,
+                Boolean.TRUE.equals(module.cloudValues().get(NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND)));
     }
     private void publishAlertStatus(boolean available, boolean lockscreen) {
         if (context == null) return;
@@ -558,13 +567,19 @@ final class NotificationCloudFeature {
             if ((app.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) return NotificationCloudRules.Mode.NATIVE;
         } catch (android.content.pm.PackageManager.NameNotFoundException missing) { return NotificationCloudRules.Mode.NATIVE; }
         var rank = (NotificationListenerService.Ranking) Reflect.call(ranking, entry);
-        return dev.howard.colorosenhance.notifications.NotificationCloudPolicy.evaluate(sbn, true, serial,
+        return NotificationCloudPolicy.evaluate(sbn, true, serial,
                 rank.getImportance(), rank.getChannel() == null ? NotificationManager.IMPORTANCE_UNSPECIFIED : rank.getChannel().getImportance(), rank.isSuspended(), rules);
     }
     Map<UserHandle, Integer> cloneUsers() { return lockPolicy == null ? Map.of() : lockPolicy.cloneUsers(); }
     int cloneSerial(StatusBarNotification sbn) {
         return lockPolicy == null || android.os.Process.myUserHandle().equals(sbn.getUser())
                 ? NotificationCloudRules.MAIN_APP : lockPolicy.cloneSerial(sbn.getUser());
+    }
+    NotificationCloudRules.CapsuleAppearance capsuleAppearance(StatusBarNotification source, NotificationCloudRules rules) {
+        return rules.capsuleAppearance(source.getPackageName(), cloneSerial(source));
+    }
+    Icon capsuleIcon(StatusBarNotification source, NotificationCloudRules.CapsuleIcon choice) {
+        return cloneBadge == null ? null : cloneBadge.selectCapsuleIcon(source, choice, cloneSerial(source));
     }
     StatusBarNotification renderNotification(java.util.List<NotificationCloudStore.Entry<StatusBarNotification>> group) {
         return renderNotification(group, null);

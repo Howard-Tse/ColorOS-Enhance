@@ -24,7 +24,7 @@ import java.util.function.Function;
 /** Publishes one capsule-sized view to the native status-bar entry. */
 final class NativePersistentCapsule implements ComponentCallbacks {
     private static final DiagnosticPoint POINT = DiagnosticPoint.CAPSULE_PERSISTENT;
-    private static final String KEY = "coloros_enhance:persistent_capsule";
+    static final String KEY = "coloros_enhance:persistent_capsule";
     private static final String LIB = "com.oplus.systemui.plugins.livealert.lib.";
     private final HookEntry module;
     private final Handler main;

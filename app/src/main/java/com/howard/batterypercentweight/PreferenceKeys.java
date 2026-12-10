@@ -5,6 +5,7 @@ import java.util.Set;
 public final class PreferenceKeys {
     public static final String GROUP = "battery";
     public static final String ENABLED = "enabled";
+    public static final String HIDE_INSIDE_TEXT = "hide_inside_text";
     public static final String WEIGHT_ENABLED = "weight_enabled";
     public static final String WEIGHT = "weight";
     public static final String TEXT_SIZE_ENABLED = "text_size_enabled";
@@ -16,6 +17,7 @@ public final class PreferenceKeys {
 
     private static final Set<String> MANAGED_KEYS = Set.of(
             ENABLED,
+            HIDE_INSIDE_TEXT,
             WEIGHT_ENABLED,
             WEIGHT,
             TEXT_SIZE_ENABLED,

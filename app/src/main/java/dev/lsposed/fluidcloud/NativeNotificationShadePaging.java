@@ -270,7 +270,10 @@ final class NativeNotificationShadePaging {
             return;
         }
         if (host != null && (host.body != body || host.page.locked() != page.locked()
-                || !host.page.rowKey().equals(page.rowKey()))) { host.close(); host = null; }
+                || !host.page.rowKey().equals(page.rowKey()) || host.mount != null && !host.mount.bound())) {
+            host.close();
+            host = null;
+        }
         if (host == null) {
             host = new Host(row, body, page, expanded);
             hosts.put(row, host);
@@ -318,7 +321,7 @@ final class NativeNotificationShadePaging {
             this.row = row; this.body = body; this.page = page; this.expanded = expanded;
             expandedGeometry = expanded ? new NotificationPagerMount.Expanded(row, body) : null;
         }
-        boolean active() { return !failed && !disposed && mount != null && shell != null && shell.isShown(); }
+        boolean active() { return !failed && !disposed && mount != null && mount.bound() && shell.isShown(); }
         boolean configurationChanged() {
             return configuration != null && !configuration.equals(body.getResources().getConfiguration());
         }
@@ -330,6 +333,7 @@ final class NativeNotificationShadePaging {
         void sync() {
             queued = false;
             if (disposed || failed || !body.isAttachedToWindow()) return;
+            if (mount != null && !mount.bound()) { close(); return; }
             boolean recreate = configurationChanged();
             if (!recreate && expanded && pager != null && (int) Reflect.call(scrollState, pager) != 0) return;
             if (pendingPage != null) { page = pendingPage; pendingPage = null; }
@@ -383,7 +387,7 @@ final class NativeNotificationShadePaging {
             finally { changing = false; }
         }
         boolean mirrorBody() {
-            expandedGeometry.matchBody();
+            if (mount != null && mount.bound()) expandedGeometry.matchBody();
             return true;
         }
         void queueResize() {

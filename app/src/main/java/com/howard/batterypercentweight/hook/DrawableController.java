@@ -67,14 +67,19 @@ public final class DrawableController {
         TypographySettings normalized = normalize(settings);
         TypographySettings previous = snapshot;
         snapshot = normalized;
-        boolean positionChanged = effectiveHorizontal(previous)
+        boolean drawingChanged = previous.hidesInsideText() != normalized.hidesInsideText()
+                || effectiveHorizontal(previous)
                         != effectiveHorizontal(normalized)
                 || effectiveVertical(previous) != effectiveVertical(normalized);
         dispatcher.dispatch(() -> {
             TypographySettings latest = snapshot;
             registry.forEachLive(entry ->
-                    mutateEntrySafely(entry.drawable(), entry, latest, positionChanged));
+                    mutateEntrySafely(entry.drawable(), entry, latest, drawingChanged));
         });
+    }
+
+    boolean hidesInsideText() {
+        return snapshot.hidesInsideText();
     }
 
     public float adjustHorizontal(Object drawable, float original) {
@@ -111,9 +116,9 @@ public final class DrawableController {
             Object drawable,
             DrawableRegistry.Entry entry,
             TypographySettings settings,
-            boolean positionChanged) {
+            boolean drawingChanged) {
         try {
-            mutateEntry(drawable, entry, settings, positionChanged);
+            mutateEntry(drawable, entry, settings, drawingChanged);
         } catch (RuntimeException | LinkageError error) {
             errorLogger.log("Unable to update registered battery drawable", error);
         }
@@ -123,7 +128,7 @@ public final class DrawableController {
             Object drawable,
             DrawableRegistry.Entry entry,
             TypographySettings settings,
-            boolean positionChanged) {
+            boolean drawingChanged) {
         if (drawable == null) {
             return;
         }
@@ -132,7 +137,7 @@ public final class DrawableController {
         if (paintChanged && entry.boundsUpdater() != null) {
             mutator.recomputeTextBounds(drawable, entry.boundsUpdater());
         }
-        if (paintChanged || positionChanged) {
+        if (paintChanged || drawingChanged) {
             mutator.invalidate(drawable);
         }
     }
@@ -214,7 +219,8 @@ public final class DrawableController {
                 settings.horizontalOffsetEnabled(),
                 settings.horizontalOffsetTenthsDp(),
                 settings.verticalOffsetEnabled(),
-                settings.verticalOffsetTenthsDp());
+                settings.verticalOffsetTenthsDp(),
+                settings.hideInsideText());
     }
 
     private static int effectiveHorizontal(TypographySettings settings) {

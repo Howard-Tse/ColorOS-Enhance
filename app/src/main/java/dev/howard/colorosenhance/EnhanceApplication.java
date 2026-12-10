@@ -16,9 +16,9 @@ import java.util.Map;
 import java.util.Set;
 
 public final class EnhanceApplication extends ModuleApplication {
-    private static final String UPDATE_PROMPTS = "update_prompts";
+    static final String UPDATE_PROMPTS = "update_prompts";
     private static final String SKIPPED_RELEASES = "skipped_releases";
-    private static final String PREFER_PRERELEASES = "prefer_prereleases";
+    static final String PREFER_PRERELEASES = "prefer_prereleases";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CopyOnWriteArrayList<Runnable> observers = new CopyOnWriteArrayList<>();
     private final dev.howard.colorosenhance.updates.LaunchUpdateCheck launchUpdates =
@@ -34,7 +34,6 @@ public final class EnhanceApplication extends ModuleApplication {
     private ScopeRequestController scopeRequest;
     private final ScopeRestartController scopeRestart=new ScopeRestartController(
             task->new Thread(task,"coloros-scope-restart").start(),main::post,this::runScopeRestart,this::managementChanged);
-    public static final String RESTART_CONFIRMATION="将依次重启系统界面、电话服务和设置。状态栏与锁屏会短暂重新加载，电话和移动网络可能暂时中断；请先结束通话。设置将关闭后重新打开。\n\n首次执行需在 KernelSU 中允许 ColorOS 增强的 root 权限。此操作不会重启手机，不能代替 SIM PIN 的完整开机验证，也不能加载系统框架中的安装器替换功能。";
     @Override public void onCreate() {
         scopeRequest = new ScopeRequestController(main, getPackageManager(), this::managementChanged);
         super.onCreate();
@@ -72,7 +71,14 @@ public final class EnhanceApplication extends ModuleApplication {
         prefs.edit().putStringSet(SKIPPED_RELEASES, skipped).apply();
         launchUpdates.dismiss();
     }
-    private SharedPreferences updatePreferences() { return getSharedPreferences("app_updates", MODE_PRIVATE); }
+    SharedPreferences updatePreferences() { return getSharedPreferences("app_updates", MODE_PRIVATE); }
+    void backupSettingsChanged(boolean channelChanged, boolean promptsChanged) {
+        main.post(() -> {
+            if (channelChanged) launchUpdates.channelChanged();
+            if (promptsChanged && !updatePromptsEnabled()) launchUpdates.dismiss();
+            notifyViews();
+        });
+    }
     public void migrationChanged(){settings.refresh();notifyViews();}
     public void observe(Runnable observer) { observers.addIfAbsent(observer); }
     public void removeObserver(Runnable observer) { observers.remove(observer); }

@@ -4,6 +4,8 @@ import java.util.List;
 
 /** Shared native/Compose setting rows. The serialized policy is one atomic preference. */
 public final class NotificationSettingsOptions {
+    public static final List<String> CAPSULE_ICONS = List.of("自动（系统规则）", "通知小图标", "应用图标", "通知大图标（头像等）");
+    public static final List<String> CAPSULE_TEXT = List.of("通知内容", "应用名称");
     public record Option(String section, String key, String title, String summary, List<String> labels, List<String> values) {
         public boolean available(NotificationCloudRules rules) {
             return switch (key) {
@@ -21,6 +23,7 @@ public final class NotificationSettingsOptions {
         List<String> values = switch (key) {
             case "original" -> List.of("KEEP", "COLLECT", "HIDE");
             case "style" -> List.of("AUTO", "GLASS", "COMPACT", "PROGRESS");
+            case "capsuleIcon" -> List.of("AUTO", "SMALL", "APP", "LARGE");
             case "capsuleText" -> List.of("CONTENT", "APP");
             case "afterOpen" -> List.of("KEEP", "CARD", "BOTH");
             default -> List.of("NATIVE", "CAPSULE", "EXPAND");
@@ -39,7 +42,8 @@ public final class NotificationSettingsOptions {
             flag("原通知处理", "retainOnLock", "锁屏时保留通知转流体云", "锁屏时继续转换系统允许完整显示的通知，并沿用原通知的收纳或隐藏设置。关闭后，锁屏时恢复原通知。"),
             flag("原通知处理", "keepAlertsOnLock", "锁屏时保留通知响铃和震动", "默认开启，跟随系统通知渠道及勿扰设置。关闭后，允许在锁屏完整转换的通知可静音。首次使用静音需启用系统框架作用域并重启手机。"),
             flag("原通知处理", "lockCards", "锁屏时显示通知流体云卡片", "原通知可在锁屏完整展示时，卡片会保留在锁屏通知列表，直到被清除或原通知结束。"),
-            choice("胶囊外观", "capsuleText", "胶囊右侧内容", "通知内容", "应用名称"),
+            choice("胶囊外观", "capsuleIcon", "胶囊左侧图标", CAPSULE_ICONS.toArray(String[]::new)),
+            choice("胶囊外观", "capsuleText", "胶囊右侧内容", CAPSULE_TEXT.toArray(String[]::new)),
             choice("卡片与交互", "style", "卡片样式", "自动适配", "玻璃卡片", "紧凑消息", "进度卡片（有进度时）"),
             flag("卡片与交互", "groupApps", "合并同类通知", "按应用或会话合并。支持分页的系统可在展开卡片、通知中心和锁屏左右翻页。"),
             flag("卡片与交互", "history", "保留被替换的消息", "原通知被新消息替换时，保留旧正文供翻页或长按查看。仅解锁后显示，最多保留 100 条，重载系统界面或关闭后清空。"),
@@ -51,7 +55,8 @@ public final class NotificationSettingsOptions {
         return switch (key) { case "denylist" -> r.denylist(); case "ongoing" -> r.ongoing(); case "ordinary" -> r.ordinary();
             case "silent" -> r.silent(); case "calls" -> r.calls(); case "original" -> r.original(); case "style" -> r.style();
             case "groupApps" -> r.groupApps(); case "directOpen" -> r.directOpen(); case "floating" -> r.floating();
-            case "capsuleText" -> r.capsuleText(); case "afterOpen" -> r.afterOpen(); case "keepAlerts" -> r.keepAlerts();
+            case "capsuleIcon" -> r.capsuleIcon(); case "capsuleText" -> r.capsuleText();
+            case "afterOpen" -> r.afterOpen(); case "keepAlerts" -> r.keepAlerts();
             case "suppressOriginalBanner" -> r.suppressOriginalBanner();
             case "shadeCards" -> r.shadeCards(); case "keepAlertsOnLock" -> r.keepAlertsOnLock();
             case "swipeDismiss" -> r.swipeDismiss();

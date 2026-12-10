@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.notifications;
 
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.content.res.Configuration;
 import android.service.notification.StatusBarNotification;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -12,6 +13,12 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class NotificationCloudPolicyTest {
+    @Test public void portraitKeepsTheExistingRuleAndLandscapeNeedsItsOwnOptIn() {
+        assertTrue(NotificationCloudPolicy.allowsAutoExpansion(Configuration.ORIENTATION_PORTRAIT, false));
+        assertTrue(NotificationCloudPolicy.allowsAutoExpansion(Configuration.ORIENTATION_PORTRAIT, true));
+        assertFalse(NotificationCloudPolicy.allowsAutoExpansion(Configuration.ORIENTATION_LANDSCAPE, false));
+        assertTrue(NotificationCloudPolicy.allowsAutoExpansion(Configuration.ORIENTATION_LANDSCAPE, true));
+    }
     @Test public void privateOrSecretLockscreenOverridesKeepTheOriginalAlert() {
         int stock = -1000;
         assertTrue(NotificationCloudPolicy.mayMuteWhileLocked(Notification.VISIBILITY_PUBLIC, stock, stock, false));

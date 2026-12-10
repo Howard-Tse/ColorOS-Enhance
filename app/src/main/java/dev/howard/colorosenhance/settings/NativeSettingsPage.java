@@ -140,7 +140,10 @@ final class NativeSettingsPage {
             });
             toggle(integration,"integration.show_entry","在系统设置中显示入口","关闭后可在独立应用中重新开启。",
                     value->put("integration","show_entry",value));
-            jump(integration,"restart_scopes","一键重启作用域",()->dialogs.confirm("重启三个作用域",EnhanceApplication.RESTART_CONFIRMATION,()->{
+            jump(integration, "settings_backup", "设置备份与恢复",
+                    () -> SettingsRoutes.openBackup(context));
+            var restartScopes = ScopeRestarter.Action.STANDARD;
+            jump(integration,"restart_scopes",restartScopes.menuTitle(),()->dialogs.confirm(restartScopes.menuTitle(),restartScopes.confirmation(),()->{
                 Bundle request=command("restart_scopes"); request.putBoolean("confirmed",true); managementAction(request);
             }));
             Object about=category("about","关于");
@@ -969,7 +972,9 @@ final class NativeSettingsPage {
                 enabled("launcher_visible",managementReady);
                 enabled("restart_scopes",managementReady && !managementState.getBoolean("restarting"));
                 summary(controls.get("restart_scopes"),managementState==null?readNotices.getOrDefault("management","正在读取…"):
-                        managementState.getString("restart_message","").isEmpty()?"系统界面、电话服务和设置 · 需要 root":managementState.getString("restart_message"));
+                        managementState.getString("restart_message","").isEmpty()
+                                ? ScopeRestarter.Action.STANDARD.targetSummary()+" · 需要 root"
+                                : managementState.getString("restart_message"));
             } else {
                 boolean writable=displayedWritable(route);
                 checked("enabled",flag(route,"enabled",false)); enabled("enabled",writable);

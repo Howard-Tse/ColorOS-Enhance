@@ -53,9 +53,13 @@ public final class PreferenceSession {
         return saveAllAtRevision(expected, Collections.singletonMap(key, value));
     }
     public synchronized Change saveAllAtRevision(long expected, Map<String, Object> values) {
+        return patchAtRevision(expected, values, Set.of());
+    }
+    synchronized Change patchAtRevision(long expected, Map<String, Object> values, Set<String> defaults) {
         if (!available) return Change.UNCONFIRMED;
         if (expected != revision) return Change.CONFLICT;
         Map<String, Object> next = new HashMap<>(committed);
+        next.keySet().removeAll(defaults);
         next.putAll(values);
         return replace(next) ? Change.SAVED : available ? Change.FAILED : Change.UNCONFIRMED;
     }

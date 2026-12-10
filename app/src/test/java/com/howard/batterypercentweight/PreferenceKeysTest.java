@@ -9,6 +9,7 @@ public final class PreferenceKeysTest {
     @Test public void recognizesEveryTypographyKeyAndNullRefresh() {
         assertTrue(PreferenceKeys.isManaged(null));
         assertTrue(PreferenceKeys.isManaged(PreferenceKeys.ENABLED));
+        assertTrue(PreferenceKeys.isManaged(PreferenceKeys.HIDE_INSIDE_TEXT));
         assertTrue(PreferenceKeys.isManaged(PreferenceKeys.WEIGHT_ENABLED));
         assertTrue(PreferenceKeys.isManaged(PreferenceKeys.WEIGHT));
         assertTrue(PreferenceKeys.isManaged(PreferenceKeys.TEXT_SIZE_ENABLED));

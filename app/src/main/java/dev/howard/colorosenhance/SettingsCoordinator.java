@@ -121,6 +121,13 @@ public final class SettingsCoordinator {
         return session.available() && session.revision() == expectedRevision
                 && !SettingsCatalog.controlEnabled("cloud", MediaWaveBands.KEY, session.snapshot());
     }
+    synchronized String restoreGroup(String group, long revision, Map<String, Object> values, Set<String> defaults) {
+        if (values.entrySet().stream().anyMatch(entry -> !validValue(group, entry.getKey(), entry.getValue())))
+            return "invalid";
+        PreferenceSession session = session(group);
+        return session == null ? "unavailable" : result(group, session.patchAtRevision(revision, values, defaults)).status();
+    }
+
     public synchronized Result reset(String group,long expectedRevision) {
         if (SettingsCatalog.find(group) == null || "sim".equals(group)) return new Result("invalid",null);
         PreferenceSession session = session(group);

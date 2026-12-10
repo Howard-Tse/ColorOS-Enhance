@@ -2,10 +2,16 @@ package dev.howard.colorosenhance.notifications;
 
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.content.res.Configuration;
 import android.service.notification.StatusBarNotification;
 
 public final class NotificationCloudPolicy {
     private static final int VISIBILITY_NO_OVERRIDE = -1000;
+    public static final String LANDSCAPE_AUTO_EXPAND = "notification_popup_landscape";
+
+    public static boolean allowsAutoExpansion(int orientation, boolean landscapeEnabled) {
+        return orientation != Configuration.ORIENTATION_LANDSCAPE || landscapeEnabled;
+    }
 
     public static boolean mayMuteWhileLocked(int original, int appOverride, int channelOverride, boolean allowPrivate) {
         // A private/secret channel or app override may be redacted regardless of the original notification.

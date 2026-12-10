@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.app.Notification;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
@@ -15,15 +16,17 @@ import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-/** Switches the right-hand caption in the OEM capsule parser without altering card content. */
+/** Customizes the collapsed notification template at the OEM capsule parser. */
 final class NativeNotificationCapsule {
     static final String SHORT_CRITICAL_TEXT = "android.shortCriticalText";
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
-    private record Render(Notification notification, String caption) { }
+    private record Render(Notification notification, String caption, Icon icon) { }
     private final ThreadLocal<Render> parsing = new ThreadLocal<>();
     private final ArrayList<XposedInterface.HookHandle> hooks = new ArrayList<>();
     private final Context plugin;
@@ -33,6 +36,7 @@ final class NativeNotificationCapsule {
     private final TextPaint captionPaint = new TextPaint();
     private Configuration captionConfiguration;
     private float captionDensity, captionChrome;
+    private boolean iconOverride;
 
     NativeNotificationCapsule(NotificationCloudFeature feature, ClassLoader loader, Context plugin)
             throws ReflectiveOperationException {
@@ -62,7 +66,8 @@ final class NativeNotificationCapsule {
             for (Method caption : captions) hooks.add(feature.module.hook(caption)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Render render = parsing.get();
-                if (render == null || render.notification() != chain.getArg(0) || Build.VERSION.SDK_INT < 36) return chain.proceed();
+                if (render == null || render.notification() != chain.getArg(0)
+                        || TextUtils.isEmpty(render.caption()) || Build.VERSION.SDK_INT < 36) return chain.proceed();
                 return readWithCaption(plugin, render.notification(), render.caption(), input ->
                         input == render.notification() ? chain.proceed() : chain.proceed(new Object[]{input}));
             }));
@@ -75,6 +80,31 @@ final class NativeNotificationCapsule {
                 return chain.proceed(new Object[]{View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST), chain.getArg(1)});
             }));
         } catch (RuntimeException | LinkageError unavailable) { close(); throw unavailable; }
+        try {
+            Class<?> template = Reflect.type(loader, flattened ? r8 + "yb0"
+                    : "com.oplus.systemui.plugins.shared.data.model.c");
+            var iconParser = capsuleIconParser(parser, template);
+            hooks.add(feature.module.hook(iconParser).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                Render render = parsing.get();
+                if (render == null || render.icon() == null || !(chain.getArg(0) instanceof StatusBarNotification sbn)
+                        || sbn.getNotification() != render.notification() || !(chain.getArg(1) instanceof Map<?, ?> data))
+                    return chain.proceed();
+                // The card reads the original icon from this map after parsing the capsule.
+                Object stock = chain.proceed();
+                try {
+                    var copy = copyWithIcon(sbn, render.icon());
+                    parsing.set(new Render(copy.getNotification(), render.caption(), null));
+                    Object custom = chain.proceed(new Object[]{copy, new LinkedHashMap<>(data)});
+                    return custom == null ? stock : custom;
+                } catch (RuntimeException | LinkageError unavailable) {
+                    return stock;
+                } finally { parsing.set(render); }
+            }));
+            iconOverride = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            feature.failure("Notification capsule icon adapter unavailable", unavailable);
+        }
         try {
             var drawableWidth = Reflect.method(capsule, "setCapsuleDrawableWidth", void.class, int.class);
             hooks.add(feature.module.hook(drawableWidth).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -89,6 +119,23 @@ final class NativeNotificationCapsule {
     }
 
     interface CaptionReader<T> { T read(Notification input) throws Throwable; }
+
+    static Method capsuleIconParser(Class<?> parser, Class<?> template) throws NoSuchMethodException {
+        // ColorOS's b(StatusBarNotification, LinkedHashMap) bridge forwards to g(..., Map).
+        try { return Reflect.method(parser, "g", template, StatusBarNotification.class, Map.class); }
+        catch (NoSuchMethodException noBridgeTarget) {
+            return Reflect.method(parser, "b", template, StatusBarNotification.class, Map.class);
+        }
+    }
+
+    static StatusBarNotification copyWithIcon(StatusBarNotification source, Icon icon) {
+        var copy = source.clone();
+        var notification = copy.getNotification();
+        notification.extras = notification.extras == null ? new Bundle() : new Bundle(notification.extras);
+        notification.extras.putParcelable(NotificationCloneBadge.CAPSULE_ICON, icon);
+        notification.extras.remove("lottieRes");
+        return copy;
+    }
 
     static <T> T readWithCaption(Context context, Notification render, String label, CaptionReader<T> reader) throws Throwable {
         // The render copy is private to this parse. The native caption helper reads
@@ -184,21 +231,24 @@ final class NativeNotificationCapsule {
         return Math.round(Math.max(48, max) * view.getResources().getDisplayMetrics().density);
     }
 
-    private boolean isConverted(View view) {
+    boolean isConverted(View view) {
         if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return false;
         Object shown = Reflect.call(viewItem, view);
         return shown != null && feature.store.get((String) Reflect.get(key, shown)) != null;
     }
 
-    String caption(StatusBarNotification sbn, Context host, NotificationCloudRules rules, int maxDp, boolean marquee) {
-        String text = captionText(sbn, host, rules);
+    boolean supportsIconOverride() { return iconOverride; }
+
+    String caption(StatusBarNotification sbn, Context host, NotificationCloudRules.CapsuleText choice,
+                   int maxDp, boolean marquee) {
+        String text = captionText(sbn, host, choice);
         return maxDp > 0 && !marquee ? limit(text, maxDp) : text;
     }
 
-    static String captionText(StatusBarNotification sbn, Context host, NotificationCloudRules rules) {
+    static String captionText(StatusBarNotification sbn, Context host, NotificationCloudRules.CapsuleText choice) {
         Notification n = sbn.getNotification();
         CharSequence label = null;
-        if (rules.capsuleText() == NotificationCloudRules.CapsuleText.CONTENT && n.extras != null) {
+        if (choice == NotificationCloudRules.CapsuleText.CONTENT && n.extras != null) {
             label = n.extras.getCharSequence(Notification.EXTRA_TEXT);
             if (TextUtils.isEmpty(label)) label = n.extras.getCharSequence(Notification.EXTRA_TITLE);
         }
@@ -206,11 +256,14 @@ final class NativeNotificationCapsule {
         return WHITESPACE.matcher(label).replaceAll(" ").trim();
     }
 
-    Object parse(Method method, Object parser, StatusBarNotification sbn, String label) {
-        if (TextUtils.isEmpty(label)) return Reflect.call(method, parser, sbn);
-        parsing.set(new Render(sbn.getNotification(), label));
+    Object parse(Method method, Object parser, StatusBarNotification sbn, String label, Icon icon) {
+        if (TextUtils.isEmpty(label) && icon == null) return Reflect.call(method, parser, sbn);
+        var previous = parsing.get();
+        parsing.set(new Render(sbn.getNotification(), label, icon));
         try { return Reflect.call(method, parser, sbn); }
-        finally { parsing.remove(); }
+        finally {
+            if (previous == null) parsing.remove(); else parsing.set(previous);
+        }
     }
 
     private String limit(String text, int maxDp) {

@@ -2,10 +2,12 @@ package dev.lsposed.fluidcloud;
 
 import android.app.Notification;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
@@ -16,6 +18,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ImageSpan;
 import android.util.TypedValue;
+import dev.howard.colorosenhance.notifications.NotificationCloudRules.CapsuleIcon;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 
@@ -26,6 +29,7 @@ final class NotificationCloneBadge {
     static final String CAPSULE_ICON = "oplus_small_icon";
     private final Context context;
     private final Method badgeForDensity;
+    private final Method contextForUser;
     private final LinkedHashMap<BadgeKey, Bitmap> badges = new LinkedHashMap<>();
     private final LinkedHashMap<GlyphKey, Icon> glyphs = new LinkedHashMap<>();
 
@@ -36,6 +40,72 @@ final class NotificationCloneBadge {
                 "getUserBadgeForDensity", Drawable.class, UserHandle.class, int.class); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { /* Text fallback. */ }
         badgeForDensity = method;
+        Method scopedContext = null;
+        try { scopedContext = Reflect.method(Context.class, "createContextAsUser", Context.class, UserHandle.class, int.class); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { /* The native icon remains available. */ }
+        contextForUser = scopedContext;
+    }
+
+    Icon selectCapsuleIcon(StatusBarNotification source, CapsuleIcon choice, int serial) {
+        if (choice == CapsuleIcon.AUTO) return null;
+        try {
+            Notification notification = source.getNotification();
+            UserHandle user = source.getUser();
+            Context scoped = context;
+            if (!android.os.Process.myUserHandle().equals(user)) {
+                if (contextForUser == null) return null;
+                scoped = (Context) Reflect.call(contextForUser, context, user, 0);
+            }
+            Drawable drawable = switch (choice) {
+                case SMALL -> smallIcon(scoped, source.getPackageName(), notification);
+                case APP -> applicationIcon(scoped, source.getPackageName());
+                case LARGE -> loadIcon(scoped, notification.getLargeIcon());
+                case AUTO -> null;
+            };
+            if (drawable == null) return null;
+            var metrics = context.getResources().getDisplayMetrics();
+            if (serial >= 0) {
+                var badge = new BadgeKey(serial, metrics.densityDpi, Math.max(1, Math.round(11 * metrics.density)));
+                return markedIcon(drawable, badge, user, choice == CapsuleIcon.SMALL);
+            }
+            int side = Math.max(1, Math.min(192, Math.round(32 * metrics.density)));
+            var bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            drawIcon(drawable, new Canvas(bitmap), 0, side);
+            return Icon.createWithBitmap(bitmap);
+        } catch (PackageManager.NameNotFoundException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    private static Drawable applicationIcon(Context scoped, String pkg) throws PackageManager.NameNotFoundException {
+        var pm = scoped.getPackageManager();
+        var app = pm.getApplicationInfo(pkg, 0);
+        // Read the unbadged resource. The clone overlay is composed below.
+        return app.icon == 0 ? null : pm.getDrawable(app.packageName, app.icon, app);
+    }
+
+    private static Drawable smallIcon(Context scoped, String pkg, Notification notification) {
+        Icon standard = notification.getSmallIcon();
+        Icon vendor = null;
+        try {
+            if (notification.extras != null) vendor = notification.extras.getParcelable(CAPSULE_ICON, Icon.class);
+        } catch (RuntimeException unavailable) { /* A malformed vendor extra cannot hide a valid small icon. */ }
+        // ColorOS lets apps supply a separate glyph. If that field points to the
+        // launcher icon, give a distinct Android small icon a chance instead.
+        boolean preferVendor = vendor != null && !mirrorsApplicationIcon(scoped, pkg, vendor);
+        Drawable drawable = loadIcon(scoped, preferVendor ? vendor : standard);
+        return drawable != null ? drawable : loadIcon(scoped, preferVendor ? standard : vendor);
+    }
+
+    private static boolean mirrorsApplicationIcon(Context scoped, String pkg, Icon icon) {
+        if (icon == null || icon.getType() != Icon.TYPE_RESOURCE || !pkg.equals(icon.getResPackage())) return false;
+        try { return scoped.getPackageManager().getApplicationInfo(pkg, 0).icon == icon.getResId(); }
+        catch (PackageManager.NameNotFoundException | RuntimeException unavailable) { return false; }
+    }
+
+    private static Drawable loadIcon(Context scoped, Icon icon) {
+        try { return icon == null ? null : icon.loadDrawable(scoped); }
+        catch (RuntimeException | LinkageError unavailable) { return null; }
     }
 
     void decorate(StatusBarNotification rendered, int serial) {
@@ -70,17 +140,7 @@ final class NotificationCloneBadge {
             if (icon == null) {
                 Drawable base = source.loadDrawable(context);
                 if (base == null) return;
-                int side = Math.round(badge.size() * 2.55f);
-                Bitmap bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bitmap);
-                if (custom == null) base.mutate().setTint(Color.WHITE);
-                int inset = Math.round(side * .07f);
-                int edge = Math.round(side * .79f);
-                base.setBounds(inset, inset, edge, edge);
-                base.draw(canvas);
-                float corner = Math.round(side * .48f);
-                canvas.drawBitmap(load(badge, user), corner, corner, null);
-                icon = Icon.createWithBitmap(bitmap);
+                icon = markedIcon(base, badge, user, custom == null);
                 if (key != null) {
                     if (glyphs.size() >= 24) glyphs.remove(glyphs.keySet().iterator().next());
                     glyphs.put(key, icon);
@@ -89,6 +149,31 @@ final class NotificationCloneBadge {
             // ColorOS reads this extra for the left capsule icon. Leave the source icon alone.
             extras.putParcelable(CAPSULE_ICON, icon);
         } catch (RuntimeException | LinkageError unavailable) { /* Keep the original capsule icon. */ }
+    }
+
+    private Icon markedIcon(Drawable base, BadgeKey badge, UserHandle user, boolean white) {
+        int side = Math.round(badge.size() * 2.55f);
+        Bitmap bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        if (white) base.mutate().setTint(Color.WHITE);
+        int inset = Math.round(side * .07f), edge = Math.round(side * .79f);
+        base.setBounds(inset, inset, edge, edge);
+        base.draw(canvas);
+        float corner = Math.round(side * .48f);
+        canvas.drawBitmap(load(badge, user), corner, corner, null);
+        return Icon.createWithBitmap(bitmap);
+    }
+
+    private static void drawIcon(Drawable base, Canvas canvas, int start, int end) {
+        Rect previous = base.copyBounds();
+        int width = base.getIntrinsicWidth(), height = base.getIntrinsicHeight();
+        int size = end - start;
+        int xInset = height > width && width > 0 ? Math.round(size * (1f - width / (float) height) / 2) : 0;
+        int yInset = width > height && height > 0 ? Math.round(size * (1f - height / (float) width) / 2) : 0;
+        try {
+            base.setBounds(start + xInset, start + yInset, end - xInset, end - yInset);
+            base.draw(canvas);
+        } finally { base.setBounds(previous); }
     }
 
     private Bitmap load(BadgeKey key, UserHandle user) {

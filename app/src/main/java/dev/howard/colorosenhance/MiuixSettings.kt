@@ -115,6 +115,12 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
     val accent = remember(update) { app.settingsAccent() }
     val style = remember(update) { app.settingsStyle() }
     var appearance by rememberSaveable { mutableIntStateOf(preferences.getInt("appearance", 0).coerceIn(0, 2)) }
+    LaunchedEffect(update) {
+        navigationStyle = preferences.getInt(SettingsPresentation.NAVIGATION_STYLE,
+            if (preferences.getBoolean("liquid_navigation", false)) 2 else 0).coerceIn(0, 2)
+        navigationLabels = preferences.getInt(SettingsPresentation.NAVIGATION_LABELS, 0).coerceIn(0, 2)
+        appearance = preferences.getInt("appearance", 0).coerceIn(0, 2)
+    }
     var modal by remember { mutableStateOf<SettingsModal?>(null) }
     var restartRequested by remember { mutableStateOf(false) }
     val restarting = app.anyRestarting()
@@ -446,7 +452,7 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                 val scopeAvailable = management.getBoolean("scope_request_available")
                 val scopeRunning = management.getBoolean("scope_request_running")
                 BasicComponent(title = if (scopeRunning) "正在申请作用域…" else "一键申请作用域",
-                    summary = if (scopeAvailable) "补申请此设备还未授权的模块作用域，需要在 LSPosed 确认。"
+                    summary = if (scopeAvailable) "补申请此设备尚未授权的模块作用域，包括小横条转场所需的系统桌面。需在 LSPosed 确认。"
                         else "请在 LSPosed 启用本模块以连接服务。",
                     enabled = scopeAvailable && !scopeRunning, onClick = app::requestScopes)
                 val message = management.getString("scope_request_message").orEmpty()
@@ -460,14 +466,21 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                     enabled = !app.anyRestarting(), onClick = {
                         onModal(SettingsModal.Confirm("重启系统界面", "状态栏与锁屏会短暂重新加载。首次使用需在 KernelSU 中允许本应用 root 权限。", app::restartSystemUi))
                     })
-                BasicComponent(title = "一键重启作用域", summary = "系统界面、电话服务和设置", enabled = !app.anyRestarting(), onClick = {
-                    onModal(SettingsModal.Confirm("重启三个作用域", EnhanceApplication.RESTART_CONFIRMATION) { app.restartScopes() })
+                val restartScopes = ScopeRestarter.Action.STANDARD
+                BasicComponent(title = restartScopes.menuTitle(), summary = restartScopes.targetSummary(), enabled = !app.anyRestarting(), onClick = {
+                    onModal(SettingsModal.Confirm(restartScopes.menuTitle(), restartScopes.confirmation()) { app.restartScopes() })
                 })
                 val message = management.getString("restart_message", "").orEmpty()
                 if (message.isNotBlank()) Text(message, Modifier.padding(16.dp), fontSize = 13.sp)
             }
         }
         item("restart_help") { Text("SIM PIN 开机验证和安装器替换首次加载需要整机重启，作用域重启不能代替。", Modifier.padding(horizontal = 10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary) }
+        item("backup") {
+            Card(Modifier.fillMaxWidth()) {
+                NavigationRow("设置备份与恢复", "导入或导出设置文件",
+                    { dev.howard.colorosenhance.settings.SettingsRoutes.openBackup(activity) })
+            }
+        }
         item("about_title") { SectionHeading("关于") }
         item("migration") { Card(Modifier.fillMaxWidth()) {
             NavigationRow("旧版设置迁移", "自动识别旧包配置与启用状态", {

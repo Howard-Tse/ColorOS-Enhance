@@ -9,7 +9,8 @@ public record TypographySettings(
         boolean horizontalOffsetEnabled,
         int horizontalOffsetTenthsDp,
         boolean verticalOffsetEnabled,
-        int verticalOffsetTenthsDp) {
+        int verticalOffsetTenthsDp,
+        boolean hideInsideText) {
 
     public TypographySettings {
         weight = WeightConfig.normalize(weight);
@@ -18,6 +19,16 @@ public record TypographySettings(
                 TextAdjustmentConfig.normalizeOffset(horizontalOffsetTenthsDp);
         verticalOffsetTenthsDp =
                 TextAdjustmentConfig.normalizeOffset(verticalOffsetTenthsDp);
+    }
+
+    public TypographySettings(
+            boolean enabled, boolean weightEnabled, int weight,
+            boolean textSizeEnabled, int textSizeTenthsDp,
+            boolean horizontalOffsetEnabled, int horizontalOffsetTenthsDp,
+            boolean verticalOffsetEnabled, int verticalOffsetTenthsDp) {
+        this(enabled, weightEnabled, weight, textSizeEnabled, textSizeTenthsDp,
+                horizontalOffsetEnabled, horizontalOffsetTenthsDp,
+                verticalOffsetEnabled, verticalOffsetTenthsDp, false);
     }
 
     public static TypographySettings defaults() {
@@ -30,6 +41,10 @@ public record TypographySettings(
 
     public boolean appliesWeight() {
         return enabled && weightEnabled;
+    }
+
+    public boolean hidesInsideText() {
+        return enabled && hideInsideText;
     }
 
     public boolean appliesTextSize() {

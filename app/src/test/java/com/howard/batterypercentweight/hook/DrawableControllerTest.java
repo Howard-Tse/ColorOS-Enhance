@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -29,6 +30,21 @@ public final class DrawableControllerTest {
         public android.content.Context getContext() {
             return null;
         }
+    }
+
+    @Test public void hidingAndRestoringInsideTextRedrawsTheBatteryWithoutRecomputingLayout() throws Exception {
+        FakeMutator mutator = new FakeMutator();
+        DrawableController controller = controller(new DrawableRegistry(), mutator, Runnable::run,
+                TypographySettings.defaults());
+        Fixture drawable = new Fixture();
+        controller.onConstructed(drawable, field(), boundsUpdater(), contextGetter());
+        assertFalse(controller.hidesInsideText());
+
+        controller.refresh(new TypographySettings(true, false, 570, false, 100, false, 0, false, 0, true));
+        assertTrue(controller.hidesInsideText());
+        controller.refresh(new TypographySettings(false, false, 570, false, 100, false, 0, false, 0, true));
+        assertFalse(controller.hidesInsideText());
+        assertEquals(List.of("invalidate", "invalidate"), mutator.events);
     }
 
     @Test public void constructedDrawableImmediatelyAppliesCurrentSettingsOnDispatcher()

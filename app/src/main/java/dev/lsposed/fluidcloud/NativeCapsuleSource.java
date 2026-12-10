@@ -26,6 +26,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** The existing native host is retained; this object never owns its lifecycle. */
 final class NativeCapsuleSource {
@@ -43,6 +45,7 @@ final class NativeCapsuleSource {
     private int recoveryWidth,recoveryHeight;
     BooleanSupplier recoverBlank = () -> false;
     BooleanSupplier retainRecovery = () -> false;
+    Function<ViewGroup, Consumer<Canvas>> fullWidthContent = capsule -> null;
     private final RectF drawBounds = new RectF();
     private final List<Path> ancestorClips = new ArrayList<>();
     private boolean content;
@@ -355,26 +358,41 @@ final class NativeCapsuleSource {
             try{
                 canvas.saveLayerAlpha(geometry.bounds(),Math.round(255*geometry.contentAlpha()*capsule.getAlpha()));
                 canvas.concat(geometry.contentForward());
-                for(int i=0;i<group.getChildCount();i++){
-                    View child=group.getChildAt(i);if(child.getVisibility()!=View.VISIBLE || child.getAlpha()<=0)continue;
-                    int childSave=canvas.save();
-                    try{
-                        canvas.concat(matrixInWindow(child,window));
-                        if(child.getAlpha()<1)canvas.saveLayerAlpha(0,0,child.getWidth(),child.getHeight(),Math.round(255*child.getAlpha()));
-                        if(canvas.isHardwareAccelerated() && geometry.blurRadius()>0){
-                            RenderNode node=skin.nodes.computeIfAbsent(i,slot->new RenderNode("ColorOSEnhance-CapsuleContent"));
-                            if(child.getWidth()>0 && child.getHeight()>0){
-                                node.setPosition(0,0,child.getWidth(),child.getHeight());
-                                Canvas recording=node.beginRecording();try{child.draw(recording);}finally{node.endRecording();}
-                            }
-                            if(node.hasDisplayList()){node.setRenderEffect(skin.blur(geometry.blurRadius()));canvas.drawRenderNode(node);}
-                        }else child.draw(canvas);
-                    }finally{canvas.restoreToCount(childSave);}
+                Consumer<Canvas> strip = fullWidthContent.apply(group);
+                if (strip != null) {
+                    drawMorphContent(canvas, window, geometry, skin, group, -1, 1f, strip);
+                } else for (int i = 0; i < group.getChildCount(); i++) {
+                    View child = group.getChildAt(i);
+                    if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0) continue;
+                    drawMorphContent(canvas, window, geometry, skin, child, i, child.getAlpha(), child::draw);
                 }
             }finally{canvas.restoreToCount(save);}
             skin.drawShape(canvas,capsule,geometry.bounds(),true,corners);
         }
         return true;
+    }
+    private void drawMorphContent(Canvas canvas, View window, CapsulePresentationGeometry.Geometry geometry,
+                                  Skin skin, View source, int slot, float alpha, Consumer<Canvas> draw) {
+        int save = canvas.save();
+        try {
+            canvas.concat(matrixInWindow(source, window));
+            int width = source.getWidth(), height = source.getHeight();
+            if (alpha < 1f) canvas.saveLayerAlpha(0, 0, width, height, Math.round(255 * alpha));
+            if (canvas.isHardwareAccelerated() && geometry.blurRadius() > 0) {
+                RenderNode node = skin.nodes.computeIfAbsent(slot, key -> new RenderNode("ColorOSEnhance-CapsuleContent"));
+                if (width > 0 && height > 0) {
+                    node.setPosition(0, 0, width, height);
+                    Canvas recording = node.beginRecording();
+                    try { draw.accept(recording); } finally { node.endRecording(); }
+                }
+                if (node.hasDisplayList()) {
+                    node.setRenderEffect(skin.blur(geometry.blurRadius()));
+                    canvas.drawRenderNode(node);
+                }
+            } else {
+                draw.accept(canvas);
+            }
+        } finally { canvas.restoreToCount(save); }
     }
     void drawMorphDecorations(Canvas canvas,View window,CapsulePresentationGeometry.Geometry geometry){
         if(!capsules.isEmpty()){

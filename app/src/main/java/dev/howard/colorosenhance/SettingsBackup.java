@@ -1,0 +1,463 @@
+package dev.howard.colorosenhance;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.howard.colorosenhance.icons.IconOrder;
+import dev.howard.colorosenhance.icons.StatusIconCatalog;
+import dev.howard.colorosenhance.icons.StatusIconConfig;
+import dev.howard.colorosenhance.installer.InstallerPreferences;
+import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
+import dev.howard.colorosenhance.notifications.NotificationCloudRules;
+import dev.lsposed.fluidcloud.CapsuleSize;
+import dev.lsposed.fluidcloud.MediaWaveBands;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+/** Portable settings snapshots. Missing keys are untouched; explicit nulls restore defaults. */
+final class SettingsBackup {
+    static final String FORMAT = "coloros-enhance-settings";
+    static final int MAX_BYTES = 512 * 1024;
+    static final String UI = SettingsPresentation.PREFERENCES;
+    static final String UPDATES = "app_updates";
+    static final String MANAGEMENT = "management";
+    static final String APPEARANCE = "appearance";
+    static final String NOTIFICATION_APPS = "notification_apps";
+    private static final Set<String> APP_RULE_FIELDS = Set.of("allowed", "denied", "appFloating", "overrides",
+            "clones", "appCapsule");
+    private static final String LAUNCHER = "launcher_visible";
+    private static final String LEGACY_GLASS = "liquid_navigation";
+    private static final String MOVED_HANDLE = NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
+    private static final String NAV = NavigationFollowModule.GROUP;
+    private static final Map<String, Set<String>> KEYS = settingKeys();
+
+    record Issue(String path, String reason) {}
+    record Plan(Map<String, Map<String, Object>> groups, List<Issue> issues) {}
+    record Result(int restored, List<Issue> issues) {}
+    record Scope(String key, String title) {}
+    static final class BackupException extends IllegalArgumentException {
+        BackupException(String message) { super(message); }
+    }
+
+    static List<Scope> exportScopes() {
+        var scopes = new ArrayList<Scope>();
+        for (SettingsCatalog.Group group : SettingsCatalog.GROUPS) {
+            scopes.add(new Scope(group.key(), "cloud".equals(group.key()) ? "流体云与通知全局规则" : group.title()));
+            if ("cloud".equals(group.key())) scopes.add(new Scope(NOTIFICATION_APPS, "通知转流体云逐应用设置"));
+        }
+        scopes.add(new Scope(UI, "应用外观与底部导航"));
+        scopes.add(new Scope("integration", "系统设置入口"));
+        scopes.add(new Scope(MANAGEMENT, "桌面图标"));
+        scopes.add(new Scope(UPDATES, "更新偏好"));
+        return List.copyOf(scopes);
+    }
+
+    static String export(EnhanceApplication app, Set<String> scopes) {
+        var snapshot = new LinkedHashMap<String, Map<String, ?>>();
+        SettingsCoordinator coordinator = app.settings();
+        synchronized (coordinator) {
+            coordinator.refresh();
+            for (String group : KEYS.keySet()) {
+                if (!SettingsCoordinator.knownGroup(group) || !scopes.contains(group)
+                        && !("cloud".equals(group) && scopes.contains(NOTIFICATION_APPS))) continue;
+                var state = coordinator.read(group);
+                if (state == null || !state.writable())
+                    throw invalid("无法读取模块设置，请检查 LSPosed 配置服务后再导出。");
+                snapshot.put(group, state.values());
+            }
+        }
+        if (scopes.contains(UI)) {
+            var ui = new LinkedHashMap<String, Object>(preferences(app, UI).getAll());
+            if (!ui.containsKey(SettingsPresentation.NAVIGATION_STYLE) && Boolean.TRUE.equals(ui.get(LEGACY_GLASS)))
+                ui.put(SettingsPresentation.NAVIGATION_STYLE, 2);
+            snapshot.put(UI, ui);
+        }
+        if (scopes.contains(UPDATES)) snapshot.put(UPDATES, app.updatePreferences().getAll());
+        if (scopes.contains(MANAGEMENT)) snapshot.put(MANAGEMENT, Map.of(LAUNCHER, new LauncherVisibility(app).visible()));
+        return encode(snapshot, scopes, scopes.contains("icons") ? StatusIconCatalog.slots(app) : List.of());
+    }
+
+    static String encode(Map<String, ? extends Map<String, ?>> snapshot, Set<String> scopes, List<String> iconSlots) {
+        try {
+            var settings = new JSONObject();
+            for (String group : KEYS.keySet()) {
+                boolean included = scopes.contains(group);
+                boolean cloud = "cloud".equals(group);
+                boolean appRules = cloud && scopes.contains(NOTIFICATION_APPS);
+                Map<String, ?> stored = snapshot.get(group);
+                if (stored == null || !included && !appRules) continue;
+                var values = new JSONObject();
+                if (included) {
+                    var keys = new LinkedHashSet<>(KEYS.get(group));
+                    if (StatusIconConfig.GROUP.equals(group)) {
+                        for (String slot : iconSlots) if (StatusIconConfig.validSlot(slot)) keys.add(StatusIconConfig.PREFIX + slot);
+                        stored.keySet().stream().filter(key -> knownKey(group, key)).sorted().forEach(keys::add);
+                    }
+                    for (String key : keys) {
+                        if (cloud && NotificationCloudRules.KEY.equals(key)) continue;
+                        Object value = stored.get(key);
+                        if (value == null) values.put(key, JSONObject.NULL);
+                        else if (validValue(group, key, value)) values.put(key, normalize(group, key, value));
+                    }
+                }
+                if (cloud) exportRules(stored, included, appRules, values);
+                settings.put(group, values);
+            }
+            String encoded = new JSONObject().put("format", FORMAT).put("schema", 1)
+                    .put("versionName", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
+                    .put("settings", settings).toString(2);
+            if (encoded.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) throw invalid("配置文件过大。");
+            return encoded;
+        } catch (JSONException failure) { throw invalid("无法生成配置文件。"); }
+    }
+
+    private static void exportRules(Map<String, ?> stored, boolean global, boolean apps, JSONObject values) throws JSONException {
+        Object encoded = stored.get(NotificationCloudRules.KEY);
+        NotificationCloudRules rules = encoded instanceof String text ? NotificationCloudRules.parse(text)
+                : encoded == null ? NotificationCloudRules.DEFAULT : null;
+        if (rules == null) return;
+        var all = ruleJson(rules);
+        var selected = new JSONObject().put("schema", all.get("schema"));
+        for (var keys = all.keys(); keys.hasNext();) {
+            String key = keys.next();
+            if (!"schema".equals(key) && (APP_RULE_FIELDS.contains(key) ? apps : global)) selected.put(key, all.get(key));
+        }
+        values.put(NotificationCloudRules.KEY, selected.toString());
+    }
+
+    static String read(InputStream input) throws IOException {
+        byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+        if (bytes.length > MAX_BYTES) throw invalid("配置文件过大。");
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    }
+
+    static Plan decode(String text) {
+        if (text == null || text.length() > MAX_BYTES || text.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES)
+            throw invalid("配置文件过大。");
+        try {
+            var reader = new JSONTokener(text.startsWith("\ufeff") ? text.substring(1) : text);
+            if (!(reader.nextValue() instanceof JSONObject root) || reader.nextClean() != 0)
+                throw invalid("配置文件格式无效。");
+            if (!FORMAT.equals(root.opt("format")) || !(root.opt("schema") instanceof Integer schema)
+                    || schema < 1 || !(root.opt("settings") instanceof JSONObject settings))
+                throw invalid("无法识别此配置文件。");
+            // App version is informational. A newer envelope with the same settings map is still readable.
+            var issues = new ArrayList<Issue>();
+            var groups = new LinkedHashMap<String, Map<String, Object>>();
+            for (var names = settings.keys(); names.hasNext();) {
+                String group = names.next();
+                if (!KEYS.containsKey(group)) {
+                    issues.add(new Issue(display(group), "当前版本不支持此设置组"));
+                    continue;
+                }
+                if (!(settings.opt(group) instanceof JSONObject fields)) {
+                    issues.add(new Issue(display(group), "设置组的格式无效"));
+                    continue;
+                }
+                for (var entries = fields.keys(); entries.hasNext();) {
+                    String key = entries.next();
+                    Object value = fields.get(key);
+                    if (ControlCenterConfig.GROUP.equals(group) && MOVED_HANDLE.equals(key)) {
+                        if (!contains(settings, NAV, MOVED_HANDLE)) importEntry(groups, issues, NAV, MOVED_HANDLE, value);
+                    } else if (UI.equals(group) && LEGACY_GLASS.equals(key)) {
+                        if (!fields.has(SettingsPresentation.NAVIGATION_STYLE))
+                            importEntry(groups, issues, UI, SettingsPresentation.NAVIGATION_STYLE,
+                                    value instanceof Boolean glass ? glass ? 2 : 0 : value);
+                    } else importEntry(groups, issues, group, key, value);
+                }
+            }
+            groups.replaceAll((key, value) -> Collections.unmodifiableMap(value));
+            return new Plan(Collections.unmodifiableMap(groups), List.copyOf(issues));
+        } catch (JSONException | StackOverflowError malformed) { throw invalid("配置文件格式无效。"); }
+    }
+
+    private static void importEntry(Map<String, Map<String, Object>> groups, List<Issue> issues,
+                                    String group, String key, Object value) throws JSONException {
+        String path = display(group) + " / " + display(key);
+        if (!knownKey(group, key)) {
+            issues.add(new Issue(path, "当前版本不支持此设置项"));
+            return;
+        }
+        boolean rulePatch = "cloud".equals(group) && NotificationCloudRules.KEY.equals(key) && value instanceof String;
+        if (value != JSONObject.NULL && !rulePatch && !validValue(group, key, value)) {
+            issues.add(new Issue(path, "值无效或超出当前版本支持范围"));
+            return;
+        }
+        Object normalized;
+        try {
+            if (rulePatch) {
+                var source = new JSONObject((String) value);
+                var parsed = parseRules(source);
+                if (parsed == null) throw new IllegalArgumentException();
+                var canonical = ruleJson(parsed);
+                if (inspectRules(source, canonical, path, issues)) return;
+                var patch = new JSONObject();
+                for (var keys = source.keys(); keys.hasNext();) {
+                    String field = keys.next();
+                    if (canonical.has(field)) patch.put(field, canonical.get(field));
+                }
+                normalized = patch.toString();
+            } else normalized = value == JSONObject.NULL ? null : normalize(group, key, value);
+        } catch (JSONException | IllegalArgumentException invalid) {
+            issues.add(new Issue(path, "值无效或超出当前版本支持范围"));
+            return;
+        }
+        groups.computeIfAbsent(group, unused -> new LinkedHashMap<>()).put(key, normalized);
+    }
+
+    private static boolean inspectRules(JSONObject input, JSONObject supported, String path, List<Issue> issues) {
+        boolean invalid = false;
+        for (var keys = input.keys(); keys.hasNext();) {
+            String key = keys.next();
+            Object raw = input.opt(key);
+            Object expected = supported.opt(key);
+            String field = path + " / " + display(key);
+            if (expected == null) {
+                // Optional defaults can be omitted when the existing rule serializer normalizes them.
+                if (!("capsuleIcon".equals(key) && "AUTO".equals(raw)
+                        || Set.of("capsuleIcon", "capsuleText", "floating", "mode").contains(key) && "".equals(raw)
+                        || "appCapsule".equals(key) && raw instanceof JSONObject empty && empty.length() == 0))
+                    issues.add(new Issue(field, "当前版本不支持此规则"));
+            } else if (raw instanceof JSONObject object && expected instanceof JSONObject canonical) {
+                invalid |= inspectRules(object, canonical, field, issues);
+            } else if (!(raw instanceof JSONArray && expected instanceof JSONArray) && !expected.equals(raw)) {
+                issues.add(new Issue(field, "规则值无效，已保留原通知规则"));
+                invalid = true;
+            }
+        }
+        return invalid;
+    }
+
+    static Result restore(EnhanceApplication app, Plan plan) {
+        var issues = new ArrayList<>(plan.issues());
+        int restored = 0;
+        SettingsCoordinator coordinator = app.settings();
+        synchronized (coordinator) {
+            coordinator.refresh();
+            for (var entry : plan.groups().entrySet()) {
+                String group = entry.getKey();
+                var changes = new LinkedHashMap<>(entry.getValue());
+                if (SettingsCoordinator.knownGroup(group)) {
+                    var state = coordinator.read(group);
+                    if (state == null || !state.writable()) {
+                        failed(group, changes.keySet(), issues, "配置服务不可用");
+                        continue;
+                    }
+                    reconcile(group, state.values(), changes, issues);
+                    int accepted = changes.size();
+                    if (changes.isEmpty()) continue;
+                    if ("installer".equals(group)) restoreExplicitDefault(changes, InstallerPreferences.TARGET_KEY, "");
+                    if (NAV.equals(group)) restoreExplicitDefault(changes, MOVED_HANDLE, false);
+                    var defaults = new LinkedHashSet<String>();
+                    var values = new LinkedHashMap<String, Object>();
+                    changes.forEach((key, value) -> { if (value == null) defaults.add(key); else values.put(key, value); });
+                    String status = coordinator.restoreGroup(group, state.revision(), values, defaults);
+                    if ("ok".equals(status)) restored += accepted;
+                    else failed(group, changes.keySet(), issues,
+                            "uncertain".equals(status) ? "写入状态无法确认" : "未能保存");
+                } else {
+                    if (UI.equals(group)) restoreExplicitDefault(changes, SettingsPresentation.NAVIGATION_STYLE, 0);
+                    if (trySaveLocal(app, group, changes)) restored += changes.size();
+                    else failed(group, changes.keySet(), issues, "未能保存");
+                }
+            }
+        }
+        var updateChanges = plan.groups().getOrDefault(UPDATES, Map.of());
+        if (restored != 0) app.backupSettingsChanged(updateChanges.containsKey(EnhanceApplication.PREFER_PRERELEASES),
+                updateChanges.containsKey(EnhanceApplication.UPDATE_PROMPTS));
+        return new Result(restored, List.copyOf(issues));
+    }
+
+    static void reconcile(String group, Map<String, Object> current, Map<String, Object> changes, List<Issue> issues) {
+        if ("cloud".equals(group)) {
+            if (changes.get(NotificationCloudRules.KEY) instanceof String rules) {
+                try {
+                    var merged = ruleJson(NotificationCloudRules.from(current));
+                    var patch = new JSONObject(rules);
+                    for (var keys = patch.keys(); keys.hasNext();) {
+                        String key = keys.next();
+                        merged.put(key, patch.get(key));
+                    }
+                    var valid = parseRules(merged);
+                    if (valid == null) throw new IllegalArgumentException();
+                    changes.put(NotificationCloudRules.KEY, valid.encode());
+                } catch (JSONException | IllegalArgumentException invalid) {
+                    changes.remove(NotificationCloudRules.KEY);
+                    issues.add(new Issue("cloud / " + NotificationCloudRules.KEY, "合并后通知规则过多或无效"));
+                }
+            }
+            String proportional = CapsuleSize.ENABLED, fixed = CapsuleSize.FIXED_ENABLED;
+            if (Boolean.TRUE.equals(changes.get(proportional)) && Boolean.TRUE.equals(changes.get(fixed))) {
+                rejectPair(group, changes, issues, proportional, fixed, "胶囊尺寸模式只能启用一个");
+            } else if (Boolean.TRUE.equals(changes.get(proportional)) && Boolean.TRUE.equals(current.get(fixed))) {
+                changes.put(fixed, false);
+            } else if (Boolean.TRUE.equals(changes.get(fixed)) && Boolean.TRUE.equals(current.get(proportional))) {
+                changes.put(proportional, false);
+            }
+        }
+        if (NAV.equals(group)) {
+            var limits = NavigationTransitionMotion.DEFAULT;
+            String openStart = NavigationTransitionMotion.OPEN_START, openEnd = NavigationTransitionMotion.OPEN_END;
+            String closeStart = NavigationTransitionMotion.CLOSE_START, closeEnd = NavigationTransitionMotion.CLOSE_END;
+            if (mergedNumber(current, changes, openStart, limits.openStart()) >= mergedNumber(current, changes, openEnd, limits.openEnd()))
+                rejectPair(group, changes, issues, openStart, openEnd, "打开转场的起始宽度须小于结束宽度");
+            if (mergedNumber(current, changes, closeStart, limits.closeStart()) <= mergedNumber(current, changes, closeEnd, limits.closeEnd()))
+                rejectPair(group, changes, issues, closeStart, closeEnd, "退出转场的起始宽度须大于结束宽度");
+        }
+    }
+
+    private static int mergedNumber(Map<String, Object> current, Map<String, Object> changes, String key, int fallback) {
+        Object value = changes.containsKey(key) ? changes.get(key) : current.get(key);
+        return value instanceof Integer number ? number : fallback;
+    }
+
+    private static void rejectPair(String group, Map<String, Object> changes, List<Issue> issues,
+                                   String first, String second, String reason) {
+        for (String key : List.of(first, second)) if (changes.containsKey(key)) {
+            changes.remove(key);
+            issues.add(new Issue(group + " / " + key, reason));
+        }
+    }
+
+    private static void restoreExplicitDefault(Map<String, Object> changes, String key, Object defaultValue) {
+        if (changes.containsKey(key) && changes.get(key) == null) changes.put(key, defaultValue);
+    }
+
+    private static boolean saveLocal(EnhanceApplication app, String group, Map<String, Object> changes) {
+        if (MANAGEMENT.equals(group)) return app.setLauncherVisible(!Boolean.FALSE.equals(changes.get(LAUNCHER)));
+        var prefs = preferences(app, group);
+        var session = new PreferenceSession(new PreferenceSession.Store() {
+            @Override public Map<String, ?> read() { return prefs.getAll(); }
+            @Override public boolean replace(Map<String, Object> values) {
+                // Only touch allowlisted user settings; private bookkeeping can change independently.
+                var editor = prefs.edit();
+                for (String key : changes.keySet()) {
+                    Object value = values.get(key);
+                    if (value instanceof Boolean flag) editor.putBoolean(key, flag);
+                    else if (value instanceof Integer number) editor.putInt(key, number);
+                    else if (value instanceof String text) editor.putString(key, text);
+                    else editor.remove(key);
+                }
+                return editor.commit();
+            }
+        });
+        var values = new LinkedHashMap<String, Object>();
+        var defaults = new LinkedHashSet<String>();
+        changes.forEach((key, value) -> { if (value == null) defaults.add(key); else values.put(key, value); });
+        return session.patchAtRevision(session.revision(), values, defaults) == PreferenceSession.Change.SAVED;
+    }
+    private static boolean trySaveLocal(EnhanceApplication app, String group, Map<String, Object> changes) {
+        try { return saveLocal(app, group, changes); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+
+    private static SharedPreferences preferences(EnhanceApplication app, String group) {
+        return UPDATES.equals(group) ? app.updatePreferences() : app.getSharedPreferences(group, Context.MODE_PRIVATE);
+    }
+
+    private static void failed(String group, Set<String> keys, List<Issue> issues, String message) {
+        for (String key : keys) issues.add(new Issue(display(group) + " / " + display(key), message));
+    }
+
+    private static boolean contains(JSONObject groups, String group, String key) {
+        return groups.optJSONObject(group) != null && groups.optJSONObject(group).has(key);
+    }
+
+    private static boolean knownKey(String group, String key) {
+        return KEYS.getOrDefault(group, Set.of()).contains(key)
+                || StatusIconConfig.GROUP.equals(group) && key.startsWith(StatusIconConfig.PREFIX)
+                && StatusIconConfig.validSlot(key.substring(StatusIconConfig.PREFIX.length()));
+    }
+
+    private static boolean validValue(String group, String key, Object value) {
+        if (UI.equals(group)) return switch (key) {
+            case SettingsPresentation.STYLE -> SettingsPresentation.MIUIX.equals(value) || SettingsPresentation.MATERIAL.equals(value);
+            case SettingsPresentation.SYSTEM_ACCENT -> value instanceof Boolean;
+            case SettingsPresentation.ACCENT -> value instanceof Integer index && index == SettingsPresentation.accentIndex(index);
+            case SettingsPresentation.NAVIGATION_STYLE -> inRange(value, SettingsPresentation.NAVIGATION_STYLES.size());
+            case SettingsPresentation.NAVIGATION_LABELS -> inRange(value, SettingsPresentation.NAVIGATION_LABEL_OPTIONS.size());
+            case APPEARANCE -> inRange(value, 3);
+            default -> false;
+        };
+        if (UPDATES.equals(group) || MANAGEMENT.equals(group)) return value instanceof Boolean;
+        return SettingsCoordinator.validValue(group, key, value);
+    }
+
+    private static boolean inRange(Object value, int size) {
+        return value instanceof Integer index && index >= 0 && index < size;
+    }
+
+    private static Object normalize(String group, String key, Object value) {
+        if (NAV.equals(group) && NavigationAppearance.isColor(key)) return NavigationAppearance.normalizeColor((String) value);
+        if ("cloud".equals(group) && MediaWaveBands.countForKey(key) > 0) return MediaWaveBands.parse((String) value).encode();
+        return value;
+    }
+
+    private static JSONObject ruleJson(NotificationCloudRules rules) throws JSONException {
+        var json = new JSONObject(rules.encode()).put("capsuleIcon", rules.capsuleIcon().name());
+        if (!json.has("appCapsule")) json.put("appCapsule", new JSONObject());
+        return json;
+    }
+
+    private static NotificationCloudRules parseRules(JSONObject fields) throws JSONException {
+        if (fields.toString().length() <= 16384) return NotificationCloudRules.parse(fields.toString());
+        // The file spells out optional defaults so a selected scope can clear a saved override.
+        var compact = new JSONObject(fields.toString());
+        if ("AUTO".equals(compact.opt("capsuleIcon"))) compact.remove("capsuleIcon");
+        if (compact.opt("appCapsule") instanceof JSONObject apps && apps.length() == 0) compact.remove("appCapsule");
+        return NotificationCloudRules.parse(compact.toString());
+    }
+
+    private static Map<String, Set<String>> settingKeys() {
+        var groups = new LinkedHashMap<String, Set<String>>();
+        groups.put("integration", Set.of("show_entry"));
+        for (SettingsCatalog.Group group : SettingsCatalog.GROUPS) {
+            var keys = new LinkedHashSet<String>();
+            keys.add("enabled");
+            for (var item : group.items()) {
+                if (!item.valueOnly()) keys.add(item.key());
+                if (item.adjustable()) keys.add(item.valueKey());
+            }
+            switch (group.key()) {
+                case StatusIconConfig.GROUP -> keys.addAll(List.of("bluetooth_mode", "force_hd_home", "keyguard_follow",
+                        "order_enabled", IconOrder.KEY, StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT));
+                case "cloud" -> {
+                    keys.add(NotificationCloudRules.KEY);
+                    for (int count = MediaWaveBands.MIN_COLUMNS; count <= MediaWaveBands.MAX_COLUMNS; count++)
+                        keys.add(MediaWaveBands.keyFor(count));
+                }
+                case NAV -> NavigationAppearance.COLORS.forEach(option -> keys.add(option.key()));
+                case "installer" -> keys.add(InstallerPreferences.TARGET_KEY);
+            }
+            groups.put(group.key(), Collections.unmodifiableSet(keys));
+        }
+        groups.put(UI, Set.of(APPEARANCE, SettingsPresentation.STYLE, SettingsPresentation.SYSTEM_ACCENT,
+                SettingsPresentation.ACCENT, SettingsPresentation.NAVIGATION_STYLE, SettingsPresentation.NAVIGATION_LABELS));
+        groups.put(UPDATES, Set.of(EnhanceApplication.UPDATE_PROMPTS, EnhanceApplication.PREFER_PRERELEASES));
+        groups.put(MANAGEMENT, Set.of(LAUNCHER));
+        return Collections.unmodifiableMap(groups);
+    }
+
+    private static String display(String key) {
+        return key.replaceAll("[\\p{Cc}\\p{Cf}]", "").codePoints().limit(100).collect(
+                StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+    }
+
+    private static BackupException invalid(String message) { return new BackupException(message); }
+    private SettingsBackup() {}
+}

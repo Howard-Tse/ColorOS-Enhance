@@ -64,7 +64,7 @@ internal fun NotificationApplicationList(rules: NotificationCloudRules, writable
         return
     }
     val configured = remember(rules) {
-        rules.allowed() + rules.denied() + rules.appFloating().keys +
+        rules.allowed() + rules.denied() + rules.appFloating().keys + rules.appCapsule().keys +
             rules.overrides().keys.map { it.substringBefore('/') } + rules.clones().keys.map { it.substringAfter(':') }
     }
     val entries = remember(apps, configured, query, onlyConfigured) {
@@ -190,7 +190,7 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
         else {
             val overrides = value.channels().mapKeys { (channel, _) -> "$pkg/$channel" }.toMutableMap()
             value.mode()?.let { overrides[pkg] = it }
-            draft.editApp(pkg, value.allowed(), value.denied(), value.floating(), overrides)
+            draft.editApp(pkg, value.allowed(), value.denied(), value.floating(), overrides, value.capsule())
         }
     }
     Column(modifier.imePadding().padding(horizontal = 16.dp)) {
@@ -205,7 +205,11 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
                         requestedSerial = known[it].serial
                     })
                     if (serial != NotificationCloudRules.MAIN_APP)
-                        SwitchPreference(inherit, { update(rule, it) }, "跟随本体配置", enabled = writable)
+                        SwitchPreference(inherit, { follows ->
+                            val instance = if (!follows && clone == null)
+                                rule.copy(capsule = NotificationCloudRules.CapsuleAppearance.INHERIT) else rule
+                            update(instance, follows)
+                        }, "跟随本体配置", enabled = writable)
                 }
             }
             if (!inherit) {
@@ -221,6 +225,22 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
                             { update(rule.copy(mode = NotificationCloudRules.Mode.entries.getOrNull(it - 1))) }, enabled = writable)
                         SettingsChoice("卡片浮窗按钮", listOf("跟随全局", "开启", "关闭"), (rule.floating()?.ordinal ?: -1) + 1,
                             { update(rule.copy(floating = NotificationCloudRules.Floating.entries.getOrNull(it - 1))) }, enabled = writable)
+                    }
+                }
+                item("capsule_appearance") {
+                    SectionHeading("胶囊外观")
+                    Card(Modifier.fillMaxWidth()) {
+                        val capsule = rule.capsule()
+                        SettingsChoice("胶囊左侧图标", listOf("跟随全局") + NotificationSettingsOptions.CAPSULE_ICONS,
+                            (capsule.icon()?.ordinal ?: -1) + 1, {
+                                update(rule.copy(capsule = NotificationCloudRules.CapsuleAppearance(
+                                    NotificationCloudRules.CapsuleIcon.entries.getOrNull(it - 1), capsule.text())))
+                            }, enabled = writable)
+                        SettingsChoice("胶囊右侧内容", listOf("跟随全局") + NotificationSettingsOptions.CAPSULE_TEXT,
+                            (capsule.text()?.ordinal ?: -1) + 1, {
+                                update(rule.copy(capsule = NotificationCloudRules.CapsuleAppearance(
+                                    capsule.icon(), NotificationCloudRules.CapsuleText.entries.getOrNull(it - 1))))
+                            }, enabled = writable)
                     }
                 }
                 item("channels") {
@@ -260,8 +280,9 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
 
 private fun NotificationCloudRules.AppRule.copy(
     allowed: Boolean = allowed(), denied: Boolean = denied(), floating: NotificationCloudRules.Floating? = floating(),
-    mode: NotificationCloudRules.Mode? = mode(), channels: Map<String, NotificationCloudRules.Mode> = channels()
-) = NotificationCloudRules.AppRule(allowed, denied, floating, mode, channels)
+    mode: NotificationCloudRules.Mode? = mode(), channels: Map<String, NotificationCloudRules.Mode> = channels(),
+    capsule: NotificationCloudRules.CapsuleAppearance = capsule()
+) = NotificationCloudRules.AppRule(allowed, denied, floating, mode, channels, capsule)
 
 @Composable
 private fun ChannelRuleDialog(pkg: String, id: String, current: NotificationCloudRules.Mode?, channels: List<Channel>,

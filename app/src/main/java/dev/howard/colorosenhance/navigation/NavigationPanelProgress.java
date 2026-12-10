@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance.navigation;
 
 import android.util.Log;
+import dev.howard.colorosenhance.controlcenter.NativePanelExpansion;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import java.lang.reflect.Method;
@@ -8,7 +9,7 @@ import java.util.ArrayList;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
 
-/** Uses the same raw expansion as the native panel, including a reversed drag. */
+/** Follows each native panel's expansion, including a reversed drag. */
 final class NavigationPanelProgress {
     interface Listener { void changed(boolean controls, float fraction); }
 
@@ -16,6 +17,35 @@ final class NavigationPanelProgress {
 
     static void install(NavigationFollowModule module, ClassLoader loader, ArrayList<HookHandle> hooks,
                         Listener listener) {
+        installNotifications(module, loader, hooks, listener);
+        try {
+            var changed = NativePanelExpansion.controls(loader);
+            hooks.add(module.hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                listener.changed(true, (float) chain.getArg(0));
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.log(Log.DEBUG, "COSNavigation", "Control center progress unavailable", unavailable);
+        }
+        installCollapse(module, loader, hooks, listener, false);
+        installCollapse(module, loader, hooks, listener, true);
+    }
+
+    private static void installNotifications(NavigationFollowModule module, ClassLoader loader,
+                                             ArrayList<HookHandle> hooks, Listener listener) {
+        try {
+            var shade = NativePanelExpansion.shade(loader);
+            hooks.add(module.hook(shade.callback()).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                // The shared animation fraction can stop short of 1 while the notification panel is fully open.
+                if (chain.getArg(4) == shade.notificationPanel()) listener.changed(false, (float) chain.getArg(0));
+                return result;
+            }));
+            return;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError olderFirmware) {
+            // Retain the animation callback when the panel-specific interface is unavailable.
+        }
         try {
             Class<?> type = Class.forName(
                     "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl$PanelExpandedFraction", false, loader);
@@ -29,18 +59,6 @@ final class NavigationPanelProgress {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             module.log(Log.DEBUG, "COSNavigation", "Notification panel progress unavailable", unavailable);
         }
-        try {
-            var changed = dev.howard.colorosenhance.controlcenter.NativePanelExpansion.controls(loader);
-            hooks.add(module.hook(changed).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object result = chain.proceed();
-                listener.changed(true, (float) chain.getArg(0));
-                return result;
-            }));
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            module.log(Log.DEBUG, "COSNavigation", "Control center progress unavailable", unavailable);
-        }
-        installCollapse(module, loader, hooks, listener, false);
-        installCollapse(module, loader, hooks, listener, true);
     }
 
     private static void installCollapse(NavigationFollowModule module, ClassLoader loader,
