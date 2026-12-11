@@ -283,7 +283,8 @@ final class ColorOsAdapter {
             }catch(RuntimeException|LinkageError error){windowFailure(error);}
         }
         void start()throws ReflectiveOperationException{
-            cleanup.add(nativeWindow::close);nativeWindow.start(host.getDisplay().getDisplayId(),this::signal);
+            cleanup.add(nativeWindow::close);
+            nativeWindow.start(host.getDisplay().getDisplayId(), this::signal, visibility::seedDisable);
             cleanup.add(()->Reflect.call(removeState,state,stateListener));Reflect.call(addState,state,stateListener);
             DisplayManager.DisplayListener displayListener=new DisplayManager.DisplayListener(){
                 public void onDisplayAdded(int id){environment.invalidate();signal();}

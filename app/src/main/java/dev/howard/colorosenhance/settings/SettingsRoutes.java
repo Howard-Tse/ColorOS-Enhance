@@ -23,6 +23,15 @@ public final class SettingsRoutes {
             Toast.makeText(context, "暂时无法打开设置备份与恢复。", Toast.LENGTH_SHORT).show();
         }
     }
+    public static void openNavigationInsetRules(Context context) {
+        Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
+                "dev.howard.colorosenhance.NavigationInsetRulesActivity");
+        if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { context.startActivity(intent); }
+        catch (RuntimeException unavailable) {
+            Toast.makeText(context, "暂时无法打开留白规则。", Toast.LENGTH_SHORT).show();
+        }
+    }
     public static Intent intent(String route) {
         return intent(route, null, null);
     }

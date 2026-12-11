@@ -43,6 +43,20 @@ final class NativeNotificationShadePaging {
     private final Map<ViewGroup, Host> hosts = new IdentityHashMap<>();
     private ExpandedRow expandedRow;
     private ExpandedActions expandedActions;
+    private View expandedWindow;
+    private final View.OnAttachStateChangeListener windowAttachment = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) { }
+        @Override public void onViewDetachedFromWindow(View view) {
+            if (view == expandedWindow) releaseExpandedWindow();
+        }
+    };
+    private final View.OnAttachStateChangeListener pendingCardAttachment = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {
+            view.removeOnAttachStateChangeListener(this);
+            observeExpanded((FrameLayout) view, true);
+        }
+        @Override public void onViewDetachedFromWindow(View view) { }
+    };
     private final List<XposedInterface.HookHandle> hooks = new ArrayList<>();
 
     NativeNotificationShadePaging(NotificationCloudFeature feature, NativeNotificationCloud cloud, Context system,
@@ -139,12 +153,24 @@ final class NativeNotificationShadePaging {
             expandedRow = ExpandedRow.resolve(loader, flattened);
             hooks.add(feature.module.hook(expandedRow.layout()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
-                observeExpanded((FrameLayout) chain.getThisObject());
+                observeExpanded((FrameLayout) chain.getThisObject(), false);
                 return result;
             }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             expandedRow = null;
             feature.failure("Expanded notification group pager unavailable", unavailable);
+        }
+        if (expandedRow != null) try {
+            // These SDKs bind a CardView with its typed card item before the first layout.
+            Class<?> owner = expandedRow.item().getDeclaringClass();
+            Method bind = Reflect.signature(owner, void.class, expandedRow.item().getType());
+            hooks.add(feature.module.hook(bind).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                observeExpanded((FrameLayout) chain.getThisObject(), true);
+                return result;
+            }));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // The layout observer still handles SDKs without a unique content binder.
         }
         if (expandedRow != null) try {
             expandedActions = ExpandedActions.resolve(loader, expandedRow, flattened);
@@ -180,10 +206,9 @@ final class NativeNotificationShadePaging {
             Class<?> tap = Reflect.type(loader, flat ? r8 + "jr" : base + "model.c");
             Field owner = Reflect.field(Reflect.type(loader, base + "view.CardContainer"),
                     flat ? "c" : "b", Object.class);
-            Method blocked = Reflect.method(card.item().getDeclaringClass(), "getBlockViewState", boolean.class);
             Class<?> model = card.item().getType();
             return new ExpandedActions(CardEvent.bind(hold, model, flat), CardEvent.bind(tap, model, flat),
-                    card.item(), owner, blocked, Reflect.method(owner.getType(), flat ? "t" : "f", void.class,
+                    card.item(), owner, card.blocked(), Reflect.method(owner.getType(), flat ? "t" : "f", void.class,
                             hold.getSuperclass()));
         }
         boolean send(View row, boolean menu) throws ReflectiveOperationException {
@@ -197,26 +222,49 @@ final class NativeNotificationShadePaging {
         }
     }
 
-    private record ExpandedRow(Method layout, Method content, Field item, Field key) {
+    private record ExpandedRow(Method layout, Method content, Method blocked, Field item, Field key) {
         static ExpandedRow resolve(ClassLoader loader, boolean flat) throws ReflectiveOperationException {
             String base = PLUGIN + ".seedling.card.ui.";
             Class<?> card = Reflect.type(loader, base + "view.CardView");
             Class<?> model = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "os1" : base + "model.o");
             return new ExpandedRow(Reflect.method(card, "onLayout", void.class, boolean.class,
                     int.class, int.class, int.class, int.class),
-                    Reflect.method(card, "getContentView", View.class), Reflect.field(card, flat ? "i" : "h", model),
+                     Reflect.method(card, "getContentView", View.class),
+                     Reflect.method(card, "getBlockViewState", boolean.class), Reflect.field(card, flat ? "i" : "h", model),
                     Reflect.field(model, "a", String.class));
         }
     }
 
     boolean supportsExpanded() { return expandedRow != null; }
 
-    private void observeExpanded(FrameLayout row) {
+    private void observeExpanded(FrameLayout row, boolean binding) {
         if (expandedRow == null || hosts.get(row) == null && feature.expandedPages.isEmpty()) return;
         Object item = Reflect.get(expandedRow.item(), row);
         String key = item == null ? null : (String) Reflect.get(expandedRow.key(), item);
+        if (!row.isAttachedToWindow()) {
+            row.removeOnAttachStateChangeListener(pendingCardAttachment);
+            if (binding && key != null && feature.expandedPages.current(key) != null)
+                row.addOnAttachStateChangeListener(pendingCardAttachment);
+            return;
+        }
+        trackExpandedWindow(row);
         var page = key == null ? null : feature.expandedPages.current(key);
-        bindHost(row, page, Reflect.call(expandedRow.content(), row), true);
+        bindHost(row, page, Reflect.call(expandedRow.content(), row), true, binding);
+    }
+
+    private void trackExpandedWindow(View row) {
+        View root = row.getRootView();
+        if (root == row || root == expandedWindow) return;
+        if (expandedWindow != null) releaseExpandedWindow();
+        expandedWindow = root;
+        root.addOnAttachStateChangeListener(windowAttachment);
+    }
+
+    private void releaseExpandedWindow() {
+        if (expandedWindow == null) return;
+        expandedWindow.removeOnAttachStateChangeListener(windowAttachment);
+        expandedWindow = null;
+        feature.expandedPages.resetSelection();
     }
 
     NotificationShadePages.Page expandedPage(String key) {
@@ -258,10 +306,11 @@ final class NativeNotificationShadePaging {
         if (host == null && feature.shadePages.isEmpty()) return;
         Object model = Reflect.call(entry, row);
         var page = model == null ? null : feature.shadePages.current((String) Reflect.call(key, model));
-        bindHost(row, page, model == null ? null : Reflect.call(content, model), false);
+        bindHost(row, page, model == null ? null : Reflect.call(content, model), false, false);
     }
 
-    private void bindHost(ViewGroup row, NotificationShadePages.Page page, Object contentView, boolean expanded) {
+    private void bindHost(ViewGroup row, NotificationShadePages.Page page, Object contentView,
+                          boolean expanded, boolean binding) {
         Host host = hosts.get(row);
         if (page == null || page.locked() == feature.unlocked() || !row.isAttachedToWindow()
                 || !(contentView instanceof FrameLayout body)
@@ -282,16 +331,19 @@ final class NativeNotificationShadePaging {
         if (host.page == page && host.mount != null && !host.configurationChanged()) return;
         if (expanded) host.pendingPage = page;
         else host.page = page;
-        host.schedule();
+        if (binding && host.mount == null) host.sync();
+        else host.schedule();
     }
     void refresh() {
         for (Host host : List.copyOf(hosts.values())) {
-            if (host.expanded) observeExpanded((FrameLayout) host.row); else observe(host.row);
+            if (host.expanded) observeExpanded((FrameLayout) host.row, false); else observe(host.row);
         }
     }
     void close() {
         hooks.forEach(XposedInterface.HookHandle::unhook);
         for (Host host : List.copyOf(hosts.values())) host.close();
+        releaseExpandedWindow();
+        expandedRow = null;
         templates.close();
     }
 
@@ -315,7 +367,7 @@ final class NativeNotificationShadePaging {
         Configuration configuration;
         Object prototype, bridge;
         List<String> keys = List.of();
-        boolean queued, resizeQueued, disposed, failed, changing;
+        boolean queued, resizeQueued, waitingForCard, disposed, failed, changing;
         float position;
         Host(ViewGroup row, FrameLayout body, NotificationShadePages.Page page, boolean expanded) {
             this.row = row; this.body = body; this.page = page; this.expanded = expanded;
@@ -332,7 +384,7 @@ final class NativeNotificationShadePaging {
         @SuppressWarnings("unchecked")
         void sync() {
             queued = false;
-            if (disposed || failed || !body.isAttachedToWindow()) return;
+            if (disposed || failed || !expanded && !body.isAttachedToWindow()) return;
             if (mount != null && !mount.bound()) { close(); return; }
             boolean recreate = configurationChanged();
             if (!recreate && expanded && pager != null && (int) Reflect.call(scrollState, pager) != 0) return;
@@ -361,22 +413,27 @@ final class NativeNotificationShadePaging {
                     dots.setVisibility(View.VISIBLE);
                 }
                 if (mount == null) {
-                    if (body.getHeight() <= 0 || body.getVisibility() != View.VISIBLE) return;
+                    if ((!expanded && body.getHeight() <= 0) || body.getVisibility() != View.VISIBLE) return;
                     mount = new NotificationPagerMount((FrameLayout) row, body, shell,
-                            expanded ? new ArrayList<>() : (List<View>) Reflect.get(translatedViews, row));
+                            expanded ? new ArrayList<>() : (List<View>) Reflect.get(translatedViews, row), expanded);
                     if (expandedGeometry != null) {
                         expandedGeometry.mount(shell);
                         row.getViewTreeObserver().addOnPreDrawListener(mirror);
                     }
                 }
                 List<String> ordered = page.members().reversed().stream().map(e -> e.key()).toList();
-                if (!keys.equals(ordered)) {
+                boolean orderChanged = !keys.equals(ordered);
+                if (orderChanged) {
                     keys = ordered;
-                    position = page.number() - 1;
                     Reflect.call(count, dots, keys.size());
                     Reflect.call(replace, bridge, keys);
-                    Reflect.call(jump, pager, page.number() - 1, false);
-                    Reflect.call(selected, dots, page.number() - 1);
+                }
+                int next = page.number() - 1;
+                if (orderChanged || expanded && (int) Reflect.call(current, pager) != next) {
+                    body.removeCallbacks(commitTask);
+                    position = next;
+                    Reflect.call(jump, pager, next, false);
+                    Reflect.call(selected, dots, next);
                 }
                 for (var holder : List.copyOf(cells.keySet())) {
                     Cell cell = cells.get(holder);
@@ -387,8 +444,27 @@ final class NativeNotificationShadePaging {
             finally { changing = false; }
         }
         boolean mirrorBody() {
-            if (mount != null && mount.bound()) expandedGeometry.matchBody();
+            if (failed || mount == null || !mount.bound()) return true;
+            try {
+                if (mount.layoutWithinNativeBody()) {
+                    int index = page.number() - 1;
+                    if (!failed && (int) Reflect.call(current, pager) == index && pageHeight(index) > 0)
+                        mount.showWithinNativeBody();
+                }
+                expandedGeometry.matchBody();
+                if ((waitingForCard || mount.waitingForLayout()) && cardSettled()) {
+                    if (waitingForCard) {
+                        waitingForCard = false;
+                        queueResize();
+                    }
+                    mount.showLaidOut();
+                }
+            } catch (RuntimeException | LinkageError error) { fail(error); }
             return true;
+        }
+        private boolean cardSettled() {
+            return row.isShown() && row.getAlpha() == 1f && row.getScaleX() == 1f && row.getScaleY() == 1f
+                    && !Boolean.TRUE.equals(Reflect.call(expandedRow.blocked(), row));
         }
         void queueResize() {
             if (!disposed && !failed && !resizeQueued) {
@@ -406,6 +482,10 @@ final class NativeNotificationShadePaging {
         void resize() {
             resizeQueued = false;
             if (mount == null || disposed || failed) return;
+            if (expanded && !cardSettled()) {
+                waitingForCard = true;
+                return;
+            }
             // The keyguard positions its clock and widgets relative to the measured row.
             // Even a template measurement arriving mid-swipe must wait for the settled page.
             if ((page.locked() || expanded) && !NotificationPagerMount.settled(position,
@@ -413,7 +493,7 @@ final class NativeNotificationShadePaging {
             int index = (int) position;
             float fraction = position - index;
             mount.present(NotificationPagerMount.between(pageHeight(index),
-                    fraction == 0f ? 0 : pageHeight(index + 1), fraction));
+                    fraction == 0f ? 0 : pageHeight(index + 1), fraction), expanded);
         }
         void bind(FrameLayout holder, String member) {
             if (disposed || failed) return;
@@ -554,6 +634,7 @@ final class NativeNotificationShadePaging {
             row.removeCallbacks(resizeTask);
             body.removeCallbacks(commitTask);
             resizeQueued = false;
+            waitingForCard = false;
             if (expandedGeometry != null) {
                 row.getViewTreeObserver().removeOnPreDrawListener(mirror);
                 expandedGeometry.close();

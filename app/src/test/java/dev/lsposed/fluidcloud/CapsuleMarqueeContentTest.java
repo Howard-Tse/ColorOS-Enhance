@@ -121,6 +121,32 @@ public class CapsuleMarqueeContentTest {
         assertFalse(CapsuleMarqueeContent.stableDrawing(label));
     }
 
+    @Test public void convertedCaptionOverlapSignalsARebindWithoutAdmittingAnAnimatedIcon() {
+        var title = new FrameLayout(context);
+        var before = caption("Previous notification");
+        var after = caption("Updated notification");
+        title.addView(before);
+        title.addView(after);
+        after.setAlpha(.5f);
+        var icon = new ImageView(context);
+        icon.setImageDrawable(new ColorDrawable(Color.RED));
+        var rebinding = new java.util.concurrent.atomic.AtomicBoolean();
+        assertNull(CapsuleMarqueeContent.notificationContent(title, null, icon, null,
+                () -> rebinding.set(true)));
+        assertTrue(rebinding.get());
+
+        rebinding.set(false);
+        icon.setImageDrawable(new AnimationDrawable());
+        assertNull(CapsuleMarqueeContent.notificationContent(title, null, icon, null,
+                () -> rebinding.set(true)));
+        assertFalse(rebinding.get());
+
+        icon.setImageDrawable(new ColorDrawable(Color.RED));
+        before.setVisibility(View.GONE);
+        after.setAlpha(1f);
+        assertSame(after, CapsuleMarqueeContent.notificationContent(title, null, icon, null).label);
+    }
+
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void aSingleLineLayoutKeepsTheUpdatedTextThroughTheFinalCharacters() {
         TextPaint paint = new TextPaint();

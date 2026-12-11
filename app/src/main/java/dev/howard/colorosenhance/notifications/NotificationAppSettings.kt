@@ -2,7 +2,6 @@ package dev.howard.colorosenhance.notifications
 
 import android.content.Context
 import android.os.Bundle
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,14 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import dev.howard.colorosenhance.*
-import java.text.Collator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -31,7 +26,6 @@ internal object NotificationAppLabels {
     }.getOrDefault(pkg)
 }
 
-private data class AppEntry(val pkg: String, val name: String)
 private data class Channel(val id: String, val name: String?)
 private data class Instance(val serial: Int, val label: String)
 private data class ChannelData(val channels: List<Channel>, val instances: List<Instance>, val message: String)
@@ -39,25 +33,11 @@ private val mainInstance = Instance(NotificationCloudRules.MAIN_APP, "本体")
 private val conversion = NotificationCloudRules.Mode.entries.map(NotificationCloudRules::label)
 
 @Composable
-private fun installedApps(context: Context): State<List<AppEntry>?> =
-    produceState<List<AppEntry>?>(null, context) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val pm = context.packageManager
-                val collator = Collator.getInstance()
-                pm.getInstalledApplications(0).filter { NotificationCloudRules.validPackage(it.packageName) }
-                    .map { AppEntry(it.packageName, pm.getApplicationLabel(it).toString()) }
-                    .sortedWith { a, b -> collator.compare(a.name, b.name).takeIf { it != 0 } ?: a.pkg.compareTo(b.pkg) }
-            }.getOrDefault(emptyList())
-        }
-    }
-@Composable
 internal fun NotificationApplicationList(rules: NotificationCloudRules, writable: Boolean, open: (String) -> Unit,
                                          modifier: Modifier = Modifier) {
-    val context = LocalContext.current.applicationContext
     var query by rememberSaveable { mutableStateOf("") }
     var onlyConfigured by rememberSaveable { mutableStateOf(false) }
-    val installed by installedApps(context)
+    val installed by installedSettingsApplications()
     val apps = installed
     if (apps == null) {
         Box(modifier, contentAlignment = Alignment.Center) { SettingsProgress() }
@@ -69,11 +49,11 @@ internal fun NotificationApplicationList(rules: NotificationCloudRules, writable
     }
     val entries = remember(apps, configured, query, onlyConfigured) {
         apps
-            .filter { (!onlyConfigured || it.pkg in configured) &&
+            .filter { NotificationCloudRules.validPackage(it.pkg) && (!onlyConfigured || it.pkg in configured) &&
                 (it.name.contains(query.trim(), ignoreCase = true) || it.pkg.contains(query.trim(), ignoreCase = true)) }
             .sortedBy { it.pkg !in configured }
     }
-    LazyColumn(modifier.imePadding(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 28.dp),
+    LazyColumn(modifier.imePadding(), contentPadding = PaddingValues(SettingsAppListGutter, 8.dp, SettingsAppListGutter, 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item("search") {
             SettingsSearchBar(query, { query = it }, "搜索应用名称或包名")
@@ -87,7 +67,7 @@ internal fun NotificationApplicationList(rules: NotificationCloudRules, writable
         items(entries, key = { it.pkg }) { app ->
             Card(Modifier.fillMaxWidth()) {
                 BasicComponent(app.name, app.pkg.takeUnless { it == app.name }, enabled = writable,
-                    startAction = { NotificationApplicationIcon(app.pkg) }, onClick = { open(app.pkg) },
+                    startAction = { SettingsApplicationIcon(app.pkg) }, onClick = { open(app.pkg) },
                     endActions = {
                         if (app.pkg in configured) Text("已配置", color = SettingsColors.onSurfaceVariantSummary)
                         Text("›", color = SettingsColors.onSurfaceVariantSummary)
@@ -99,16 +79,15 @@ internal fun NotificationApplicationList(rules: NotificationCloudRules, writable
 
 @Composable
 internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: () -> Unit, save: (String) -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val installed by installedApps(context)
+    val installed by installedSettingsApplications()
     val initial: Set<String> = if (rules.denylist()) rules.denied() else rules.allowed()
     var selected by remember(rules) { mutableStateOf(initial) }
     var query by remember { mutableStateOf("") }
     var tooMany by remember { mutableStateOf(false) }
     val entries = remember(installed, query, initial) {
-        val apps = installed.orEmpty()
+        val apps = installed.orEmpty().filter { NotificationCloudRules.validPackage(it.pkg) }
         val known = apps.mapTo(hashSetOf()) { it.pkg }
-        (apps + (initial - known).sorted().map { AppEntry(it, it) })
+        (apps + (initial - known).sorted().map { SettingsApplication(it, it) })
             .filter { it.name.contains(query.trim(), true) || it.pkg.contains(query.trim(), true) }
             .sortedBy { it.pkg !in initial }
     }
@@ -125,7 +104,7 @@ internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: (
                         SettingsAppSelectionRow(app.name, app.pkg, checked, {
                             selected = if (it) selected + app.pkg else selected - app.pkg
                             tooMany = false
-                        }) { NotificationApplicationIcon(app.pkg) }
+                        }) { SettingsApplicationIcon(app.pkg) }
                     }
                 }
             }
@@ -142,19 +121,6 @@ internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: (
             }
         }
     }
-}
-
-@Composable
-private fun NotificationApplicationIcon(pkg: String) {
-    val context = LocalContext.current.applicationContext
-    val icon by produceState<ImageBitmap?>(null, context, pkg) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(88, 88).asImageBitmap() }.getOrNull()
-        }
-    }
-    val bitmap = icon
-    if (bitmap == null) SettingsIcon("features", null, Modifier.size(36.dp))
-    else Image(bitmap, contentDescription = null, Modifier.size(36.dp))
 }
 
 @Composable
@@ -193,13 +159,13 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
             draft.editApp(pkg, value.allowed(), value.denied(), value.floating(), overrides, value.capsule())
         }
     }
-    Column(modifier.imePadding().padding(horizontal = 16.dp)) {
+    Column(modifier.imePadding().padding(horizontal = SettingsAppListGutter)) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item("instance") {
                 Card(Modifier.fillMaxWidth()) {
                     BasicComponent(NotificationAppLabels.label(context, pkg), pkg,
-                        startAction = { NotificationApplicationIcon(pkg) })
+                        startAction = { SettingsApplicationIcon(pkg) })
                     if (known.size > 1) SettingsChoice("应用实例", known.map { it.label }, selected.coerceAtLeast(0), {
                         channelEditor = null
                         requestedSerial = known[it].serial

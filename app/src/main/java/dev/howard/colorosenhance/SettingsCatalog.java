@@ -62,6 +62,7 @@ public final class SettingsCatalog {
         public List<String> options() {
             if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
             if (CapsuleMarqueeOptions.MODE.equals(key)) return CapsuleMarqueeOptions.Mode.LABELS;
+            if (NavigationBottomInset.GLOBAL_MODE.equals(key)) return List.of("自定义尺寸", "保持原厂");
             return NavigationTransitionMotion.OPEN_CURVE.equals(key) || NavigationTransitionMotion.CLOSE_CURVE.equals(key)
                     ? NavigationTransitionMotion.Preset.LABELS : List.of();
         }
@@ -80,6 +81,7 @@ public final class SettingsCatalog {
             if (key.startsWith("landscape_") && !key.equals("landscape_follow_portrait")
                     && Boolean.TRUE.equals(values.get("landscape_follow_portrait"))) return false;
             if (!BackGestureAppearance.visible(key, values)) return false;
+            if (NavigationBottomInset.SIZE.equals(key) && NavigationBottomInset.usesStockDefault(values)) return false;
             if (visibility == null) return true;
             if (CapsuleSize.ENABLED.equals(visibility.key()))
                 return CapsuleSize.proportionsEnabled(values) == visibility.value();
@@ -101,7 +103,9 @@ public final class SettingsCatalog {
     static final String NAVIGATION_TIMING_SECTION = "开合时机";
     static final String NAVIGATION_VISIBILITY_SECTION = "显示场景";
     static final String NAVIGATION_OPACITY_SECTION = "交互与静止";
-    static final String NAVIGATION_LAYOUT_SECTION = "导航栏背景与留白";
+    public static final String NAVIGATION_LAYOUT_SECTION = "导航栏背景与留白";
+    public static final String NAVIGATION_INSET_RULES_HELP =
+            "设置指定应用的留白和取色补底。页面留白可按 Activity 或控件单独调整。";
 
     public static String masterTitle(Group group) {
         if (dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP.equals(group.key())) return "上滑时跟随应用";
@@ -488,9 +492,13 @@ public final class SettingsCatalog {
                     flag(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.LANDSCAPE_SAMPLING, "横屏小横条局部取色",
                             "横屏应用内按小横条后方的画面判断深浅，可独立于透明背景和底部留白开启。"),
                     flag(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.ENABLED, "自定义导航栏底部留白",
-                            "缩小系统为应用预留的底部空间。"),
-                    new Item(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.SIZE, "导航栏底部留白",
-                            "0 dp 取消系统预留，部分应用的底栏可能和小横条重叠。实际留白不会超过系统值。",
+                            "调整手势导航时系统为应用预留的底部空间。可以设置全局默认，也可以按应用或页面单独调整。"),
+                    new Item(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.GLOBAL_MODE, "全局默认底部留白",
+                            "没有单独规则的页面使用这里的设置，可选择保持原厂。", false, NavigationBottomInset.GLOBAL_MODE,
+                            NavigationBottomInset.CUSTOM, NavigationBottomInset.CUSTOM, NavigationBottomInset.STOCK, 1, 1, "",
+                            new Visibility(NavigationBottomInset.ENABLED, true), null),
+                    new Item(NAVIGATION_LAYOUT_SECTION, NavigationBottomInset.SIZE, "自定义留白高度",
+                            "0 dp 取消系统预留，应用底栏可能与小横条重叠。留白最多为原厂高度。",
                             false, NavigationBottomInset.SIZE, 0, 0, NavigationBottomInset.MAX_DP, 1, 1, "dp",
                             new Visibility(NavigationBottomInset.ENABLED, true), null)
                 )),

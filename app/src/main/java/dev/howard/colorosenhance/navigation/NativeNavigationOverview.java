@@ -62,6 +62,7 @@ final class NativeNavigationOverview {
     private enum Phase { IDLE, FADING_OUT, WAITING_FOR_RESTORE, OVERVIEW }
 
     private final BooleanSupplier enabled, iosStyle, hideHome, optimizeTransitions, hideControlCenter;
+    private final BooleanSupplier footerRules;
     private final AtomicLong transitionOrder = new AtomicLong();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ArrayList<Runnable> pending = new ArrayList<>();
@@ -221,12 +222,14 @@ final class NativeNavigationOverview {
     }
 
     private NativeNavigationOverview(BooleanSupplier enabled, BooleanSupplier iosStyle, BooleanSupplier hideHome,
-                                     BooleanSupplier optimizeTransitions, BooleanSupplier hideControlCenter) {
+                                     BooleanSupplier optimizeTransitions, BooleanSupplier hideControlCenter,
+                                     BooleanSupplier footerRules) {
         this.enabled = enabled;
         this.iosStyle = iosStyle;
         this.hideHome = hideHome;
         this.optimizeTransitions = optimizeTransitions;
         this.hideControlCenter = hideControlCenter;
+        this.footerRules = footerRules;
     }
 
     static NativeNavigationOverview install(NavigationFollowModule module, ClassLoader loader, Class<?> handleType,
@@ -234,7 +237,8 @@ final class NativeNavigationOverview {
             BooleanSupplier showLockscreen, BooleanSupplier optimizeTransitions, BooleanSupplier hideControlCenter) {
         var installed = new ArrayList<HookHandle>();
         try {
-            var overview = new NativeNavigationOverview(enabled, iosStyle, hideHome, optimizeTransitions, hideControlCenter);
+            var overview = new NativeNavigationOverview(enabled, iosStyle, hideHome, optimizeTransitions, hideControlCenter,
+                    module::tracksFooterFill);
             Class<?> command = Class.forName("com.android.systemui.statusbar.CommandQueue", false, loader);
             var setDisabled = method(command, "setDisabled", void.class, int.class, int.class, int.class);
             var setLuma = method(command, "setNavigationBarLumaSamplingEnabled", void.class, int.class, boolean.class);
@@ -248,7 +252,7 @@ final class NativeNavigationOverview {
                 Object resultValue = chain.proceed();
                 View view = (View) chain.getThisObject();
                 if (isPrimaryHandle(view)) {
-                    if (!overview.keyguardObserved) overview.keyguardChanged(showingField.getBoolean(view));
+                    if (!overview.keyguardObserved) overview.keyguardChanged(module, showingField.getBoolean(view));
                     overview.trackHandle(view);
                 }
                 return resultValue;
@@ -257,7 +261,7 @@ final class NativeNavigationOverview {
                 Object resultValue = chain.proceed();
                 boolean showing = (boolean) chain.getArg(0);
                 if (!overview.keyguardObserved && isPrimaryHandle((View) chain.getThisObject()))
-                    overview.keyguardChanged(showing);
+                    overview.keyguardChanged(module, showing);
                 return resultValue;
             }));
             installed.add(module.hook(setDisabled).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
@@ -444,7 +448,11 @@ final class NativeNavigationOverview {
             installed.add(module.hook(method(organizer, "onTaskInfoChanged", void.class, RunningTaskInfo.class))
                     .setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                         Object result = chain.proceed();
-                        if (chain.getArg(0) instanceof RunningTaskInfo task) homeTask.observeTaskInfo(task);
+                        if (chain.getArg(0) instanceof RunningTaskInfo task) {
+                            if (footerRules.getAsBoolean()) homeTask.observeActivityInfo(task);
+                            else homeTask.observeTaskInfo(task);
+                            module.navigationInsetTaskInfo(task);
+                        }
                         return result;
                     }));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
@@ -532,6 +540,7 @@ final class NativeNavigationOverview {
                     boolean imeOwnsColor = (boolean) chain.getArg(3);
                     String packageName = (String) chain.getArg(6);
                     onUi(() -> {
+                        module.navigationInsetOwner(imeOwnsColor ? null : packageName);
                         if (navigationRequested && !visible) navigationHiddenAt = SystemClock.uptimeMillis();
                         navigationRequested = visible;
                         String owner = visible && !imeOwnsColor && !imeVisible && !locked && !unlocking
@@ -669,7 +678,7 @@ final class NativeNavigationOverview {
                 boolean showing = (boolean) chain.getArg(0) && !(boolean) chain.getArg(1);
                 onUi(() -> {
                     keyguardObserved = true;
-                    keyguardChanged(showing);
+                    keyguardChanged(module, showing);
                 });
                 return chain.proceed();
             }));
@@ -760,9 +769,10 @@ final class NativeNavigationOverview {
         }
     }
 
-    private void keyguardChanged(boolean showing) {
+    private void keyguardChanged(NavigationFollowModule module, boolean showing) {
         if (locked == showing) return;
         locked = showing;
+        module.navigationInsetKeyguardChanged(showing);
         if (locked && quickSwitchBottom != null) quickSwitchBottom.clear();
         // The notification panel reports its lockscreen position as expanded.
         // That progress must not open the handle on the desktop after unlock.
@@ -1269,7 +1279,8 @@ final class NativeNavigationOverview {
             clearExternalOpening();
             if (quickSwitchBottom != null) quickSwitchBottom.clear();
         }
-        if (homeTask != null) homeTask.setEnabled(hideHome.getAsBoolean() || optimizeTransitions.getAsBoolean());
+        if (homeTask != null) homeTask.setEnabled(hideHome.getAsBoolean()
+                || optimizeTransitions.getAsBoolean() || footerRules.getAsBoolean());
         if (launch != null) {
             if (!optimizeTransitions.getAsBoolean() || locked) {
                 launch.cancel();
@@ -1788,6 +1799,23 @@ final class NativeNavigationOverview {
         return view == handle.get() && isNativeNavigationRestored() && !locked && !unlocking
                 && !launching && !overviewRequested && phase == Phase.IDLE && !imeVisible
                 && !notificationFlag && !controlsFlag && alpha > 0f;
+    }
+
+    boolean ownsFooterFill(NavigationFooterFill fill, View view) {
+        var owner = focusedWindow;
+        if (fill.seedlingOverlay()) {
+            // WindowManager only marks the trusted Seedling card's underlying app. The
+            // overlay can own bar appearance without changing the focused app task.
+            return owner != null && owner.matches(fill.task(), fill.activity())
+                    && (canAttributeTone() || "com.android.systemui".equals(navigationPackage)) && !atHome
+                    && navigationRequested && !carriedByApp && nativeRecentsFromApp == null
+                    && !launcherOverviewVisible && !overviewGestureTarget && !overviewReturningHome
+                    && panelAlpha() == 0f && isHandleSamplingStable(view);
+        }
+        return canAttributeTone() && owner.matches(fill.task(), fill.activity())
+                && !carriedByApp && nativeRecentsFromApp == null && !launcherOverviewVisible
+                && !overviewGestureTarget && !overviewReturningHome && panelAlpha() == 0f
+                && isHandleSamplingStable(view);
     }
 
     View renderedHandle() { return handle.get(); }

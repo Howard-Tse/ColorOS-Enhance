@@ -81,6 +81,21 @@ public class NativeVisibilityProbeTest {
         Fixture f=new Fixture(true);f.emit(0);assertTrue(f.snapshot().protectedState());
         f.inputs(0,true,false,false);f.emit(8);assertTrue(f.snapshot().protectedState());
     }
+    @Test public void startupReplayCompletesAlreadyEmittedVisibilityWithoutOverwritingRawRequests() throws Exception {
+        Fixture f = new Fixture(true);
+        f.probe.recordBase(f.base, new Object[]{true, false, new Flags(true), null});
+        f.probe.recordSeed(f.seed, new Object[]{null, true, false, new Flags(true), false, null});
+        f.emit(View.VISIBLE);
+        assertTrue(f.snapshot().protectedState());
+
+        f.probe.seedDisable(0, 0, 0);
+        assertTrue(f.snapshot().visible());
+        assertFalse(f.snapshot().protectedState());
+
+        f.probe.recordDisable(0, 0x00920000, 0);
+        f.probe.seedDisable(0, 0, 0);
+        assertEquals(CloudScene.RECENTS, f.snapshot().scene());
+    }
     @Test public void otherNeedsAVisiblePredecessor()throws Exception{
         Fixture f=new Fixture(true);f.inputs(0x20000,false,false,false);f.emit(4);assertNull(f.snapshot().scene());
         f.emit(0);f.emit(4);assertEquals(CloudScene.OTHER,f.snapshot().scene());

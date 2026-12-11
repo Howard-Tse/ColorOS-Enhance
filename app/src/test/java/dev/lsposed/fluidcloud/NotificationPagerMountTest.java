@@ -57,6 +57,70 @@ public class NotificationPagerMountTest {
         assertTrue(NotificationPagerMount.settled(1, 1, 0));
     }
 
+    @Test public void expandedPagerReplacesTheNativeCardOnlyAfterBothHeightsHaveLanded() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var original = new FrameLayout(ctx);
+        var pages = new FrameLayout(ctx);
+        row.addView(original, new FrameLayout.LayoutParams(-1, 120));
+        original.layout(0, 0, 500, 120);
+        var mount = new NotificationPagerMount(row, original, pages, new ArrayList<>());
+        mount.present(180, true);
+        original.layout(0, 0, 500, 180);
+        mount.showLaidOut();
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(View.INVISIBLE, pages.getVisibility());
+
+        pages.layout(0, 0, 500, 180);
+        mount.showLaidOut();
+        assertEquals(View.INVISIBLE, original.getVisibility());
+        assertEquals(View.VISIBLE, pages.getVisibility());
+        mount.remove();
+        assertEquals(120, original.getLayoutParams().height);
+    }
+
+    @Test public void dismissingBeforePagerPresentationRestoresTheOriginalHeight() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var original = new FrameLayout(ctx);
+        row.addView(original, new FrameLayout.LayoutParams(-1, 120));
+        var mount = new NotificationPagerMount(row, original, new FrameLayout(ctx), new ArrayList<>());
+        mount.present(180, true);
+        mount.present(164, true);
+        mount.remove();
+        assertEquals(View.VISIBLE, original.getVisibility());
+        assertEquals(120, original.getLayoutParams().height);
+    }
+
+    @Test public void expandedPagerShowsDuringTheAnimationWithoutOverridingNativeHeight() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var original = new FrameLayout(ctx);
+        var pages = new FrameLayout(ctx);
+        row.addView(original, new FrameLayout.LayoutParams(-1, -2));
+        var mount = new NotificationPagerMount(row, original, pages, new ArrayList<>(), true);
+        assertFalse(mount.layoutWithinNativeBody());
+        assertEquals(View.VISIBLE, original.getVisibility());
+
+        original.layout(4, 12, 504, 132);
+        assertTrue(mount.layoutWithinNativeBody());
+        assertEquals(View.INVISIBLE, pages.getVisibility());
+        mount.showWithinNativeBody();
+        assertEquals(View.VISIBLE, pages.getVisibility());
+        assertEquals(View.INVISIBLE, original.getVisibility());
+        assertEquals(-2, original.getLayoutParams().height);
+        assertEquals(120, pages.getHeight());
+        assertEquals(12, pages.getTop());
+        assertEquals(0, pages.getLayoutParams().height);
+
+        mount.present(180, true);
+        assertEquals(180, original.getLayoutParams().height);
+        assertFalse(mount.layoutWithinNativeBody());
+        mount.remove();
+        assertEquals(-2, original.getLayoutParams().height);
+        assertEquals(View.VISIBLE, original.getVisibility());
+    }
+
     @Test public void detachingAPagerRetainsTheHeightChosenByTheNativeLayoutAfterRotation() {
         var ctx = RuntimeEnvironment.getApplication();
         var row = new FrameLayout(ctx);

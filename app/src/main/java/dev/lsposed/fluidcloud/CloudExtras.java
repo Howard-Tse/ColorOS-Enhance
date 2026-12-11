@@ -22,6 +22,7 @@ final class CloudExtras {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<Session> sessions=new ArrayList<>();
     final NativeCapsuleMarquee marquee;
+    private final Runnable refreshCapsuleText = this::refreshCapsuleText;
     private WeakReference<Object> capsuleController = new WeakReference<>(null);
     private final Runnable refreshHost = this::refreshCapsuleHost;
     private void refreshCapsuleHost() {
@@ -107,6 +108,14 @@ final class CloudExtras {
             for (View root : session.roots) marquee.refresh(root);
         }
     }
+    void capsuleTextChanged() {
+        if (!main.hasCallbacks(refreshCapsuleText)) main.post(refreshCapsuleText);
+    }
+
+    private void refreshCapsuleText() {
+        for (Session session : sessions) for (View root : session.roots) marquee.refresh(root);
+    }
+
     private void scheduleHostRefresh() {
         if (!main.hasCallbacks(refreshHost)) main.post(refreshHost);
     }
@@ -316,7 +325,11 @@ final class CloudExtras {
                     Object result=chain.proceed();safe(()->dim.added(chain.getThisObject(),!closing&&module.config.dimCardBackground(),module.config.extras().dimPercent()));return result;
                 }));
                 hooks.add(module.hook(dim.removed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                    Object result=chain.proceed();dim.removed(chain.getThisObject());
+                    Object result=chain.proceed();
+                    if (!closing) safe(() -> {
+                        for (View view : roots) marquee.resumeAfterCard(view);
+                    });
+                    dim.removed(chain.getThisObject());
                     if(order!=null)order.expanded(false);
                     if(module.mediaWaves!=null)module.mediaWaves.card(chain.getThisObject(),false);return result;
                 }));

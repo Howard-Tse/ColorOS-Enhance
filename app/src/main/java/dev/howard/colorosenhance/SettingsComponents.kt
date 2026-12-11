@@ -43,7 +43,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.CardDefaults as MaterialCardDefaults
-import androidx.compose.material3.TopAppBarDefaults as MaterialTopAppBarDefaults
 import androidx.compose.material3.TooltipDefaults as MaterialTooltipDefaults
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +51,6 @@ import androidx.compose.material3.NavigationBar as MaterialNavigationBar
 import androidx.compose.material3.IconButton as MaterialIconButton
 import androidx.compose.material3.TooltipBox as MaterialTooltipBox
 import androidx.compose.material3.TextButton as MaterialTextButton
-import androidx.compose.material3.TopAppBar as MaterialTopAppBar
 import androidx.compose.material3.ListItem as MaterialListItem
 import androidx.compose.material3.Switch as MaterialSwitch
 import androidx.compose.material3.Slider as MaterialSlider
@@ -74,7 +72,6 @@ import top.yukonga.miuix.kmp.basic.RichTooltip as MiuixRichTooltip
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar as MiuixSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
@@ -108,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.LayoutDirection
@@ -382,32 +380,51 @@ internal fun WindowDialog(show: Boolean, title: String, onDismissRequest: () -> 
     }
 }
 
+internal val SettingsPageGutter = 20.dp
+internal val SettingsAppListGutter = 16.dp
+private val toolbarButtonSize = 48.dp
+private val toolbarIconSize = 22.dp
+private val toolbarCardInset = 3.dp
+
+@Composable
+internal fun settingsPageSideInsets() =
+    WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+
 @Composable
 internal fun SettingsToolbar(title: String, onBack: (() -> Unit)? = null,
+                             contentGutter: Dp = SettingsPageGutter,
                              actions: @Composable RowScope.() -> Unit = {}) {
-    val back: @Composable () -> Unit = {
-        if (onBack != null) {
-            if (LocalMaterialSettings.current) MaterialIconButton(onBack) { SettingsIcon("back", "返回") }
-            else MiuixIconButton(onClick = onBack) { SettingsIcon("back", "返回") }
-        }
+    val material = LocalMaterialSettings.current
+    val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+    val bar = Modifier.fillMaxWidth().background(SettingsColors.surface)
+        .windowInsetsPadding(settingsPageSideInsets().union(topInsets))
+    val iconInset = (toolbarButtonSize - toolbarIconSize) / 2
+    val backInkInset = iconInset + toolbarIconSize * SettingsIcons.backStartInset
+    val menuInkInset = iconInset + toolbarIconSize * SettingsIcons.overflowEndInset
+    // Anchor both glyphs to the card edges while keeping their centered touch targets within the safe area.
+    val inkGutter = maxOf(contentGutter + toolbarCardInset, backInkInset, menuInkInset)
+    val endGutter = inkGutter - menuInkInset
+    if (onBack == null && !material) {
+        MiuixTopAppBar(title = title, modifier = bar, color = SettingsColors.surface, actions = actions,
+            defaultWindowInsetsPadding = false, titlePadding = contentGutter, actionIconPadding = endGutter)
+        return
     }
-    if (LocalMaterialSettings.current) {
-        MaterialTopAppBar(title = {
-            if (onBack != null) CompactPageTitle(title)
-            else MaterialText(title)
-        }, navigationIcon = back, actions = actions,
-            colors = MaterialTopAppBarDefaults.topAppBarColors(containerColor = SettingsColors.surface))
-    } else if (onBack == null) {
-        MiuixTopAppBar(title = title, color = SettingsColors.surface, actions = actions)
-    } else BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val titleArea = (maxWidth - 64.dp).coerceAtLeast(0.dp)
-        MiuixSmallTopAppBar(title = "", color = SettingsColors.surface, navigationIconPadding = 4.dp,
-            navigationIcon = {
-                Row(Modifier.widthIn(max = titleArea), verticalAlignment = Alignment.CenterVertically) {
-                    back()
-                    CompactPageTitle(title, Modifier.weight(1f, fill = false).padding(start = 8.dp))
-                }
-            }, actions = actions)
+    val startGutter = if (onBack == null) contentGutter else inkGutter - backInkInset
+    Row(bar.heightIn(min = if (material) 64.dp else 50.dp).padding(start = startGutter, end = endGutter),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) {
+            val button = Modifier.size(toolbarButtonSize)
+            val icon: @Composable () -> Unit = {
+                SettingsIcon("back", "返回", Modifier.size(toolbarIconSize))
+            }
+            if (material) MaterialIconButton(onBack, modifier = button, content = icon)
+            else MiuixIconButton(onClick = onBack, modifier = button, content = icon)
+        }
+        val titleModifier = Modifier.weight(1f).padding(end = 8.dp)
+        if (onBack == null && material) MaterialText(title, titleModifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleLarge)
+        else CompactPageTitle(title, titleModifier)
+        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }
 
@@ -446,8 +463,8 @@ internal object SettingsPageHost {
                 }
             }
             SettingsTheme(app.settingsStyle(), dark, app.usesSystemAccent(), app.settingsAccent()) {
-                Scaffold(containerColor = SettingsColors.surface, topBar = { SettingsToolbar(title, back::run) },
-                    contentWindowInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)) { padding ->
+                Scaffold(containerColor = SettingsColors.surface, topBar = { SettingsToolbar(title, back::run, contentGutter = 24.dp) },
+                    contentWindowInsets = settingsPageSideInsets()) { padding ->
                     AndroidView({ body }, Modifier.fillMaxSize().padding(padding).navigationBarsPadding())
                 }
             }
@@ -458,16 +475,21 @@ internal object SettingsPageHost {
 @Composable
 internal fun SettingsRestartMenu(route: String, enabled: Boolean, confirm: (ScopeRestarter.Action) -> Unit) {
     val actions = remember(route) { ScopeRestarter.Action.menu(route) }
+    val iconModifier = Modifier.size(toolbarIconSize)
     if (!LocalMaterialSettings.current) {
         WindowIconDropdownMenu(DropdownEntry(items = actions.map { action ->
             DropdownItem(text = action.menuTitle(), onClick = { confirm(action) })
-        }), enabled = enabled) { SettingsIcon("overflow", "重启选项") }
+        }), enabled = enabled, minWidth = toolbarButtonSize, minHeight = toolbarButtonSize) {
+            SettingsIcon("overflow", "重启选项", iconModifier)
+        }
         return
     }
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
     Box {
-        MaterialIconButton(onClick = { expanded = true }, enabled = enabled) { SettingsIcon("overflow", "重启选项") }
+        MaterialIconButton(onClick = { expanded = true }, modifier = Modifier.size(toolbarButtonSize), enabled = enabled) {
+            SettingsIcon("overflow", "重启选项", iconModifier)
+        }
         MaterialDropdownMenu(expanded && enabled, { expanded = false }, containerColor = SettingsColors.surfaceContainer) {
             actions.forEach { action ->
                 MaterialDropdownMenuItem(text = { Text(action.menuTitle(), color = SettingsColors.onSurface) }, onClick = {

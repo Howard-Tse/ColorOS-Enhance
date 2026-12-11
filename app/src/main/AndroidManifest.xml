@@ -33,6 +33,9 @@
         <activity android:name=".migration.MigrationActivity" android:exported="false" />
         <activity android:name=".SettingsBackupActivity" android:exported="true"
             android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <activity android:name=".NavigationInsetRulesActivity" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <activity android:name=".NavigationInsetAppActivity" android:exported="false" />
         <activity android:name=".updates.UpdateActivity" android:exported="true" />
         <activity android:name=".diagnostics.DiagnosticsActivity" android:exported="true"
             android:permission="android.permission.WRITE_SECURE_SETTINGS" />
@@ -43,11 +46,20 @@
         <receiver android:name=".notifications.NotificationTestReceiver" android:exported="false" />
         <provider android:name=".notifications.NotificationMetadataProvider" android:authorities="${applicationId}.notification_metadata"
             android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <provider android:name=".navigation.NavigationInsetMarkerProvider"
+            android:authorities="${applicationId}.navigation_inset_marker" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS" />
         <activity-alias android:name=".Launcher" android:targetActivity=".MainActivity" android:enabled="true" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
         <activity android:name="com.howard.simpinautounlock.MainActivity" android:exported="false" android:theme="@style/sim_AppTheme" android:windowSoftInputMode="adjustResize" />
         <service android:name=".bridge.SettingsBridgeService" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <service android:name=".navigation.NavigationInsetAccessibilityService" android:exported="true"
+            android:label="@string/navigation_inset_accessibility_title"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/navigation_inset_accessibility" />
+        </service>
         <provider android:name="io.github.libxposed.service.XposedProvider" android:authorities="${applicationId}.XposedService" android:exported="true"
             android:permission="${applicationId}.sim.permission.CONFIGURE" tools:node="merge" />
     </application>

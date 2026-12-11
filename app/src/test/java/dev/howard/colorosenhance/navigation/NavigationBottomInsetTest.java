@@ -2,12 +2,14 @@ package dev.howard.colorosenhance.navigation;
 
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.content.ComponentName;
 import android.content.res.Configuration;
 import android.view.Gravity;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import dev.howard.colorosenhance.SettingsCatalog;
 import java.lang.reflect.Array;
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -31,6 +33,7 @@ public class NavigationBottomInsetTest {
         Insets stock = Insets.of(0, 0, 0, 56);
         assertEquals(Insets.NONE, NavigationBottomInset.smallerInset(layout, stock, 0, 3.5f));
         assertEquals(Insets.of(0, 0, 0, 28), NavigationBottomInset.smallerInset(layout, stock, 8, 3.5f));
+        assertNull(NavigationBottomInset.smallerInset(layout, stock, NavigationInsetRules.SYSTEM, 3.5f));
         assertNull(NavigationBottomInset.smallerInset(layout, stock, 16, 3.5f));
         assertNull(NavigationBottomInset.smallerInset(layout, stock, 48, 3.5f));
         assertEquals(90, layout.height);
@@ -74,6 +77,60 @@ public class NavigationBottomInsetTest {
         assertEquals(Insets.of(0, 0, 0, 56), size.invoke(nav));
     }
 
+    @Test public void overlappingActivitiesReceiveIndependentNavigationSources() throws Exception {
+        Class<?> stateType = Class.forName("android.view.InsetsState");
+        Class<?> sourceType = Class.forName("android.view.InsetsSource");
+        var sources = new NativeNavigationWindowInsets.WindowSources(stateType, sourceType);
+        Object shared = stateType.getConstructor().newInstance();
+        var add = stateType.getMethod("addSource", sourceType);
+        var peek = stateType.getMethod("peekSource", int.class);
+        var source = sourceType.getConstructor(int.class, int.class);
+        var frame = sourceType.getMethod("setFrame", Rect.class);
+        var getFrame = sourceType.getMethod("getFrame");
+        var setVisible = sourceType.getMethod("setVisible", boolean.class);
+        var display = new Rect(0, 0, 1080, 2340);
+        stateType.getMethod("setDisplayFrame", Rect.class).invoke(shared, display);
+        Object nav = source.newInstance(1, WindowInsets.Type.navigationBars());
+        Object gestures = source.newInstance(2, WindowInsets.Type.mandatorySystemGestures());
+        Object ime = source.newInstance(3, WindowInsets.Type.ime());
+        frame.invoke(nav, new Rect(0, 2280, 1080, 2340));
+        frame.invoke(gestures, new Rect(0, 2260, 1080, 2340));
+        frame.invoke(ime, new Rect(0, 1800, 1080, 2340));
+        setVisible.invoke(ime, false);
+        add.invoke(shared, nav);
+        add.invoke(shared, gestures);
+        add.invoke(shared, ime);
+
+        String pkg = "com.example.reader";
+        var oldPage = new ComponentName(pkg, pkg + ".Home");
+        var newPage = new ComponentName(pkg, pkg + ".Details");
+        var profile = new NavigationInsetRules.Profile(8, List.of())
+                .withActivity(newPage.getClassName(), 0);
+        var rules = new NavigationInsetRules(Map.of(pkg, profile));
+        int oldDp = rules.resolve(pkg, oldPage, null, 4);
+        int newDp = rules.resolve(pkg, newPage, null, 4);
+        Object opening = sources.resize(shared, display, newDp, 480, false);
+        Object outgoing = sources.resize(shared, display, oldDp, 480, false);
+        assertEquals(new Rect(0, 2340, 1080, 2340), getFrame.invoke(peek.invoke(opening, 1)));
+        assertEquals(new Rect(0, 2316, 1080, 2340), getFrame.invoke(peek.invoke(outgoing, 1)));
+        assertEquals(new Rect(0, 2280, 1080, 2340), getFrame.invoke(nav));
+        assertSame(gestures, peek.invoke(opening, 2));
+        assertSame(gestures, peek.invoke(outgoing, 2));
+        assertSame(shared, sources.resize(shared, display, NavigationInsetRules.SYSTEM, 480, false));
+
+        setVisible.invoke(ime, true);
+        assertSame(shared, sources.resize(shared, display, newDp, 480, false));
+        assertEquals(new Rect(0, 2340, 1080, 2340), getFrame.invoke(peek.invoke(opening, 1)));
+    }
+
+    @Test public void windowRulesLeaveTopAndSideBarsIntact() {
+        Rect landscape = new Rect(0, 0, 2340, 1080);
+        assertNull(NavigationBottomInset.windowInsetFrame(new Rect(2280, 0, 2340, 1080), landscape, 0, 480));
+        assertNull(NavigationBottomInset.windowInsetFrame(new Rect(0, 0, 2340, 60), landscape, 0, 480));
+        assertEquals(new Rect(0, 1080, 2340, 1080),
+                NavigationBottomInset.windowInsetFrame(new Rect(0, 1020, 2340, 1080), landscape, 0, 480));
+    }
+
     @Test public void samplesTheVisibleHandleWithItsActualSizeAndOffsetEvenAtZeroInset() {
         Rect sample = new Rect();
         Rect window = new Rect(0, 2682, 1272, 2772);
@@ -84,16 +141,46 @@ public class NavigationBottomInsetTest {
         assertFalse(NavigationBottomInset.handleBounds(sample, 404, 2760, 464, 26.5f, 43.5f, window));
     }
 
-    @Test public void exposesTheSliderOnlyWhenTheIndependentSwitchIsOn() {
+    @Test public void showsTheGlobalChoiceAndHidesTheSliderWhenKeepingStock() {
         var options = SettingsCatalog.find("navigation").items();
         var toggle = options.stream().filter(item -> item.key().equals(NavigationBottomInset.ENABLED))
                 .findFirst().orElseThrow();
+        var mode = options.stream().filter(item -> item.key().equals(NavigationBottomInset.GLOBAL_MODE))
+                .findFirst().orElseThrow();
         var slider = options.stream().filter(item -> item.key().equals(NavigationBottomInset.SIZE))
                 .findFirst().orElseThrow();
+        var stock = Map.of(NavigationBottomInset.ENABLED, true, NavigationBottomInset.GLOBAL_MODE, NavigationBottomInset.STOCK);
         assertFalse(toggle.defaultFlag());
+        assertFalse(mode.visible(Map.of()));
+        assertTrue(mode.visible(stock));
+        assertEquals("保持原厂", mode.options().get(mode.selectedOption(stock)));
+        assertEquals(NavigationBottomInset.CUSTOM, mode.selectedOption(Map.of(NavigationBottomInset.ENABLED, true)));
         assertFalse(slider.visible(Map.of()));
         assertTrue(slider.visible(Map.of(NavigationBottomInset.ENABLED, true)));
         assertFalse(slider.visible(Map.of(NavigationBottomInset.ENABLED, false)));
+        assertFalse(slider.visible(stock));
+        assertTrue(dev.howard.colorosenhance.SettingsCoordinator.validValue("navigation",
+                NavigationBottomInset.GLOBAL_MODE, NavigationBottomInset.STOCK));
+        assertFalse(dev.howard.colorosenhance.SettingsCoordinator.validValue("navigation",
+                NavigationBottomInset.GLOBAL_MODE, NavigationInsetRules.SYSTEM));
+    }
+
+    @Test public void stockDefaultKeepsTheSavedCustomSizeAndStillAllowsPageOverrides() {
+        String pkg = "com.example.reader";
+        var home = new ComponentName(pkg, pkg + ".Home");
+        var detail = new ComponentName(pkg, pkg + ".Details");
+        var profile = new NavigationInsetRules.Profile(NavigationInsetRules.INHERIT, List.of())
+                .withActivity(detail.getClassName(), 0);
+        var rules = new NavigationInsetRules(Map.of(pkg, profile));
+        var saved = new java.util.HashMap<String, Object>(Map.of(NavigationBottomInset.SIZE, 8));
+        assertEquals(8, NavigationBottomInset.globalDp(saved));
+        saved.put(NavigationBottomInset.GLOBAL_MODE, NavigationBottomInset.STOCK);
+        int stock = NavigationBottomInset.globalDp(saved);
+        assertEquals(NavigationInsetRules.SYSTEM, rules.resolve(pkg, home, null, stock));
+        assertEquals(NavigationInsetRules.SYSTEM, rules.resolve("com.example.other", null, stock));
+        assertEquals(0, rules.resolve(pkg, detail, null, stock));
+        saved.put(NavigationBottomInset.GLOBAL_MODE, NavigationBottomInset.CUSTOM);
+        assertEquals(8, NavigationBottomInset.globalDp(saved));
     }
 
     @Test public void localLandscapeSamplingCanWorkWithoutChangingTheAppInset() {

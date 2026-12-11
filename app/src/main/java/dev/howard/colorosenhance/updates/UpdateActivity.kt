@@ -20,12 +20,14 @@ import dev.howard.colorosenhance.EnhanceApplication
 import dev.howard.colorosenhance.BasicComponent
 import dev.howard.colorosenhance.Card
 import dev.howard.colorosenhance.SettingsColors
+import dev.howard.colorosenhance.SettingsPageGutter
 import dev.howard.colorosenhance.SettingsPresentation
 import dev.howard.colorosenhance.SettingsTheme
 import dev.howard.colorosenhance.SettingsToolbar
 import dev.howard.colorosenhance.SwitchPreference
 import dev.howard.colorosenhance.Text
 import dev.howard.colorosenhance.TextButton
+import dev.howard.colorosenhance.settingsPageSideInsets
 import top.yukonga.miuix.kmp.basic.Scaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,9 +70,10 @@ private fun UpdateScreen(activity: UpdateActivity) {
         val colors = SettingsColors
         Box(Modifier.fillMaxSize().background(colors.surface)) {
             Scaffold(containerColor = colors.surface, topBar = { SettingsToolbar("检查更新", activity::finish)
-            }, contentWindowInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)) { padding ->
+            }, contentWindowInsets = settingsPageSideInsets()) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding),
-                    contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+                    contentPadding = PaddingValues(SettingsPageGutter, 12.dp, SettingsPageGutter,
+                        32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     item("channel") {
                         Card(Modifier.fillMaxWidth()) {

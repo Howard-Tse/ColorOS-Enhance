@@ -133,6 +133,23 @@ public class NotificationCloudGroupingTest {
         assertTrue(pages.isEmpty());
     }
 
+    @Test public void reopeningExpandedCardsStartsAtTheNewestMemberWithoutChangingTheShadeSelection() {
+        var expanded = new NotificationShadePages();
+        var shade = new NotificationShadePages();
+        var first = item("app", 1, "thread");
+        var second = item("app", 2, "thread");
+        var third = item("app", 3, "thread");
+        var group = List.of(first, second, third);
+        expanded.turned(expanded.resolve(group, false).step(1));
+        shade.turned(shade.resolve(group, false).step(1));
+        assertSame(second, expanded.resolve(group, false).member());
+
+        expanded.resetSelection();
+        assertSame(third, expanded.current(first.key()).member());
+        assertSame(third, expanded.resolve(group, false).member());
+        assertSame(second, shade.current(first.key()).member());
+    }
+
     @Test public void pageKeepsRowIdentityButBindsTheDisplayedMembersContentAndActions() {
         var first = item("app", 1, "thread");
         var middle = item("app", 2, "thread");

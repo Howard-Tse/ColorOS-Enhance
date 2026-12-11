@@ -151,6 +151,10 @@ public final class SettingsCoordinator {
         if ("icons".equals(group)) return dev.howard.colorosenhance.icons.StatusIconConfig.validValue(key,value);
         if (NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key))
             return value instanceof String text && NavigationAppearance.normalizeColor(text) != null;
+        if (NavigationFollowModule.GROUP.equals(group)
+                && dev.howard.colorosenhance.navigation.NavigationInsetRules.KEY.equals(key))
+            return value instanceof String text
+                    && dev.howard.colorosenhance.navigation.NavigationInsetRules.parse(text) != null;
         if ("enabled".equals(key)) return value instanceof Boolean;
         int columns = "cloud".equals(group) ? MediaWaveBands.countForKey(key) : 0;
         if (columns > 0) {

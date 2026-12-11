@@ -9,6 +9,7 @@ import android.view.Display;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ForkJoinPool;
 import java.util.function.Consumer;
@@ -41,19 +42,28 @@ final class NavigationHomeTask {
     private final NavigationFollowModule module;
     private final Handler ui;
     private final Consumer<Focus> changed;
-    private final Method register, unregister, focused, activityType, windowingMode, scenario;
+    private final boolean clearWhenMissing;
+    private final Method register, unregister, focused, runningTasks, activityType, windowingMode, scenario;
     private final Field displayId, focusedTask, taskId, topActivity, configuration;
     private final Object listeners, listener, taskManager;
     private final Runnable refresh = this::query;
-    private boolean registered, querying, changedWhileQuerying, failed;
+    private volatile boolean registered;
+    private boolean querying, changedWhileQuerying, failed;
     private Focus lastFocus;
 
     NavigationHomeTask(NavigationFollowModule module, ClassLoader loader, Handler ui,
                        Consumer<Focus> changed)
             throws ReflectiveOperationException {
+        this(module, loader, ui, changed, false);
+    }
+
+    NavigationHomeTask(NavigationFollowModule module, ClassLoader loader, Handler ui,
+                       Consumer<Focus> changed, boolean clearWhenMissing)
+            throws ReflectiveOperationException {
         this.module = module;
         this.ui = ui;
         this.changed = changed;
+        this.clearWhenMissing = clearWhenMissing;
         Class<?> stack = Class.forName(SHARED + "TaskStackChangeListeners", false, loader);
         Class<?> callback = Class.forName(SHARED + "TaskStackChangeListener", false, loader);
         listeners = method(stack, "getInstance", stack).invoke(null);
@@ -95,6 +105,7 @@ final class NavigationHomeTask {
         Class<?> rootTask = Class.forName("android.app.ActivityTaskManager$RootTaskInfo", false, loader);
         taskManager = method(manager, "getService", service).invoke(null);
         focused = method(service, "getFocusedRootTaskInfo", rootTask);
+        runningTasks = clearWhenMissing && focusedTask != null ? runningTasks(service) : null;
     }
 
     void setEnabled(boolean enabled) {
@@ -125,8 +136,12 @@ final class NavigationHomeTask {
         ForkJoinPool.commonPool().execute(() -> {
             Focus focus = null;
             try {
-                Object current = focused.invoke(taskManager);
-                if (current != null && displayId.getInt(current) == Display.DEFAULT_DISPLAY) focus = readFocus(current);
+                focus = focusedActivityTask();
+                if (focus == null) {
+                    Object current = focused.invoke(taskManager);
+                    if (current != null && displayId.getInt(current) == Display.DEFAULT_DISPLAY)
+                        focus = readFocus(current);
+                }
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                 module.log(Log.WARN, "COSNavigation", "Could not read the focused Home task", error);
                 ui.post(() -> {
@@ -140,9 +155,34 @@ final class NavigationHomeTask {
                 if (changedWhileQuerying) {
                     changedWhileQuerying = false;
                     query();
-                } else if (registered && result != null) publish(result);
+                } else if (registered && (result != null || clearWhenMissing)) publish(result);
             });
         });
+    }
+
+    private Focus focusedActivityTask() {
+        if (runningTasks == null) return null;
+        try {
+            if (runningTasks.invoke(taskManager, 4, false, false, Display.DEFAULT_DISPLAY) instanceof List<?> tasks) {
+                for (Object task : tasks) {
+                    if (!(task instanceof RunningTaskInfo)
+                            || displayId.getInt(task) != Display.DEFAULT_DISPLAY || !focusedTask.getBoolean(task)) continue;
+                    Focus focus = readFocus(task);
+                    if (focus != null && focus.activity() != null) return focus;
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // The focused root remains available when the firmware restricts the leaf list.
+        }
+        return null;
+    }
+
+    private static Method runningTasks(Class<?> service) {
+        try {
+            return method(service, "getTasks", List.class, int.class, boolean.class, boolean.class, int.class);
+        } catch (NoSuchMethodException unavailable) {
+            return null;
+        }
     }
 
     private Focus readFocus(Object info) throws ReflectiveOperationException {
@@ -158,14 +198,23 @@ final class NavigationHomeTask {
     }
 
     void observeTaskInfo(RunningTaskInfo info) throws ReflectiveOperationException {
+        observeTaskInfo(info, false);
+    }
+
+    void observeActivityInfo(RunningTaskInfo info) throws ReflectiveOperationException {
+        if (registered) observeTaskInfo(info, true);
+    }
+
+    private void observeTaskInfo(RunningTaskInfo info, boolean trackActivity) throws ReflectiveOperationException {
         if (displayId.getInt(info) != Display.DEFAULT_DISPLAY || focusedTask == null || !focusedTask.getBoolean(info))
             return;
         Focus focus = readFocus(info);
         if (focus == null) return;
         ui.post(() -> {
             // Maximizing a ColorOS float can keep the same focus and windowing mode.
-            if (!registered || lastFocus == null || lastFocus.taskId() != focus.taskId()
-                    || lastFocus.floating() == focus.floating()) return;
+            if (!registered || lastFocus == null || lastFocus.taskId() != focus.taskId()) return;
+            if (lastFocus.floating() == focus.floating()
+                    && (!trackActivity || Objects.equals(lastFocus.activity(), focus.activity()))) return;
             if (querying) changedWhileQuerying = true;
             publish(focus);
         });
@@ -200,5 +249,11 @@ final class NavigationHomeTask {
     void refreshFocus() {
         ui.removeCallbacks(refresh);
         query();
+    }
+
+    void invalidateFocus() {
+        if (!registered) return;
+        publish(null);
+        refreshFocus();
     }
 }

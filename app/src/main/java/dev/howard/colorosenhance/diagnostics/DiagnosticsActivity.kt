@@ -32,13 +32,16 @@ import dev.howard.colorosenhance.SettingsCatalog
 import dev.howard.colorosenhance.SettingsChoice
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsLayout
+import dev.howard.colorosenhance.SettingsPageGutter
 import dev.howard.colorosenhance.SettingsPresentation
 import dev.howard.colorosenhance.SettingsTheme
 import dev.howard.colorosenhance.SettingsToolbar
 import dev.howard.colorosenhance.SwitchPreference
 import dev.howard.colorosenhance.Text
 import dev.howard.colorosenhance.MainActivity
+import dev.howard.colorosenhance.settingsPageSideInsets
 import dev.howard.colorosenhance.navigation.NavigationAppearance
+import dev.howard.colorosenhance.navigation.NavigationInsetRules
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
 import dev.howard.colorosenhance.notifications.NotificationSettingsOptions
 import android.content.Intent
@@ -87,6 +90,8 @@ private fun status(app: EnhanceApplication): ModuleStatus {
                 flag || it[NavigationAppearance.OPACITY_ENABLED] == true
             else if (point == DiagnosticPoint.NAVIGATION_BACK_MATERIAL)
                 (it[point.key] as? Int ?: 0) != 0
+            else if (point == DiagnosticPoint.NAVIGATION_WINDOW_INSET)
+                flag && NavigationInsetRules.from(it[NavigationInsetRules.KEY]).apps().isNotEmpty()
             else if (point.group == "integration" || point.key == "enabled" ||
                 point == DiagnosticPoint.NAVIGATION_BACKGROUND || point == DiagnosticPoint.NAVIGATION_INSET ||
                 point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND) flag
@@ -180,7 +185,7 @@ private fun DiagnosticsScreen(activity: DiagnosticsActivity) {
         Scaffold(modifier = Modifier.fillMaxSize().background(SettingsColors.surface),
             containerColor = SettingsColors.surface,
             topBar = { SettingsToolbar("模块状态", activity::finish) },
-            contentWindowInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)) { padding ->
+            contentWindowInsets = settingsPageSideInsets()) { padding ->
             ModuleStatusContent(activity, Modifier.fillMaxSize().padding(padding)) { route, tab ->
                 activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("group", route).putExtra("feature_tab", tab))
             }
@@ -300,7 +305,8 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
     val padding = if (LocalFloatingSettingsBar.current) 112.dp else 24.dp
     LazyColumn(modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, padding + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+        contentPadding = PaddingValues(SettingsPageGutter, 8.dp, SettingsPageGutter,
+            padding + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
         item("module") { Card(Modifier.fillMaxWidth()) {
             BasicComponent(title = snapshot?.service ?: if (loadFailed) "状态暂不可用" else "正在读取…",
                 summary = snapshot?.environment.orEmpty())

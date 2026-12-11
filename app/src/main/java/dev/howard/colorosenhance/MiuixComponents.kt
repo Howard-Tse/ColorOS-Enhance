@@ -279,10 +279,18 @@ private fun GlassTabContent(key: String, label: String, showLabel: Boolean, acti
 }
 
 internal object SettingsIcons {
+    private const val viewport = 24f
+    private const val strokeWidth = 1.75f
+    private const val backStart = 8f
+    private const val overflowCenter = 12f
+    private const val overflowRadius = .7f
+    val backStartInset = (backStart - strokeWidth / 2) / viewport
+    val overflowEndInset = (viewport - overflowCenter - overflowRadius - strokeWidth / 2) / viewport
+
     private val cache = mutableMapOf<String, ImageVector>()
     fun icon(name: String): ImageVector = cache.getOrPut(name) {
-        ImageVector.Builder("enhance_$name", 24.dp, 24.dp, 24f, 24f).apply {
-            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f,
+        ImageVector.Builder("enhance_$name", 24.dp, 24.dp, viewport, viewport, autoMirror = name == "back").apply {
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = strokeWidth,
                 strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
                 when (name) {
                     "status" -> { moveTo(2f, 12f); lineTo(6f, 12f); lineTo(9f, 5f); lineTo(14f, 19f); lineTo(17f, 12f); lineTo(22f, 12f) }
@@ -296,8 +304,12 @@ internal object SettingsIcons {
                     "aod" -> { ring(12f, 12f, 9f); moveTo(12f, 6f); lineTo(12f, 12f); lineTo(16f, 14f) }
                     "sim" -> { moveTo(8f, 3f); lineTo(19f, 3f); lineTo(19f, 21f); lineTo(5f, 21f); lineTo(5f, 6f); close(); moveTo(9f, 10f); lineTo(15f, 10f); lineTo(15f, 17f); lineTo(9f, 17f); close(); moveTo(12f, 10f); lineTo(12f, 17f) }
                     "installer" -> { moveTo(12f, 3f); lineTo(12f, 14f); moveTo(8f, 10f); lineTo(12f, 14f); lineTo(16f, 10f); moveTo(4f, 15f); lineTo(4f, 21f); lineTo(20f, 21f); lineTo(20f, 15f) }
-                    "back" -> { moveTo(15f, 4f); lineTo(7f, 12f); lineTo(15f, 20f) }
-                    "overflow" -> { ring(12f, 5f, .7f); ring(12f, 12f, .7f); ring(12f, 19f, .7f) }
+                    "back" -> { moveTo(viewport - backStart, 4f); lineTo(backStart, 12f); lineTo(viewport - backStart, 20f) }
+                    "overflow" -> {
+                        ring(overflowCenter, 5f, overflowRadius)
+                        ring(overflowCenter, 12f, overflowRadius)
+                        ring(overflowCenter, 19f, overflowRadius)
+                    }
                     "close" -> { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }
                     "search" -> { ring(10f, 10f, 5.7f); moveTo(14.5f, 14.5f); lineTo(20f, 20f) }
                     "version" -> { moveTo(4f, 14f); lineTo(4f, 20f); lineTo(20f, 20f); lineTo(20f, 14f); moveTo(12f, 16f); lineTo(12f, 4f); moveTo(7f, 9f); lineTo(12f, 4f); lineTo(17f, 9f) }

@@ -9,6 +9,7 @@ import dev.howard.colorosenhance.icons.StatusIconConfig;
 import dev.howard.colorosenhance.installer.InstallerPreferences;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.navigation.NavigationInsetRules;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.lsposed.fluidcloud.CapsuleSize;
@@ -38,6 +39,9 @@ final class SettingsBackup {
     static final String MANAGEMENT = "management";
     static final String APPEARANCE = "appearance";
     static final String NOTIFICATION_APPS = "notification_apps";
+    static final String NOTIFICATION_APPS_TITLE = "通知转流体云逐应用设置";
+    static final String NAVIGATION_INSET_APPS = "navigation_inset_apps";
+    static final String NAVIGATION_INSET_APPS_TITLE = "应用与页面留白规则";
     private static final Set<String> APP_RULE_FIELDS = Set.of("allowed", "denied", "appFloating", "overrides",
             "clones", "appCapsule");
     private static final String LAUNCHER = "launcher_visible";
@@ -47,7 +51,13 @@ final class SettingsBackup {
     private static final Map<String, Set<String>> KEYS = settingKeys();
 
     record Issue(String path, String reason) {}
-    record Plan(Map<String, Map<String, Object>> groups, List<Issue> issues) {}
+    enum ImportMode {
+        SKIP, REPLACE, MERGE_LOCAL, MERGE_FILE;
+
+        boolean merges() { return this == MERGE_LOCAL || this == MERGE_FILE; }
+    }
+    record Plan(Map<String, Map<String, Object>> groups, List<Issue> issues,
+                ImportMode navigationMode, ImportMode notificationMode) {}
     record Result(int restored, List<Issue> issues) {}
     record Scope(String key, String title) {}
     static final class BackupException extends IllegalArgumentException {
@@ -58,7 +68,8 @@ final class SettingsBackup {
         var scopes = new ArrayList<Scope>();
         for (SettingsCatalog.Group group : SettingsCatalog.GROUPS) {
             scopes.add(new Scope(group.key(), "cloud".equals(group.key()) ? "流体云与通知全局规则" : group.title()));
-            if ("cloud".equals(group.key())) scopes.add(new Scope(NOTIFICATION_APPS, "通知转流体云逐应用设置"));
+            if ("cloud".equals(group.key())) scopes.add(new Scope(NOTIFICATION_APPS, NOTIFICATION_APPS_TITLE));
+            if (NAV.equals(group.key())) scopes.add(new Scope(NAVIGATION_INSET_APPS, NAVIGATION_INSET_APPS_TITLE));
         }
         scopes.add(new Scope(UI, "应用外观与底部导航"));
         scopes.add(new Scope("integration", "系统设置入口"));
@@ -73,8 +84,7 @@ final class SettingsBackup {
         synchronized (coordinator) {
             coordinator.refresh();
             for (String group : KEYS.keySet()) {
-                if (!SettingsCoordinator.knownGroup(group) || !scopes.contains(group)
-                        && !("cloud".equals(group) && scopes.contains(NOTIFICATION_APPS))) continue;
+                if (!SettingsCoordinator.knownGroup(group) || !includesGroup(scopes, group)) continue;
                 var state = coordinator.read(group);
                 if (state == null || !state.writable())
                     throw invalid("无法读取模块设置，请检查 LSPosed 配置服务后再导出。");
@@ -100,7 +110,7 @@ final class SettingsBackup {
                 boolean cloud = "cloud".equals(group);
                 boolean appRules = cloud && scopes.contains(NOTIFICATION_APPS);
                 Map<String, ?> stored = snapshot.get(group);
-                if (stored == null || !included && !appRules) continue;
+                if (stored == null || !includesGroup(scopes, group)) continue;
                 var values = new JSONObject();
                 if (included) {
                     var keys = new LinkedHashSet<>(KEYS.get(group));
@@ -110,12 +120,19 @@ final class SettingsBackup {
                     }
                     for (String key : keys) {
                         if (cloud && NotificationCloudRules.KEY.equals(key)) continue;
+                        if (NAV.equals(group) && NavigationInsetRules.KEY.equals(key)) continue;
                         Object value = stored.get(key);
                         if (value == null) values.put(key, JSONObject.NULL);
                         else if (validValue(group, key, value)) values.put(key, normalize(group, key, value));
                     }
                 }
                 if (cloud) exportRules(stored, included, appRules, values);
+                if (NAV.equals(group) && scopes.contains(NAVIGATION_INSET_APPS)) {
+                    Object configured = stored.get(NavigationInsetRules.KEY);
+                    if (configured == null) values.put(NavigationInsetRules.KEY, JSONObject.NULL);
+                    else if (validValue(group, NavigationInsetRules.KEY, configured))
+                        values.put(NavigationInsetRules.KEY, configured);
+                }
                 settings.put(group, values);
             }
             String encoded = new JSONObject().put("format", FORMAT).put("schema", 1)
@@ -124,6 +141,11 @@ final class SettingsBackup {
             if (encoded.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) throw invalid("配置文件过大。");
             return encoded;
         } catch (JSONException failure) { throw invalid("无法生成配置文件。"); }
+    }
+
+    private static boolean includesGroup(Set<String> scopes, String group) {
+        return scopes.contains(group) || "cloud".equals(group) && scopes.contains(NOTIFICATION_APPS)
+                || NAV.equals(group) && scopes.contains(NAVIGATION_INSET_APPS);
     }
 
     private static void exportRules(Map<String, ?> stored, boolean global, boolean apps, JSONObject values) throws JSONException {
@@ -147,6 +169,14 @@ final class SettingsBackup {
     }
 
     static Plan decode(String text) {
+        return decode(text, ImportMode.REPLACE, ImportMode.REPLACE);
+    }
+
+    static Plan decode(String text, ImportMode navigationMode, ImportMode notificationMode) {
+        return decode(text, KEYS.keySet(), navigationMode, notificationMode);
+    }
+
+    static Plan decode(String text, Set<String> scopes, ImportMode navigationMode, ImportMode notificationMode) {
         if (text == null || text.length() > MAX_BYTES || text.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES)
             throw invalid("配置文件过大。");
         try {
@@ -166,34 +196,46 @@ final class SettingsBackup {
                     continue;
                 }
                 if (!(settings.opt(group) instanceof JSONObject fields)) {
-                    issues.add(new Issue(display(group), "设置组的格式无效"));
+                    if (scopes.contains(group) || NAV.equals(group) && navigationMode != ImportMode.SKIP
+                            || "cloud".equals(group) && notificationMode != ImportMode.SKIP)
+                        issues.add(new Issue(display(group), "设置组的格式无效"));
                     continue;
                 }
                 for (var entries = fields.keys(); entries.hasNext();) {
                     String key = entries.next();
                     Object value = fields.get(key);
+                    String destination = group;
                     if (ControlCenterConfig.GROUP.equals(group) && MOVED_HANDLE.equals(key)) {
-                        if (!contains(settings, NAV, MOVED_HANDLE)) importEntry(groups, issues, NAV, MOVED_HANDLE, value);
+                        if (contains(settings, NAV, MOVED_HANDLE)) continue;
+                        destination = NAV;
                     } else if (UI.equals(group) && LEGACY_GLASS.equals(key)) {
-                        if (!fields.has(SettingsPresentation.NAVIGATION_STYLE))
-                            importEntry(groups, issues, UI, SettingsPresentation.NAVIGATION_STYLE,
-                                    value instanceof Boolean glass ? glass ? 2 : 0 : value);
-                    } else importEntry(groups, issues, group, key, value);
+                        if (fields.has(SettingsPresentation.NAVIGATION_STYLE)) continue;
+                        key = SettingsPresentation.NAVIGATION_STYLE;
+                        if (value instanceof Boolean glass) value = glass ? 2 : 0;
+                    }
+                    importEntry(groups, issues, destination, key, value, scopes.contains(destination),
+                            navigationMode, notificationMode);
                 }
             }
             groups.replaceAll((key, value) -> Collections.unmodifiableMap(value));
-            return new Plan(Collections.unmodifiableMap(groups), List.copyOf(issues));
+            return new Plan(Collections.unmodifiableMap(groups), List.copyOf(issues), navigationMode, notificationMode);
         } catch (JSONException | StackOverflowError malformed) { throw invalid("配置文件格式无效。"); }
     }
 
     private static void importEntry(Map<String, Map<String, Object>> groups, List<Issue> issues,
-                                    String group, String key, Object value) throws JSONException {
+                                    String group, String key, Object value, boolean includeGlobal,
+                                    ImportMode navigationMode, ImportMode notificationMode) {
         String path = display(group) + " / " + display(key);
+        boolean notificationRules = "cloud".equals(group) && NotificationCloudRules.KEY.equals(key);
+        if (NAV.equals(group) && NavigationInsetRules.KEY.equals(key)) {
+            if (navigationMode == ImportMode.SKIP || navigationMode.merges() && value == JSONObject.NULL) return;
+        } else if (!includeGlobal && (!notificationRules || notificationMode == ImportMode.SKIP)) return;
         if (!knownKey(group, key)) {
             issues.add(new Issue(path, "当前版本不支持此设置项"));
             return;
         }
-        boolean rulePatch = "cloud".equals(group) && NotificationCloudRules.KEY.equals(key) && value instanceof String;
+        boolean rulePatch = notificationRules && (value instanceof String
+                || (!includeGlobal || notificationMode != ImportMode.REPLACE) && value == JSONObject.NULL);
         if (value != JSONObject.NULL && !rulePatch && !validValue(group, key, value)) {
             issues.add(new Issue(path, "值无效或超出当前版本支持范围"));
             return;
@@ -201,7 +243,15 @@ final class SettingsBackup {
         Object normalized;
         try {
             if (rulePatch) {
-                var source = new JSONObject((String) value);
+                var source = value == JSONObject.NULL ? ruleJson(NotificationCloudRules.DEFAULT) : new JSONObject((String) value);
+                if (!includeGlobal || notificationMode == ImportMode.SKIP) {
+                    for (var fields = source.keys(); fields.hasNext();) {
+                        String field = fields.next();
+                        if (!"schema".equals(field) && (APP_RULE_FIELDS.contains(field)
+                                ? notificationMode == ImportMode.SKIP : !includeGlobal)) fields.remove();
+                    }
+                    if (source.length() == 0 || source.length() == 1 && source.has("schema")) return;
+                }
                 var parsed = parseRules(source);
                 if (parsed == null) throw new IllegalArgumentException();
                 var canonical = ruleJson(parsed);
@@ -258,7 +308,8 @@ final class SettingsBackup {
                         failed(group, changes.keySet(), issues, "配置服务不可用");
                         continue;
                     }
-                    reconcile(group, state.values(), changes, issues);
+                    reconcile(group, state.values(), changes, issues,
+                            NAV.equals(group) ? plan.navigationMode() : plan.notificationMode());
                     int accepted = changes.size();
                     if (changes.isEmpty()) continue;
                     if ("installer".equals(group)) restoreExplicitDefault(changes, InstallerPreferences.TARGET_KEY, "");
@@ -284,11 +335,17 @@ final class SettingsBackup {
     }
 
     static void reconcile(String group, Map<String, Object> current, Map<String, Object> changes, List<Issue> issues) {
+        reconcile(group, current, changes, issues, ImportMode.REPLACE);
+    }
+
+    static void reconcile(String group, Map<String, Object> current, Map<String, Object> changes,
+                          List<Issue> issues, ImportMode mode) {
         if ("cloud".equals(group)) {
             if (changes.get(NotificationCloudRules.KEY) instanceof String rules) {
                 try {
                     var merged = ruleJson(NotificationCloudRules.from(current));
                     var patch = new JSONObject(rules);
+                    if (mode.merges()) mergeNotificationAppRules(merged, patch, mode == ImportMode.MERGE_FILE);
                     for (var keys = patch.keys(); keys.hasNext();) {
                         String key = keys.next();
                         merged.put(key, patch.get(key));
@@ -311,6 +368,17 @@ final class SettingsBackup {
             }
         }
         if (NAV.equals(group)) {
+            if (mode.merges() && changes.get(NavigationInsetRules.KEY) instanceof String rules) {
+                var local = NavigationInsetRules.from(current.get(NavigationInsetRules.KEY));
+                var incoming = NavigationInsetRules.parse(rules);
+                var merged = NavigationInsetPreset.INSTANCE.merge(local, incoming, mode == ImportMode.MERGE_FILE, true).getRules();
+                String encoded = merged.encode();
+                if (NavigationInsetRules.parse(encoded) == null) {
+                    changes.remove(NavigationInsetRules.KEY);
+                    issues.add(new Issue(group + " / " + NavigationInsetRules.KEY, "合并后留白规则超出数量或大小限制"));
+                } else if (merged.equals(local)) changes.remove(NavigationInsetRules.KEY);
+                else changes.put(NavigationInsetRules.KEY, encoded);
+            }
             var limits = NavigationTransitionMotion.DEFAULT;
             String openStart = NavigationTransitionMotion.OPEN_START, openEnd = NavigationTransitionMotion.OPEN_END;
             String closeStart = NavigationTransitionMotion.CLOSE_START, closeEnd = NavigationTransitionMotion.CLOSE_END;
@@ -319,6 +387,54 @@ final class SettingsBackup {
             if (mergedNumber(current, changes, closeStart, limits.closeStart()) <= mergedNumber(current, changes, closeEnd, limits.closeEnd()))
                 rejectPair(group, changes, issues, closeStart, closeEnd, "退出转场的起始宽度须大于结束宽度");
         }
+    }
+
+    private static void mergeNotificationAppRules(JSONObject local, JSONObject patch, boolean preferFile) throws JSONException {
+        var fileAllowed = packageSet(patch.optJSONArray("allowed"));
+        var fileDenied = packageSet(patch.optJSONArray("denied"));
+        if (!fileAllowed.isEmpty() || !fileDenied.isEmpty()) {
+            var allowed = packageSet(local.optJSONArray("allowed"));
+            var denied = packageSet(local.optJSONArray("denied"));
+            var filePackages = new LinkedHashSet<>(fileAllowed);
+            filePackages.addAll(fileDenied);
+            for (String pkg : filePackages) {
+                if (!preferFile && (allowed.contains(pkg) || denied.contains(pkg))) continue;
+                if (patch.has("allowed")) setMembership(allowed, pkg, fileAllowed.contains(pkg));
+                if (patch.has("denied")) setMembership(denied, pkg, fileDenied.contains(pkg));
+            }
+            if (patch.has("allowed")) patch.put("allowed", new JSONArray(allowed));
+            if (patch.has("denied")) patch.put("denied", new JSONArray(denied));
+        } else {
+            // Empty membership lists add no entries in merge mode.
+            patch.remove("allowed");
+            patch.remove("denied");
+        }
+        for (String field : APP_RULE_FIELDS) {
+            if (patch.opt(field) instanceof JSONObject provided && local.opt(field) instanceof JSONObject saved)
+                patch.put(field, mergeRuleFields(saved, provided, preferFile));
+        }
+    }
+
+    private static Set<String> packageSet(JSONArray values) throws JSONException {
+        var packages = new LinkedHashSet<String>();
+        if (values != null) for (int i = 0; i < values.length(); i++) packages.add(values.getString(i));
+        return packages;
+    }
+
+    private static void setMembership(Set<String> packages, String pkg, boolean included) {
+        if (included) packages.add(pkg);
+        else packages.remove(pkg);
+    }
+
+    private static JSONObject mergeRuleFields(JSONObject saved, JSONObject provided, boolean preferFile) throws JSONException {
+        for (var keys = provided.keys(); keys.hasNext();) {
+            String key = keys.next();
+            Object next = provided.get(key);
+            if (next instanceof JSONObject supplied && saved.opt(key) instanceof JSONObject existing)
+                mergeRuleFields(existing, supplied, preferFile);
+            else if (preferFile || !saved.has(key)) saved.put(key, next);
+        }
+        return saved;
     }
 
     private static int mergedNumber(Map<String, Object> current, Map<String, Object> changes, String key, int fallback) {
@@ -441,7 +557,10 @@ final class SettingsBackup {
                     for (int count = MediaWaveBands.MIN_COLUMNS; count <= MediaWaveBands.MAX_COLUMNS; count++)
                         keys.add(MediaWaveBands.keyFor(count));
                 }
-                case NAV -> NavigationAppearance.COLORS.forEach(option -> keys.add(option.key()));
+                case NAV -> {
+                    NavigationAppearance.COLORS.forEach(option -> keys.add(option.key()));
+                    keys.add(dev.howard.colorosenhance.navigation.NavigationInsetRules.KEY);
+                }
                 case "installer" -> keys.add(InstallerPreferences.TARGET_KEY);
             }
             groups.put(group.key(), Collections.unmodifiableSet(keys));

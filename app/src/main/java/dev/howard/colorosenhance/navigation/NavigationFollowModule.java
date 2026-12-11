@@ -47,7 +47,9 @@ public final class NavigationFollowModule extends XposedModule {
     private NavigationRenderSurface renderSurface;
     private NativeNavigationOverview overview;
     private NativeNavigationInsets insets;
+    private String navigationInsetOwner;
     private NativeNavigationAppearance appearance;
+    private NativeNavigationBackground background;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         if (!PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
@@ -60,6 +62,7 @@ public final class NavigationFollowModule extends XposedModule {
         if (!systemServer || initialized) return;
         initialized = true;
         NativeNavigationSnapshotExclusions.install(this, param.getClassLoader());
+        NativeNavigationWindowInsets.install(this, param.getClassLoader());
         install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_FOLLOW);
     }
 
@@ -78,8 +81,10 @@ public final class NavigationFollowModule extends XposedModule {
         if (appearance.install(param.getClassLoader())) {
             insets = new NativeNavigationInsets(this);
             insets.install(param.getClassLoader());
+            insets.foregroundChanged(navigationInsetOwner);
         } else DiagnosticReporter.report(DiagnosticPoint.NAVIGATION_INSET, DiagnosticPoint.State.UNSUPPORTED);
-        new NativeNavigationBackground(this).install(param.getClassLoader());
+        background = new NativeNavigationBackground(this);
+        background.install(param.getClassLoader());
         new NativeNavigationOcrHold(this).install(param.getClassLoader());
         observeBackGesture();
         NativeBackGestureMaterial.install(this, param.getClassLoader(), () -> backGesture);
@@ -105,6 +110,20 @@ public final class NavigationFollowModule extends XposedModule {
 
     boolean canSampleHandle(View view) { return insets != null && insets.canSample(view); }
 
+    void navigationInsetOwner(String pkg) {
+        navigationInsetOwner = pkg;
+        if (insets != null) insets.foregroundChanged(pkg);
+    }
+
+    void navigationInsetTaskInfo(android.app.ActivityManager.RunningTaskInfo task)
+            throws ReflectiveOperationException {
+        if (insets != null) insets.observeTaskInfo(task);
+    }
+
+    void navigationInsetKeyguardChanged(boolean showing) {
+        if (insets != null) insets.keyguardChanged(showing);
+    }
+
     View renderedHandle() { return overview == null ? null : overview.renderedHandle(); }
 
     android.graphics.Rect restingHandlePaintBounds(View view, android.graphics.Rect viewport) {
@@ -129,6 +148,23 @@ public final class NavigationFollowModule extends XposedModule {
 
     float handleToneIntensity(View view, float nativeIntensity) {
         return overview == null ? nativeIntensity : overview.handleToneIntensity(view, nativeIntensity);
+    }
+
+    float footerFillTone(View view, NavigationAppearance.Shape shape) {
+        return background == null ? Float.NaN : background.tone(view, shape);
+    }
+
+    boolean paintsFooter(View view) { return background != null && background.paintsFooter(view); }
+
+    boolean tracksFooterFill() { return background != null && background.hasFooterRules(); }
+
+    void refreshFooterTracking() { if (overview != null) overview.refresh(); }
+
+    float footerLumaThreshold() { return insets == null ? .5f : insets.lumaThreshold(); }
+
+    boolean ownsFooterFill(NavigationFooterFill fill, View handle) {
+        return overview != null && appearance != null && appearance.canApplyFooterTone()
+                && overview.ownsFooterFill(fill, handle);
     }
 
     void observeHandleIntensity(View view, float intensity) {

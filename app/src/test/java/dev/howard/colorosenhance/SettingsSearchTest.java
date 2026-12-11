@@ -77,7 +77,7 @@ public class SettingsSearchTest {
                 result.title().equals("最近任务隐藏小横条") && result.route().equals("navigation")
                         && result.tab() == SettingsPresentation.NAVIGATION_VISIBILITY_TAB));
         assertTrue(SettingsSearch.search(context(), "底部留白").stream().anyMatch(result ->
-                result.title().equals("导航栏底部留白") && result.route().equals("navigation")
+                result.title().equals("全局默认底部留白") && result.route().equals("navigation")
                         && result.tab() == SettingsPresentation.NAVIGATION_APPEARANCE_TAB));
         assertTrue(SettingsSearch.search(context(), "深色背景颜色").stream().anyMatch(result ->
                 result.title().equals("深色背景颜色") && result.route().equals("navigation")

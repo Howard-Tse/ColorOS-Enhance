@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dev.howard.colorosenhance.BasicComponent
 import dev.howard.colorosenhance.Card
 import dev.howard.colorosenhance.SectionHeading
+import dev.howard.colorosenhance.SettingsAppListGutter
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsIcon
 import dev.howard.colorosenhance.TextButton
@@ -120,7 +121,7 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
         }
     }
 
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp).navigationBarsPadding()) {
+    Column(modifier.fillMaxSize().padding(horizontal = SettingsAppListGutter).navigationBarsPadding()) {
         Text("长按拖动图标可调整顺序。通知图标仅可在左侧排序，时钟和电池位置固定。",
             Modifier.padding(horizontal = 6.dp, vertical = 8.dp), color = SettingsColors.onSurfaceVariantSummary)
         Box(Modifier.fillMaxWidth().weight(1f)) {

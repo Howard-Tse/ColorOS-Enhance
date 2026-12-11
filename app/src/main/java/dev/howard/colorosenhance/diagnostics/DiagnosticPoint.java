@@ -23,6 +23,8 @@ public enum DiagnosticPoint {
             dev.howard.colorosenhance.navigation.NavigationFollowModule.TRANSPARENT_BACKGROUND, "导航栏背景绘制"),
     NAVIGATION_INSET(Scope.UI, "navigation",
             dev.howard.colorosenhance.navigation.NavigationBottomInset.ENABLED, "导航栏底部留白与横条取色"),
+    NAVIGATION_WINDOW_INSET(Scope.SYSTEM, "navigation",
+            dev.howard.colorosenhance.navigation.NavigationBottomInset.ENABLED, "按应用与页面下发导航栏留白"),
     AOD(Scope.UI, "aod", "enabled", "息屏显示与手势"),
     WALLPAPER(Scope.ENGINE, "aod", "dim_enabled", "多彩引擎背景压暗"),
     SCENES(Scope.UI, "cloud", "unbind_status_bar", "状态栏插件与场景交接"),

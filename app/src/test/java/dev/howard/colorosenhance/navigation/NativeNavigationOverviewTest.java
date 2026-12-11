@@ -461,7 +461,56 @@ public class NativeNavigationOverviewTest {
         return ReflectionHelpers.callConstructor(NativeNavigationOverview.class,
                 from(BooleanSupplier.class, enabled), from(BooleanSupplier.class, enabled),
                 from(BooleanSupplier.class, () -> hideHome), from(BooleanSupplier.class, enabled),
-                from(BooleanSupplier.class, () -> hideControlCenter));
+                from(BooleanSupplier.class, () -> hideControlCenter), from(BooleanSupplier.class, () -> false));
+    }
+
+    @Test public void footerFillFollowsOnlyItsSettledActivityAndLeavesPanelsAndImeToTheSystem() {
+        var overview = overview(false);
+        var handle = new View(RuntimeEnvironment.getApplication());
+        var activity = new ComponentName("com.example.app", "com.example.app.MainActivity");
+        var fill = new NavigationFooterFill(activity, 25, 0, 1260, 56, 0xff4ec4e0, 1);
+        var owner = new NavigationHomeTask.Focus(false, 25, activity);
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(handle));
+        ReflectionHelpers.setField(overview, "focusedWindow", owner);
+        navigationOwner(overview, activity.getPackageName());
+        assertTrue(overview.ownsFooterFill(fill, handle));
+
+        var otherActivity = new ComponentName("com.example.app", "com.example.app.ListActivity");
+        ReflectionHelpers.setField(overview, "focusedWindow", new NavigationHomeTask.Focus(false, 25, otherActivity));
+        assertFalse(overview.ownsFooterFill(fill, handle));
+        ReflectionHelpers.setField(overview, "focusedWindow", new NavigationHomeTask.Focus(false, 26, activity));
+        assertFalse(overview.ownsFooterFill(fill, handle));
+
+        ReflectionHelpers.setField(overview, "focusedWindow", owner);
+        ReflectionHelpers.setField(overview, "notificationFraction", .2f);
+        assertFalse(overview.ownsFooterFill(fill, handle));
+        ReflectionHelpers.setField(overview, "notificationFraction", 0f);
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        assertFalse(overview.ownsFooterFill(fill, handle));
+        ReflectionHelpers.setField(overview, "imeVisible", false);
+        ReflectionHelpers.setField(overview, "launching", true);
+        assertFalse(overview.ownsFooterFill(fill, handle));
+    }
+
+    @Test public void seedlingOverlayCanRetainTheUnderlyingAppsFillWithoutColoringOtherScenes() {
+        var overview = overview(false);
+        var handle = new View(RuntimeEnvironment.getApplication());
+        var activity = new ComponentName("com.example.app", "com.example.app.MainActivity");
+        var fill = new NavigationFooterFill(activity, 25, 0, 1260, 56, 0xff4ec4e0, 1);
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(handle));
+        ReflectionHelpers.setField(overview, "focusedWindow", new NavigationHomeTask.Focus(false, 25, activity));
+        navigationOwner(overview, "com.android.systemui");
+        assertFalse(overview.ownsFooterFill(fill, handle));
+        assertTrue(overview.ownsFooterFill(fill.forSeedlingOverlay(), handle));
+
+        ReflectionHelpers.setField(overview, "launcherOverviewVisible", true);
+        assertFalse(overview.ownsFooterFill(fill.forSeedlingOverlay(), handle));
+        ReflectionHelpers.setField(overview, "launcherOverviewVisible", false);
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        assertFalse(overview.ownsFooterFill(fill.forSeedlingOverlay(), handle));
+        ReflectionHelpers.setField(overview, "imeVisible", false);
+        ReflectionHelpers.setField(overview, "focusedWindow", new NavigationHomeTask.Focus(false, 26, activity));
+        assertFalse(overview.ownsFooterFill(fill.forSeedlingOverlay(), handle));
     }
 
     @Test public void eitherPanelHidesTheHandleWithoutChangingTheUnderlyingTransitionAlpha() {

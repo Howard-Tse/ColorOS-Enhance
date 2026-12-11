@@ -3,6 +3,7 @@ package dev.howard.colorosenhance.navigation;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
 
 import android.content.SharedPreferences;
+import android.app.ActivityManager.RunningTaskInfo;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Handler;
@@ -32,8 +33,8 @@ final class NativeNavigationInsets {
     private final Runnable refreshSample = this::refreshSample;
     private final Runnable refreshLayout = this::refreshLayout;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
-        if (key == null || NavigationBottomInset.ENABLED.equals(key) || NavigationBottomInset.SIZE.equals(key)
-                || NavigationBottomInset.LANDSCAPE_SAMPLING.equals(key)) {
+        if (key == null || NavigationBottomInset.isGlobalPreference(key)
+                || NavigationBottomInset.LANDSCAPE_SAMPLING.equals(key) || NavigationInsetRules.KEY.equals(key)) {
             main.removeCallbacks(reload);
             main.post(reload);
         }
@@ -47,11 +48,12 @@ final class NativeNavigationInsets {
     private int samplingRotation = Surface.ROTATION_0;
     private SharedPreferences prefs;
     private Field displayId, frame, mode, imeShowing, sampler, orientedBounds, requestedBounds, layoutsForRotation;
-    private Field registeredBounds, lastMedianLuma;
+    private Field registeredBounds, lastMedianLuma, lumaThreshold;
     private Method reposition, registerSample;
     private NavigationBottomInset.Providers providers;
-    private boolean enabled, adjusted, landscapeSampling, imeVisible, customSampleRequested, failed;
+    private boolean enabled, windowRules, adjusted, landscapeSampling, imeVisible, customSampleRequested, failed;
     private int size;
+    private NavigationInsetActivities activities;
 
     NativeNavigationInsets(NavigationFollowModule module) {
         this.module = module;
@@ -79,6 +81,8 @@ final class NativeNavigationInsets {
             Class<?> helper = sampler.getType();
             registerSample = method(helper, "updateSamplingListener", void.class);
             requestedBounds = field(helper, "mSamplingRequestBounds");
+            try { lumaThreshold = NavigationFollowModule.field(helper, "mLumaThreshold", float.class); }
+            catch (NoSuchFieldException unavailable) { /* Standard region sampling uses 0.5. */ }
             try {
                 registeredBounds = NavigationFollowModule.field(helper, "mRegisteredSamplingBounds", Rect.class);
                 lastMedianLuma = NavigationFollowModule.field(helper, "mLastMedianLuma", float.class);
@@ -161,6 +165,10 @@ final class NativeNavigationInsets {
                 }
             }));
             prefs.registerOnSharedPreferenceChangeListener(listener);
+            try { activities = new NavigationInsetActivities(module, loader, main); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                module.log(Log.DEBUG, "COSNavigation", "Navigation inset Activity identity unavailable", unavailable);
+            }
             reload();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             hooks.forEach(HookHandle::unhook);
@@ -176,32 +184,43 @@ final class NativeNavigationInsets {
         }
         boolean changed = false;
         imeVisible = imeShowing.getBoolean(owner);
+        Object anchor = frame.get(owner);
+        if (activities != null && anchor instanceof View root) activities.attach(root);
         // WindowManager binds the window-type overrides when the navigation window is added.
         // Use the original provider during IME instead of changing its override contract at relayout.
-        if (enabled && !imeVisible && mode.getInt(owner) == GESTURAL_MODE && frame.get(owner) instanceof View view) {
-            float density = view.getResources().getDisplayMetrics().density;
-            Object[] current = providers.replacement(params, size, density);
-            var rotated = (WindowManager.LayoutParams[]) layoutsForRotation.get(params);
-            if (rotated != null) {
-                var replacements = new Object[rotated.length][];
-                for (int i = 0; i < rotated.length; i++) {
-                    if (rotated[i] != null) replacements[i] = providers.replacement(rotated[i], size, density);
-                }
-                for (int i = 0; i < rotated.length; i++) {
-                    if (replacements[i] != null) providers.field.set(rotated[i], replacements[i]);
-                }
-            }
-            if (current != null) {
-                providers.field.set(params, current);
-                changed = true;
-            }
+        if (enabled && !imeVisible && mode.getInt(owner) == GESTURAL_MODE && anchor instanceof View view) {
+            // WindowManager needs the stock source even if the global fallback is 0 dp.
+            if (windowRules) changed = true;
+            else if (size != NavigationInsetRules.SYSTEM) changed = applyGlobalInset(params, view);
         }
         if (!changed && adjusted) clearSample();
         if (adjusted != changed) {
             adjusted = changed;
-            DiagnosticReporter.report(POINT, changed ? DiagnosticPoint.State.ACTIVE
-                    : enabled ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
+            report();
         }
+    }
+
+    private boolean applyGlobalInset(WindowManager.LayoutParams params, View view) throws ReflectiveOperationException {
+        float density = view.getResources().getDisplayMetrics().density;
+        Object[] current = providers.replacement(params, size, density);
+        var rotated = (WindowManager.LayoutParams[]) layoutsForRotation.get(params);
+        if (rotated != null) {
+            var replacements = new Object[rotated.length][];
+            for (int i = 0; i < rotated.length; i++) {
+                if (rotated[i] != null) replacements[i] = providers.replacement(rotated[i], size, density);
+            }
+            for (int i = 0; i < rotated.length; i++) {
+                if (replacements[i] != null) providers.field.set(rotated[i], replacements[i]);
+            }
+        }
+        if (current != null) providers.field.set(params, current);
+        return current != null;
+    }
+
+    private void report() {
+        if (!failed) DiagnosticReporter.report(POINT,
+                windowRules || !enabled || size == NavigationInsetRules.SYSTEM ? DiagnosticPoint.State.INSTALLED
+                : adjusted ? DiagnosticPoint.State.ACTIVE : DiagnosticPoint.State.WAITING);
     }
 
     private void reload() {
@@ -209,21 +228,25 @@ final class NativeNavigationInsets {
         boolean nextEnabled;
         boolean nextLandscapeSampling;
         int nextSize;
+        boolean useWindows;
         try {
             nextEnabled = prefs.getBoolean(NavigationBottomInset.ENABLED, false);
             nextLandscapeSampling = prefs.getBoolean(NavigationBottomInset.LANDSCAPE_SAMPLING, false);
-            nextSize = Math.clamp(prefs.getInt(NavigationBottomInset.SIZE, 0), 0, NavigationBottomInset.MAX_DP);
+            nextSize = NavigationBottomInset.globalDp(prefs.getAll());
+            useWindows = NavigationInsetRules.from(prefs.getString(NavigationInsetRules.KEY, null)).usesWindowInsets();
         } catch (RuntimeException unavailable) {
             nextEnabled = false;
             nextLandscapeSampling = false;
             nextSize = 0;
+            useWindows = false;
         }
-        boolean changed = nextEnabled != enabled || nextSize != size;
+        boolean changed = nextEnabled != enabled || useWindows != windowRules || nextSize != size && !useWindows;
         boolean samplingChanged = nextLandscapeSampling != landscapeSampling;
         enabled = nextEnabled;
         landscapeSampling = nextLandscapeSampling;
         size = nextSize;
-        if (changed) refreshLayout();
+        windowRules = useWindows;
+        if (changed) requestRelayout();
         if (samplingChanged) {
             clearSample();
             Object owner = navBar.get();
@@ -233,8 +256,23 @@ final class NativeNavigationInsets {
                 if (handle != null) handle.invalidate();
             } catch (IllegalAccessException unavailable) { fail(unavailable); }
         }
-        if (!failed) DiagnosticReporter.report(POINT, adjusted ? DiagnosticPoint.State.ACTIVE
-                : enabled ? DiagnosticPoint.State.WAITING : DiagnosticPoint.State.INSTALLED);
+        report();
+    }
+
+    void foregroundChanged(String pkg) {
+        if (!failed && activities != null) activities.foregroundChanged(pkg);
+    }
+
+    void observeTaskInfo(RunningTaskInfo info) throws ReflectiveOperationException {
+        if (activities != null) activities.observeTaskInfo(info);
+    }
+
+    void keyguardChanged(boolean showing) {
+        if (activities != null) activities.keyguardChanged(showing);
+    }
+
+    private void requestRelayout() {
+        if (!main.hasCallbacks(refreshLayout)) main.post(refreshLayout);
     }
 
     private void refreshLayout() {
@@ -269,6 +307,19 @@ final class NativeNavigationInsets {
 
     static boolean useLocalSample(boolean insetAdjusted, boolean landscapeSampling, int orientation) {
         return insetAdjusted || landscapeSampling && orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    float lumaThreshold() {
+        Object owner = navBar.get();
+        if (failed || owner == null || lumaThreshold == null) return .5f;
+        try {
+            Object helper = sampler.get(owner);
+            if (helper != null) {
+                float value = lumaThreshold.getFloat(helper);
+                if (value > 0 && value < 1) return value;
+            }
+        } catch (IllegalAccessException unavailable) { lumaThreshold = null; }
+        return .5f;
     }
 
     void observeHandle(View view, NavigationAppearance.Shape shape) {

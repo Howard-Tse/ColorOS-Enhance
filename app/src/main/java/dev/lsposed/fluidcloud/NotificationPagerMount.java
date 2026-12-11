@@ -22,6 +22,11 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
     private boolean showing, detached;
 
     NotificationPagerMount(FrameLayout row, View original, View pages, List<View> translated) {
+        this(row, original, pages, translated, false);
+    }
+
+    NotificationPagerMount(FrameLayout row, View original, View pages, List<View> translated,
+                           boolean useNativeBodySize) {
         this.row = row;
         this.original = original;
         this.pages = pages;
@@ -30,7 +35,8 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
         originalHeight = source.height;
         originalVisibility = original.getVisibility();
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(source);
-        params.height = original.getHeight();
+        // An opening card is measured solely by the original view, even on a recycled row.
+        params.height = useNativeBodySize ? 0 : original.getHeight();
         pages.setVisibility(View.INVISIBLE);
         pages.setTranslationX(original.getTranslationX());
         row.addView(pages, row.indexOfChild(original) + 1, params);
@@ -44,13 +50,44 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
     }
 
     void present(int height) {
+        present(height, false);
+    }
+
+    void present(int height, boolean waitForLayout) {
         if (height <= 0 || !bound()) return;
         var params = original.getLayoutParams();
-        if (!showing || params != appliedOriginalParams || params.height != displayedHeight) originalHeight = params.height;
+        if (params != appliedOriginalParams || params.height != displayedHeight) originalHeight = params.height;
         setHeight(original, height);
         appliedOriginalParams = original.getLayoutParams();
         setHeight(pages, height);
         displayedHeight = height;
+        if (waitForLayout) showLaidOut();
+        else show();
+    }
+
+    void showLaidOut() {
+        if (waitingForLayout() && original.getHeight() == displayedHeight
+                && pages.getHeight() == displayedHeight) show();
+    }
+
+    boolean waitingForLayout() { return !showing && displayedHeight > 0; }
+
+    /** Lay out the pager inside the native body while the card still owns its geometry. */
+    boolean layoutWithinNativeBody() {
+        int width = original.getWidth(), height = original.getHeight();
+        if (!bound() || displayedHeight > 0 || width <= 0 || height <= 0) return false;
+        if (!pages.isLayoutRequested() && pages.getWidth() == width && pages.getHeight() == height) return true;
+        pages.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        pages.layout(original.getLeft(), original.getTop(), original.getRight(), original.getBottom());
+        return true;
+    }
+
+    void showWithinNativeBody() {
+        if (!showing && bound() && displayedHeight == 0) show();
+    }
+
+    private void show() {
         if (!showing) {
             showing = true;
             original.setVisibility(View.INVISIBLE);
@@ -68,11 +105,12 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
     }
 
     private void restoreOriginal() {
-        if (!showing) return;
-        showing = false;
         var params = original.getLayoutParams();
-        if (params == appliedOriginalParams && params.height == displayedHeight) setHeight(original, originalHeight);
-        if (original.getVisibility() == View.INVISIBLE) original.setVisibility(originalVisibility);
+        if (appliedOriginalParams != null && params == appliedOriginalParams && params.height == displayedHeight)
+            setHeight(original, originalHeight);
+        appliedOriginalParams = null;
+        if (showing && original.getVisibility() == View.INVISIBLE) original.setVisibility(originalVisibility);
+        showing = false;
     }
 
     @Override public void onViewAttachedToWindow(View view) { }

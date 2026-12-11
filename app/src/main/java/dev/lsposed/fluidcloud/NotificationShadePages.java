@@ -65,5 +65,10 @@ final class NotificationShadePages {
         for (Page page : visible.values()) live.add(page.member().key());
         selected.values().retainAll(live);
     }
+    void resetSelection() {
+        selected.clear();
+        visible.replaceAll((key, page) -> page.number() == 1 ? page : page.at(0));
+    }
+
     void clear() { visible.clear(); selected.clear(); }
 }

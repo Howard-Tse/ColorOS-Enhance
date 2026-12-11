@@ -45,11 +45,15 @@ final class CapsuleMarqueeContent {
     }
 
     static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected) {
+        return findNotification(capsule, rejected, () -> {});
+    }
+
+    static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected, Runnable switching) {
         View pictureArea = slot(capsule, "left_section");
         View captionArea = slot(capsule, "right_section");
         if (captionArea == null || !visible(captionArea)) return reject(rejected, "no visible right section");
         View caption = slot(captionArea, "title");
-        if (caption == null) return legacyNotification(capsule, rejected);
+        if (caption == null) return legacyNotification(capsule, rejected, switching);
         View secondaryCaption = slot(captionArea, "content");
 
         View actions = slot(pictureArea, "button_list");
@@ -62,10 +66,10 @@ final class CapsuleMarqueeContent {
         if (picture == null || !visible(picture)) picture = slot(pictureArea, "img_primary");
         if (pictureArea == null || !visible(pictureArea)) picture = null;
         else if (picture == null) return reject(rejected, "no primary icon slot");
-        return notificationContent(caption, secondaryCaption, picture, rejected);
+        return notificationContent(caption, secondaryCaption, picture, rejected, switching);
     }
 
-    private static CapsuleMarqueeContent legacyNotification(View capsule, Consumer<String> rejected) {
+    private static CapsuleMarqueeContent legacyNotification(View capsule, Consumer<String> rejected, Runnable switching) {
         // The older normal capsule alternates two TextViews in the same caption slot.
         View caption = slot(capsule, "capsule_text");
         View nextCaption = slot(capsule, "capsule_text_next");
@@ -77,11 +81,15 @@ final class CapsuleMarqueeContent {
             caption = nextCaption;
             nextCaption = previous;
         }
-        if (visibleContent(nextCaption) || visibleContent(slot(capsule, "timer"))
+        if (visibleContent(slot(capsule, "timer"))
                 || visibleContent(slot(capsule, "num_tip")) || visibleContent(slot(capsule, "avatars"))
                 || hasImage(slot(capsule, "img_mark")) || hasImage(slot(capsule, "lottie_view")))
             return reject(rejected, "additional legacy capsule content");
-        return notificationContent(caption, null, picture, rejected);
+        if (visibleContent(nextCaption)) {
+            switching.run();
+            return reject(rejected, "legacy caption is switching");
+        }
+        return notificationContent(caption, null, picture, rejected, switching);
     }
 
     private static boolean hasImage(View view) {
@@ -94,15 +102,26 @@ final class CapsuleMarqueeContent {
 
     static CapsuleMarqueeContent notificationContent(View caption, View secondaryCaption, View picture,
                                                       Consumer<String> rejected) {
+        return notificationContent(caption, secondaryCaption, picture, rejected, () -> {});
+    }
+
+    static CapsuleMarqueeContent notificationContent(View caption, View secondaryCaption, View picture,
+                                                      Consumer<String> rejected, Runnable switching) {
         if (caption == null || !visible(caption)) return reject(rejected, "title slot is hidden");
         // Newer templates keep the unused secondary ContentSwitchView visible at width 0.
         if (visibleContent(secondaryCaption))
             return reject(rejected, "visible secondary caption");
         CapsuleMarqueeContent content = new CapsuleMarqueeContent();
-        if (!content.collectCaption(caption, rejected)) return null;
+        if (picture != null) {
+            if (!(picture instanceof ImageView image) || image.getDrawable() instanceof Animatable)
+                return reject(rejected, "unsupported primary icon");
+            if (!content.collect(picture)) {
+                if (visible(image) && image.getDrawable() != null && !stableDrawing(image)) switching.run();
+                return reject(rejected, "primary icon is not ready");
+            }
+        }
+        if (!content.collectCaption(caption, rejected, switching)) return null;
         if (content.label == null) return reject(rejected, "title content is empty");
-        if (picture != null && (!(picture instanceof ImageView) || !content.collect(picture)))
-            return reject(rejected, "unsupported primary icon");
         return content;
     }
 
@@ -122,7 +141,7 @@ final class CapsuleMarqueeContent {
         return SMART_CAPTION.get(text.getClass());
     }
 
-    private boolean collectCaption(View view, Consumer<String> rejected) {
+    private boolean collectCaption(View view, Consumer<String> rejected, Runnable switching) {
         if (!visible(view)) return true;
         if (view instanceof TextView text) {
             if (TextUtils.isEmpty(text.getText())) return true;
@@ -130,6 +149,7 @@ final class CapsuleMarqueeContent {
                 label = text;
                 return true;
             }
+            if (label != null || !stableDrawing(text)) switching.run();
             reject(rejected, label != null ? "multiple title labels"
                     : "title label cannot be drawn, view=" + text.getClass().getSimpleName()
                     + ", stable=" + stableDrawing(text) + ", standard=" + NativeCapsuleMarquee.standardDraw.get(text.getClass()));
@@ -139,9 +159,12 @@ final class CapsuleMarqueeContent {
             reject(rejected, "non-text title view=" + view.getClass().getSimpleName());
             return false;
         }
-        if (!stableDrawing(group)) return false;
+        if (!stableDrawing(group)) {
+            switching.run();
+            return false;
+        }
         for (int i = 0; i < group.getChildCount(); i++) {
-            if (!collectCaption(group.getChildAt(i), rejected)) return false;
+            if (!collectCaption(group.getChildAt(i), rejected, switching)) return false;
         }
         return true;
     }

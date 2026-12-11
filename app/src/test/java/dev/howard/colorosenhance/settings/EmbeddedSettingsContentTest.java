@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import androidx.compose.runtime.snapshots.Snapshot;
 import dev.howard.colorosenhance.SettingsPresentation;
 import java.time.Duration;
 import java.util.List;
@@ -23,7 +24,7 @@ import static org.junit.Assert.*;
 @Config(sdk = 36, application = Application.class)
 public class EmbeddedSettingsContentTest {
     @Test public void miuixPinEditorInheritsSecureWindowAndReleasesItOnDismissal() {
-        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
             var activity = controller.get();
             var parent = new FrameLayout(activity);
             var nativeList = new FrameLayout(activity);
@@ -31,24 +32,35 @@ public class EmbeddedSettingsContentTest {
             activity.setContentView(parent);
             var page = EmbeddedSettingsContent.mount(nativeList, "sim", tab -> {});
             assertNotNull(page);
-            var main = Shadows.shadowOf(Looper.getMainLooper());
             int secure = WindowManager.LayoutParams.FLAG_SECURE;
             try {
                 page.render(SettingsPresentation.MIUIX, 0, List.of());
+                layoutFrames(activity.getWindow().getDecorView());
                 page.editSimPin(0, "修改 PIN", (pin, confirmation) -> fail("Nothing was submitted"));
-                main.idleFor(Duration.ofSeconds(1));
+                layoutFrames(activity.getWindow().getDecorView());
                 var dialog = ShadowDialog.getLatestDialog();
                 assertNotNull(dialog);
                 assertTrue(dialog.isShowing());
                 assertNotEquals(0, dialog.getWindow().getAttributes().flags & secure);
                 assertNotEquals(0, activity.getWindow().getAttributes().flags & secure);
                 page.clearDialog();
-                main.idleFor(Duration.ofSeconds(1));
+                layoutFrames(activity.getWindow().getDecorView());
                 assertFalse(dialog.isShowing());
                 assertEquals(0, activity.getWindow().getAttributes().flags & secure);
             } finally {
                 page.close();
             }
+        }
+    }
+
+    private static void layoutFrames(View root) {
+        var main = Shadows.shadowOf(Looper.getMainLooper());
+        for (int frame = 0; frame < 8; frame++) {
+            Snapshot.Companion.sendApplyNotifications();
+            main.idleFor(Duration.ofMillis(16));
+            root.measure(View.MeasureSpec.makeMeasureSpec(432, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(768, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 432, 768);
         }
     }
 

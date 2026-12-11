@@ -221,6 +221,11 @@ final class NativeSettingsPage {
                         + SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
                 for (var option : NavigationAppearance.COLORS)
                     jump(appearance, option.key(), option.title(), () -> editNavigationColor(option));
+                Object inset = itemCategories.get("section_" + SettingsCatalog.NAVIGATION_LAYOUT_SECTION + ":"
+                        + SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
+                Object rulesPage = jump(inset, "navigation_inset_rules", "按应用与页面设置留白",
+                        () -> SettingsRoutes.openNavigationInsetRules(context));
+                host.call(rulesPage, "setSummary", SettingsCatalog.NAVIGATION_INSET_RULES_HELP);
             }
             if ("cloud_notifications".equals(pageRoute)) buildNotificationOptions();
             if ("icons_order".equals(pageRoute)) jump(information, "edit_order_fallback", "编辑图标顺序", this::editIconOrder);

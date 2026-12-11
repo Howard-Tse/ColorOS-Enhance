@@ -95,17 +95,22 @@ final class NavigationLaunchFooterTone {
     }
 
     Boolean read(SurfaceControl task, Rect area, SurfaceControl movingHandle) {
-        if (area.width() < OUTPUT_WIDTH || area.height() < 16 || !task.isValid() || !running.compareAndSet(false, true))
+        int[] pixels = readPixels(task, area, movingHandle, OUTPUT_WIDTH);
+        return pixels == null ? null : NavigationAppearance.renderedFooterTone(pixels);
+    }
+
+    int[] readPixels(SurfaceControl layer, Rect area, SurfaceControl excluded, int width) {
+        if (area.width() < width || area.height() < 16 || !layer.isValid() || !running.compareAndSet(false, true))
             return null;
         try {
-            Object request = builder.newInstance(task);
+            Object request = builder.newInstance(layer);
             crop.invoke(request, area);
-            scale.invoke(request, Math.min(1f, OUTPUT_WIDTH / (float) area.width()));
+            scale.invoke(request, width / (float) area.width());
             includeRoot.invoke(request, false);
             secureLayers.invoke(request, blockedContent);
             protectedLayers.invoke(request, blockedContent);
-            if (movingHandle != null && movingHandle.isValid())
-                exclude.invoke(request, (Object) new SurfaceControl[]{movingHandle});
+            if (excluded != null && excluded.isValid())
+                exclude.invoke(request, (Object) new SurfaceControl[]{excluded});
             Object captured = capture.invoke(null, build.invoke(request));
             if (captured == null) return null;
             try (HardwareBuffer result = (HardwareBuffer) buffer.invoke(captured)) {
@@ -120,7 +125,7 @@ final class NavigationLaunchFooterTone {
                     try {
                         var colors = new int[pixels.getWidth() * pixels.getHeight()];
                         pixels.getPixels(colors, 0, pixels.getWidth(), 0, 0, pixels.getWidth(), pixels.getHeight());
-                        return NavigationAppearance.renderedFooterTone(colors);
+                        return colors;
                     } finally { pixels.recycle(); }
                 } finally { hardware.recycle(); }
             }

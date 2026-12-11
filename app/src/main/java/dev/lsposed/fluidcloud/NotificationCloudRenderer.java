@@ -24,6 +24,7 @@ interface NotificationCloudRenderer {
     }
     int capsuleWidthLimit(View view);
     boolean isConvertedCapsule(View view);
+    default String ongoingCapsuleKey(View view) { return null; }
     boolean open(String key);
     default boolean open(String key, View anchor) { return open(key); }
     void closeCard(Runnable continuation);

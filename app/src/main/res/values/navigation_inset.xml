@@ -1,0 +1,4 @@
+<resources>
+    <string name="navigation_inset_accessibility_title">ColorOS 增强 · 导航栏留白规则</string>
+    <string name="navigation_inset_accessibility_description">在你配置的应用里匹配可见控件。只使用控件标识、布局结构和位置，不记录文字、截图或输入内容。</string>
+</resources>

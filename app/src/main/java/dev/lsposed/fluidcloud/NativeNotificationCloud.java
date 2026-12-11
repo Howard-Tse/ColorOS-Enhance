@@ -206,7 +206,9 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                                 && sameResourceIcon((StatusBarNotification) Reflect.get(source, model), render);
                         model = updateModel(model, render, template, entry, keepCapsule);
                         models.put(item.key(), model);
-                        captions.put(item.key(), label);
+                        String oldCaption = captions.put(item.key(), label);
+                        if (rendering.marquee() && !label.equals(oldCaption))
+                            feature.module.capsuleTextChanged();
                     }
                 }
                 if (panelChanged) try {
@@ -389,6 +391,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     @Override public boolean available() { return controls != null; }
     @Override public int capsuleWidthLimit(View view) { return capsule == null ? Integer.MAX_VALUE : capsule.widthLimit(view); }
     @Override public boolean isConvertedCapsule(View view) { return capsule != null && capsule.isConverted(view); }
+    @Override public String ongoingCapsuleKey(View view) { return capsule == null ? null : capsule.ongoingKey(view); }
     @Override public void closeCard(Runnable continuation) { if (controls != null) controls.closeCard(continuation); }
     Object openFromNativeCard(String rowKey, android.app.PendingIntent target,
             io.github.libxposed.api.XposedInterface.Chain chain) throws Throwable {

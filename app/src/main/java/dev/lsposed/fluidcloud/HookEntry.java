@@ -237,6 +237,10 @@ public final class HookEntry extends XposedModule {
         return extras == null ? null : extras.marquee.fullWidthContent(capsule);
     }
 
+    void capsuleTextChanged() {
+        if (extras != null) extras.capsuleTextChanged();
+    }
+
     private static boolean requiresAdapter(CloudConfig config) {
         return config.unbindStatusBar() || config.lockExitEnabled() || config.capsulePosition(false).verticalDp() > 0;
     }

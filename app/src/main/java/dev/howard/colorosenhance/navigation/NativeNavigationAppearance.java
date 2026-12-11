@@ -4,6 +4,7 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Handler;
@@ -33,7 +34,7 @@ final class NativeNavigationAppearance {
     private NavigationAppearance style = NavigationAppearance.from(Map.of());
     private Field portraitWidth, landscapeWidth;
     private Field handleHeight, handleBottom, handleRadius;
-    private boolean observed, failed, opacityEvents;
+    private boolean observed, failed, opacityEvents, footerToneSupported;
     private final Runnable reload = this::reload;
     private static final class Snapshot {
         final View view;
@@ -144,6 +145,8 @@ final class NativeNavigationAppearance {
         this.module = module;
     }
 
+    boolean canApplyFooterTone() { return !failed && footerToneSupported; }
+
     static Integer drawTransitionSnapshot(View view, Canvas canvas, float tone, boolean restingShape) {
         Snapshot previous = snapshot.get();
         var capture = new Snapshot(view, tone, restingShape);
@@ -182,6 +185,7 @@ final class NativeNavigationAppearance {
             Field growth = NavigationFollowModule.field(handle, "mAdditionalHeightForAnimation", float.class);
             Field nativePaint = NavigationFollowModule.field(handle, "mPaint", Paint.class);
             FeedbackPaint feedback = FeedbackPaint.resolve(handle);
+            footerToneSupported = feedback != null;
             installOpacityEvents(handle, hooks);
             hooks.add(module.hook(layout).setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH).intercept(chain -> {
                 Object result = chain.proceed();
@@ -233,7 +237,9 @@ final class NativeNavigationAppearance {
                 }
                 boolean active = snapshotDraw || module.hasActiveHandleAppearance(view);
                 boolean activePaint = active && (feedback != null || style.opacityEnabled());
-                if (!failed && (style.changesDrawing() || activePaint) && view.getWidth() > 0 && view.getHeight() > 0) {
+                boolean checkFooter = observePaint && canApplyFooterTone() && module.paintsFooter(view);
+                if (!failed && (style.changesDrawing() || activePaint || checkFooter)
+                        && view.getWidth() > 0 && view.getHeight() > 0) {
                     try {
                         int base = height.getInt(view);
                         float pressed = snapshotDraw && capture.restingShape
@@ -241,6 +247,12 @@ final class NativeNavigationAppearance {
                         if (base > 0 && Float.isFinite(pressed) && pressed > 0 && nativePaint.get(view) instanceof Paint stock) {
                             var shape = style.shape(view.getWidth(), view.getHeight(), base, pressed,
                                     bottom.getInt(view), radius.getInt(view), view.getResources().getDisplayMetrics().density);
+                            float footerTone = checkFooter ? module.footerFillTone(view, shape) : Float.NaN;
+                            if (!Float.isFinite(footerTone) && !style.changesDrawing() && !activePaint) {
+                                Object result = chain.proceed();
+                                module.observeRenderedHandleTone(view, nativeIntensity);
+                                return result;
+                            }
                             paint.set(stock);
                             Handle state = handles.get(view);
                             float activity = Float.NaN;
@@ -253,7 +265,14 @@ final class NativeNavigationAppearance {
                             if (snapshotDraw && Float.isFinite(capture.tone)) intensity = capture.tone;
                             float renderedIntensity = Float.isFinite(nativeIntensity) ? nativeIntensity : intensity;
                             int stockColor = stock.getColor();
-                            if (activePaint) {
+                            if (Float.isFinite(footerTone)) {
+                                int tinted = feedback.color(view, style, stockColor, active, activity, footerTone);
+                                int alpha = style.opacityEnabled() || active ? Color.alpha(tinted) : Color.alpha(stockColor);
+                                if (style.opacityEnabled() && !active && !Float.isFinite(activity))
+                                    alpha = Color.alpha(feedback.color(view, style, stockColor, false, activity, nativeIntensity));
+                                paint.setColor((alpha << 24) | (tinted & 0x00ffffff));
+                                renderedIntensity = footerTone;
+                            } else if (activePaint) {
                                 if (feedback == null) paint.setColor(style.activeColor(stockColor, intensity));
                                 else {
                                     float dark = feedback.nativeIntensity(view);

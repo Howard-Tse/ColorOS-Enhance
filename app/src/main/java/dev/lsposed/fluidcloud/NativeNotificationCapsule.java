@@ -232,9 +232,20 @@ final class NativeNotificationCapsule {
     }
 
     boolean isConverted(View view) {
-        if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return false;
+        return convertedKey(view) != null;
+    }
+
+    String ongoingKey(View view) {
+        String modelKey = convertedKey(view);
+        var entry = modelKey == null ? null : feature.store.get(modelKey);
+        return entry != null && entry.value().isOngoing() ? modelKey : null;
+    }
+
+    private String convertedKey(View view) {
+        if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return null;
         Object shown = Reflect.call(viewItem, view);
-        return shown != null && feature.store.get((String) Reflect.get(key, shown)) != null;
+        String modelKey = shown == null ? null : (String) Reflect.get(key, shown);
+        return modelKey != null && feature.store.get(modelKey) != null ? modelKey : null;
     }
 
     boolean supportsIconOverride() { return iconOverride; }

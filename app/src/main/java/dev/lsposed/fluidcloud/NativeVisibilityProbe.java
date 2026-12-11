@@ -153,6 +153,11 @@ final class NativeVisibilityProbe {
     synchronized void recordDisable(int display,int first,int second) {
         Inputs old=at(display);inputs.put(display,new Inputs(first,second,old.base(),old.capsule()));
     }
+    synchronized void seedDisable(int display, int first, int second) {
+        Inputs old = at(display);
+        if (old.first() == -1 && old.second() == -1)
+            inputs.put(display, new Inputs(first, second, old.base(), old.capsule()));
+    }
     private PipelineVisibilityPolicy.Flags flags(Object value) {
         return new PipelineVisibilityPolicy.Flags((boolean)Reflect.get(flagClock,value),
                 (boolean)Reflect.get(flagNotifications,value),(boolean)Reflect.get(flagSystem,value));

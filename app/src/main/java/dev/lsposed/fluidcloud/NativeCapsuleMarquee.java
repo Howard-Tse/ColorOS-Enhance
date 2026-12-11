@@ -60,10 +60,14 @@ final class NativeCapsuleMarquee {
     private final Handler handler;
     private final WeakHashMap<TextView, Line> lines = new WeakHashMap<>();
     private final WeakHashMap<ViewGroup, Line> fullWidthLines = new WeakHashMap<>();
+    private final WeakHashMap<ViewGroup, Strip> ongoingStrips = new WeakHashMap<>();
     private final Set<ViewGroup> fullWidthCandidates = Collections.newSetFromMap(new WeakHashMap<>());
     private final WeakHashMap<ViewGroup, String> lastDecisions = new WeakHashMap<>();
     private CapsuleMarqueeOptions options = CapsuleMarqueeOptions.DEFAULTS;
     private XposedInterface.HookHandle drawing, invalidation;
+
+    private record Strip(String key, WeakReference<View> payload, WeakReference<TextView> label,
+                         WeakReference<ImageView> icon, boolean hadIcon, Line line) { }
 
     NativeCapsuleMarquee(HookEntry module, Handler handler) {
         this.module = module;
@@ -141,14 +145,33 @@ final class NativeCapsuleMarquee {
     }
 
     void refresh(View root) {
-        if (options.fullWidth() && CAPSULE.equals(root.getClass().getName())) root.invalidate();
+        if (CAPSULE.equals(root.getClass().getName())) {
+            root.invalidate();
+            invalidateOutput(fullWidthLines.get(root));
+        }
         if (root instanceof TextView text && (standardDraw.get(text.getClass())
                 || CapsuleMarqueeContent.isSmartCaption(text))) {
             text.invalidate();
             if (text.getParent() instanceof View parent) parent.invalidate();
+            invalidateOutput(lines.get(text));
         }
         if (root instanceof ViewGroup group) for (int index = 0; index < group.getChildCount(); index++) {
             refresh(group.getChildAt(index));
+        }
+    }
+
+    private static void invalidateOutput(Line line) {
+        View output = line == null ? null : line.output.get();
+        if (output != null) output.invalidate();
+    }
+
+    void resumeAfterCard(View root) {
+        if (!options.enabled()) return;
+        if (CAPSULE.equals(root.getClass().getName())) {
+            hidden(root);
+            refresh(root);
+        } else if (root instanceof ViewGroup group) {
+            for (int index = 0; index < group.getChildCount(); index++) resumeAfterCard(group.getChildAt(index));
         }
     }
 
@@ -203,9 +226,16 @@ final class NativeCapsuleMarquee {
             return leaveFullWidth(capsule, "no single visible payload");
         }
         boolean converted = module.notificationCloud != null && module.notificationCloud.isConvertedCapsule(capsule);
+        String ongoingKey = converted ? module.notificationCloud.ongoingCapsuleKey(capsule) : null;
+        boolean[] switching = {false};
         var content = converted
-                ? CapsuleMarqueeContent.findNotification(payload, reason -> decision(capsule, "notification: " + reason))
+                ? CapsuleMarqueeContent.findNotification(payload, reason -> decision(capsule, "notification: " + reason),
+                        () -> switching[0] = true)
                 : null;
+        if (content == null && switching[0]) {
+            var retained = retainedStrip(capsule, payload, ongoingKey);
+            if (retained != null) return retained;
+        }
         if (content == null) content = CapsuleMarqueeContent.find(capsule);
         if (converted || content != null) fullWidthCandidates.add(capsule);
         else fullWidthCandidates.remove(capsule);
@@ -213,33 +243,70 @@ final class NativeCapsuleMarquee {
         if (capsule.getBackground() == null) return leaveFullWidth(capsule, "body background unavailable");
         TextView label = content.label;
         var nativeLayout = label.getLayout();
-        if (label.length() > MAX_TEXT_LENGTH || nativeLayout == null || nativeLayout.getLineCount() != 1
-                || CapsuleMarqueeContent.captionSwitching(label, capsule))
+        if (label.length() > MAX_TEXT_LENGTH) return leaveFullWidth(capsule, "caption exceeds the drawing limit");
+        if (nativeLayout == null || nativeLayout.getLineCount() != 1
+                || CapsuleMarqueeContent.captionSwitching(label, capsule)) {
+            var retained = retainedStrip(capsule, payload, ongoingKey);
+            if (retained != null) return retained;
             return leaveFullWidth(capsule, "caption is not a ready single line");
+        }
         var bounds = bodyBounds(capsule);
         if (bounds.isEmpty()) return leaveFullWidth(capsule, "body has no bounds");
         var original = CapsuleMarqueeContent.visibleTextBounds(label, capsule, bounds);
         ImageView icon = content.icon;
         if (original.isEmpty() || icon != null && (icon.getWidth() <= 0 || icon.getHeight() <= 0
-                || icon.getHeight() > bounds.height())) return leaveFullWidth(capsule, "caption or icon has no usable bounds");
+                || icon.getHeight() > bounds.height())) {
+            var retained = retainedStrip(capsule, payload, ongoingKey);
+            if (retained != null) return retained;
+            return leaveFullWidth(capsule, "caption or icon has no usable bounds");
+        }
         Line line = lines.computeIfAbsent(label, key -> new Line(key));
         line.update(label.getText(), label);
         if (!line.overflows(original.width()) || line.layout.getHeight() > bounds.height())
             return leaveFullWidth(capsule, "caption does not need scrolling or does not fit the body height");
 
+        var strip = strip(capsule, bounds, label, icon, line);
+        if (strip == null) return leaveFullWidth(capsule, "body is too narrow");
+        if (ongoingKey == null) ongoingStrips.remove(capsule);
+        else {
+            var saved = ongoingStrips.get(capsule);
+            if (saved == null || !saved.key().equals(ongoingKey) || saved.payload().get() != payload
+                    || saved.label().get() != label || saved.icon().get() != icon)
+                ongoingStrips.put(capsule, new Strip(ongoingKey, new WeakReference<>(payload),
+                        new WeakReference<>(label), new WeakReference<>(icon), icon != null, line));
+        }
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            decision(capsule, (converted ? "notification strip" : "native strip")
+                    + (line.rtl ? ", RTL" : ", LTR"));
+        }
+        return strip;
+    }
+
+    private Consumer<Canvas> retainedStrip(ViewGroup capsule, View payload, String ongoingKey) {
+        Strip saved = ongoingKey == null ? null : ongoingStrips.get(capsule);
+        if (saved == null || !saved.key().equals(ongoingKey) || saved.payload().get() != payload) return null;
+        TextView label = saved.label().get();
+        ImageView icon = saved.icon().get();
+        if (label == null || saved.hadIcon() && (icon == null || icon.getDrawable() == null
+                || icon.getWidth() <= 0 || capsuleOf(icon) != capsule)) return null;
+        RectF bounds = bodyBounds(capsule);
+        if (bounds.isEmpty() || saved.line().layout == null || saved.line().layout.getHeight() > bounds.height()
+                || icon != null && icon.getHeight() > bounds.height()) return null;
+        // Title switchers temporarily draw two captions. Keep the same strip and icon
+        // until the replacement is laid out instead of flashing back to the native icon slot.
+        return strip(capsule, bounds, label, icon, saved.line());
+    }
+
+    private Consumer<Canvas> strip(ViewGroup capsule, RectF bounds, TextView label, ImageView icon, Line line) {
         bounds.offset(capsule.getScrollX(), capsule.getScrollY());
         var viewport = new RectF(bounds);
         float density = capsule.getResources().getDisplayMetrics().density;
         viewport.inset(Math.min(5 * density, bounds.width() / 6f), 0);
         if (options.mode() == CapsuleMarqueeOptions.Mode.FIXED_ICON && icon != null
-                && viewport.width() <= icon.getWidth() + 4 * density) return leaveFullWidth(capsule, "body is too narrow");
+                && viewport.width() <= icon.getWidth() + 4 * density) return null;
         float baseline = bounds.centerY() - line.layout.getHeight() / 2f + line.layout.getLineBaseline(0);
         Line previous = fullWidthLines.put(capsule, line);
         if (previous != null && previous != line) previous.stop();
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            decision(capsule, (converted ? "notification strip" : "native strip")
-                    + (line.rtl ? ", RTL" : ", LTR"));
-        }
         return canvas -> paint(canvas, line, label, icon, capsule, viewport, baseline, bounds);
     }
 
@@ -255,6 +322,7 @@ final class NativeCapsuleMarquee {
     }
 
     private Consumer<Canvas> leaveFullWidth(ViewGroup capsule) {
+        ongoingStrips.remove(capsule);
         Line previous = fullWidthLines.remove(capsule);
         if (previous != null && previous.paintHost.get() == capsule) previous.cancelRedraw();
         return null;
@@ -425,12 +493,17 @@ final class NativeCapsuleMarquee {
 
     void hidden(View capsule) {
         if (capsule instanceof ViewGroup group) {
+            invalidateOutput(fullWidthLines.get(group));
             fullWidthCandidates.remove(group);
             leaveFullWidth(group);
         }
         lines.entrySet().removeIf(entry -> {
             if (capsuleOf(entry.getKey()) != capsule) return false;
-            entry.getValue().stop();
+            Line line = entry.getValue();
+            View host = line.paintHost.get();
+            line.stop();
+            invalidateOutput(line);
+            if (host != null) host.invalidate();
             entry.getKey().invalidate();
             return true;
         });
@@ -444,6 +517,7 @@ final class NativeCapsuleMarquee {
     private void clear() {
         for (ViewGroup capsule : fullWidthLines.keySet()) capsule.invalidate();
         fullWidthLines.clear();
+        ongoingStrips.clear();
         fullWidthCandidates.clear();
         lastDecisions.clear();
         lines.forEach((view, line) -> {
@@ -524,7 +598,9 @@ final class NativeCapsuleMarquee {
             TextView labelView = view.get();
             View host = paintHost.get();
             View target = output.get();
-            if (labelView == null || host == null || !visible(labelView, target) || !visible(host, target)) {
+            if (host == null || !visible(host, target)
+                    || !(host instanceof ViewGroup group && fullWidthLines.get(group) == this)
+                    && (labelView == null || !visible(labelView, target))) {
                 started = -1;
                 return;
             }

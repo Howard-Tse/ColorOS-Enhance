@@ -171,7 +171,9 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                     containerColor = SettingsColors.surface,
                     topBar = {
                         SettingsToolbar(if (root && rootTab == 0) "ColorOS 增强" else if (root) rootTabs[rootTab].first else title,
-                            onBack = if (root) null else activity::finish) {
+                            onBack = if (root) null else activity::finish,
+                            contentGutter = if (route == "icons_order" || route == "cloud_notification_apps")
+                                SettingsAppListGutter else SettingsPageGutter) {
                             if (!root) SettingsRestartMenu(route, !restarting) { action ->
                                 modal = SettingsModal.Confirm(action.menuTitle(), action.confirmation()) {
                                     restartRequested = app.restart(action)
@@ -184,7 +186,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                             SettingsBottomBar(rootTab, navigationLabels, floating = false) { tab = it }
                         }
                     },
-                    contentWindowInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                    contentWindowInsets = settingsPageSideInsets()
                 ) { padding ->
                     val modifier = Modifier.fillMaxSize().padding(padding)
                     if (root) {
@@ -524,7 +526,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
     }
     val listState = rememberLazyListState()
     val coroutine = rememberCoroutineScope()
-    LazyColumn(modifier, state = listState, contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier, state = listState, contentPadding = PaddingValues(SettingsPageGutter, 8.dp, SettingsPageGutter, 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (page.route() == page.group() && !navigationPage) item("master") {
             FeatureMaster(catalog, state, controller, onStatus)
         }
@@ -606,7 +608,10 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                         key(section) {
                             if (pageSections.size > 1) SectionHeading(section)
                             FeatureSection(page, items, page.route() == "cloud_media" && tab == 1 && section == "媒体实时律动参数",
-                                state, controller, onModal, onStatus)
+                                state, controller, onModal, onStatus,
+                                if (navigationPage && section == SettingsCatalog.NAVIGATION_LAYOUT_SECTION) {
+                                    { dev.howard.colorosenhance.settings.SettingsRoutes.openNavigationInsetRules(activity) }
+                                } else null)
                         }
                     }
                     if (page.route() == "cloud_notifications")
@@ -647,9 +652,14 @@ private fun FeatureMaster(group: SettingsCatalog.Group, state: SettingsCoordinat
 @Composable
 private fun FeatureSection(page: SettingsLayout.Page, items: List<SettingsCatalog.Item>, showBands: Boolean,
                            state: SettingsCoordinator.State, controller: SettingsUiController,
-                           onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit) {
+                           onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit,
+                           openInsetRules: (() -> Unit)? = null) {
     Card(Modifier.fillMaxWidth()) {
         items.forEach { item -> key(item.key()) { SettingItem(page.group(), item, state, controller, onModal, onStatus) } }
+        if (openInsetRules != null) {
+            BasicComponent("按应用与页面设置留白", SettingsCatalog.NAVIGATION_INSET_RULES_HELP,
+                onClick = openInsetRules)
+        }
         if (page.route() == NavigationFollowModule.GROUP && items.any { it.key() == NavigationAppearance.ENABLED } &&
             state.values()[NavigationAppearance.ENABLED] == true) {
             for (option in NavigationAppearance.COLORS) {
@@ -916,7 +926,8 @@ private fun NavigationRow(title: String, summary: String?, action: () -> Unit, i
         })
 }
 
-@Composable private fun rootPadding() = PaddingValues(20.dp, 8.dp, 20.dp, if (LocalFloatingSettingsBar.current) 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 24.dp)
+@Composable private fun rootPadding() = PaddingValues(SettingsPageGutter, 8.dp, SettingsPageGutter,
+    if (LocalFloatingSettingsBar.current) 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 24.dp)
 @Composable private fun Modifier.verticalScrollCompat() = this.then(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
 private fun alignNumber(item: SettingsCatalog.Item, value: Int) = (item.min() + ((value - item.min()) / item.step().toFloat()).roundToInt() * item.step()).coerceIn(item.min(), item.max())
 private fun formatDecimal(value: Int, divisor: Int) = BigDecimal.valueOf(value.toLong()).divide(BigDecimal.valueOf(divisor.toLong())).stripTrailingZeros().toPlainString()

@@ -5,12 +5,17 @@ import java.lang.reflect.Method;
 
 /** Window-state ownership contract shared by the legacy controller and per-display repository. */
 final class NativeWindowState {
+    interface InitialDisableFlags {
+        void accept(int display, int first, int second);
+    }
+
     private final Object source, events;
     private final Field display, legacyState;
     private final Class<?> callback;
     private final Method add, remove, getFlow, getValue;
     private Object listener;
     private int current = -1;
+    private boolean registering;
 
     private NativeWindowState(Object source, Object events, Field display, Field legacyState,
             Class<?> callback, Method add, Method remove, Method getFlow, Method getValue) {
@@ -44,13 +49,20 @@ final class NativeWindowState {
                 Reflect.method(controller, "addListener", void.class, listener),
                 Reflect.method(controller, "removeListener", void.class, listener), null, null);
     }
-    void start(int expectedDisplay, Runnable signal) {
+    void start(int expectedDisplay, Runnable signal, InitialDisableFlags initialDisableFlags) {
         if ((int) Reflect.get(display, source) != expectedDisplay)
             throw new IllegalStateException("Mismatched state display");
         if (listener != null) return;
         if (legacyState == null) current = decode(Reflect.call(getValue, Reflect.call(getFlow, source)));
         listener = Reflect.listener(callback, (method, args) -> {
             if (legacyState == null) {
+                if (registering && method.getName().equals("disable") && args.length == 4
+                        && args[0] instanceof Integer displayId && displayId == expectedDisplay
+                        && args[1] instanceof Integer first && args[2] instanceof Integer second
+                        && args[3] instanceof Boolean) {
+                    initialDisableFlags.accept(displayId, first, second);
+                    return;
+                }
                 if (!method.getName().equals("setWindowState") || (int) args[0] != expectedDisplay
                         || (int) args[1] != 1) return;
                 current = decode(args[2]);
@@ -59,7 +71,14 @@ final class NativeWindowState {
         });
         // CommandQueue is the repository's own source. Subscribe on the host's main thread;
         // no coroutine internals, global StateFlow hooks or delayed state polling are needed.
-        Reflect.call(add, events, listener);
+        // CommandQueue replays the current disable flags during registration. Once
+        // registered, the visibility probe continues to observe raw requests.
+        registering = legacyState == null;
+        try {
+            Reflect.call(add, events, listener);
+        } finally {
+            registering = false;
+        }
     }
     int value() { return legacyState == null ? current : decode(Reflect.get(legacyState, source)); }
     void close() {

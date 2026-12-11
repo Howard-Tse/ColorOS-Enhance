@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.navigation.NavigationInsetRules;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
@@ -17,9 +18,29 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.*;
+import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void applicationInsetRulesHaveTheirOwnBackupScope() {
+        String pkg = "com.example.reader";
+        var rule = new NavigationInsetRules.Rule(pkg + ":id/bottom_bar", 12);
+        var configured = new NavigationInsetRules(Map.of(pkg,
+                new NavigationInsetRules.Profile(0, List.of(rule)).withActivity(pkg + ".ReaderActivity", 8)));
+        var snapshot = Map.of("navigation", Map.of(NavigationInsetRules.KEY, configured.encode()));
+        var insetFile = SettingsBackup.encode(snapshot, Set.of(SettingsBackup.NAVIGATION_INSET_APPS), List.of());
+        var plan = SettingsBackup.decode(insetFile);
+        assertTrue(plan.issues().isEmpty());
+        assertEquals(Set.of(NavigationInsetRules.KEY), plan.groups().get("navigation").keySet());
+        assertEquals(configured, NavigationInsetRules.from(plan.groups().get("navigation").get(NavigationInsetRules.KEY)));
+        assertFalse(SettingsBackup.decode(insetFile, SKIP, REPLACE).groups().containsKey("navigation"));
+
+        var global = SettingsBackup.decode(SettingsBackup.encode(snapshot, Set.of("navigation"), List.of()));
+        assertFalse(global.groups().get("navigation").containsKey(NavigationInsetRules.KEY));
+        var all = SettingsBackup.encode(snapshot, Set.of("navigation", SettingsBackup.NAVIGATION_INSET_APPS), List.of());
+        assertEquals(global.groups(), SettingsBackup.decode(all, SKIP, REPLACE).groups());
+    }
+
     @Test public void roundTripKeepsDefaultsAndCurrentSettingsWithoutPrivateState() {
         var raw = Map.of("cloud", Map.of("enabled", true, NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND, true),
                 "sim", Map.of("enabled", true, "pin", "fake-placeholder"),
@@ -63,6 +84,9 @@ public class SettingsBackupTest {
         assertTrue(plan.issues().isEmpty());
         assertEquals(true, plan.groups().get("navigation").get(moved));
         assertEquals(2, plan.groups().get(SettingsBackup.UI).get(SettingsPresentation.NAVIGATION_STYLE));
+        var selected = SettingsBackup.decode(file(1, 42, old), Set.of("navigation"), SKIP, SKIP);
+        assertEquals(Map.of("navigation", Map.of(moved, true)), selected.groups());
+        assertTrue(SettingsBackup.decode(file(1, 42, old), Set.of("control_center"), SKIP, SKIP).groups().isEmpty());
 
         old.put("navigation", new JSONObject().put(moved, false));
         assertEquals(false, SettingsBackup.decode(file(1, 42, old)).groups().get("navigation").get(moved));
@@ -101,6 +125,150 @@ public class SettingsBackupTest {
         var restoredGlobal = NotificationCloudRules.from(globalOnly);
         assertEquals(Set.of("target.app"), restoredGlobal.allowed());
         assertFalse(restoredGlobal.keepAlerts());
+    }
+
+    @Test public void skippingNotificationAppsKeepsCurrentRulesAndRestoresGlobalSettings() throws Exception {
+        var target = NotificationCloudRules.DEFAULT
+                .with("allowed", new org.json.JSONArray().put("target.app"))
+                .with("denied", new org.json.JSONArray().put("denied.app"))
+                .with("appFloating", new JSONObject().put("target.app", "ON"))
+                .with("overrides", new JSONObject().put("target.app/chat", "EXPAND"))
+                .with("clones", new JSONObject().put("100:target.app", new JSONObject().put("inherit", false).put("allowed", true)))
+                .with("appCapsule", new JSONObject().put("target.app", new JSONObject().put("capsuleIcon", "APP")));
+        var incoming = NotificationCloudRules.DEFAULT.with("allowed", new org.json.JSONArray().put("source.app"))
+                .with("keepAlerts", false);
+        var snapshot = Map.of("cloud", Map.of(NotificationCloudRules.KEY, incoming.encode(), "enabled", true));
+        var file = SettingsBackup.encode(snapshot, Set.of("cloud", SettingsBackup.NOTIFICATION_APPS), List.of());
+        var plan = SettingsBackup.decode(file, REPLACE, SKIP);
+        assertTrue(plan.issues().isEmpty());
+        var changes = new LinkedHashMap<>(plan.groups().get("cloud"));
+        assertEquals(true, changes.get("enabled"));
+        SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, target.encode()), changes, new ArrayList<>());
+        assertEquals(target.with("keepAlerts", false), NotificationCloudRules.from(changes));
+
+        var included = new LinkedHashMap<>(SettingsBackup.decode(file).groups().get("cloud"));
+        SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, target.encode()), included, new ArrayList<>());
+        assertEquals(incoming, NotificationCloudRules.from(included));
+    }
+
+    @Test public void skippingNotificationAppsWorksForAppOnlyFilesAndLegacyResets() throws Exception {
+        var snapshot = Map.of("cloud", Map.of(NotificationCloudRules.KEY, NotificationCloudRules.DEFAULT.encode()));
+        var appsOnly = SettingsBackup.encode(snapshot, Set.of(SettingsBackup.NOTIFICATION_APPS), List.of());
+        assertTrue(SettingsBackup.decode(appsOnly, REPLACE, SKIP).groups().isEmpty());
+
+        var invalidApp = new JSONObject().put("schema", 1).put("keepAlerts", false)
+                .put("overrides", new JSONObject().put("source.app", "FUTURE_MODE"));
+        var root = new JSONObject().put("cloud", new JSONObject().put(NotificationCloudRules.KEY, invalidApp.toString()));
+        var globals = SettingsBackup.decode(file(1, 90, root), REPLACE, SKIP);
+        assertTrue(globals.issues().isEmpty());
+        assertFalse(new JSONObject((String) globals.groups().get("cloud").get(NotificationCloudRules.KEY)).getBoolean("keepAlerts"));
+
+        var reset = new JSONObject().put("cloud", new JSONObject().put(NotificationCloudRules.KEY, JSONObject.NULL));
+        var restored = new LinkedHashMap<>(SettingsBackup.decode(file(1, 90, reset), REPLACE, SKIP).groups().get("cloud"));
+        var target = NotificationCloudRules.DEFAULT.with("allowed", new org.json.JSONArray().put("target.app"));
+        SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, target.with("keepAlerts", false).encode()),
+                restored, new ArrayList<>());
+        assertEquals(target, NotificationCloudRules.from(restored));
+    }
+
+    @Test public void mergesInsetRulesBySettingAndKeepsDistinctApplicationsAndPages() {
+        String app = "com.example.reader";
+        String home = app + ".Home", savedPage = app + ".Local", importedPage = app + ".Imported";
+        var saved = new NavigationInsetRules(Map.of("saved.app", new NavigationInsetRules.Profile(7, List.of()),
+                app, new NavigationInsetRules.Profile(8, List.of(new NavigationInsetRules.Rule("bottom", 6)))
+                        .withDefaultFooterFill(true).withActivity(home, 9, true).withActivity(savedPage, 12)));
+        var incoming = new NavigationInsetRules(Map.of("incoming.app", new NavigationInsetRules.Profile(0, List.of()),
+                app, new NavigationInsetRules.Profile(NavigationInsetRules.INHERIT, List.of(new NavigationInsetRules.Rule("bottom", 0)))
+                        .withActivity(home, 0, false).withActivity(importedPage, 4)));
+        var snapshot = Map.of("navigation", Map.of(NavigationInsetRules.KEY, incoming.encode()));
+        var file = SettingsBackup.encode(snapshot, Set.of(SettingsBackup.NAVIGATION_INSET_APPS), List.of());
+
+        for (var mode : List.of(MERGE_LOCAL, MERGE_FILE)) {
+            var plan = SettingsBackup.decode(file, mode, SKIP);
+            var changes = new LinkedHashMap<>(plan.groups().get("navigation"));
+            var issues = new ArrayList<SettingsBackup.Issue>();
+            SettingsBackup.reconcile("navigation", Map.of(NavigationInsetRules.KEY, saved.encode()), changes, issues,
+                    plan.navigationMode());
+            assertTrue(issues.isEmpty());
+            var merged = NavigationInsetRules.from(changes.get(NavigationInsetRules.KEY));
+            assertEquals(Set.of(app, "saved.app", "incoming.app"), merged.apps().keySet());
+            var profile = merged.apps().get(app);
+            boolean localWins = mode == MERGE_LOCAL;
+            assertEquals(localWins ? 8 : NavigationInsetRules.INHERIT, profile.dp());
+            assertEquals(localWins, profile.defaultFooterFill());
+            assertEquals(Map.of(home, localWins ? 9 : 0, savedPage, 12, importedPage, 4), profile.activities());
+            assertEquals(Map.of(home, localWins), profile.footerOverrides());
+            assertEquals(List.of(new NavigationInsetRules.Rule("bottom", localWins ? 6 : 0)), profile.rules());
+        }
+    }
+
+    @Test public void mergesNotificationListsAndNestedRulesWithTheSelectedPriority() throws Exception {
+        String app = "com.example.reader";
+        var saved = NotificationCloudRules.DEFAULT
+                .with("allowed", new org.json.JSONArray(List.of(app, "saved.app")))
+                .with("overrides", new JSONObject().put(app + "/same", "CAPSULE").put(app + "/saved", "NATIVE"))
+                .with("appCapsule", new JSONObject().put(app, new JSONObject().put("capsuleIcon", "APP")))
+                .with("clones", new JSONObject().put("100:" + app,
+                        new JSONObject().put("inherit", false).put("channels", new JSONObject().put("saved", "EXPAND"))));
+        var incoming = NotificationCloudRules.DEFAULT
+                .with("denied", new org.json.JSONArray(List.of(app, "incoming.app")))
+                .with("overrides", new JSONObject().put(app + "/same", "EXPAND").put(app + "/incoming", "CAPSULE"))
+                .with("appCapsule", new JSONObject().put(app, new JSONObject().put("capsuleIcon", "LARGE").put("capsuleText", "APP")))
+                .with("clones", new JSONObject().put("100:" + app,
+                        new JSONObject().put("inherit", true).put("channels", new JSONObject().put("incoming", "CAPSULE"))))
+                .with("keepAlerts", false);
+        var snapshot = Map.of("cloud", Map.of(NotificationCloudRules.KEY, incoming.encode()));
+        var file = SettingsBackup.encode(snapshot, Set.of("cloud", SettingsBackup.NOTIFICATION_APPS), List.of());
+
+        for (var mode : List.of(MERGE_LOCAL, MERGE_FILE)) {
+            var plan = SettingsBackup.decode(file, SKIP, mode);
+            var changes = new LinkedHashMap<>(plan.groups().get("cloud"));
+            var issues = new ArrayList<SettingsBackup.Issue>();
+            SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, saved.encode()), changes, issues,
+                    plan.notificationMode());
+            assertTrue(issues.isEmpty());
+            var merged = NotificationCloudRules.from(changes);
+            boolean localWins = mode == MERGE_LOCAL;
+            assertEquals(localWins ? Set.of(app, "saved.app") : Set.of("saved.app"), merged.allowed());
+            assertEquals(localWins ? Set.of("incoming.app") : Set.of(app, "incoming.app"), merged.denied());
+            assertEquals(Map.of(app + "/same", localWins ? NotificationCloudRules.Mode.CAPSULE : NotificationCloudRules.Mode.EXPAND,
+                    app + "/saved", NotificationCloudRules.Mode.NATIVE, app + "/incoming", NotificationCloudRules.Mode.CAPSULE),
+                    merged.overrides());
+            assertEquals(new NotificationCloudRules.CapsuleAppearance(localWins ? NotificationCloudRules.CapsuleIcon.APP
+                    : NotificationCloudRules.CapsuleIcon.LARGE, NotificationCloudRules.CapsuleText.APP), merged.appCapsule().get(app));
+            assertEquals(!localWins, merged.cloneRule(app, 100).inherit());
+            assertEquals(Map.of("saved", NotificationCloudRules.Mode.EXPAND, "incoming", NotificationCloudRules.Mode.CAPSULE),
+                    merged.cloneRule(app, 100).app().channels());
+            assertFalse(merged.keepAlerts());
+        }
+    }
+
+    @Test public void ordinaryImportScopesAndPerAppStrategiesAreIndependent() throws Exception {
+        var incoming = NotificationCloudRules.DEFAULT.with("allowed", new org.json.JSONArray().put("incoming.app"))
+                .with("keepAlerts", false);
+        var insets = new NavigationInsetRules(Map.of("incoming.app", new NavigationInsetRules.Profile(0, List.of())));
+        var snapshot = Map.of("cloud", Map.of("enabled", true, NotificationCloudRules.KEY, incoming.encode()),
+                "navigation", Map.of("enabled", true, NavigationInsetRules.KEY, insets.encode()));
+        var file = SettingsBackup.encode(snapshot,
+                Set.of("cloud", "navigation", SettingsBackup.NOTIFICATION_APPS, SettingsBackup.NAVIGATION_INSET_APPS), List.of());
+
+        var appsOnly = SettingsBackup.decode(file, Set.of(), REPLACE, REPLACE);
+        assertTrue(appsOnly.issues().isEmpty());
+        assertEquals(Map.of(NavigationInsetRules.KEY, insets.encode()), appsOnly.groups().get("navigation"));
+        var appChanges = new LinkedHashMap<>(appsOnly.groups().get("cloud"));
+        assertEquals(Set.of(NotificationCloudRules.KEY), appChanges.keySet());
+        SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, NotificationCloudRules.DEFAULT.encode()),
+                appChanges, new ArrayList<>(), appsOnly.notificationMode());
+        assertEquals(incoming.with("keepAlerts", true), NotificationCloudRules.from(appChanges));
+
+        var cloudOnly = SettingsBackup.decode(file, Set.of("cloud"), SKIP, SKIP);
+        assertEquals(Set.of("cloud"), cloudOnly.groups().keySet());
+        assertEquals(true, cloudOnly.groups().get("cloud").get("enabled"));
+        var globalChanges = new LinkedHashMap<>(cloudOnly.groups().get("cloud"));
+        var saved = NotificationCloudRules.DEFAULT.with("allowed", new org.json.JSONArray().put("saved.app"));
+        SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, saved.encode()),
+                globalChanges, new ArrayList<>(), cloudOnly.notificationMode());
+        assertEquals(saved.with("keepAlerts", false), NotificationCloudRules.from(globalChanges));
     }
 
     @Test public void aRestorePreservesUnspecifiedValuesAndRejectsInvalidTransitionPairs() {

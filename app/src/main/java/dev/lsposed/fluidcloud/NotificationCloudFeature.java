@@ -416,6 +416,7 @@ final class NotificationCloudFeature {
     boolean capsuleMarquee() { return capsuleMarquee; }
     int capsuleWidthLimit(View view) { return nativeCloud == null ? Integer.MAX_VALUE : nativeCloud.capsuleWidthLimit(view); }
     boolean isConvertedCapsule(View view) { return nativeCloud != null && nativeCloud.isConvertedCapsule(view); }
+    String ongoingCapsuleKey(View view) { return nativeCloud == null ? null : nativeCloud.ongoingCapsuleKey(view); }
     private void refresh() {
         KeyguardManager keyguard = context == null ? null : context.getSystemService(KeyguardManager.class);
         unlockedSnapshot = !screenBlocked && keyguard != null && !keyguard.isKeyguardLocked();
