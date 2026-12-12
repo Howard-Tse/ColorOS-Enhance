@@ -45,9 +45,20 @@ public class SettingsUiControllerTest {
         var f = new Fixture();
         String key = com.howard.batterypercentweight.PreferenceKeys.HIDE_INSIDE_TEXT;
         assertFalse(item("battery", key).checked(f.ui.state("battery").values()));
+        assertFalse(SettingsCatalog.controlEnabled("battery", key, f.ui.state("battery").values()));
+        assertEquals("invalid", f.ui.toggle("battery", key, true));
+        assertEquals("invalid", f.ui.put("battery", key, true, f.ui.state("battery").revision()));
+        assertEquals(0, f.store("battery").writes);
         assertEquals("ok", f.ui.toggle("battery", "enabled", true));
+        assertTrue(SettingsCatalog.controlEnabled("battery", key, f.ui.state("battery").values()));
         assertEquals("ok", f.ui.toggle("battery", key, true));
         assertEquals(true, f.ui.state("battery").values().get(key));
+        assertEquals("ok", f.ui.toggle("battery", "enabled", false));
+        assertFalse(SettingsCatalog.controlEnabled("battery", key, f.ui.state("battery").values()));
+        assertEquals("invalid", f.ui.toggle("battery", key, false));
+        assertTrue(item("battery", key).checked(f.ui.state("battery").values()));
+        assertEquals("ok", f.ui.toggle("battery", "enabled", true));
+        assertTrue(item("battery", key).checked(f.ui.state("battery").values()));
         assertEquals("ok", f.ui.toggle("battery", key, false));
         assertEquals(false, f.ui.state("battery").values().get(key));
     }
@@ -121,6 +132,24 @@ public class SettingsUiControllerTest {
         assertEquals(true,f.ui.state("icons").values().get("shade_only.vendor.slot"));
         assertEquals("invalid",f.ui.toggle("icons","shade_only.",true));
         assertEquals(2,f.store("icons").writes);
+    }
+    @Test public void presetsAndIndividualVisibilityChangesKeepOtherIconSettings() {
+        var f=new Fixture();
+        assertEquals("ok",f.ui.toggle("icons","enabled",true));
+        assertEquals("ok",f.ui.toggle("icons","shade_only.clock",true));
+        assertEquals("ok",f.ui.toggle("icons","shade_only.battery",true));
+        assertEquals("ok",f.ui.applyIconPreset(f.ui.state("icons").revision()));
+        var applied=f.ui.state("icons");
+        assertEquals(true,applied.values().get("shade_only.clock"));
+        assertEquals(true,applied.values().get("shade_only.battery"));
+        var styles=dev.howard.colorosenhance.icons.IconStyles.from(applied.values());
+        assertEquals("ok",f.ui.toggle("icons","shade_only.battery",false));
+        var updated=f.ui.state("icons");
+        assertEquals(styles,dev.howard.colorosenhance.icons.IconStyles.from(updated.values()));
+        assertEquals("ok",f.ui.put("icons",dev.howard.colorosenhance.icons.IconStyles.KEY,
+                styles.preset(false).encode(),updated.revision()));
+        assertEquals(true,f.ui.state("icons").values().get("shade_only.clock"));
+        assertEquals(false,f.ui.state("icons").values().get("shade_only.battery"));
     }
     @Test public void bluetoothRuleRequiresEnabledIconsButOrderCanBePreparedBeforeEnabling(){
         var f=new Fixture();long revision=f.ui.state("icons").revision();

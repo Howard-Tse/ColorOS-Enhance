@@ -8,9 +8,11 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.compose.runtime.snapshots.Snapshot;
+import dev.howard.colorosenhance.ComposeTeardownRule;
 import dev.howard.colorosenhance.SettingsPresentation;
 import java.time.Duration;
 import java.util.List;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -23,6 +25,8 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, application = Application.class)
 public class EmbeddedSettingsContentTest {
+    @Rule public final ComposeTeardownRule composeTeardown = new ComposeTeardownRule();
+
     @Test public void miuixPinEditorInheritsSecureWindowAndReleasesItOnDismissal() {
         try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
             var activity = controller.get();

@@ -1,6 +1,8 @@
 package dev.howard.colorosenhance;
 
 import android.content.Context;
+import dev.howard.colorosenhance.icons.IconStyleCatalog;
+import dev.howard.colorosenhance.icons.StatusIconConfig;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import java.text.Normalizer;
@@ -13,11 +15,20 @@ import java.util.Objects;
 
 /** Searches presentation metadata only; never reads configured values, credentials or controller state. */
 public final class SettingsSearch {
-    public record Result(String route,String title,String summary,int tab) {
+    public record Result(String route,String title,String summary,int tab,String iconSlot) {
+        public Result(String route,String title,String summary,int tab) { this(route,title,summary,tab,null); }
         public Result(String route,String title,String summary) { this(route,title,summary,0); }
     }
     private record ItemKey(String group,String key) { }
     private static final List<Result> ACTIONS=List.of(
+            new Result("icons_styles","仅下拉后显示","图标样式与网络整合 · 集中选择时钟、电池与系统图标",IconStyleCatalog.SHADE_TAB),
+            new Result("icons_styles","网络文字高级设置","图标样式与网络整合 · 5GA、字重、字号、字宽、字距、后缀大小与垂直偏移",1),
+            new Result("icons_styles","网络与电池间距","图标样式与网络整合 · 组合预览、信号、Wi-Fi、网络类型",2),
+            new Result("icons_styles","蓝牙图标","图标样式与网络整合 · 自动切换耳机图标、头戴式、AirPods、显示连接箭头、配件电量和文件传输",3),
+            new Result("icons_styles","Wi-Fi 网络异常提示","图标样式与网络整合 · WiFi 已连接但互联网不可用、需要登录、感叹号、隐藏 Wi-Fi 版本号和数据箭头",4),
+            new Result("icons_styles","单卡信号","图标样式与网络整合 · 隐藏原厂网络类型、移动数据箭头",5),
+            new Result("icons_styles","双卡堆叠信号","图标样式与网络整合 · iOS 27 双卡堆叠、移动网络角标",6),
+            new Result("battery","iOS 27 电池内显数字","图标样式与网络整合 · 电量、充电和省电样式"),
             new Result("icons","蓝牙显示规则","状态栏图标 · 选择蓝牙仅连接、耳机或有电量设备时显示的规则"),
             new Result("installer","选择安装器","安装器替换 · 选择已安装且能处理 APK 的应用，也可恢复跟随系统"),
             new Result("cloud_media", SettingsCatalog.WAVE_BANDS_TITLE, "媒体实时律动 · 按柱数配置频率分界和恢复默认频率", 1),
@@ -56,7 +67,12 @@ public final class SettingsSearch {
                 if(!page.route().equals(page.group()))location.add(page.title());
                 location.add(item.section());
                 String summary=String.join(" · ",location)+"\n"+Objects.toString(item.description(),"");
-                addMatch(results,new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item)),needle);
+                if (page.route().equals("icons_styles") && item.key().startsWith(StatusIconConfig.PREFIX)) {
+                    String slot = item.key().substring(StatusIconConfig.PREFIX.length());
+                    // Clock has visibility settings but no replaceable artwork.
+                    addMatch(results,new Result(page.route(),item.title(),summary,IconStyleCatalog.SHADE_TAB,
+                            slot.equals("clock") ? null : slot),needle);
+                } else addMatch(results,new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item)),needle);
             }
         }
         for (var option : dev.howard.colorosenhance.notifications.NotificationSettingsOptions.ALL)
@@ -86,7 +102,10 @@ public final class SettingsSearch {
     }
     private static void addMatch(List<Result> results,Result candidate,String needle){
         boolean previousBandTitle = SettingsCatalog.WAVE_BANDS_TITLE.equals(candidate.title()) && "六频段设置".contains(needle);
-        if(previousBandTitle || normalize(candidate.title()+" "+candidate.summary()).contains(needle))results.add(candidate);
+        String text = normalize(candidate.title()+" "+candidate.summary());
+        boolean shadeAlias = candidate.title().equals("仅下拉后显示") && "图标仅下拉显示".contains(needle);
+        if (previousBandTitle || shadeAlias || text.contains(needle) || text.contains("ios27") && text.replace("ios27","ios").contains(needle))
+            results.add(candidate);
     }
     private static String normalize(String value){
         if(value==null)return "";

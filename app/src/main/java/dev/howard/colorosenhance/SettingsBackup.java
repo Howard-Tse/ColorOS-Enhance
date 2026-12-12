@@ -551,13 +551,16 @@ final class SettingsBackup {
             }
             switch (group.key()) {
                 case StatusIconConfig.GROUP -> keys.addAll(List.of("bluetooth_mode", "force_hd_home", "keyguard_follow",
-                        "order_enabled", IconOrder.KEY, StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT));
+                        "order_enabled", IconOrder.KEY, dev.howard.colorosenhance.icons.IconStyles.KEY,
+                        StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT));
                 case "cloud" -> {
                     keys.add(NotificationCloudRules.KEY);
                     for (int count = MediaWaveBands.MIN_COLUMNS; count <= MediaWaveBands.MAX_COLUMNS; count++)
                         keys.add(MediaWaveBands.keyFor(count));
                 }
                 case NAV -> {
+                    // Screen sharing consent must be given on this device.
+                    keys.remove(dev.howard.colorosenhance.navigation.NavigationLongPress.GOOGLE_SCREEN);
                     NavigationAppearance.COLORS.forEach(option -> keys.add(option.key()));
                     keys.add(dev.howard.colorosenhance.navigation.NavigationInsetRules.KEY);
                 }

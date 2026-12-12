@@ -16,6 +16,7 @@ final class NotificationShadePages {
         boolean historical() { return NotificationCloudHistory.historical(member()); }
         int number() { return members.size() - index; } // Newest first, like the old group preview.
         Page at(int position) { return new Page(members, members.size() - 1 - position, locked, anchor); }
+        Page firstPage() { return number() == 1 ? this : at(0); }
         Page step(int direction) {
             int next = index - direction;
             return Math.abs(direction) != 1 || next < 0 || next >= members.size()
@@ -67,7 +68,7 @@ final class NotificationShadePages {
     }
     void resetSelection() {
         selected.clear();
-        visible.replaceAll((key, page) -> page.number() == 1 ? page : page.at(0));
+        visible.replaceAll((key, page) -> page.firstPage());
     }
 
     void clear() { visible.clear(); selected.clear(); }

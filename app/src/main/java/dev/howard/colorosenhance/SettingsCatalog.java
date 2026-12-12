@@ -1,11 +1,13 @@
 package dev.howard.colorosenhance;
 
+import com.howard.batterypercentweight.PreferenceKeys;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.BackGestureAppearance;
 import dev.howard.colorosenhance.navigation.NavigationBottomInset;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.navigation.NativeNavigationOcrHold;
+import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
@@ -60,6 +62,7 @@ public final class SettingsCatalog {
         public boolean adjustable() { return valueKey != null; }
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
         public List<String> options() {
+            if (NavigationLongPress.ACTION.equals(key)) return NavigationLongPress.LABELS;
             if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
             if (CapsuleMarqueeOptions.MODE.equals(key)) return CapsuleMarqueeOptions.Mode.LABELS;
             if (NavigationBottomInset.GLOBAL_MODE.equals(key)) return List.of("自定义尺寸", "保持原厂");
@@ -78,9 +81,12 @@ public final class SettingsCatalog {
             return values.get(key) instanceof Boolean enabled ? enabled : defaultFlag;
         }
         public boolean visible(Map<String, ?> values) {
+            if (NavigationLongPress.GOOGLE_SCREEN.equals(key))
+                return NavigationLongPress.action(values) == NavigationLongPress.GOOGLE_SEARCH;
             if (key.startsWith("landscape_") && !key.equals("landscape_follow_portrait")
                     && Boolean.TRUE.equals(values.get("landscape_follow_portrait"))) return false;
             if (!BackGestureAppearance.visible(key, values)) return false;
+            if (CapsuleMarqueeOptions.notificationOption(key)) return CapsuleMarqueeOptions.showNotificationOption(key, values);
             if (NavigationBottomInset.SIZE.equals(key) && NavigationBottomInset.usesStockDefault(values)) return false;
             if (visibility == null) return true;
             if (CapsuleSize.ENABLED.equals(visibility.key()))
@@ -236,6 +242,13 @@ public final class SettingsCatalog {
                 "适用于单行文字和静态图标胶囊。复杂胶囊继续在原文字区域滚动。",
                 false, CapsuleMarqueeOptions.MODE, marquee.mode().ordinal(), 0, CapsuleMarqueeOptions.Mode.LABELS.size() - 1,
                 1, 1, "", marqueeVisible, null));
+        items.add(flag(marqueeSection, CapsuleMarqueeOptions.FOLLOW_ICON, "文字始终紧跟图标",
+                "通知转流体云时，放得下的短文字也紧跟图标显示，不滚动。"));
+        items.add(flag(marqueeSection, CapsuleMarqueeOptions.AVOID_CUTOUT, "滚动时避开摄像头",
+                "通知胶囊与屏幕挖孔重叠时，文字和随动图标在挖孔两侧连续显示。"));
+        items.add(marqueeNumber(marqueeSection, CapsuleMarqueeOptions.CUTOUT_WIDTH, "摄像头避让宽度",
+                "0 dp 跟随系统。手动设置时沿用系统挖孔中心，无法获取位置时按竖屏顶部居中处理。",
+                marquee.cutoutWidthDp(), 0, CapsuleMarqueeOptions.MAX_CUTOUT_DP, "dp"));
         items.add(new Item(marqueeSection, CapsuleMarqueeOptions.REVERSE, "反向滚动",
                 "开启后从文字末尾滚向开头，关闭时从开头滚向末尾。", marquee.reverse(),
                 null, 0, 0, 0, 1, 1, "", marqueeVisible, null));
@@ -337,6 +350,8 @@ public final class SettingsCatalog {
                 "实验性：仅处理通过安全检查且能够配对恢复的未知隐藏请求。",true);
     }
     public static boolean controlEnabled(String group,String key,Map<String,?> values) {
+        if (PreferenceKeys.GROUP.equals(group) && PreferenceKeys.HIDE_INSIDE_TEXT.equals(key))
+            return Boolean.TRUE.equals(values.get(PreferenceKeys.ENABLED));
         if ("icons".equals(group)) return Boolean.TRUE.equals(values.get("enabled"));
         if (NavigationFollowModule.GROUP.equals(group)) {
             if (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key) || NavigationFollowModule.OVERVIEW_IOS.equals(key))
@@ -365,6 +380,7 @@ public final class SettingsCatalog {
             };
         }
         if (CapsuleMarqueeOptions.ENABLED.equals(key)) return true;
+        if (CapsuleMarqueeOptions.notificationOption(key)) return CapsuleMarqueeOptions.showNotificationOption(key, values);
         if (key.startsWith("capsule_marquee_")) return Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
         if (CapsuleSize.WIDTH_PERCENT.equals(key) || CapsuleSize.HEIGHT_PERCENT.equals(key))
             return CapsuleSize.proportionsEnabled(values);
@@ -399,9 +415,9 @@ public final class SettingsCatalog {
                 new Visibility(keepKey,false),summary));
     }
     public static final List<Group> GROUPS = List.of(
-        new Group("battery", "状态栏电池", "隐藏或调整电池内显文字", List.of(
-            flag("内显文字",com.howard.batterypercentweight.PreferenceKeys.HIDE_INSIDE_TEXT,
-                "隐藏内显文字","只隐藏电池图标内部的电量数字。"),
+        new Group("battery", "状态栏电池", "打开图标样式中的电池、内显文字和位置设置", List.of(
+            flag("内显文字",PreferenceKeys.HIDE_INSIDE_TEXT,
+                "隐藏内显文字","隐藏所有电池样式的内显数字，保留电量和充电标记。"),
             value("内显文字","weight_enabled","修改字重","关闭后恢复系统字体字重。","weight",570,100,1000,10,1,""),
             value("内显文字","text_size_enabled","修改字号","仅修改电池内部百分比。","text_size_tenths_dp",100,60,140,1,10,"dp"),
             value("文字位置","horizontal_offset_enabled","水平偏移","基于系统原位置叠加，正值向右。","horizontal_offset_tenths_dp",0,-30,30,1,10,"dp"),
@@ -480,10 +496,15 @@ public final class SettingsCatalog {
                     new Item(NAVIGATION_OPACITY_SECTION, NavigationAppearance.OPACITY_ANIMATION, "不透明度渐变",
                             "在交互和静止状态之间平滑过渡。", true, null, 0, 0, 0, 1, 1, "",
                             new Visibility(NavigationAppearance.OPACITY_ENABLED, true), null),
-                    flag("小布识屏", NativeNavigationOcrHold.ENABLED, "自定义识屏长按时间",
-                            "开启系统设置中的小布识屏功能后，可调整长按触发时间。"),
-                    new Item("小布识屏", NativeNavigationOcrHold.DURATION, "长按触发时间",
-                            "从按下小横条到触发小布识屏的时间。", false, NativeNavigationOcrHold.DURATION,
+                    new Item("长按小横条", NavigationLongPress.ACTION, "长按操作",
+                            "小布识屏、即圈即搜、Android 默认数字助理或 Google 即圈即搜（独立）。", false, NavigationLongPress.ACTION,
+                            NavigationLongPress.STOCK, 0, NavigationLongPress.LABELS.size() - 1, 1, 1, "", null, null),
+                    flag("长按小横条", NavigationLongPress.GOOGLE_SCREEN, "允许长按时向 Google 提供屏幕内容",
+                            "仅在独立模式下长按时，由 Android 将当前画面和可见应用信息交给 Google。保留默认助理及其权限。首次使用需勾选系统框架和系统界面作用域，完整重启手机。"),
+                    flag("长按小横条", NativeNavigationOcrHold.ENABLED, "自定义长按时间",
+                            "长按操作和时长均需在系统设置中开启长按小横条唤醒小布识屏。"),
+                    new Item("长按小横条", NativeNavigationOcrHold.DURATION, "长按触发时间",
+                            "从按下小横条到触发所选操作的时间。", false, NativeNavigationOcrHold.DURATION,
                             NativeNavigationOcrHold.DEFAULT_MS, NativeNavigationOcrHold.MIN_MS,
                             NativeNavigationOcrHold.MAX_MS, NativeNavigationOcrHold.STEP_MS, 1, "毫秒",
                             new Visibility(NativeNavigationOcrHold.ENABLED, true), null),

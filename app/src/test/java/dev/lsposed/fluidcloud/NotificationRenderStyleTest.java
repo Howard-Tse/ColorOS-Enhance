@@ -178,6 +178,8 @@ public class NotificationRenderStyleTest {
         var smallIcon = badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.SMALL, -1);
         var small = ((BitmapDrawable) smallIcon.loadDrawable(context)).getBitmap();
         assertEquals(Color.RED, small.getPixel(small.getWidth() / 2, small.getHeight() / 2));
+        assertEquals(Color.TRANSPARENT, small.getPixel(0, 0));
+        assertEquals(Color.RED, bitmap.getPixel(0, 0));
 
         var large = new Notification.Builder(context, "test").setLargeIcon(icon).build();
         var picture = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 2,
@@ -185,11 +187,52 @@ public class NotificationRenderStyleTest {
         var plainIcon = badge.selectCapsuleIcon(picture, NotificationCloudRules.CapsuleIcon.LARGE, -1);
         var plain = ((BitmapDrawable) plainIcon.loadDrawable(context)).getBitmap();
         assertEquals(Color.RED, plain.getPixel(plain.getWidth() / 2, plain.getHeight() / 2));
+        assertEquals(Color.TRANSPARENT, plain.getPixel(0, 0));
         var markedIcon = badge.selectCapsuleIcon(picture, NotificationCloudRules.CapsuleIcon.LARGE, 12);
         var marked = ((BitmapDrawable) markedIcon.loadDrawable(context)).getBitmap();
         assertEquals(Color.RED, marked.getPixel(marked.getWidth() / 4, marked.getHeight() / 4));
         assertNotEquals(Color.RED, marked.getPixel(marked.getWidth() * 7 / 10, marked.getHeight() * 7 / 10));
         assertNull(large.extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON, Icon.class));
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void cloneBadgeRemainsOutsideTheCircleInStockAndMarqueeRendering() {
+        var context = RuntimeEnvironment.getApplication();
+        var badge = new NotificationCloneBadge(context);
+        var source = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888);
+        source.eraseColor(Color.RED);
+        var notification = new Notification.Builder(context, "test").setLargeIcon(Icon.createWithBitmap(source)).build();
+        var sbn = new StatusBarNotification(context.getPackageName(), context.getPackageName(), 7,
+                null, android.os.Process.myUid(), 0, 0, notification, android.os.Process.myUserHandle(), 0);
+        var markedIcon = badge.selectCapsuleIcon(sbn, NotificationCloudRules.CapsuleIcon.LARGE, 12);
+        var marked = ((BitmapDrawable) markedIcon.loadDrawable(context)).getBitmap();
+        int size = marked.getWidth();
+        assertEquals(Color.TRANSPARENT, marked.getPixel(0, 0));
+        assertEquals(Color.RED, marked.getPixel(size / 2, 2));
+        assertEquals(Color.RED, source.getPixel(0, 0));
+        var crop = new NotificationCapsuleIcon();
+        var capsule = new android.widget.FrameLayout(context);
+        var image = new android.widget.ImageView(context);
+        image.setImageBitmap(marked);
+        image.layout(0, 0, size, size);
+        crop.bind(capsule, image, false);
+        assertTrue(image.getClipToOutline());
+        crop.bind(capsule, image, true);
+        assertFalse(image.getClipToOutline());
+        var rendered = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        NativeCapsuleMarquee.drawIcon(new android.graphics.Canvas(rendered), image, 0, 0, new android.graphics.Path());
+        int outside = 0;
+        for (int y = size / 2; y < size; y++) for (int x = size / 2; x < size; x++) {
+            if (Math.hypot(x + .5 - size / 2., y + .5 - size / 2.) <= size / 2. + 1) continue;
+            if (Color.alpha(marked.getPixel(x, y)) == 0) continue;
+            assertEquals(marked.getPixel(x, y), rendered.getPixel(x, y));
+            outside++;
+        }
+        assertTrue("badge should extend past the circle", outside > 0);
+        crop.bind(capsule, image, false);
+        assertTrue(image.getClipToOutline());
+        crop.clear();
+        assertFalse(image.getClipToOutline());
     }
 
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)

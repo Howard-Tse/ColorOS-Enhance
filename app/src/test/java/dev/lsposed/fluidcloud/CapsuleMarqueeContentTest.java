@@ -32,6 +32,39 @@ import static org.junit.Assert.*;
 public class CapsuleMarqueeContentTest {
     private final Context context = RuntimeEnvironment.getApplication();
 
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void theSameCaptionCanFollowItsIconWithoutStartingAClockAndRemeasuresOnUpdate() {
+        TextView label = caption("OK");
+        var marquee = new NativeCapsuleMarquee(null, new android.os.Handler(context.getMainLooper()));
+        var line = marquee.new Line(label);
+        line.update(label.getText(), label);
+        assertFalse(line.prepare(80, false));
+        assertTrue(line.prepare(80, true));
+        assertTrue(line.textWidth > 0 && line.textWidth < 80);
+        assertFalse(line.prepare(80, false));
+        assertEquals(-1, line.scheduled);
+        var first = line.units(20, 1);
+        line.measured = true;
+        label.setText("Notification title updated while the capsule is visible");
+        line.update(label.getText(), label);
+        assertFalse(line.measured);
+        assertTrue(line.prepare(80, false));
+        assertTrue(line.textWidth > 80);
+        assertNotSame(first, line.units(20, 1));
+    }
+
+    @Test public void measurementUsesTheNarrowestCaptionWrapperBeforeLayout() {
+        var capsule = new FrameLayout(context);
+        var wrapper = new FrameLayout(context);
+        var label = caption("Test");
+        wrapper.setPadding(2, 0, 3, 0);
+        wrapper.addView(label, new FrameLayout.LayoutParams(80, 24));
+        capsule.addView(wrapper, new FrameLayout.LayoutParams(40, 26));
+        capsule.measure(View.MeasureSpec.makeMeasureSpec(140, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(28, View.MeasureSpec.EXACTLY));
+        assertEquals(35, CapsuleMarqueeContent.measuredTextWidth(label, capsule));
+    }
+
     @Test public void findsSingleVisibleCaptionAndStaticIconInsideSeparateSections() {
         FrameLayout capsule = new FrameLayout(context);
         FrameLayout left = new FrameLayout(context);
@@ -305,11 +338,61 @@ public class CapsuleMarqueeContentTest {
         assertNotNull(content);
         assertSame(next, content.label);
         assertSame(icon, content.icon);
+        var crop = new NotificationCapsuleIcon();
+        crop.update(outer, true, false);
+        assertTrue(icon.getClipToOutline());
+        assertFalse(badge.getClipToOutline());
+        crop.update(outer, false, false);
+        assertFalse(icon.getClipToOutline());
         first.setVisibility(View.VISIBLE);
         assertNull(CapsuleMarqueeContent.findNotification(capsule, null));
         first.setVisibility(View.GONE);
         badge.setImageDrawable(new ColorDrawable(Color.BLUE));
         assertNull(CapsuleMarqueeContent.findNotification(capsule, null));
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void circularIconMatchesDirectMarqueeDrawingAndRestoresTheReusedImageView() {
+        var crop = new NotificationCapsuleIcon();
+        var capsule = new FrameLayout(context);
+        var icon = new ImageView(context);
+        var source = Bitmap.createBitmap(60, 30, Bitmap.Config.ARGB_8888);
+        source.eraseColor(Color.GREEN);
+        icon.setImageBitmap(source);
+        icon.setPadding(1, 2, 3, 2);
+        var original = icon.getOutlineProvider();
+        var scale = icon.getScaleType();
+        crop.bind(capsule, icon, false);
+        crop.bind(capsule, icon, false);
+        icon.layout(0, 0, 32, 28);
+        var outline = new android.graphics.Outline();
+        icon.getOutlineProvider().getOutline(icon, outline);
+        var bounds = new Rect();
+        assertTrue(outline.getRect(bounds));
+        assertEquals(new Rect(3, 2, 27, 26), bounds);
+        assertEquals(12, outline.getRadius(), 0);
+        assertTrue(icon.getClipToOutline());
+        assertEquals(ImageView.ScaleType.CENTER_CROP, icon.getScaleType());
+        var bitmap = Bitmap.createBitmap(80, 32, Bitmap.Config.ARGB_8888);
+        var canvas = new Canvas(bitmap);
+        var path = new android.graphics.Path();
+        for (int x : new int[]{0, 40}) {
+            NativeCapsuleMarquee.drawIcon(canvas, icon, x, 2, path);
+            assertEquals(Color.TRANSPARENT, bitmap.getPixel(x + 4, 5));
+            assertEquals(Color.TRANSPARENT, bitmap.getPixel(x + 25, 26));
+            assertEquals(Color.GREEN, bitmap.getPixel(x + 15, 5));
+            assertEquals(Color.GREEN, bitmap.getPixel(x + 15, 16));
+        }
+        crop.update(capsule, false, false);
+        assertSame(original, icon.getOutlineProvider());
+        assertFalse(icon.getClipToOutline());
+        assertEquals(scale, icon.getScaleType());
+        assertEquals(Color.GREEN, source.getPixel(0, 0));
+        icon.setImageDrawable(new ColorDrawable(Color.RED));
+        icon.layout(0, 0, 32, 28);
+        NativeCapsuleMarquee.drawIcon(canvas, icon, 0, 2, null);
+        assertEquals(Color.RED, bitmap.getPixel(4, 5));
+        bitmap.recycle();
     }
 
     @Test public void replacesOnlyTheSingleVisibleCapsulePayload() {

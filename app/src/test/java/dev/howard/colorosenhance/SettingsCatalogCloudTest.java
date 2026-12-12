@@ -69,6 +69,41 @@ public class SettingsCatalogCloudTest {
             assertFalse(SettingsCoordinator.validValue(group, key, 1));
         }
     }
+    @Test public void notificationMarqueeSwitchesRequireAnEnabledFullWidthMode() {
+        for (String key : List.of(CapsuleMarqueeOptions.FOLLOW_ICON, CapsuleMarqueeOptions.AVOID_CUTOUT)) {
+            var option = item(key);
+            assertTrue(SettingsLayout.items(null, "cloud_capsule").contains(option));
+            assertFalse(option.defaultFlag());
+            assertTrue(SettingsCoordinator.validValue("cloud", key, true));
+            assertFalse(SettingsCoordinator.validValue("cloud", key, 1));
+            for (int mode : new int[]{-1, 0, 1, 2, 3}) {
+                for (boolean enabled : new boolean[]{true, false}) {
+                    var values = Map.of("enabled", true, CapsuleMarqueeOptions.ENABLED, enabled,
+                            CapsuleMarqueeOptions.MODE, mode);
+                    boolean active = enabled && (mode == 1 || mode == 2);
+                    assertEquals(active, option.visible(values));
+                    assertEquals(active, SettingsCatalog.controlEnabled("cloud", key, values));
+                }
+            }
+        }
+    }
+    @Test public void cameraWidthDefaultsToAutomaticAndRequiresAvoidance() {
+        String key = CapsuleMarqueeOptions.CUTOUT_WIDTH;
+        var width = item(key);
+        assertTrue(SettingsLayout.items(null, "cloud_capsule").contains(width));
+        assertEquals(0, width.valueDefault());
+        assertTrue(SettingsCoordinator.validValue("cloud", key, 24));
+        assertFalse(SettingsCoordinator.validValue("cloud", key, -1));
+        assertFalse(SettingsCoordinator.validValue("cloud", key, width.max() + 1));
+        for (int mode = 0; mode <= 2; mode++) {
+            for (boolean avoid : new boolean[]{false, true}) {
+                var values = Map.of("enabled", true, CapsuleMarqueeOptions.ENABLED, true,
+                        CapsuleMarqueeOptions.MODE, mode, CapsuleMarqueeOptions.AVOID_CUTOUT, avoid);
+                assertEquals(avoid && mode != 0, width.visible(values));
+                assertEquals(width.visible(values), SettingsCatalog.controlEnabled("cloud", key, values));
+            }
+        }
+    }
     @Test public void cloudCatalogContainsThreeScenePairsWithOemDefaults() {
         SettingsCatalog.Group cloud = SettingsCatalog.find("cloud");
         assertNotNull(cloud);
@@ -79,7 +114,8 @@ public class SettingsCatalogCloudTest {
                 "capsule_size_enabled", "capsule_width_percent", "capsule_height_percent",
                 "capsule_fixed_size_enabled", "capsule_fixed_width_dp", "capsule_fixed_height_dp",
                 "capsule_marquee_enabled", "capsule_marquee_speed", "capsule_marquee_pause", "capsule_marquee_repeats",
-                CapsuleMarqueeOptions.MODE, CapsuleMarqueeOptions.REVERSE, CapsuleMarqueeOptions.STOP_AT_END,
+                CapsuleMarqueeOptions.MODE, CapsuleMarqueeOptions.FOLLOW_ICON, CapsuleMarqueeOptions.AVOID_CUTOUT,
+                CapsuleMarqueeOptions.CUTOUT_WIDTH, CapsuleMarqueeOptions.REVERSE, CapsuleMarqueeOptions.STOP_AT_END,
                 "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
                 "capsule_offset_x_dp", "capsule_offset_y_dp", "capsule_landscape_offset_x_dp", "capsule_landscape_offset_y_dp",

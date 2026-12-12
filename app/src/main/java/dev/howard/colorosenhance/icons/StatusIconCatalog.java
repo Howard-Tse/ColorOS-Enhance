@@ -18,6 +18,7 @@ public final class StatusIconCatalog {
             Map.entry("network_speed", "实时网速"), Map.entry("networkspeed", "实时网速"),
             Map.entry("data_saver", "流量节省"), Map.entry("managed_profile", "工作资料"),
             Map.entry("tty", "TTY"), Map.entry("speakerphone", "扬声器"), Map.entry("ime", "输入法"),
+            Map.entry("call_forward", "呼叫转移"),
             Map.entry("sync_active", "正在同步"), Map.entry("sync_failing", "同步失败"),
             Map.entry("vowifi", "Wi-Fi 通话"), Map.entry("volte", "VoLTE"), Map.entry("hd", "高清通话"),
             Map.entry("high_performance", "高性能模式"), Map.entry("super_power_save", "超级省电"),
@@ -34,6 +35,7 @@ public final class StatusIconCatalog {
     private static final List<String> COMMON = List.of("clock", "battery", "bluetooth", "wifi", "mobile", "stacked_mobile",
             "network_speed", "networkspeed", "alarm_clock", "volume", "mute", "zen", "vpn", "location", "hotspot", "airplane", "nfc");
     private StatusIconCatalog() {}
+    static boolean hasLabel(String slot) { return LABELS.containsKey(slot); }
     public static String label(String slot){return LABELS.getOrDefault(slot,"系统图标（"+slot+"）");}
     public static List<SettingsCatalog.Item> items(Context context){return items(slots(context));}
     @android.annotation.SuppressLint("DiscouragedApi") // Slot names are firmware resources, not application IDs.
@@ -78,7 +80,7 @@ public final class StatusIconCatalog {
                 "锁屏状态栏也遵循系统隐藏设置、蓝牙显示条件和“仅下拉后显示”选择。仅下拉图标在展开面板时显示；不影响锁屏大时钟和息屏。关闭后恢复锁屏原生处理。",
                 true, null, 0, 0, 0, 1, 1, "", null, null));
         result.add(new SettingsCatalog.Item("高清通话", "force_hd_home", "普通状态栏显示高清通话",
-                "解除系统默认仅在下拉面板显示 VoLTE 的限制；仍需当前网络支持，且系统设置未关闭该图标。若同时开启 VoLTE 的“仅下拉后显示”，则以下方设置为准。",
+                "允许普通状态栏显示 VoLTE，仍需当前网络支持且系统未关闭该图标。若在「图标样式与网络整合」中开启 VoLTE 的「仅下拉后显示」，则优先遵循该规则。",
                 false, null, 0, 0, 0, 1, 1, "", null, null));
         result.addAll(appearanceItems());
         for (String slot : unique) if (StatusIconConfig.validSlot(slot)) {

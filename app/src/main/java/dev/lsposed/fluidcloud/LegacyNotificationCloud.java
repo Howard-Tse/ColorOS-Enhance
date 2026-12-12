@@ -38,6 +38,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private final Method changed, prepare, destroy, wrappers, ready, view, closeCard;
     private final List<XposedInterface.HookHandle> hooks = new ArrayList<>();
     private final Map<Notification, Icon> capsuleIcons = Collections.synchronizedMap(new WeakHashMap<>());
+    private final NotificationCapsuleIcon icons = new NotificationCapsuleIcon();
     private volatile Map<String, Projection> projections = Map.of();
     private final Runnable poll = this::poll;
     private int remainingPolls;
@@ -134,7 +135,11 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
                 return result;
             }));
             hooks.add(feature.module.hook(measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                int limit = capsuleWidthLimit((View) chain.getThisObject());
+                View view = (View) chain.getThisObject();
+                var projection = projection(view);
+                icons.update(view, projection != null, projection != null
+                        && feature.cloneSerial(projection.members().getFirst().value()) >= 0);
+                int limit = capsuleWidthLimit(view);
                 if (limit == Integer.MAX_VALUE) return chain.proceed();
                 int spec = (int) chain.getArg(0);
                 if (View.MeasureSpec.getMode(spec) != View.MeasureSpec.UNSPECIFIED)
@@ -144,7 +149,8 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             }));
             hooks.add(feature.module.hook(width).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 int requested = (int) chain.getArg(0);
-                int bounded = Math.min(requested, capsuleWidthLimit((View) chain.getThisObject()));
+                View view = (View) chain.getThisObject();
+                int bounded = Math.min(requested, feature.module.capsuleDrawableLimit(view, capsuleWidthLimit(view)));
                 return requested == bounded ? chain.proceed() : chain.proceed(new Object[] {bounded});
             }));
         } catch (RuntimeException | LinkageError failure) {
@@ -211,10 +217,12 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         if (maximum <= 0 || !isConvertedCapsule(view)) return Integer.MAX_VALUE;
         return Math.round(Math.max(48, maximum) * view.getResources().getDisplayMetrics().density);
     }
-    @Override public boolean isConvertedCapsule(View view) {
-        if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return false;
+    @Override public boolean isConvertedCapsule(View view) { return projection(view) != null; }
+
+    private Projection projection(View view) {
+        if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return null;
         Object shown = Reflect.call(viewItem, view);
-        return shown != null && projections.containsKey(Reflect.get(viewKey, shown));
+        return shown == null ? null : projections.get(Reflect.get(viewKey, shown));
     }
     @Override public boolean open(String key) { return NativeNotificationCloud.openWithActivityStarter(feature, host, key); }
     @Override public void closeCard(Runnable continuation) {
@@ -346,6 +354,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         try { update(List.of(), NotificationCloudRules.DEFAULT); }
         finally {
             if (cardTouch != null) cardTouch.close();
+            icons.clear();
             hooks.forEach(XposedInterface.HookHandle::unhook);
             hooks.clear();
         }

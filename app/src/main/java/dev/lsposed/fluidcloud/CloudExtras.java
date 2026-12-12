@@ -104,9 +104,14 @@ final class CloudExtras {
     }
     private void refreshMarquee() {
         var options = sessions.isEmpty() ? CapsuleMarqueeOptions.DEFAULTS : module.config.capsuleMarquee();
-        if (marquee.configure(options)) for (Session session : sessions) {
-            for (View root : session.roots) marquee.refresh(root);
+        if (marquee.configure(options) || options.enabled() && options.fullWidth() && options.avoidCutout())
+            refreshCapsuleText();
+    }
+    int drawableLimit(View view, int limit) {
+        for (Session session : sessions) {
+            if (session.size != null && session.size.tracks(view)) return session.size.drawableLimit(view, limit);
         }
+        return limit;
     }
     void capsuleTextChanged() {
         if (!main.hasCallbacks(refreshCapsuleText)) main.post(refreshCapsuleText);
@@ -209,12 +214,13 @@ final class CloudExtras {
             }
             start=hooks.size();
             try{
-                size=new NativeCapsuleSize(lookup);
+                size=new NativeCapsuleSize(lookup, marquee::compactWidth);
                 hooks.add(module.hook(size.measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     View capsule = (View) chain.getThisObject();
                     if (persistent != null && persistent.owns(capsule)) return chain.proceed();
                     CapsuleSize configured = closing ? CapsuleSize.OEM : module.config.capsuleSize();
-                    if (configured.original() && !size.tracks(capsule)) return chain.proceed();
+                    if (configured.original() && !size.tracks(capsule)
+                            && (closing || !marquee.canCompact(capsule))) return chain.proceed();
                     View previous = size.beginNativeMeasure(capsule);
                     Object result;
                     try { result = chain.proceed(); }

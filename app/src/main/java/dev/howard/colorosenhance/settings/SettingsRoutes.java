@@ -23,6 +23,16 @@ public final class SettingsRoutes {
             Toast.makeText(context, "暂时无法打开设置备份与恢复。", Toast.LENGTH_SHORT).show();
         }
     }
+    public static void openAssistantSettings(Context context) {
+        for (String action : new String[]{android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS,
+                android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS}) {
+            Intent intent = new Intent(action);
+            if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { context.startActivity(intent); return; }
+            catch (android.content.ActivityNotFoundException | SecurityException unavailable) { /* Try default apps. */ }
+        }
+        Toast.makeText(context, "请在系统设置的默认应用中选择数字助理。", Toast.LENGTH_SHORT).show();
+    }
     public static void openNavigationInsetRules(Context context) {
         Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
                 "dev.howard.colorosenhance.NavigationInsetRulesActivity");

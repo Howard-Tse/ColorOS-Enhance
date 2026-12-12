@@ -4,6 +4,8 @@ Original module code: MIT License (project-mit.txt).
 
 Third-party libraries retain their own licenses and copyright notices.
 
+The iOS 27 status bar style includes Apple SF font resources (SFProRoundedStatusBar.ttf and SFUI-Network.ttf) and artwork derived from Apple CoreGlyphs (symbols.paths). The original resources belong to Apple Inc. The project MIT license does not cover these resources. See the embedded font notices for details.
+
 MIUIX 0.9.4 — compose-miuix-ui contributors
 https://github.com/compose-miuix-ui/miuix
 Backdrop 2.0.1 / Shapes 1.2.1 — Kyant / Kyant0 and contributors

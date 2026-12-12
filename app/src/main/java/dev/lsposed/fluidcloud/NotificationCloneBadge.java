@@ -4,9 +4,11 @@ import android.app.Notification;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -70,7 +72,7 @@ final class NotificationCloneBadge {
             }
             int side = Math.max(1, Math.min(192, Math.round(32 * metrics.density)));
             var bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
-            drawIcon(drawable, new Canvas(bitmap), 0, side);
+            drawCircularIcon(drawable, new Canvas(bitmap), side);
             return Icon.createWithBitmap(bitmap);
         } catch (PackageManager.NameNotFoundException | RuntimeException | LinkageError unavailable) {
             return null;
@@ -156,24 +158,29 @@ final class NotificationCloneBadge {
         Bitmap bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         if (white) base.mutate().setTint(Color.WHITE);
-        int inset = Math.round(side * .07f), edge = Math.round(side * .79f);
-        base.setBounds(inset, inset, edge, edge);
-        base.draw(canvas);
-        float corner = Math.round(side * .48f);
-        canvas.drawBitmap(load(badge, user), corner, corner, null);
+        drawCircularIcon(base, canvas, side);
+        // The badge sits on top of the finished circle, outside its clip.
+        Bitmap overlay = load(badge, user);
+        canvas.drawBitmap(overlay, side - overlay.getWidth(), side - overlay.getHeight(), null);
         return Icon.createWithBitmap(bitmap);
     }
 
-    private static void drawIcon(Drawable base, Canvas canvas, int start, int end) {
+    private static void drawCircularIcon(Drawable base, Canvas canvas, int size) {
         Rect previous = base.copyBounds();
         int width = base.getIntrinsicWidth(), height = base.getIntrinsicHeight();
-        int size = end - start;
-        int xInset = height > width && width > 0 ? Math.round(size * (1f - width / (float) height) / 2) : 0;
-        int yInset = width > height && height > 0 ? Math.round(size * (1f - height / (float) width) / 2) : 0;
+        int xCrop = width > height && height > 0 ? Math.round(size * (width / (float) height - 1) / 2) : 0;
+        int yCrop = height > width && width > 0 ? Math.round(size * (height / (float) width - 1) / 2) : 0;
         try {
-            base.setBounds(start + xInset, start + yInset, end - xInset, end - yInset);
+            base.setBounds(-xCrop, -yCrop, size + xCrop, size + yCrop);
             base.draw(canvas);
         } finally { base.setBounds(previous); }
+        // This canvas owns only the new icon bitmap. Antialias the edge before adding any badge.
+        var outside = new Path();
+        outside.addCircle(size / 2f, size / 2f, size / 2f, Path.Direction.CW);
+        outside.setFillType(Path.FillType.INVERSE_EVEN_ODD);
+        var clear = new Paint(Paint.ANTI_ALIAS_FLAG);
+        clear.setBlendMode(BlendMode.CLEAR);
+        canvas.drawPath(outside, clear);
     }
 
     private Bitmap load(BadgeKey key, UserHandle user) {

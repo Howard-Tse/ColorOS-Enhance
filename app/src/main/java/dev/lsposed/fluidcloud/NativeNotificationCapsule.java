@@ -28,6 +28,7 @@ final class NativeNotificationCapsule {
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private record Render(Notification notification, String caption, Icon icon) { }
     private final ThreadLocal<Render> parsing = new ThreadLocal<>();
+    private final NotificationCapsuleIcon icons = new NotificationCapsuleIcon();
     private final ArrayList<XposedInterface.HookHandle> hooks = new ArrayList<>();
     private final Context plugin;
     private final NotificationCloudFeature feature;
@@ -72,7 +73,11 @@ final class NativeNotificationCapsule {
                         input == render.notification() ? chain.proceed() : chain.proceed(new Object[]{input}));
             }));
             hooks.add(feature.module.hook(measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                int limit = widthLimit((View) chain.getThisObject());
+                View view = (View) chain.getThisObject();
+                String key = convertedKey(view);
+                var entry = key == null ? null : feature.store.get(key);
+                icons.update(view, entry != null, entry != null && feature.cloneSerial(entry.value()) >= 0);
+                int limit = widthLimit(view);
                 if (limit == Integer.MAX_VALUE) return chain.proceed();
                 int requested = (int) chain.getArg(0);
                 if (View.MeasureSpec.getMode(requested) != View.MeasureSpec.UNSPECIFIED)
@@ -108,7 +113,9 @@ final class NativeNotificationCapsule {
         try {
             var drawableWidth = Reflect.method(capsule, "setCapsuleDrawableWidth", void.class, int.class);
             hooks.add(feature.module.hook(drawableWidth).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                int requested = (int) chain.getArg(0), bounded = Math.min(requested, widthLimit((View) chain.getThisObject()));
+                View view = (View) chain.getThisObject();
+                int requested = (int) chain.getArg(0);
+                int bounded = Math.min(requested, feature.module.capsuleDrawableLimit(view, widthLimit(view)));
                 return requested == bounded ? chain.proceed() : chain.proceed(new Object[]{bounded});
             }));
             installWidthAnimation(loader, capsule, flattened);
@@ -235,13 +242,7 @@ final class NativeNotificationCapsule {
         return convertedKey(view) != null;
     }
 
-    String ongoingKey(View view) {
-        String modelKey = convertedKey(view);
-        var entry = modelKey == null ? null : feature.store.get(modelKey);
-        return entry != null && entry.value().isOngoing() ? modelKey : null;
-    }
-
-    private String convertedKey(View view) {
+    String convertedKey(View view) {
         if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return null;
         Object shown = Reflect.call(viewItem, view);
         String modelKey = shown == null ? null : (String) Reflect.get(key, shown);
@@ -298,5 +299,5 @@ final class NativeNotificationCapsule {
         int id = resources.getIdentifier(name, "dimen", plugin.getPackageName());
         return id == 0 ? fallback * resources.getDisplayMetrics().density : resources.getDimensionPixelSize(id);
     }
-    void close() { hooks.forEach(XposedInterface.HookHandle::unhook); hooks.clear(); }
+    void close() { hooks.forEach(XposedInterface.HookHandle::unhook); hooks.clear(); icons.clear(); }
 }

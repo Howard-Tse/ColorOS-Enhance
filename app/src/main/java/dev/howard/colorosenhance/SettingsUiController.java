@@ -55,6 +55,15 @@ public final class SettingsUiController {
         return coordinator.write(group,key,value,revision).status();
     }
 
+    public String applyIconPreset(long revision) {
+        SettingsCoordinator.State current = state("icons");
+        String rejection = preflight(current, revision);
+        if (rejection != null) return rejection;
+        String preset = dev.howard.colorosenhance.icons.IconStyles.from(current.values()).preset(true).encode();
+        return coordinator.restoreGroup("icons", revision, java.util.Map.of("enabled", true,
+                dev.howard.colorosenhance.icons.IconStyles.KEY, preset), java.util.Set.of());
+    }
+
     public String reset(String group,long revision){
         if(SettingsCatalog.find(group)==null || "sim".equals(group))return "invalid";
         String rejection=preflight(state(group),revision);if(rejection!=null)return rejection;

@@ -2,6 +2,12 @@
 
 ColorOS Enhance original code is MIT, Copyright (c) 2026 Howard. Third-party components retain their own licenses and notices.
 
+## Status bar resources
+
+The iOS 27 status bar style includes Apple SF font resources (SFProRoundedStatusBar.ttf and SFUI-Network.ttf) and artwork derived from Apple CoreGlyphs (symbols.paths). The original resources belong to Apple Inc. The project MIT license does not cover these resources. See the embedded font notices for details.
+
+## Runtime dependencies
+
 This inventory covers the 113 distinct artifacts resolved for version 1.33.0 releaseRuntimeClasspath. The device provides Android platform APIs. The libxposed API is a compile-only dependency.
 
 The attributions and complete applicable license texts are shipped in [assets/licenses](app/src/main/assets/licenses): NOTICE.txt, project-mit.txt, materialkolor-mit.txt, and ui-apache-2.0.txt. MaterialKolor text is taken from upstream tag 5.0.1. AndroidX and Google Maven metadata, Maven Central POMs, and upstream licenses were checked; Guava ListenableFuture inherits its Apache license from guava-parent 26.0-android.

@@ -2,6 +2,7 @@ package dev.howard.colorosenhance;
 
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
+import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +26,8 @@ public final class SettingsPresentation {
     public static final List<String> NAVIGATION_LABEL_OPTIONS = List.of("图标和文字", "仅图标", "仅显示选中文字");
 
     private static final Map<String, String> SUMMARIES = Map.ofEntries(
+            Map.entry(dev.howard.colorosenhance.navigation.NavigationLongPress.GOOGLE_SCREEN,
+                    "保留默认助理。首次使用需勾选系统框架和系统界面，完整重启手机。"),
             Map.entry("notification_cloud_enabled", "按应用、渠道与通知种类转换。"),
             Map.entry("notification_popup_seconds", "自动展开的卡片停留多久。"),
             Map.entry("notification_capsule_max_dp", "0 dp 使用系统宽度。"),
@@ -35,6 +38,7 @@ public final class SettingsPresentation {
             Map.entry("wave_hold_paused", "暂停时冻结柱子的高度。"),
             Map.entry(MediaWaveOptions.REST_ON_FAILURE_KEY, "采样中断时柱子回落，保留实时律动的样式和宽度。"),
             Map.entry("capsule_size_enabled", "100% 使用系统尺寸。"),
+            Map.entry(CapsuleMarqueeOptions.CUTOUT_WIDTH, "0 dp 跟随系统，可手动调整避让宽度。"),
             Map.entry("camera_card_expansion", "从摄像头处展开和收起卡片。"),
             Map.entry("capsule_on_top", "胶囊显示在展开的卡片上方。"),
             Map.entry("unbind_status_bar", "开启后，在下方配置竖屏和横屏场景。"),

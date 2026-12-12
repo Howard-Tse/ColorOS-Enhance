@@ -6,7 +6,7 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 
 /** Adds the content-scroll displacement to the native real/mirror icon handoff. */
-final class ControlCenterIconMotion implements AutoCloseable {
+public final class ControlCenterIconMotion implements AutoCloseable {
     private final View root,header;
     private final MatrixLease real,mirror;
     private final AlphaLease mirrorVisibility;
@@ -59,7 +59,8 @@ final class ControlCenterIconMotion implements AutoCloseable {
         }
     }
     private void reset(){departing=false;real.restore();mirror.restore();mirrorVisibility.restore();}
-    static float realOffset(int scroll,float fraction,boolean offscreen){return offscreen?0:scroll*(1-clamp(fraction));}
+    /** The relocated icons draw outside the real/mirror animation matrices and need the same displacement. */
+    public static float realOffset(int scroll,float fraction,boolean offscreen){return offscreen?0:scroll*(1-clamp(fraction));}
     private static float clamp(float value){return Float.isFinite(value)?Math.max(0,Math.min(1,value)):1;}
     @Override public void close(){
         closed=true;removeDraw();queued=false;

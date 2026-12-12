@@ -35,8 +35,9 @@ public class NativeSettingsPageTest {
             assertEquals(route,SettingsRoutes.route(next.getBundleExtra(":settings:show_fragment_args")));
         }
     }
-    @Test public void visibilitySubpageKeepsOnlyItsRowsAndWritesToOriginalIconsGroup()throws Exception{
+    @Test public void oldVisibilityRouteUsesMergedEditorAndWritesToOriginalIconsGroup()throws Exception{
         Fixture f=new Fixture("icons_visibility");f.page.start();f.backend.connected();
+        assertNotNull(f.host.screen.findPreference("edit_icon_styles"));
         Bundle state=config(7,true);state.getBundle("values").putBoolean("shade_only.clock",true);f.backend.reply("snapshot",state);
         assertNull(f.host.screen.findPreference("enabled"));assertNull(f.host.screen.findPreference("bluetooth_mode"));
         assertNull(f.host.screen.findPreference("edit_order"));assertNull(f.host.screen.findPreference("order_enabled"));
@@ -111,7 +112,8 @@ public class NativeSettingsPageTest {
         Fixture f=new Fixture("icons");f.page.start();f.backend.connected();
         Bundle config=config(7,true);config.getBundle("values").putBoolean("shade_only.clock",true);f.backend.reply("snapshot",config);
         var screen=f.host.screen;assertNull(screen.findPreference("shade_only.clock"));
-        assertNotNull(screen.findPreference("open_icons_visibility"));
+        assertNull(screen.findPreference("open_icons_visibility"));
+        assertNotNull(screen.findPreference("open_icons_styles"));
         var rule=screen.findPreference("bluetooth_mode");assertTrue(rule.isEnabled());
         rule.getOnPreferenceClickListener().onPreferenceClick(rule);
         var dialog=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
@@ -496,6 +498,45 @@ public class NativeSettingsPageTest {
         assertTrue(appearance.isVisible());
         assertSame(screen, f.host.screen);
         assertNull(Shadows.shadowOf(f.host.context).getNextStartedActivity());
+    }
+    @Test public void handleActionAndSystemAssistantShortcutWorkWithoutFollowOrTimer() throws Exception {
+        Fixture f = new Fixture("navigation");
+        f.page.start();
+        f.backend.connected();
+        f.backend.reply("snapshot", config(1, false));
+        f.page.selectTab(SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
+        var choice = f.host.screen.findPreference("ocr_handle_action");
+        var shortcut = (SettingsSimpleJumpPreference) f.host.screen.findPreference("assistant_settings");
+        var consent = (COUISwitchPreference) f.switchAt("ocr_handle_google_screen");
+        assertFalse(consent.isVisible());
+        assertTrue(choice.isEnabled());
+        assertEquals("跟随系统（小布识屏）", choice.getSummary());
+        assertFalse(shortcut.isVisible());
+        assertFalse(((com.coui.appcompat.preference.COUIPreference)
+                f.host.screen.findPreference("ocr_handle_hold_ms")).isVisible());
+        f.backend.listener.onChanged();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        Bundle state = config(2, false);
+        state.getBundle("values").putInt("ocr_handle_action", 1);
+        f.backend.reply("snapshot", state);
+        assertEquals("即圈即搜", choice.getSummary());
+        assertTrue(shortcut.isVisible());
+        assertTrue(shortcut.getSummary().toString().contains("Google"));
+        shortcut.getOnPreferenceClickListener().onPreferenceClick(shortcut);
+        assertEquals(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS,
+                Shadows.shadowOf(f.host.context).getNextStartedActivity().getAction());
+        f.backend.listener.onChanged();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        Bundle independent = config(3, false);
+        independent.getBundle("values").putInt("ocr_handle_action", 3);
+        f.backend.reply("snapshot", independent);
+        assertEquals("Google 即圈即搜（独立）", choice.getSummary());
+        assertFalse(shortcut.isVisible());
+        assertTrue(consent.isVisible());
+        assertTrue(consent.isEnabled());
+        assertFalse(consent.isChecked());
+        assertTrue(consent.getSummary().toString().contains("保留默认助理"));
+        assertFalse(f.switchAt("ocr_handle_hold_enabled").isChecked());
     }
     @Test public void navigationFollowDefaultsOffAndWritesOnlyItsOwnSwitch() throws Exception {
         Fixture f = new Fixture("navigation");

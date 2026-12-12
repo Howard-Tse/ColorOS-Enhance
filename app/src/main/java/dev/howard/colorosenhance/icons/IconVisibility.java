@@ -19,6 +19,7 @@ final class IconVisibility {
     private final Set<View> mirrors = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<View> panelClocks = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<ViewGroup> panelClockParents = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> panelCarriers = Collections.newSetFromMap(new WeakHashMap<>());
     private final Map<View, SpecialDraw> specialDraws = new WeakHashMap<>();
     private final Map<View, Special> specials = new WeakHashMap<>();
     private final Supplier<StatusIconConfig> config;
@@ -70,17 +71,26 @@ final class IconVisibility {
         if(ordering!=null)ordering.notificationDrawing(ready);
         refresh();
     }
+    boolean seamless() { return seamless; }
+    boolean knownNonBluetooth(View view) {
+        Icon icon = icons.get(view);
+        return icon != null && !"bluetooth".equals(icon.slot);
+    }
+    boolean tracks(ViewGroup parent) { return drawGroups.containsKey(parent) || panelClockParents.contains(parent); }
     void mirror(View view, boolean home) { if(home)mirrors.add(view);else mirrors.remove(view); }
     void fraction(float value) {
         if (!Float.isFinite(value)) return;
         float next=Math.max(0,Math.min(1,value));
         if (fraction==next) return;
         fraction=next;
-        if (config.get().enabled()) {
+        StatusIconConfig cfg = config.get();
+        if (cfg.enabled()) {
             // The status bar window may stop drawing while the shade is open. Its OnDrawListener
             // then cannot invalidate the OEM mirror's hardware display list for the next fraction.
-            invalidatePresentation();
-            if (ordering != null) ordering.invalidateLeftPresentation();
+            if (!cfg.shadeOnly().isEmpty() || cfg.placesSystemIcons() || cfg.homeAppearance().adjustsLeftBoundaries()) {
+                invalidatePresentation();
+                if (ordering != null) ordering.invalidateLeftPresentation();
+            }
             for (View clock : new ArrayList<>(panelClocks)) clock.invalidate();
             for (ViewGroup parent : new ArrayList<>(panelClockParents)) parent.invalidate();
         }
@@ -90,12 +100,17 @@ final class IconVisibility {
         float next=Math.max(0,Math.min(1,value));
         if(keyguardFraction==next)return;
         keyguardFraction=next;
-        if(config.get().enabled()) {
+        StatusIconConfig cfg = config.get();
+        if(cfg.enabled() && cfg.keyguardFollow() && !cfg.shadeOnly().isEmpty()) {
             for(ViewGroup group:new ArrayList<>(keyguardDrawGroups))group.invalidate();
             for(View mirror:new ArrayList<>(mirrors))mirror.invalidate();
         }
     }
-    void bluetooth(StatusIconConfig.BluetoothState state) { bluetooth = state; refresh(); }
+    void bluetooth(StatusIconConfig.BluetoothState state) {
+        if (state.equals(bluetooth)) return;
+        bluetooth = state;
+        if (config.get().bluetoothMode() != 0) refresh();
+    }
     boolean visible(View view, String slot, boolean nativeVisible) {
         if (!nativeVisible || !(view.getParent() instanceof ViewGroup parent)) return nativeVisible;
         if("KEYGUARD".equals(groups.get(parent))) {
@@ -132,6 +147,10 @@ final class IconVisibility {
             branch=parent;
         }
     }
+    void panelCarrier(View carrier) {
+        panelCarriers.add(carrier);
+        if (carrier.getParent() instanceof ViewGroup parent) panelClockParents.add(parent);
+    }
     void panelClock(View clock) {
         if(clock==null)return;
         panelClocks.add(clock);
@@ -143,7 +162,7 @@ final class IconVisibility {
         // The notification clock scales from a small status clock into a large header clock.
         // A horizontal icon-sized reveal cuts different digits on these two native drawings.
         SpecialDraw special=specialDraws.get(child);
-        return !panelClocks.contains(child) && (special==null || !"clock".equals(special.slot));
+        return !panelClocks.contains(child) && !panelCarriers.contains(child) && (special==null || !"clock".equals(special.slot));
     }
     private void registerDraw(View view, String slot,String location) {
         View target=view;
@@ -195,53 +214,63 @@ final class IconVisibility {
         try { return icon==null || !Boolean.TRUE.equals(icon.blocked.invoke(view)); }
         catch (ReflectiveOperationException | RuntimeException unavailable) { return false; }
     }
+    private record Selection(boolean selected, boolean alwaysHidden, boolean occupiesSpace) {
+        static final Selection NORMAL = new Selection(false, false, true);
+    }
+    private Selection selection(ViewGroup parent, View child, StatusIconConfig cfg, boolean keyguard) {
+        boolean selected=false, occupiesSpace=true, alwaysHidden=false;
+        if (child.getVisibility()==View.VISIBLE && child.getWidth()>0) {
+            Icon icon=icons.get(child);
+            NativeIconPolicy policy=policies.get(parent);
+            boolean systemHidden=keyguard && policy!=null && policy.userHidden(icon==null?"":icon.slot);
+            boolean bluetoothHidden=icon!=null && cfg.restrictsBluetooth(icon.slot,keyguard?"KEYGUARD":groups.get(parent),bluetooth)
+                    && stockAllows(parent,child,icon.slot);
+            if (icon!=null && (systemHidden || bluetoothHidden || (cfg.shadeOnly().contains(icon.slot) && stockAllows(parent,child,icon.slot)))) {
+                try {
+                    boolean nativeVisible=Boolean.TRUE.equals(icon.visible.invoke(child));
+                    boolean hiding=icon.state!=null && Integer.valueOf(2).equals(icon.state.invoke(child));
+                    // Capsule occlusion changes the draw target after native layout has
+                    // allocated the icon's cell. State 2 does not mean that width vanished:
+                    // keep both masking and compaction through the disappearance animation.
+                    // Permanently hidden keyguard items retain their separate native policy.
+                    alwaysHidden=systemHidden || bluetoothHidden;
+                    selected=nativeVisible || alwaysHidden;
+                    occupiesSpace=alwaysHidden ? !hiding : nativeVisible;
+                }
+                catch (ReflectiveOperationException | RuntimeException unavailable) { /* Keep native rendering. */ }
+            }
+            SpecialDraw special=specialDraws.get(child);
+            if (special!=null && (cfg.shadeOnly().contains(special.slot)
+                    || (keyguard && keyguardPolicy.userHidden(special.slot)))) {
+                View source=special.source.get();
+                selected=source!=null && source.getVisibility()==View.VISIBLE;
+                alwaysHidden=keyguard && keyguardPolicy.userHidden(special.slot);
+            }
+        }
+        return !selected && occupiesSpace && !alwaysHidden ? Selection.NORMAL
+                : new Selection(selected, alwaysHidden, occupiesSpace);
+    }
     Frame begin(ViewGroup parent) {
-        StatusIconConfig cfg=config.get();
         Boolean end=drawGroups.get(parent);
+        if (end==null) return null;
+        StatusIconConfig cfg=config.get();
         boolean keyguard=keyguardDrawGroups.contains(parent);
-        if (!seamless || !cfg.enabled() || end==null || (keyguard ? !cfg.keyguardFollow() : cfg.shadeOnly().isEmpty() && cfg.bluetoothMode()==0)) return null;
+        if (!seamless || !cfg.enabled() || (keyguard ? !cfg.keyguardFollow() : cfg.shadeOnly().isEmpty() && cfg.bluetoothMode()==0)) return null;
         boolean nativeSpacing=!keyguard && parent.getWidth()>0 && parent instanceof LinearLayout && Boolean.TRUE.equals(end);
         List<View> children=new ArrayList<>();List<IconDrawPlan.Cell> cells=new ArrayList<>();List<Boolean> allocated=new ArrayList<>();
         for (int i=0;i<parent.getChildCount();i++) {
             View child=parent.getChildAt(i);
-            boolean selected=false, occupiesSpace=true, alwaysHidden=false;
-            if (child.getVisibility()==View.VISIBLE && child.getWidth()>0) {
-                Icon icon=icons.get(child);
-                NativeIconPolicy policy=policies.get(parent);
-                boolean systemHidden=keyguard && policy!=null && policy.userHidden(icon==null?"":icon.slot);
-                boolean bluetoothHidden=icon!=null && stockAllows(parent,child,icon.slot)
-                        && cfg.restrictsBluetooth(icon.slot,keyguard?"KEYGUARD":groups.get(parent),bluetooth);
-                if (icon!=null && (systemHidden || bluetoothHidden || (cfg.shadeOnly().contains(icon.slot) && stockAllows(parent,child,icon.slot)))) {
-                    try {
-                        boolean nativeVisible=Boolean.TRUE.equals(icon.visible.invoke(child));
-                        boolean hiding=icon.state!=null && Integer.valueOf(2).equals(icon.state.invoke(child));
-                        // Capsule occlusion changes the draw target after native layout has
-                        // allocated the icon's cell. State 2 does not mean that width vanished:
-                        // keep both masking and compaction through the disappearance animation.
-                        // Permanently hidden keyguard items retain their separate native policy.
-                        alwaysHidden=systemHidden || bluetoothHidden;
-                        selected=nativeVisible || alwaysHidden;
-                        occupiesSpace=alwaysHidden ? !hiding : nativeVisible;
-                    }
-                    catch (ReflectiveOperationException | RuntimeException unavailable) { /* Keep native rendering. */ }
-                }
-                SpecialDraw special=specialDraws.get(child);
-                if (special!=null && (cfg.shadeOnly().contains(special.slot)
-                        || (keyguard && keyguardPolicy.userHidden(special.slot)))) {
-                    View source=special.source.get();
-                    selected=source!=null && source.getVisibility()==View.VISIBLE;
-                    alwaysHidden=keyguard && keyguardPolicy.userHidden(special.slot);
-                }
-            }
-            float width=child.getVisibility()==View.VISIBLE && occupiesSpace ? child.getWidth() : 0;
-            if (width>0 && icons.containsKey(child)) width+=child.getPaddingStart()+child.getPaddingEnd();
+            var selection = selection(parent, child, cfg, keyguard);
+            float width=child.getVisibility()==View.VISIBLE && selection.occupiesSpace ? child.getWidth() : 0;
+            if (width>0 && icons.containsKey(child) && (ordering == null || !ordering.styled(child)))
+                width+=child.getPaddingStart()+child.getPaddingEnd();
             if (child.getLayoutParams() instanceof ViewGroup.MarginLayoutParams margin && width>0)
                 width+=margin.leftMargin+margin.rightMargin;
             // Native status icons all lay out at x=0 and animate translationX when a
             // slot (e.g. VPN) changes. Those animated coordinates can cross or coincide;
             // they do not change which side of a hidden cell a neighbor belongs to.
             float order=parent instanceof LinearLayout ? (parent.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ? -i : i) : child.getLeft();
-            children.add(child);cells.add(new IconDrawPlan.Cell(order,width,selected,alwaysHidden));
+            children.add(child);cells.add(new IconDrawPlan.Cell(order,width,selection.selected,selection.alwaysHidden));
             boolean nativeCell=width>0;
             Icon known=icons.get(child);
             if(nativeSpacing && nativeCell && known!=null)try{nativeCell=Boolean.TRUE.equals(known.visible.invoke(child)) && stockAllows(parent,child,known.slot);}
@@ -266,6 +295,10 @@ final class IconVisibility {
         return seamless && ordering != null ? ordering.notificationClip(parent) : Float.POSITIVE_INFINITY;
     }
     IconDrawPlan.Transform transform(ViewGroup parent, View child) {
+        if (seamless && shadeOrdering != null && panelCarriers.contains(child)) {
+            float opacity = shadeOrdering.carrierOpacity(child);
+            if (opacity < 1) return new IconDrawPlan.Transform(0, opacity);
+        }
         if (seamless && config.get().enabled() && config.get().shadeOnly().contains("clock")) {
             if (panelClocks.contains(child)) return new IconDrawPlan.Transform(0,fraction);
         }
@@ -290,14 +323,24 @@ final class IconVisibility {
     }
     void drawOrderedLeft(ViewGroup root, android.graphics.Canvas canvas) {
         if (!seamless || ordering == null) return;
-        ordering.drawAtRoot(root, canvas, fraction, this::overlayAlpha);
+        ordering.drawAtRoot(root, canvas, fraction, this::homeOverlayAlpha);
+    }
+
+    private float homeOverlayAlpha(View child) {
+        return overlayAlpha(child) * (shadeOrdering == null ? 1 : shadeOrdering.homeOpacity(child));
     }
 
     float overlayAlpha(View child) {
         if (!(child.getParent() instanceof ViewGroup parent)) return 1;
-        Frame frame=begin(parent);
-        try { return frame==null?1:frame.transforms.getOrDefault(child,IconDrawPlan.Transform.NONE).alpha(); }
-        finally { end(frame); }
+        // An overlay only needs this child's opacity. Rebuilding every sibling's
+        // spacing plan per glyph made an animated handoff quadratic in row length.
+        StatusIconConfig cfg = config.get();
+        if (!seamless || !cfg.enabled() || !drawGroups.containsKey(parent)) return 1;
+        boolean keyguard = keyguardDrawGroups.contains(parent);
+        if (keyguard ? !cfg.keyguardFollow() : cfg.shadeOnly().isEmpty() && cfg.bluetoothMode() == 0) return 1;
+        var result = selection(parent, child, cfg, keyguard);
+        if (result.alwaysHidden) return 0;
+        return result.selected ? (keyguard ? keyguardFraction : fraction) : 1;
     }
     IconDrawPlan.Transform mirrored(View source) {
         // OEM fake frames draw the source directly, bypassing its parent's drawChild.

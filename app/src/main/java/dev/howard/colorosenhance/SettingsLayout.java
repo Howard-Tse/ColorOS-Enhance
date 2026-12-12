@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import android.content.Context;
+import dev.howard.colorosenhance.icons.StatusIconConfig;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import java.util.List;
 import java.util.Set;
@@ -19,8 +20,8 @@ public final class SettingsLayout {
             new Page("cloud_portrait","cloud","竖屏场景","全屏、最近任务、下拉与其他场景","cloud_scenes"),
             new Page("cloud_landscape","cloud","横屏场景","独立配置，或沿用竖屏选择","cloud_scenes"),
             new Page("icons_appearance","icons","时钟与图标布局","调整时钟字体、位置与图标间距","icons"),
+            new Page("icons_styles","icons","图标样式与网络整合","iOS 27 图标、按状态导入图片、大小和间距、双卡信号、网络文字、电池内显与下拉显示规则","icons"),
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
-            new Page("icons_visibility","icons","仅下拉后显示","逐项选择时钟、电池与系统图标","icons"),
             new Page(SIDE_BACK, NavigationFollowModule.GROUP, "侧滑返回", "指示器的材质与显示", "home")
     );
     public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","navigation",SIDE_BACK,"aod");
@@ -28,6 +29,7 @@ public final class SettingsLayout {
     public static final List<String> SYSTEM_GROUPS=List.of("installer","sim");
     private SettingsLayout() { }
     public static String canonicalRoute(String route) {
+        if ("icons_visibility".equals(route)) return "icons_styles";
         return "sim_slots".equals(route) ? "sim" : route;
     }
     public static Page page(String route) {
@@ -58,7 +60,7 @@ public final class SettingsLayout {
         Page page=page(route);if(page==null)return List.of();
         SettingsCatalog.Group group=SettingsCatalog.find(page.group(),context);
         if(group==null)return List.of();
-        return group.items().stream().filter(item->belongs(route,item)).toList();
+        return group.items().stream().filter(item->belongs(page.route(),item)).toList();
     }
     private static boolean belongs(String route,SettingsCatalog.Item item){
         String section=item.section();
@@ -71,10 +73,10 @@ public final class SettingsLayout {
             case "cloud_scenes" -> section.equals("场景控制")||item.key().equals("landscape_follow_portrait");
             case "cloud_portrait" -> section.startsWith("竖屏");
             case "cloud_landscape" -> section.startsWith("横屏")&&!item.key().equals("landscape_follow_portrait");
-            case "icons" -> !section.equals("仅下拉后显示")
+            case "icons" -> !item.key().startsWith(StatusIconConfig.PREFIX)
                     && dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) == null;
             case "icons_appearance" -> dev.howard.colorosenhance.icons.StatusBarAppearance.setting(item.key()) != null;
-            case "icons_visibility" -> section.equals("仅下拉后显示");
+            case "icons_styles" -> item.key().startsWith(StatusIconConfig.PREFIX);
             case "icons_order" -> false;
             case SIDE_BACK -> SettingsCatalog.NAVIGATION_BACK_SECTION.equals(section);
             case NavigationFollowModule.GROUP -> !SettingsCatalog.NAVIGATION_BACK_SECTION.equals(section);

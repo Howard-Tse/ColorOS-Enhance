@@ -22,6 +22,27 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void statusIconStylesRoundTripWithTheExistingOrder() {
+        var preset = dev.howard.colorosenhance.icons.IconStyles.STOCK.preset(true)
+                .withStyle("wifi",new dev.howard.colorosenhance.icons.IconStyles.Style(true,105,-.5f,1.25f,.25f))
+                .withLettering(new dev.howard.colorosenhance.icons.IconStyles.Lettering(105,650,88,1,95,-1)).withGap(21);
+        String key = dev.howard.colorosenhance.icons.IconStyles.KEY;
+        var saved = Map.of(key, preset.encode(), "order_layout", "v1|volume|wifi");
+        var encoded = SettingsBackup.encode(Map.of("icons", saved), Set.of("icons"), List.of("wifi"));
+        var restored = SettingsBackup.decode(encoded).groups().get("icons");
+        assertEquals(preset, dev.howard.colorosenhance.icons.IconStyles.from(restored));
+        assertEquals("v1|volume|wifi", restored.get("order_layout"));
+    }
+    @Test public void googleSearchChoiceIsPortableButScreenConsentIsNot() throws Exception {
+        var group = Map.of("ocr_handle_action", 3, "ocr_handle_google_screen", true);
+        var backup = SettingsBackup.encode(Map.of("navigation", group), Set.of("navigation"), List.of());
+        assertFalse(backup.contains("ocr_handle_google_screen"));
+        assertEquals(3, SettingsBackup.decode(backup).groups().get("navigation").get("ocr_handle_action"));
+        var input = new JSONObject().put("navigation", new JSONObject(group));
+        var imported = SettingsBackup.decode(file(99, 9000, input));
+        assertFalse(imported.groups().get("navigation").containsKey("ocr_handle_google_screen"));
+        assertFalse(imported.issues().isEmpty());
+    }
     @Test public void applicationInsetRulesHaveTheirOwnBackupScope() {
         String pkg = "com.example.reader";
         var rule = new NavigationInsetRules.Rule(pkg + ":id/bottom_bar", 12);

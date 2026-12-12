@@ -25,7 +25,10 @@ public class IconVisibilityTest {
         assertTrue(adapter.visible(wifi,"wifi",true));assertEquals(20,wifi.getWidth());
         var frame=adapter.begin(home);assertEquals(20,adapter.transform(home,left).dx(),0);assertEquals(0,adapter.transform(home,wifi).alpha(),0);adapter.end(frame);
         adapter.fraction(.5f);frame=adapter.begin(home);assertEquals(10,adapter.transform(home,left).dx(),0);assertEquals(.5f,adapter.transform(home,wifi).alpha(),0);adapter.end(frame);
+        assertEquals(.5f, adapter.overlayAlpha(wifi), 0);
+        assertEquals(1, adapter.overlayAlpha(left), 0);
         wifi.blocked=true;frame=adapter.begin(home);assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(home,left));assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(home,wifi));adapter.end(frame);
+        assertEquals(1, adapter.overlayAlpha(wifi), 0);
         wifi.blocked=false;wifi.state=2;frame=adapter.begin(home);
         assertEquals(10,adapter.transform(home,left).dx(),0);assertEquals(.5f,adapter.transform(home,wifi).alpha(),0);adapter.end(frame);
     }

@@ -38,6 +38,11 @@ $files = @(& git -C $moduleRoot -c core.quotepath=false ls-files --cached --othe
 if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate candidate Git files.' }
 $files = @($files | Sort-Object -Unique)
 $utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+# Only these reviewed font files are expected. A change requires another binary review.
+$reviewedFonts = @{
+    'app/src/main/assets/statusbar/SFProRoundedStatusBar.ttf' = 'B0E9E6A8C225FD2F0A76297C0308ABE7FED43574495F55EB732994D638BE8091'
+    'app/src/main/assets/statusbar/SFUI-Network.ttf' = '2C4E8234B5AF99C4D731F38DA6169BD889B669E1D3BE96798E0249B8F204BAE7'
+}
 foreach ($file in $files) {
     if ($file -match $privateArtifact -or $file.StartsWith('docs/') -and $file -notin $publicDocs) {
         Add-Issue 'PrivateArtifact' $file
@@ -49,7 +54,12 @@ foreach ($file in $files) {
         Add-Issue 'SymlinkReview' $file
         continue
     }
-    # The checked-in Wrapper is the one intentional binary in this source tree.
+    if ($file -cin $reviewedFonts.Keys) {
+        if ((Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash -ne $reviewedFonts[$file]) {
+            Add-Issue 'BinaryReview' $file
+        }
+        continue
+    }
     if ($file -eq 'gradle/wrapper/gradle-wrapper.jar') { continue }
     try { $text = $utf8.GetString([System.IO.File]::ReadAllBytes($absolute)) }
     catch [System.Text.DecoderFallbackException] { Add-Issue 'BinaryReview' $file; continue }

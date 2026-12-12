@@ -55,6 +55,13 @@ public class SettingsShellTest {
         assertEquals("cloud",SettingsLayout.group("cloud_media"));
         assertEquals("cloud",SettingsLayout.group("cloud_landscape"));
         assertEquals("icons",SettingsLayout.group("icons_visibility"));
+        assertEquals("icons_styles",MainActivity.normalizeRoute("icons_visibility"));
+        assertFalse(SettingsLayout.routes().contains("icons_visibility"));
+        assertEquals(1,SettingsLayout.children("icons").stream().filter(p->p.route().equals("icons_styles")).count());
+        var rules=SettingsLayout.items(RuntimeEnvironment.getApplication(),"icons_styles");
+        assertTrue(rules.stream().allMatch(item->item.key().startsWith("shade_only.")));
+        assertTrue(rules.stream().anyMatch(item->item.key().equals("shade_only.clock")));
+        assertTrue(rules.stream().anyMatch(item->item.key().equals("shade_only.battery")));
         assertFalse("Presentation routes must not create new preference namespaces",SettingsCoordinator.knownGroup("cloud_media"));
     }
     @Test public void reorganizedPagesExposeEveryCatalogItemExactlyOnce(){

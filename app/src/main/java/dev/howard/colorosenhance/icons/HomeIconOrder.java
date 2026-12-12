@@ -21,35 +21,24 @@ final class HomeIconOrder {
     private record Layout(IconOrderPlan.Bounds bounds, float fixedEnd, float notificationStart, float notificationWidth,
                           float clockGap, float notificationGap, boolean adjustBoundaries) {}
     private record Placement(Map<Integer,IconOrderPlan.Position> icons, float notificationOffset, float notificationEnd) {}
-    private record Capsule(WeakReference<View> view, Method widthChanging) {
+    private record Capsule(WeakReference<View> view) {
         Capsule(View view) {
-            this(new WeakReference<>(view), IconReflection.optional(view.getClass(), "getWidthChanging"));
+            this(new WeakReference<>(view));
         }
         Rect animatedBounds(View capsule) {
-            try {
-                if (widthChanging != null && Boolean.TRUE.equals(widthChanging.invoke(capsule))
-                        && capsule.getBackground() != null && !capsule.getBackground().getBounds().isEmpty())
-                    return capsule.getBackground().getBounds();
-            } catch (ReflectiveOperationException | RuntimeException unavailable) {
-                // Older versions report the normal layout bounds.
-            }
+            if (Boolean.TRUE.equals(IconReflection.read(capsule, "getWidthChanging"))
+                    && capsule.getBackground() != null && !capsule.getBackground().getBounds().isEmpty())
+                return capsule.getBackground().getBounds();
             return null;
         }
     }
-    private record SideMotion(WeakReference<View> view, Method translation) {
+    private record SideMotion(WeakReference<View> view) {
         SideMotion(View view) {
-            this(new WeakReference<>(view), view == null ? null
-                    : IconReflection.optional(view.getClass(), "getTransXForCoord"));
+            this(new WeakReference<>(view));
         }
         float shift() {
-            View side = view.get();
-            if (side == null || translation == null) return 0;
-            try {
-                return translation.invoke(side) instanceof Number value && Float.isFinite(value.floatValue())
-                        ? value.floatValue() : 0;
-            } catch (ReflectiveOperationException | RuntimeException unavailable) {
-                return 0;
-            }
+            return IconReflection.read(view.get(), "getTransXForCoord") instanceof Number value
+                    && Float.isFinite(value.floatValue()) ? value.floatValue() : 0;
         }
     }
     private static final Method TRANSIENT_COUNT = IconReflection.optional(ViewGroup.class, "getTransientViewCount");
@@ -71,6 +60,17 @@ final class HomeIconOrder {
     private java.util.function.ToIntFunction<TextView> clockBaseline = clock -> 0;
     private Runnable pixels=()->{};
     private boolean notificationDrawing, rootDrawing;
+    private java.util.function.Function<View, StatusIconPainter.Item> items = view -> null;
+    private java.util.function.BooleanSupplier merged = () -> false;
+    void styles(java.util.function.Function<View, StatusIconPainter.Item> lookup, java.util.function.BooleanSupplier merge) {
+        items = lookup;
+        merged = merge;
+    }
+    boolean placesIcons() { return config.get().placesSystemIcons() || merged.getAsBoolean(); }
+    boolean styled(View view) {
+        var item = items.apply(view);
+        return item != null && item.styled;
+    }
     HomeIconOrder(Supplier<StatusIconConfig> config,Method updateStates,Consumer<Throwable> failure){
         this(config,updateStates,failure,HomeIconOrder::nativeFind);
     }
@@ -84,6 +84,10 @@ final class HomeIconOrder {
     }
     void group(ViewGroup group,NativeIconPolicy policy){groups.put(group,policy);for(State state:roots.values()){state.dirty=true;state.failed=false;}}
     void pixels(Runnable changed){pixels=changed;}
+    boolean tracksNotification(ViewGroup parent, View child) {
+        return homeNotificationRows.contains(parent) || notificationOffsets.containsKey(child)
+                || notificationBadgeRoom.containsKey(child) || notificationEdges.containsKey(parent);
+    }
     void clockBaseline(java.util.function.ToIntFunction<TextView> baseline){clockBaseline=baseline;}
     boolean hasCustomClock() {
         StatusBarAppearance appearance = config.get().homeAppearance();
@@ -186,13 +190,13 @@ final class HomeIconOrder {
     void refresh(){for(State state:new ArrayList<>(roots.values())){state.dirty=true;state.update();}}
     private boolean enabled(){
         StatusIconConfig settings = config.get();
-        return settings.placesSystemIcons() || settings.homeAppearance().adjustsLeftBoundaries();
+        return settings.placesSystemIcons() || merged.getAsBoolean() || settings.homeAppearance().adjustsLeftBoundaries();
     }
     Target target(View view){
-        if(!config.get().placesSystemIcons())return null;
+        if(!placesIcons())return null;
         Source source=source(view);if(source==null)return null;
         State state=source.owner.get();if(state==null||!state.active)return null;
-        if(state.dirty)state.prepare();
+        if(state.dirty || state.geometryPending)state.prepare();
         if(!state.active || !source.eligible)return null;
         IconOrderPlan.Position position=state.plan.get(source.id);
         if(position==null)return new Target(0,false,false);
@@ -202,7 +206,7 @@ final class HomeIconOrder {
                 position.onLeft() && notificationDrawing);
     }
     Float offset(View view,float fraction){
-        if (!config.get().placesSystemIcons()) return null;
+        if (!placesIcons()) return null;
         Source source=source(view);if(source==null)return null;
         State state=source.owner.get();if(state==null||!state.active)return null;
         float p=Float.isFinite(fraction)?Math.max(0,Math.min(1,fraction)):0;
@@ -261,7 +265,7 @@ final class HomeIconOrder {
         return Float.isFinite(desired) && Float.isFinite(actual) && scale > .001f ? (desired - actual) / scale : 0;
     }
     Float alpha(View view){
-        if (!config.get().placesSystemIcons()) return null;
+        if (!placesIcons()) return null;
         Source source=source(view);if(source==null||!source.eligible)return null;
         State state=source.owner.get();return state==null||!state.active?null:state.plan.containsKey(source.id)?1f:0f;
     }
@@ -370,6 +374,11 @@ final class HomeIconOrder {
         final String slot;
         final Method visible,blocked;
         boolean eligible;
+        StatusIconPainter.Item item;
+        void present(boolean single) {
+            View child = view.get();
+            if (item != null && child != null) item.single(child, single);
+        }
         float leading,lastOffset=Float.NaN;
         float lastRootAlpha;
         Source(View view,State state,int id,String slot)throws ReflectiveOperationException{
@@ -383,6 +392,28 @@ final class HomeIconOrder {
         final Matrix rootDrawMatrix = new Matrix();
         final StatusBarClock clockStyle = new StatusBarClock();
         final List<Source> sources=new ArrayList<>();
+        // Global layout also runs on every frame of a panel transition.
+        // Compare the actual child identities, including same-size replacements,
+        // before resolving the OEM slots, clock and capsule hierarchy again.
+        final ArrayList<WeakReference<View>> hierarchy = new ArrayList<>();
+        final ArrayList<Integer> childCounts = new ArrayList<>();
+        int scanIndex;
+        boolean sameHierarchy(View node) {
+            int index = scanIndex++;
+            if (index >= hierarchy.size() || hierarchy.get(index).get() != node) return false;
+            if (node instanceof ViewGroup group) {
+                if (group.getChildCount() != childCounts.get(index)) return false;
+                for (int i = 0; i < group.getChildCount(); i++)
+                    if (!sameHierarchy(group.getChildAt(i))) return false;
+            }
+            return true;
+        }
+        void rememberHierarchy(View node) {
+            hierarchy.add(new WeakReference<>(node));
+            childCounts.add(node instanceof ViewGroup group ? group.getChildCount() : 0);
+            if (node instanceof ViewGroup group)
+                for (int i = 0; i < group.getChildCount(); i++) rememberHierarchy(group.getChildAt(i));
+        }
         final Map<ViewGroup,boolean[]> clips=new WeakHashMap<>();
         final Set<ViewGroup> nativeGroups=Collections.newSetFromMap(new WeakHashMap<>());
         Map<Integer,IconOrderPlan.Position> plan=Map.of();
@@ -391,14 +422,14 @@ final class HomeIconOrder {
         Layout lastLayout;
         IconOrder lastOrder;
         float notificationShift, notificationEnd = Float.POSITIVE_INFINITY;
-        boolean active,dirty=true,attached,applying,failed;
+        boolean active,dirty=true,geometryPending,attached,applying,failed;
         int nextId;
         final List<Capsule> capsules = new ArrayList<>();
         final RectF presentedCapsule = new RectF();
         final int[] statusBarLocation = new int[2];
         WeakReference<View> leftSide=new WeakReference<>(null),rightSide=new WeakReference<>(null);
         boolean rightPrivacyFading;
-        SideMotion leftMotion = new SideMotion(null), rightMotion = new SideMotion(null);
+        SideMotion leftMotion = new SideMotion((View)null), rightMotion = new SideMotion((View)null);
         float leftCoord, rightCoord;
         WeakReference<View> notifications=new WeakReference<>(null),clock=new WeakReference<>(null);
         WeakReference<View> notificationBadge = new WeakReference<>(null);
@@ -420,7 +451,16 @@ final class HomeIconOrder {
             homeNotificationRows.remove(notificationIcons.get());
             release();
         }
-        @Override public void onGlobalLayout(){dirty=true;}
+        @Override public void onGlobalLayout(){
+            // The native animation hook may ask for positions before pre-draw,
+            // even when the capsule moved without replacing a single View.
+            geometryPending = true;
+            if (dirty) return;
+            ViewGroup view = root.get();
+            scanIndex = 0;
+            dirty = view == null || !sameHierarchy(view) || scanIndex != hierarchy.size();
+            if (!dirty) nativeClockTextSize = clockBaseline.applyAsInt(clockText.get());
+        }
         @Override public boolean onPreDraw(){update();return true;}
         void update(){
             if(applying)return;
@@ -503,10 +543,11 @@ final class HomeIconOrder {
         }
         void prepare(){
             ViewGroup view=root.get();if(view==null||view.getWidth()<=0)return;
+            geometryPending = false;
             if(dirty)rebuild(view);
             StatusIconConfig settings = config.get();
             StatusBarAppearance appearance = settings.homeAppearance();
-            boolean placeSystem = settings.placesSystemIcons();
+            boolean placeSystem = settings.placesSystemIcons() || merged.getAsBoolean();
             if (placeSystem && nativeGroups.isEmpty()) return;
             if (placeSystem) for(ViewGroup group:nativeGroups)if(!groups.get(group).known()){release();dirty=false;return;}
             active=true;
@@ -525,16 +566,24 @@ final class HomeIconOrder {
                 }catch(ReflectiveOperationException|RuntimeException missing){source.eligible=false;}
                 if(!source.eligible || !placeSystem)continue;
                 float gap = appearance.iconGap() * child.getResources().getDisplayMetrics().density;
-                float padding = Math.max(0, child.getPaddingStart() + child.getPaddingEnd() + gap);
-                source.leading = Math.min(child.getPaddingStart(), padding);
+                source.item = items.apply(child);
+                boolean styled = source.item != null && source.item.styled;
+                // Replacement widths already include the configured side insets.
+                float padding = Math.max(0, (styled ? 0 : child.getPaddingStart() + child.getPaddingEnd()) + gap);
+                source.leading = styled ? 0 : Math.min(child.getPaddingStart(), padding);
                 float width = child.getWidth() + padding;
+                var fit = styled && child.getWidth() == source.item.lastWidth ? source.item.fit : null;
+                if (fit != null && padding > 0)
+                    fit = new IconOrderPlan.NetworkFit(fit.fullMin()+padding, fit.single()+padding, fit.singleMin()+padding);
                 cells.add(new IconOrderPlan.Cell(source.id, source.slot, width, settings.shadeOnly().contains(source.slot),
-                        source.leading + child.getWidth()));
+                        source.leading + child.getWidth(), fit));
             }
             var layout=layout(view);if(layout==null){failed=true;release();failure.accept(new IllegalStateException("Native status bar side containers unavailable"));return;}
             IconOrder order=settings.homeOrder();
-            List<String> available=cells.stream().map(IconOrderPlan.Cell::slot).toList();
-            if(StatusIconCatalog.usesColorOsRingerSlot(available) && !available.contains("mute"))order=order.ringerSlot();
+            if (order.left().contains("mute") || order.right().contains("mute")) {
+                List<String> available=cells.stream().map(IconOrderPlan.Cell::slot).toList();
+                if(StatusIconCatalog.usesColorOsRingerSlot(available) && !available.contains("mute"))order=order.ringerSlot();
+            }
             if(!cells.equals(lastCells)||!layout.equals(lastLayout)||!order.equals(lastOrder)){
                 var placement=place(order,cells,layout);
                 plan=placement.icons();notificationShift=placement.notificationOffset();
@@ -542,7 +591,13 @@ final class HomeIconOrder {
                 lastCells=List.copyOf(cells);lastLayout=layout;lastOrder=order;
             }
             if(notificationShift!=0)relax(notifications.get(),view);
-            for(Source source:sources)if(source.eligible)relax(source.view.get(),view);
+            for (Source source : sources) {
+                if (source.item != null) {
+                    var position = plan.get(source.id);
+                    source.present(position != null && position.single());
+                }
+                if (source.eligible) relax(source.view.get(),view);
+            }
         }
         Map<View,Source> rebuilding;
         void rebuild(ViewGroup view){
@@ -553,7 +608,7 @@ final class HomeIconOrder {
                 for(var entry:new ArrayList<>(groups.entrySet())){
                     ViewGroup group=entry.getKey();if(!descendant(group,view))continue;nativeGroups.add(group);
                     for(int i=0;i<group.getChildCount();i++){
-                        View child=group.getChildAt(i);Object slot=IconReflection.call(child,"getSlot");
+                        View child=group.getChildAt(i);Object slot=IconReflection.read(child,"getSlot");
                         if(slot instanceof String name&&StatusIconConfig.validSlot(name)&&IconOrder.systemSlot(name))add(child,name);
                     }
                 }
@@ -592,10 +647,14 @@ final class HomeIconOrder {
                 rightMotion = new SideMotion(findType(rightSide.get(), "EndSideContentLayout"));
                 capsules.clear();
                 collectCapsuleViews(view,capsules);
+                hierarchy.clear();
+                childCounts.clear();
+                rememberHierarchy(view);
                 dirty=false;
             }catch(ReflectiveOperationException error){throw new IllegalStateException("Native icon source",error);}
             finally{
                 for(Source removed:rebuilding.values()){
+                    removed.present(false);
                     View child=removed.view.get();if(child!=null)owned.remove(child);
                 }
                 rebuilding=null;
@@ -694,6 +753,7 @@ final class HomeIconOrder {
         }
         void release(){
             boolean wasActive=active;active=false;plan=appliedPlan=Map.of();dirty=true;
+            for (Source source : sources) source.present(false);
             lastCells=List.of();lastLayout=null;lastOrder=null;notificationShift=0;
             positionNotification(notifications.get(),0);
             notificationEnd = Float.POSITIVE_INFINITY;

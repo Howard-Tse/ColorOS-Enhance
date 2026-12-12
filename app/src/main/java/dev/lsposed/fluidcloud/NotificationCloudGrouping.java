@@ -9,6 +9,13 @@ import java.util.List;
 final class NotificationCloudGrouping {
     record RenderVersion(long representative, long latest, int count) { }
 
+    static String ongoingSourceKey(List<NotificationCloudStore.Entry<StatusBarNotification>> group) {
+        // A group can keep its model key while a different member supplies the visible icon.
+        if (group == null || group.isEmpty()) return null;
+        var source = group.getLast();
+        return source.value().isOngoing() ? source.key() : null;
+    }
+
     static RenderVersion renderVersion(List<NotificationCloudStore.Entry<StatusBarNotification>> group) {
         // The collapsed template uses the representative's identity, the latest
         // notification's content/actions and the number of members. The full group

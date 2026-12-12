@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance.settings;
 
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import com.howard.simpinautounlock.ui.SlotPresentation;
 import android.content.Context;
@@ -196,6 +197,9 @@ final class NativeSettingsPage {
                         return new EmbeddedSettingsContent.Choice(item.options(), item.selectedOption(valueMap(route)),
                                 index -> putChoice(route, item.key(), index, revision));
                     }, null);
+                    if (NavigationLongPress.ACTION.equals(item.key()))
+                        jump(current, "assistant_settings", NavigationLongPress.SETTINGS_TITLE,
+                                () -> SettingsRoutes.openAssistantSettings(context));
                     continue;
                 }
                 if(!item.valueOnly())toggle(current,item.key(),item.title(),item.description(),value->put(route,item.key(),value));
@@ -229,12 +233,14 @@ final class NativeSettingsPage {
             }
             if ("cloud_notifications".equals(pageRoute)) buildNotificationOptions();
             if ("icons_order".equals(pageRoute)) jump(information, "edit_order_fallback", "编辑图标顺序", this::editIconOrder);
+            if ("icons_styles".equals(pageRoute)) jump(information, "edit_icon_styles", "图标样式与网络整合",
+                    () -> open("icons_styles"));
             if ("cloud_notification_apps".equals(pageRoute)) jump(information, "notification_apps_fallback",
                     "在独立应用打开逐应用设置", this::openStandaloneNotificationApps);
             if ("sim".equals(route)) buildSimCards();
             Object management=null;
             boolean groupReset=SettingsLayout.showGroupReset(pageRoute);
-            if(groupReset || Set.of("icons","icons_visibility","installer").contains(pageRoute))
+            if(groupReset || Set.of("icons","icons_styles","installer").contains(pageRoute))
                 management=category("management",null);
             if("installer".equals(route)) {
                 Object help=jump(management,"installer_help","使用说明",()->{});
@@ -461,6 +467,15 @@ final class NativeSettingsPage {
         else { stop(); start(); }
     }
     private void open(String target) {
+        if ("icons_styles".equals(target) || "battery".equals(target)) {
+            // Keep the document grant and bitmap decoding in the module process.
+            Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
+                    "dev.howard.colorosenhance.MainActivity").putExtra("group", target)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { context.startActivity(intent); }
+            catch (RuntimeException failure) { message("无法打开图标样式设置。"); }
+            return;
+        }
         Intent intent=SettingsRoutes.intent(target);
         if(!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { context.startActivity(intent); } catch(RuntimeException failure) { message("无法打开此页面，请使用独立应用。"); }
@@ -1016,6 +1031,11 @@ final class NativeSettingsPage {
                     var options = item.options();
                     if (!options.isEmpty()) {
                         summary(controls.get(item.key()), options.get(item.selectedOption(values)));
+                        if (NavigationLongPress.ACTION.equals(item.key())) {
+                            String help = NavigationLongPress.help(item.selectedOption(values));
+                            visible("assistant_settings", help != null);
+                            if (help != null) summary(controls.get("assistant_settings"), help);
+                        }
                         continue;
                     }
                     summary(controls.get(item.key()),item.summary(values));

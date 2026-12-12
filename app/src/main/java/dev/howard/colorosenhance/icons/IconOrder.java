@@ -26,12 +26,18 @@ public record IconOrder(List<String> left, List<String> right) {
     }
     /** New/unsaved slots retain their native relative order. Saved unavailable slots remain saved. */
     public IconOrder withAvailable(Collection<String> slots){
-        List<String> l=new ArrayList<>(left),r=new ArrayList<>(right);Set<String> known=new HashSet<>(concat(l,r));
-        for(String slot:slots)if(StatusIconConfig.validSlot(slot)&&known.add(slot))r.add(slot);
-        return new IconOrder(l,r);
+        List<String> expanded=null;
+        for(String slot:slots) {
+            if (!StatusIconConfig.validSlot(slot) || left.contains(slot)
+                    || (expanded == null ? right : expanded).contains(slot)) continue;
+            if (expanded == null) expanded = new ArrayList<>(right);
+            expanded.add(slot);
+        }
+        return expanded == null ? this : new IconOrder(left,expanded);
     }
     /** Legacy “静音” actually represented the ColorOS ringer volume slot. First placement wins. */
     IconOrder ringerSlot(){
+        if (!left.contains("mute") && !right.contains("mute")) return this;
         List<String> l=new ArrayList<>(),r=new ArrayList<>();Set<String> seen=new HashSet<>();
         for(String slot:left){String nativeSlot=slot.equals("mute")?"volume":slot;if(seen.add(nativeSlot))l.add(nativeSlot);}
         for(String slot:right){String nativeSlot=slot.equals("mute")?"volume":slot;if(seen.add(nativeSlot))r.add(nativeSlot);}

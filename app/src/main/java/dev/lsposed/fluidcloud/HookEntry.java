@@ -237,6 +237,10 @@ public final class HookEntry extends XposedModule {
         return extras == null ? null : extras.marquee.fullWidthContent(capsule);
     }
 
+    int capsuleDrawableLimit(View capsule, int limit) {
+        return extras == null ? limit : extras.drawableLimit(capsule, limit);
+    }
+
     void capsuleTextChanged() {
         if (extras != null) extras.capsuleTextChanged();
     }

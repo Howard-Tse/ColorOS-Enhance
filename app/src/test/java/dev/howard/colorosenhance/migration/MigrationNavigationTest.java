@@ -2,8 +2,10 @@ package dev.howard.colorosenhance.migration;
 
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import dev.howard.colorosenhance.ComposeTeardownRule;
 import dev.howard.colorosenhance.EnhanceApplication;
 import dev.howard.colorosenhance.MainActivity;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -15,6 +17,8 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk=36,application=EnhanceApplication.class)
 public class MigrationNavigationTest {
+    @Rule public final ComposeTeardownRule composeTeardown = new ComposeTeardownRule();
+
     private void installLegacy(){
         var info=new PackageInfo();info.packageName=MigrationProtocol.LEGACY;
         info.applicationInfo=new ApplicationInfo();info.applicationInfo.packageName=info.packageName;

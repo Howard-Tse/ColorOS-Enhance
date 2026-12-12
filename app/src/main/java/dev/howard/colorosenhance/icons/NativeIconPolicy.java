@@ -20,7 +20,11 @@ record NativeIconPolicy(List<Collection<?>> blocked, boolean known) {
             return new NativeIconPolicy(List.copyOf(lists), true);
         } catch (ReflectiveOperationException | RuntimeException unavailable) { return new NativeIconPolicy(List.of(), false); }
     }
-    boolean allows(String slot) { return known && blocked.stream().noneMatch(set -> set.contains(slot)); }
+    boolean allows(String slot) {
+        if (!known) return false;
+        for (int i=0; i<blocked.size(); i++) if (blocked.get(i).contains(slot)) return false;
+        return true;
+    }
     // read() keeps the controller's live user hide list first, separate from per-host exclusions.
     boolean userHidden(String slot) { return known && !blocked.isEmpty() && blocked.get(0).contains(slot); }
 }

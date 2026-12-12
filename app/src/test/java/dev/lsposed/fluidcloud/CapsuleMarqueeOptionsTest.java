@@ -14,10 +14,22 @@ public class CapsuleMarqueeOptionsTest {
         var config = CloudConfig.from(Map.of("enabled", true, CapsuleMarqueeOptions.ENABLED, true,
                 CapsuleMarqueeOptions.SPEED, 200, CapsuleMarqueeOptions.PAUSE, -1, CapsuleMarqueeOptions.REPEATS, 0,
                 CapsuleMarqueeOptions.REVERSE, true, CapsuleMarqueeOptions.STOP_AT_END, true,
-                CapsuleMarqueeOptions.MODE, SCROLL_ICON.ordinal()));
-        var options = new CapsuleMarqueeOptions(true, 100, 0, 0, true, true, SCROLL_ICON);
+                CapsuleMarqueeOptions.MODE, SCROLL_ICON.ordinal(), CapsuleMarqueeOptions.FOLLOW_ICON, true,
+                CapsuleMarqueeOptions.AVOID_CUTOUT, true));
+        var options = new CapsuleMarqueeOptions(true, 100, 0, 0, true, true, SCROLL_ICON, true, true, 0);
         assertEquals(options, config.capsuleMarquee());
         assertEquals(options, config.forOrientation(true).withCapsuleOnTop(true).capsuleMarquee());
+    }
+
+    @Test public void cameraWidthIsRetainedIndependentlyOfTheSwitchAndBounded() {
+        String width = CapsuleMarqueeOptions.CUTOUT_WIDTH;
+        assertEquals(0, CapsuleMarqueeOptions.from(Map.of(width, -8)).cutoutWidthDp());
+        assertEquals(0, CapsuleMarqueeOptions.from(Map.of(width, "12")).cutoutWidthDp());
+        assertEquals(96, CapsuleMarqueeOptions.from(Map.of(width, 200)).cutoutWidthDp());
+        var options = CapsuleMarqueeOptions.from(Map.of(width, 23));
+        assertEquals(23, options.cutoutWidthDp());
+        assertFalse(options.avoidCutout());
+        assertFalse(options.followIcon());
     }
 
     @Test public void savedScrollModeKeepsOldConfigurationsInTheNativeTextArea() {

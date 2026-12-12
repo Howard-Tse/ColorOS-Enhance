@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatActivity;
 /** Activity boundaries retain the platform's predictive back and each page's saved scroll state. */
 public final class MainActivity extends AppCompatActivity {
     public static final String NOTIFICATION_APP = "notification_app";
+    static final String ICON_SLOT = "icon_slot";
     private static final String ROUNDED_PAGE_ENTER = "rounded_page_enter";
     private EnhanceApplication app;
     private String selected;
@@ -15,6 +16,10 @@ public final class MainActivity extends AppCompatActivity {
     private int initialTab;
     private String notificationApp;
     private RoundedPageEnter pageEnter;
+    void openIconStyle(String slot) {
+        startActivity(new Intent(this, MainActivity.class).putExtra("group", "icons_styles")
+                .putExtra(ICON_SLOT, slot).putExtra(ROUNDED_PAGE_ENTER, true));
+    }
     void openPage(String route, int tab, String notificationPackage) {
         startActivity(new Intent(this, MainActivity.class).putExtra("group", route)
                 .putExtra("feature_tab", tab).putExtra(NOTIFICATION_APP, notificationPackage)
@@ -24,8 +29,9 @@ public final class MainActivity extends AppCompatActivity {
         super.onCreate(state);
         app=(EnhanceApplication)getApplication();
         selected=state==null?getIntent().getStringExtra("group"):state.getString("group");
-        selected=normalizeRoute(selected);
         initialTab=state==null?getIntent().getIntExtra("feature_tab",0):state.getInt("feature_tab");
+        if ("icons_visibility".equals(selected)) initialTab=dev.howard.colorosenhance.icons.IconStyleCatalog.SHADE_TAB;
+        selected=normalizeRoute(selected);
         String pkg=state==null?getIntent().getStringExtra(NOTIFICATION_APP):state.getString(NOTIFICATION_APP);
         if (!"cloud_notification_apps".equals(selected)
                 || !dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg)) pkg=null;

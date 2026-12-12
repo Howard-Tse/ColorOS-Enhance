@@ -41,6 +41,7 @@ import dev.howard.colorosenhance.Text
 import dev.howard.colorosenhance.MainActivity
 import dev.howard.colorosenhance.settingsPageSideInsets
 import dev.howard.colorosenhance.navigation.NavigationAppearance
+import dev.howard.colorosenhance.navigation.NavigationLongPress
 import dev.howard.colorosenhance.navigation.NavigationInsetRules
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
 import dev.howard.colorosenhance.notifications.NotificationSettingsOptions
@@ -90,11 +91,13 @@ private fun status(app: EnhanceApplication): ModuleStatus {
                 flag || it[NavigationAppearance.OPACITY_ENABLED] == true
             else if (point == DiagnosticPoint.NAVIGATION_BACK_MATERIAL)
                 (it[point.key] as? Int ?: 0) != 0
+            else if (point == DiagnosticPoint.NAVIGATION_OCR_ACTION)
+                NavigationLongPress.action(it) != NavigationLongPress.STOCK
             else if (point == DiagnosticPoint.NAVIGATION_WINDOW_INSET)
                 flag && NavigationInsetRules.from(it[NavigationInsetRules.KEY]).apps().isNotEmpty()
             else if (point.group == "integration" || point.key == "enabled" ||
                 point == DiagnosticPoint.NAVIGATION_BACKGROUND || point == DiagnosticPoint.NAVIGATION_INSET ||
-                point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND) flag
+                point == DiagnosticPoint.NAVIGATION_OCR_HOLD || point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND) flag
             else flag && it["enabled"] == true && (point.key == "notification_cloud_enabled" ||
                 SettingsCatalog.controlEnabled(point.group, point.key, it))
         }
@@ -131,8 +134,10 @@ private fun status(app: EnhanceApplication): ModuleStatus {
                     StatusLamp.summarize(enabled, master.map { it.lamp }), master))
             }
             for (item in SettingsLayout.items(app, route)) {
-                val backMaterial = item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.BACK_MATERIAL
-                if (item.valueOnly() && !backMaterial || item.key() == "landscape_follow_portrait" ||
+                val standaloneChoice = item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.BACK_MATERIAL ||
+                    item.key() == NavigationLongPress.ACTION
+                if (item.valueOnly() && !standaloneChoice || item.key() == NavigationLongPress.GOOGLE_SCREEN ||
+                    item.key() == "landscape_follow_portrait" ||
                     item.key().startsWith("wave_")) continue
                 if (values != null && !item.visible(values)) continue
                 val key = if (page.group() == "navigation" && (item.key() == NavigationAppearance.OPACITY_ENABLED
@@ -141,9 +146,9 @@ private fun status(app: EnhanceApplication): ModuleStatus {
                 val points = bySetting[page.group() to key].orEmpty()
                 val independent = points.any { it.point == DiagnosticPoint.NAVIGATION_APPEARANCE ||
                     it.point == DiagnosticPoint.NAVIGATION_BACKGROUND || it.point == DiagnosticPoint.NAVIGATION_INSET ||
-                    it.point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND } ||
+                    it.point == DiagnosticPoint.NAVIGATION_OCR_HOLD || it.point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND } ||
                     item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE
-                val enabled = values?.let { if (backMaterial) (it[item.key()] as? Int ?: 0) != 0 else
+                val enabled = values?.let { if (standaloneChoice) item.selectedOption(it) != item.valueDefault() else
                     (it["enabled"] == true || independent)
                     && SettingsCatalog.controlEnabled(page.group(), item.key(), it)
                     && item.checked(it) }

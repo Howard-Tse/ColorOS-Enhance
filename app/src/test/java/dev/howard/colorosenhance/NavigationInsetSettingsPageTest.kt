@@ -3,6 +3,7 @@ package dev.howard.colorosenhance
 import android.content.ComponentName
 import dev.howard.colorosenhance.navigation.NavigationInsetRules
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -14,6 +15,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = EnhanceApplication::class)
 class NavigationInsetSettingsPageTest {
+    @get:Rule val composeTeardown = ComposeTeardownRule()
+
     @Test fun opensDetailOnTheSameTaskAndLeavesBackToTheSystem() {
         Robolectric.buildActivity(NavigationInsetRulesActivity::class.java).setup().use { list ->
             val activity = list.get()

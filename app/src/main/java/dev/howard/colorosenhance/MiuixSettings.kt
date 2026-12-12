@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance
 
+import dev.howard.colorosenhance.icons.IconStyleCatalog
+
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -69,6 +71,7 @@ import dev.howard.colorosenhance.icons.StatusIconCatalog
 import dev.howard.colorosenhance.icons.StatusIconConfig
 import dev.howard.colorosenhance.installer.InstallerChoices
 import dev.howard.colorosenhance.navigation.NavigationAppearance
+import dev.howard.colorosenhance.navigation.NavigationLongPress
 import dev.howard.colorosenhance.navigation.NavigationColorDialog
 import dev.howard.colorosenhance.navigation.NavigationFollowModule
 import dev.howard.colorosenhance.settings.NativeNumberInput
@@ -89,7 +92,7 @@ object MiuixSettings {
     }
 }
 
-private sealed interface SettingsModal {
+internal sealed interface SettingsModal {
     data class Number(val group: String, val item: SettingsCatalog.Item, val revision: Long, val value: Int) : SettingsModal
     data class HandleColor(val option: NavigationAppearance.ColorOption, val revision: Long, val value: String) : SettingsModal
     data class Bands(val revision: Long, val bands: MediaWaveBands) : SettingsModal
@@ -144,8 +147,19 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
     val tabStates = rememberSaveableStateHolder()
     val page = remember(route) { SettingsLayout.page(route) }
     val rootTab = tab.coerceIn(rootTabs.indices)
-    val title = remember(notificationApp, page) {
-        notificationApp?.let { dev.howard.colorosenhance.notifications.NotificationAppLabels.label(activity, it) }
+    val shadeSlots = remember(route) {
+        if (route == "icons_styles" || route == "battery")
+            SettingsLayout.items(activity, "icons_styles").map { it.key().removePrefix(StatusIconConfig.PREFIX) }
+        else emptyList()
+    }
+    val iconSlots = remember(shadeSlots) { IconStyleCatalog.slots(shadeSlots) }
+    val iconSlot = remember(route, initialTab, iconSlots) {
+        IconStyleCatalog.detail(route, activity.intent.getStringExtra(MainActivity.ICON_SLOT), initialTab, iconSlots)
+    }
+    var searchIcons by rememberSaveable { mutableStateOf(false) }
+    val title = remember(notificationApp, page, iconSlot) {
+        if (iconSlot != null) IconStyleCatalog.title(iconSlot)
+        else notificationApp?.let { dev.howard.colorosenhance.notifications.NotificationAppLabels.label(activity, it) }
             ?: page?.title() ?: "ColorOS 增强"
     }
     fun open(target: String, tab: Int = 0) {
@@ -174,6 +188,8 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                             onBack = if (root) null else activity::finish,
                             contentGutter = if (route == "icons_order" || route == "cloud_notification_apps")
                                 SettingsAppListGutter else SettingsPageGutter) {
+                            if (route == "icons_styles" && iconSlot == null)
+                                IconSearchAction(searchIcons) { searchIcons = !searchIcons }
                             if (!root) SettingsRestartMenu(route, !restarting) { action ->
                                 modal = SettingsModal.Confirm(action.menuTitle(), action.confirmation()) {
                                     restartRequested = app.restart(action)
@@ -230,6 +246,12 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                                 }
                             }
                         }
+                    } else if (route == "icons_styles" || route == "battery") {
+                        val state = remember(revisionSignal) { controller.state("icons") }
+                        val battery = remember(revisionSignal) { controller.state("battery") }
+                        if (state.revision() < 0) Box(modifier, contentAlignment = Alignment.Center) { SettingsProgress() }
+                        else IconStylePage(activity, controller, state, battery, modifier, iconSlots, shadeSlots, iconSlot,
+                            searchIcons, { modal = it }, ::feedback, initialTab)
                     } else if (route == "icons_order") {
                         val state = remember(revisionSignal) { controller.state("icons") }
                         if (state.revision() < 0) Box(modifier, contentAlignment = Alignment.Center) { SettingsProgress() }
@@ -381,15 +403,17 @@ private fun Overview(app: EnhanceApplication, controller: SettingsUiController, 
 }
 
 @Composable
-private fun FeatureLibrary(context: Context, modifier: Modifier, open: (String, Int) -> Unit) {
+private fun FeatureLibrary(context: MainActivity, modifier: Modifier, open: (String, Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val matches = remember(query) { SettingsSearch.search(context, query) }
     LazyColumn(modifier, contentPadding = rootPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item("search") { SettingsSearchBar(query, { query = it }, "搜索功能", Modifier.testTag("feature_search")) }
         if (query.isNotBlank()) {
             item("results_title") { SectionHeading("搜索结果 · ${matches.size}") }
-            items(matches, key = { "${it.route()}:${it.title()}:${it.summary()}" }) { result ->
-                Card { NavigationRow(result.title(), result.summary().substringBefore('\n'), { open(result.route(), result.tab()) }) }
+            items(matches, key = { "${it.route()}:${it.title()}:${it.summary()}:${it.iconSlot()}" }) { result ->
+                Card { NavigationRow(result.title(), result.summary().substringBefore('\n'), {
+                    result.iconSlot()?.let(context::openIconStyle) ?: open(result.route(), result.tab())
+                }) }
             }
             if (matches.isEmpty()) item("empty") { Text("没有找到匹配的功能", Modifier.padding(18.dp), color = SettingsColors.onSurfaceVariantSummary) }
         } else {
@@ -508,8 +532,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
     val state = remember(update) { controller.state(page.group()) }
     val catalog = remember(page.route()) { SettingsCatalog.find(page.group(), activity) }
     val allItems = remember(page.route()) { SettingsLayout.items(activity, page.route()) }
-    var filter by rememberSaveable { mutableStateOf("") }
-    val visibleItems = allItems.filter { it.visible(state.values()) && (filter.isBlank() || (it.title() + it.description()).contains(filter, true)) }
+    val visibleItems = allItems.filter { it.visible(state.values()) }
     val sceneSetup = visibleItems.filter(SettingsLayout::isSceneSetupItem)
     val scenePage = page.route() == "cloud_scenes"
     val navigationPage = page.route() == NavigationFollowModule.GROUP
@@ -539,7 +562,10 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                 sceneSetup.forEach { item ->
                     key(item.key()) { SettingItem(page.group(), item, state, controller, onModal, onStatus) }
                 }
-                children.forEach { child -> NavigationRow(child.title(), null, { open(child.route()) }) }
+                children.forEach { child ->
+                    val summary = if (child.route() == "icons_styles") "图标外观、网络与电池、仅下拉后显示" else null
+                    NavigationRow(child.title(), summary, { open(child.route()) })
+                }
             }
         }
         if (page.route() == "icons") item("icon_actions") {
@@ -557,9 +583,6 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                 }
                 NavigationRow("编辑图标顺序", "开启上方开关后应用排序。", { open("icons_order") }, enabled = state.writable())
             }
-        }
-        if (page.route() == "icons_visibility") item("icon_filter") {
-            SettingsSearchBar(filter, { filter = it }, "筛选图标")
         }
         if (page.route() == "installer") item("installer_target") {
             val installers by produceState<List<InstallerChoices.Choice>?>(null, activity) {
@@ -727,7 +750,7 @@ private fun NotificationCategory(activity: MainActivity, tab: Int, state: Settin
 }
 
 @Composable
-private fun SettingItem(group: String, item: SettingsCatalog.Item, state: SettingsCoordinator.State,
+internal fun SettingItem(group: String, item: SettingsCatalog.Item, state: SettingsCoordinator.State,
                         controller: SettingsUiController, onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit) {
     val enabled = state.writable() && SettingsCatalog.controlEnabled(group, item.key(), state.values())
     val options = item.options()
@@ -735,6 +758,13 @@ private fun SettingItem(group: String, item: SettingsCatalog.Item, state: Settin
         SettingsChoice(item.title(), options, item.selectedOption(state.values()),
             { index -> onStatus(controller.put(group, item.key(), index, state.revision())) },
             modifier = Modifier.testTag(item.key()), enabled = enabled)
+        if (item.key() == NavigationLongPress.ACTION) {
+            val context = LocalContext.current
+            NavigationLongPress.help(item.selectedOption(state.values()))?.let { help ->
+                BasicComponent(NavigationLongPress.SETTINGS_TITLE, help,
+                    onClick = { dev.howard.colorosenhance.settings.SettingsRoutes.openAssistantSettings(context) })
+            }
+        }
         return
     }
     val bottom: (@Composable () -> Unit)? = if (item.adjustable()) {

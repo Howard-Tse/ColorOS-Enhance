@@ -1,5 +1,8 @@
 package com.howard.batterypercentweight;
 
+import java.util.Map;
+import static com.howard.batterypercentweight.PreferenceKeys.*;
+
 public record TypographySettings(
         boolean enabled,
         boolean weightEnabled,
@@ -37,6 +40,20 @@ public record TypographySettings(
                 false, TextAdjustmentConfig.TEXT_SIZE_DEFAULT,
                 false, TextAdjustmentConfig.OFFSET_DEFAULT,
                 false, TextAdjustmentConfig.OFFSET_DEFAULT);
+    }
+
+    public static TypographySettings from(Map<String, ?> values) {
+        return new TypographySettings(Boolean.TRUE.equals(values.get(ENABLED)),
+                Boolean.TRUE.equals(values.get(WEIGHT_ENABLED)), number(values, WEIGHT, WeightConfig.DEFAULT),
+                Boolean.TRUE.equals(values.get(TEXT_SIZE_ENABLED)),
+                number(values, TEXT_SIZE_TENTHS_DP, TextAdjustmentConfig.TEXT_SIZE_DEFAULT),
+                Boolean.TRUE.equals(values.get(HORIZONTAL_OFFSET_ENABLED)), number(values, HORIZONTAL_OFFSET_TENTHS_DP, 0),
+                Boolean.TRUE.equals(values.get(VERTICAL_OFFSET_ENABLED)), number(values, VERTICAL_OFFSET_TENTHS_DP, 0),
+                Boolean.TRUE.equals(values.get(HIDE_INSIDE_TEXT)));
+    }
+
+    private static int number(Map<String, ?> values, String key, int fallback) {
+        return values.get(key) instanceof Integer n ? n : fallback;
     }
 
     public boolean appliesWeight() {

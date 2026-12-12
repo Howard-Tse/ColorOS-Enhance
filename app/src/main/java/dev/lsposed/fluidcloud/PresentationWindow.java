@@ -555,10 +555,14 @@ final class PresentationWindow {
         }
     }
 
-    private final class SurfaceView extends View {
+    private final class SurfaceView extends View implements CapsuleMarqueeCutout.Projection {
         private final Paint black=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path animationClip=new Path();
         SurfaceView(Context context){super(context);black.setColor(Color.BLACK);}
+        @Override public void capsuleToWindow(View capsule, android.graphics.Matrix matrix) {
+            matrix.set(source.matrixInWindow(capsule, this));
+            matrix.postConcat(geometry.contentForward());
+        }
         @Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);
             if (lockExit != null) {

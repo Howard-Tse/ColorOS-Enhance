@@ -122,6 +122,37 @@ public class CapsuleSizeAndOrderTest {
         assertEquals(200, template.getWidth());
         assertEquals(40, template.getHeight());
     }
+    @Test @Config(qualifiers="mdpi") public void compactWidthUpdatesNativeBoundsAndProbesButRespectsUserSizing() throws Exception {
+        int[] caption = {56};
+        var api = new NativeCapsuleSize(name -> name.endsWith("CapsuleView") ? Capsule.class : SplitTemplate.class,
+                (view, width, height) -> caption[0] <= 0 ? 0
+                        : CapsuleMarqueeTrack.fittedWidth(width, height, 1, 20, caption[0], 0, 0));
+        var context = RuntimeEnvironment.getApplication();
+        var template = new SplitTemplate(context);
+        var capsule = new Capsule(context, template, new FrameLayout.LayoutParams(-2, -2));
+        measure(api, capsule, CapsuleSize.OEM, 1000);
+        assertEquals(90, capsule.getMeasuredWidth());
+        assertEquals(90, api.drawableLimit(capsule, 160));
+        assertEquals(72, api.drawableLimit(capsule, 72));
+        assertEquals(200, template.getMeasuredWidth());
+        capsule.layout(0, 0, 90, 40);
+        int probe = View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.AT_MOST);
+        assertTrue(api.isTemplateWidthProbe(template, probe, 0));
+        caption[0] = 70;
+        assertEquals(104, View.MeasureSpec.getSize(api.templateProbeSpecs(template)[0]));
+        measure(api, capsule, new CapsuleSize(true, 150, 100), 1000);
+        assertEquals(156, capsule.getMeasuredWidth());
+        measure(api, capsule, new CapsuleSize(true, 150, 100), 1000, 130);
+        assertEquals(130, capsule.getMeasuredWidth());
+        measure(api, capsule, new CapsuleSize(CapsuleSize.Mode.FIXED, 164, 28), 1000);
+        assertEquals(164, capsule.getMeasuredWidth());
+        assertEquals(200, api.drawableLimit(capsule, 200));
+        caption[0] = 0;
+        measure(api, capsule, CapsuleSize.OEM, 1000);
+        assertEquals(200, capsule.getMeasuredWidth());
+        assertFalse(api.tracks(capsule));
+    }
+
     @Test public void widthUpdateProbeUsesTheSameViewportAndDoesNotScaleTheParentMeasureTwice() throws Exception {
         var api = api();
         var context = RuntimeEnvironment.getApplication();

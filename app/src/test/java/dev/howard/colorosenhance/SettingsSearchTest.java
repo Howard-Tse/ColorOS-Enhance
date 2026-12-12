@@ -14,6 +14,24 @@ import org.robolectric.annotation.Config;
 public class SettingsSearchTest {
     private Context context(){return RuntimeEnvironment.getApplication();}
 
+    @Test public void styleSearchLandsOnTheRequestedEditor() {
+        assertTrue(SettingsSearch.search(context(), "连接箭头").stream().anyMatch(result ->
+                result.route().equals("icons_styles") && result.tab() == 3));
+        assertTrue(SettingsSearch.search(context(), "AirPods").stream().anyMatch(result ->
+                result.route().equals("icons_styles") && result.tab() == 3));
+        assertTrue(SettingsSearch.search(context(), "感叹号").stream().anyMatch(result ->
+                result.route().equals("icons_styles") && result.tab() == 4));
+        assertTrue(SettingsSearch.search(context(), "网络与电池间距").stream().anyMatch(result ->
+                result.route().equals("icons_styles") && result.tab() == 2));
+        assertTrue(SettingsSearch.search(context(), "字距").stream().anyMatch(result ->
+                result.route().equals("icons_styles") && result.tab() == 1));
+        assertTrue(SettingsSearch.search(context(), "iOS电池").stream().anyMatch(result ->
+                result.route().equals("battery") && result.title().equals("iOS 27 电池内显数字")));
+        assertTrue(SettingsSearch.search(context(), "iOS 27 电池").stream().anyMatch(result -> result.route().equals("battery")));
+        assertTrue(SettingsSearch.search(context(), "移动数据箭头").stream().anyMatch(result -> result.tab() == 5));
+        assertTrue(SettingsSearch.search(context(), "双卡堆叠").stream().anyMatch(result -> result.tab() == 6));
+    }
+
     @Test public void pinSearchLeadsToTheCombinedPageAndFlashOption(){
         var results=SettingsSearch.search(context(),"PIN");
         assertTrue(results.size()>=2);
@@ -39,7 +57,14 @@ public class SettingsSearchTest {
     @Test public void pageAndIconSearchResultsLeadToTheirOwnSupportedRoutesWithoutDuplicateOptions(){
         var results=SettingsSearch.search(context(),"时钟");
         assertEquals(1,results.stream().filter(result->result.title().equals("时钟")).count());
-        assertTrue(results.stream().anyMatch(result->result.title().equals("时钟")&&result.route().equals("icons_visibility")));
+        assertTrue(results.stream().anyMatch(result->result.title().equals("时钟")&&result.route().equals("icons_styles")
+                && result.tab() == dev.howard.colorosenhance.icons.IconStyleCatalog.SHADE_TAB && result.iconSlot()==null));
+        var visibility=SettingsSearch.search(context(),"仅下拉后显示");
+        assertTrue(SettingsSearch.search(context(),"图标仅下拉显示").stream().anyMatch(result->
+                result.route().equals("icons_styles") && result.tab()==dev.howard.colorosenhance.icons.IconStyleCatalog.SHADE_TAB));
+        assertTrue(visibility.stream().anyMatch(result->result.route().equals("icons_styles") && result.title().equals("仅下拉后显示")));
+        assertTrue(visibility.stream().anyMatch(result->result.route().equals("icons_styles") && "battery".equals(result.iconSlot())));
+        assertFalse(visibility.stream().anyMatch(result->result.route().equals("icons_visibility")));
         assertTrue(results.stream().allMatch(result->SettingsLayout.known(result.route())));
         assertEquals(results.size(),new java.util.HashSet<>(results).size());
     }
@@ -70,6 +95,11 @@ public class SettingsSearchTest {
                 result.route().equals("cloud_notifications") && result.tab() == 2));
     }
     @Test public void navigationSearchSelectsTheTabContainingEachControl() {
+        for (String query : new String[]{"即圈即搜", "数字助理", "Google"}) {
+            assertTrue(SettingsSearch.search(context(), query).stream().anyMatch(result ->
+                    result.title().equals("长按操作") && result.route().equals("navigation")
+                            && result.tab() == SettingsPresentation.NAVIGATION_APPEARANCE_TAB));
+        }
         assertTrue(SettingsSearch.search(context(), "上滑时跟随应用").stream().anyMatch(result ->
                 result.title().equals("上滑时跟随应用") && result.route().equals("navigation")
                         && result.tab() == SettingsPresentation.NAVIGATION_TRANSITION_TAB));

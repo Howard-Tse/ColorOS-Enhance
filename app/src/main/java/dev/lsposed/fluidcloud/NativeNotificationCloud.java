@@ -149,6 +149,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         Appearance rendering = new Appearance(rules.style(), rules.capsuleText(), rules.capsuleIcon(), rules.appCapsule(),
                 feature.capsuleMaxDp(), feature.capsuleMarquee(), rules.floating(), rules.appFloating(), rules.clones());
         boolean changedAppearance = !rendering.equals(appearance);
+        boolean expandedPager = paging != null && paging.supportsExpanded();
         boolean lockCards = !feature.unlocked() && rules.retainOnLock() && rules.lockCards();
         boolean placementChanged = lockCards != lockedPlacement;
         boolean showShade = (feature.unlocked() ? rules.shadeCards() : lockCards) && shadeListener != null && !notifications.isEmpty();
@@ -172,7 +173,10 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
             try {
                 Object model = models.get(item.key());
                 Object panelModel = shadeModels.get(item.key());
-                boolean rerender = placementChanged || changedAppearance || waitingForTouch.contains(item.key()) || !version.equals(versions.get(item.key()));
+                var expanded = expandedPager ? feature.expandPage(group) : null;
+                boolean rerender = placementChanged || changedAppearance || waitingForTouch.contains(item.key())
+                        || !version.equals(versions.get(item.key()))
+                        || expandedPager && group.size() > 1 && projectedUnlocked != feature.unlocked();
                 if (!lockCards && !placementChanged && rerender && model != null && controls != null && controls.holds(item.key())) {
                     waitingForTouch.add(item.key());
                     rerender = false;
@@ -185,7 +189,11 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                 StatusBarNotification render = null;
                 Object template = null;
                 if (model == null || rerender || panelChanged && page == null) {
-                    render = feature.renderNotification(group);
+                    // ColorOS measures the native template before the pager can draw.
+                    // A summary count appended to the title can add a line that the
+                    // opening page never displays. Keep the capsule on the newest live
+                    // member even when the open pager is on another page or history.
+                    render = feature.renderNotification(group, expanded == null ? null : expanded.firstPage());
                     StatusBarNotification latest = group.getLast().value();
                     var look = feature.capsuleAppearance(latest, rules);
                     String label = capsule == null ? "" : capsule.caption(render, host, look.text(),
@@ -238,8 +246,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                 next.add(model); removed.remove(model); nextVersions.put(item.key(), version);
                 if (showShade && panelModel != null) { shadeNext.add(panelModel); removedFromShade.remove(panelModel); }
                 coverage.put(item.key(), group); for (var member : group) representatives.put(member.key(), item.key());
-                if (paging != null && paging.supportsExpanded())
-                    feature.expandedPages.bind(item.key(), feature.expandPage(group));
+                if (expandedPager) feature.expandedPages.bind(item.key(), expanded);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 complete = false;
                 for (var member : group) feature.store.failed(member.key());
@@ -391,7 +398,10 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     @Override public boolean available() { return controls != null; }
     @Override public int capsuleWidthLimit(View view) { return capsule == null ? Integer.MAX_VALUE : capsule.widthLimit(view); }
     @Override public boolean isConvertedCapsule(View view) { return capsule != null && capsule.isConverted(view); }
-    @Override public String ongoingCapsuleKey(View view) { return capsule == null ? null : capsule.ongoingKey(view); }
+    @Override public String ongoingCapsuleKey(View view) {
+        String key = capsule == null ? null : capsule.convertedKey(view);
+        return key == null ? null : NotificationCloudGrouping.ongoingSourceKey(coverage.get(key));
+    }
     @Override public void closeCard(Runnable continuation) { if (controls != null) controls.closeCard(continuation); }
     Object openFromNativeCard(String rowKey, android.app.PendingIntent target,
             io.github.libxposed.api.XposedInterface.Chain chain) throws Throwable {

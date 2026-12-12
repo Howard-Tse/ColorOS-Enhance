@@ -211,7 +211,7 @@ final class NativeCapsuleSource {
         }
     }
 
-    private Matrix matrixInWindow(View view, View window) {
+    Matrix matrixInWindow(View view, View window) {
         mapped.reset();
         if (independentPlacement) {
             mapped.setTranslate(offsetX, offsetY);

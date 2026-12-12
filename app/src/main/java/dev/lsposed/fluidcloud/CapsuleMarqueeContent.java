@@ -48,6 +48,21 @@ final class CapsuleMarqueeContent {
         return findNotification(capsule, rejected, () -> {});
     }
 
+    static ImageView notificationIcon(View capsule) {
+        View area = slot(capsule, "left_section");
+        View picture = primaryPicture(area);
+        if (!(picture instanceof ImageView)) picture = slot(capsule, "img_capsule");
+        return picture instanceof ImageView image ? image : null;
+    }
+
+    private static View primaryPicture(View area) {
+        View picture = slot(area, "component_pic");
+        if (picture != null && visible(picture)) return picture;
+        View primary = slot(area, "img_primary");
+        // A hidden component_pic is still a known slot while its replacement loads.
+        return primary != null ? primary : picture;
+    }
+
     static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected, Runnable switching) {
         View pictureArea = slot(capsule, "left_section");
         View captionArea = slot(capsule, "right_section");
@@ -62,8 +77,7 @@ final class CapsuleMarqueeContent {
         View badge = slot(pictureArea, "img_secondary");
         if (badge instanceof ImageView image && visible(image) && image.getDrawable() != null)
             return reject(rejected, "visible secondary icon");
-        View picture = slot(pictureArea, "component_pic");
-        if (picture == null || !visible(picture)) picture = slot(pictureArea, "img_primary");
+        View picture = primaryPicture(pictureArea);
         if (pictureArea == null || !visible(pictureArea)) picture = null;
         else if (picture == null) return reject(rejected, "no primary icon slot");
         return notificationContent(caption, secondaryCaption, picture, rejected, switching);
@@ -116,7 +130,7 @@ final class CapsuleMarqueeContent {
             if (!(picture instanceof ImageView image) || image.getDrawable() instanceof Animatable)
                 return reject(rejected, "unsupported primary icon");
             if (!content.collect(picture)) {
-                if (visible(image) && image.getDrawable() != null && !stableDrawing(image)) switching.run();
+                if (visible(image) && !stableDrawing(image)) switching.run();
                 return reject(rejected, "primary icon is not ready");
             }
         }
@@ -199,6 +213,17 @@ final class CapsuleMarqueeContent {
             payload = child;
         }
         return payload;
+    }
+
+    /** Read the original caption slot before the parent is compacted or laid out. */
+    static int measuredTextWidth(TextView label, ViewGroup capsule) {
+        int width = label.getMeasuredWidth() - label.getCompoundPaddingLeft() - label.getCompoundPaddingRight();
+        for (View child = label; child.getParent() instanceof ViewGroup parent; child = parent) {
+            if (parent == capsule) return width;
+            int padding = parent.getClipToPadding() ? parent.getPaddingLeft() + parent.getPaddingRight() : 0;
+            width = Math.min(width, parent.getMeasuredWidth() - padding);
+        }
+        return 0;
     }
 
     /** The visible text interval in the label's own coordinates. */

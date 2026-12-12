@@ -4,7 +4,8 @@ import java.util.List;
 import java.util.Map;
 
 public record CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int repeats,
-                                    boolean reverse, boolean stopAtEnd, Mode mode) {
+                                    boolean reverse, boolean stopAtEnd, Mode mode,
+                                    boolean followIcon, boolean avoidCutout, int cutoutWidthDp) {
     public static final String ENABLED = "capsule_marquee_enabled";
     public static final String SPEED = "capsule_marquee_speed";
     public static final String PAUSE = "capsule_marquee_pause";
@@ -12,10 +13,19 @@ public record CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int r
     public static final String REVERSE = "capsule_marquee_reverse";
     public static final String STOP_AT_END = "capsule_marquee_stop_at_end";
     public static final String MODE = "capsule_marquee_mode";
+    public static final String FOLLOW_ICON = "capsule_marquee_follow_icon";
+    public static final String AVOID_CUTOUT = "capsule_marquee_avoid_cutout";
+    public static final String CUTOUT_WIDTH = "capsule_marquee_cutout_width_dp";
+    public static final int MAX_CUTOUT_DP = 96;
     public static final int MIN_SPEED = 10, MAX_SPEED = 100;
     public static final int MAX_PAUSE = 3000, MAX_REPEATS = 10;
     public static final CapsuleMarqueeOptions DEFAULTS =
             new CapsuleMarqueeOptions(false, 35, 800, 2, false, false, Mode.TEXT_AREA);
+
+    public CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int repeats, boolean reverse,
+                                  boolean stopAtEnd, Mode mode) {
+        this(enabled, speed, pause, repeats, reverse, stopAtEnd, mode, false, false, 0);
+    }
 
     public enum Mode {
         TEXT_AREA, FIXED_ICON, SCROLL_ICON;
@@ -32,6 +42,7 @@ public record CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int r
         speed = clamp(speed, MIN_SPEED, MAX_SPEED);
         pause = clamp(pause, 0, MAX_PAUSE);
         repeats = clamp(repeats, 0, MAX_REPEATS);
+        cutoutWidthDp = clamp(cutoutWidthDp, 0, MAX_CUTOUT_DP);
     }
 
     static CapsuleMarqueeOptions from(Map<String, ?> values) {
@@ -39,7 +50,18 @@ public record CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int r
                 number(values, SPEED, DEFAULTS.speed), number(values, PAUSE, DEFAULTS.pause),
                 number(values, REPEATS, DEFAULTS.repeats),
                 Boolean.TRUE.equals(values.get(REVERSE)), Boolean.TRUE.equals(values.get(STOP_AT_END)),
-                Mode.from(number(values, MODE, DEFAULTS.mode.ordinal())));
+                Mode.from(number(values, MODE, DEFAULTS.mode.ordinal())),
+                Boolean.TRUE.equals(values.get(FOLLOW_ICON)), Boolean.TRUE.equals(values.get(AVOID_CUTOUT)),
+                number(values, CUTOUT_WIDTH, 0));
+    }
+
+    public static boolean notificationOption(String key) {
+        return FOLLOW_ICON.equals(key) || AVOID_CUTOUT.equals(key) || CUTOUT_WIDTH.equals(key);
+    }
+
+    public static boolean showNotificationOption(String key, Map<String, ?> values) {
+        return Boolean.TRUE.equals(values.get(ENABLED)) && Mode.from(number(values, MODE, 0)) != Mode.TEXT_AREA
+                && (!CUTOUT_WIDTH.equals(key) || Boolean.TRUE.equals(values.get(AVOID_CUTOUT)));
     }
 
     boolean fullWidth() { return mode != Mode.TEXT_AREA; }

@@ -1,0 +1,112 @@
+package dev.howard.colorosenhance.icons;
+
+import java.util.*;
+
+/** Static editor model. Never polls the device for connectivity or accessory state. */
+public final class IconStyleCatalog {
+    private static final List<String> PRIMARY = List.of("mobile", "stacked_mobile", "network", "wifi", "battery", "bluetooth");
+    public static final String IOS = "iOS 27";
+    public static final String STOCK = "原厂";
+    public static final int SHADE_TAB = 7;
+
+    private IconStyleCatalog() {}
+
+    public static List<String> slots(Collection<String> firmware) {
+        var result = new LinkedHashSet<>(PRIMARY);
+        for (var slot : firmware)
+            if (StatusIconConfig.validSlot(slot) && !slot.equals("clock") && !slot.equals(IconOrder.NOTIFICATIONS))
+                result.add(slot);
+        return List.copyOf(result);
+    }
+
+    public static String detail(String route, String requested, int tab, List<String> slots) {
+        if ("battery".equals(route)) return "battery";
+        if (!"icons_styles".equals(route)) return null;
+        if (requested != null && slots.contains(requested)) return requested;
+        return switch (tab) {
+            case 1, 2 -> "network";
+            case 3 -> "bluetooth";
+            case 4 -> "wifi";
+            case 5 -> "mobile";
+            case 6 -> "stacked_mobile";
+            default -> null;
+        };
+    }
+
+    public static int group(String slot) {
+        return switch (slot) {
+            case "clock", "mobile", "stacked_mobile", "network", "wifi", "battery", "nosim_all", "nosim_one", "nosim_two",
+                    "network_speed", "networkspeed", "volte", "vowifi", "hd", "airplane", "data_saver" -> 0;
+            case "bluetooth", "headset", "hotspot", "cast", "nfc", "vpn", "ethernet", "connected_display" -> 1;
+            default -> StatusIconCatalog.hasLabel(slot) ? 2 : 3;
+        };
+    }
+
+    public static String title(String slot) {
+        return switch (slot) {
+            case "network" -> "网络类型字标";
+            case "stacked_mobile" -> "双卡堆叠信号";
+            case "mobile" -> "单卡信号";
+            default -> StatusIconCatalog.label(slot);
+        };
+    }
+
+    public static boolean matches(String slot, String query) {
+        String aliases = switch (slot) {
+            case "network" -> "整合 网络文字 字重 字号 字宽 字距 后缀 间距 " + String.join(" ", IconStyles.TYPES);
+            case "mobile", "stacked_mobile" -> "蜂窝 移动网络 角标 隐藏原厂网络类型 数据箭头 SOS 间距";
+            case "wifi" -> "无线 整合 版本号 数据箭头 角标 网络异常 感叹号 不可用 间距";
+            case "battery" -> "内显 隐藏文字 数字 充电 省电 低电量 百分比 间距";
+            case "bluetooth" -> "耳机 头戴式 AirPods 连接箭头 配件电量 传输";
+            default -> "";
+        };
+        return normalize(title(slot) + " " + StatusIconCatalog.label(slot) + " " + slot + " " + aliases).contains(normalize(query));
+    }
+
+    private static String normalize(String s) {
+        return s.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "").replace(" ", "");
+    }
+
+    public static List<IconStyles.Flag> options(String slot) {
+        return switch (slot) {
+            case "mobile", "stacked_mobile" -> List.of(IconStyles.Flag.NO_TYPE, IconStyles.Flag.NO_MOBILE_DATA);
+            case "network" -> List.of(IconStyles.Flag.MERGE);
+            case "wifi" -> List.of(IconStyles.Flag.MERGE, IconStyles.Flag.NO_WIFI_VERSION, IconStyles.Flag.NO_WIFI_DATA);
+            default -> List.of();
+        };
+    }
+
+    public static String source(IconStyles styles, String slot, String state) {
+        if (styles.image(slot, state) != null) return "已导入";
+        if (slot.equals("bluetooth") && styles.image(slot, "default") != null) return "通用图片";
+        if (slot.equals("volume") && state.equals("vibrate")) return STOCK;
+        return styles.style(slot).ios() ? IOS : STOCK;
+    }
+
+    public record Sample(String state, int count, String label) {}
+
+    public static Sample sample(IconStyles styles, String slot) {
+        var states = IconStyles.states(slot);
+        var preferred = switch (slot) {
+            case "mobile" -> "4";
+            case "stacked_mobile" -> "4-3";
+            case "network" -> "5GA";
+            case "wifi" -> "3";
+            case "bluetooth" -> "headphones_power";
+            default -> states.get(0);
+        };
+        int count = 0;
+        String first = null;
+        for (var key : states) {
+            if (styles.image(slot, key) == null) continue;
+            count++;
+            if (first == null || preferred.equals(key)) first = key;
+        }
+        if (first == null) return new Sample(preferred, 0, source(styles, slot, preferred));
+        // Bluetooth's legacy catch-all is an image, not a seventh device state.
+        if (slot.equals("bluetooth") && styles.image(slot, "default") != null)
+            return new Sample(first.equals("default") ? preferred : first, count, "自定义 · 通用");
+        int total = slot.equals("bluetooth") ? states.size() - 1 : states.size();
+        return new Sample(first, count, count == total ? "自定义" : "自定义 · " + count + "/" + total);
+    }
+}

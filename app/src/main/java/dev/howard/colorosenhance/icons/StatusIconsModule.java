@@ -38,6 +38,7 @@ public final class StatusIconsModule extends XposedModule {
     private HomeIconOrder ordering;
     private NativeNotificationOverflow notificationOverflow;
     private NativeStatusClockSize nativeClockSize;
+    private StatusStyleHooks styles;
     private ShadeIconOrder shadeOrdering;
     private final Map<Object, java.lang.ref.WeakReference<View>> controlMirrors=new WeakHashMap<>();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
@@ -48,13 +49,19 @@ public final class StatusIconsModule extends XposedModule {
         if (!allowed || initialized || !param.isFirstPackage() || !"com.android.systemui".equals(param.getPackageName())) return;
         if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
+        ClassLoader loader = param.getClassLoader();
+        try { styles = new StatusStyleHooks(this, main, loader, this::warn, (view, resized) -> {
+            if (resized && shadeOrdering != null) shadeOrdering.nativeChanged(view);
+            if (resized && view.getParent() instanceof View parent) parent.invalidate();
+            orderedTintChanged(view);
+        }); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { warn("图标样式", unavailable); }
         try {
             preferences = getRemotePreferences(StatusIconConfig.GROUP);
             listener = (prefs, key) -> reload();
             preferences.registerOnSharedPreferenceChangeListener(listener);
             reload();
         } catch (RuntimeException unavailable) { warn("配置通道", unavailable); DiagnosticReporter.report(DiagnosticPoint.ICONS, DiagnosticPoint.State.UNSUPPORTED); return; }
-        ClassLoader loader = param.getClassLoader();
         installOrdering(loader);
         if (ordering != null) installRightPrivacyFade(loader);
         try {
@@ -85,9 +92,13 @@ public final class StatusIconsModule extends XposedModule {
     }
     private void reload() {
         StatusIconConfig previous=config;
-        try { config = StatusIconConfig.from(preferences.getAll()); }
-        catch (RuntimeException unavailable) { config = StatusIconConfig.from(Map.of()); warn("配置读取", unavailable); }
+        Map<String, ?> values;
+        try { values = preferences.getAll(); }
+        catch (RuntimeException unavailable) { values = Map.of(); warn("配置读取", unavailable); }
+        config = StatusIconConfig.from(values);
+        IconStyles next = config.enabled() ? IconStyles.from(values) : IconStyles.STOCK;
         main.post(()->{
+            if (styles != null) styles.configure(next);
             visibility.refresh();
             if(ordering!=null)ordering.refresh();
             if(notificationOverflow!=null)notificationOverflow.refresh();
@@ -111,8 +122,9 @@ public final class StatusIconsModule extends XposedModule {
             } catch (NoSuchFieldException older) { independentAlpha = null; }
             var occlusionFade = independentAlpha;
             var adapter=new HomeIconOrder(()->config,update,error->warn("自定义图标排序",error));
+            if (styles != null) adapter.styles(styles::item, styles::merged);
             hook(apply).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                if(config.placesSystemIcons()&&chain.getArg(0) instanceof View view){
+                if(adapter.placesIcons()&&chain.getArg(0) instanceof View view){
                     if(shadeOrdering!=null)shadeOrdering.nativeChanged(view);
                     try{
                         var target=adapter.target(view);
@@ -286,6 +298,8 @@ public final class StatusIconsModule extends XposedModule {
             hook(add).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
+                    if (styles != null && result instanceof View view && chain.getArg(1) instanceof String slot)
+                        styles.register(view, slot);
                     ViewGroup group = (ViewGroup) IconReflection.field(chain.getThisObject(), "mGroup");
                     Object location = IconReflection.field(chain.getThisObject(), "mLocation");
                     NativeIconPolicy policy=NativeIconPolicy.read(chain.getThisObject(),group);
@@ -312,6 +326,7 @@ public final class StatusIconsModule extends XposedModule {
         Method blocked = IconReflection.method(view.getClass(), "isIconBlocked");
         if (visible.getReturnType() != boolean.class || slot.getReturnType() != String.class) return;
         String name=(String)slot.invoke(view);
+        if (styles != null) styles.register(view, name);
         visibility.icon(view,name,visible,blocked);
         if(shadeOrdering!=null)shadeOrdering.icon(view,name,visible,blocked);
         installOrderedTint(view.getClass());
@@ -319,10 +334,13 @@ public final class StatusIconsModule extends XposedModule {
         if (!hooked.add(visible)) return;
         hook(visible).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
-            if (!config.enabled() || (config.bluetoothMode() == 0 && config.shadeOnly().isEmpty() && !config.keyguardFollow())
+            if (!config.enabled() || (config.bluetoothMode() == 0 && (visibility.seamless()
+                    || config.shadeOnly().isEmpty() && !config.keyguardFollow()))
                     || !Boolean.TRUE.equals(result) || !(chain.getThisObject() instanceof View icon)) return result;
             try {
                 // Different subclasses can share isIconVisible but override getSlot.
+                if (visibility.seamless() && Looper.myLooper() == main.getLooper()
+                        && visibility.knownNonBluetooth(icon)) return result;
                 Method getter = slotMethods.get(icon.getClass());
                 if (getter == null) return result;
                 String slotName = (String) getter.invoke(icon);
@@ -331,10 +349,34 @@ public final class StatusIconsModule extends XposedModule {
         });
     }
     private void installOrderedTint(Class<?> type) {
+        // ModernStatusBarView's old callbacks are empty on ColorOS 17. The
+        // contrasting color is a secondary ink, not the alpha of the first.
+        Method contrast = IconReflection.optional(type, "onDarkChangedWithContrast", ArrayList.class, int.class, int.class);
+        if (contrast != null && hooked.add(contrast)) {
+            hook(contrast).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                View icon = (View) chain.getThisObject();
+                Object applied = IconReflection.read(icon, "lastAppliedTint");
+                if (styles != null) styles.tint(icon, applied instanceof Integer tint ? tint : (int) chain.getArg(1), true);
+                orderedTintChanged(icon);
+                return result;
+            });
+        }
+        Method colors = IconReflection.optional(type, "setStaticDrawableColor", int.class, int.class);
+        if (colors != null && hooked.add(colors)) {
+            hook(colors).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                View icon = (View) chain.getThisObject();
+                if (styles != null) styles.tint(icon, (int) chain.getArg(0), true);
+                orderedTintChanged(icon);
+                return result;
+            });
+        }
         Method dark = IconReflection.optional(type, "onDarkChanged", ArrayList.class, float.class, int.class);
         if (dark != null && hooked.add(dark)) {
             hook(dark).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
+                if (styles != null) styles.tint((View) chain.getThisObject(), (int) chain.getArg(2));
                 orderedTintChanged((View) chain.getThisObject());
                 return result;
             });
@@ -343,6 +385,7 @@ public final class StatusIconsModule extends XposedModule {
         if (color != null && hooked.add(color)) {
             hook(color).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
+                if (styles != null) styles.tint((View) chain.getThisObject(), (int) chain.getArg(0));
                 orderedTintChanged((View) chain.getThisObject());
                 return result;
             });
@@ -409,6 +452,9 @@ public final class StatusIconsModule extends XposedModule {
             }));
             installed.add(hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 ViewGroup parent=(ViewGroup)chain.getThisObject();View child=(View)chain.getArg(1);
+                if (styles != null && styles.skip(child)) return false;
+                if (!config.enabled() || (!visibility.tracks(parent)
+                        && (ordering == null || !ordering.tracksNotification(parent,child)))) return chain.proceed();
                 var transform=visibility.transform(parent,child);
                 // Even at zero alpha, let Android record the child. OEM mirrors reuse that
                 // display list after the source status-bar window stops drawing.
@@ -436,6 +482,7 @@ public final class StatusIconsModule extends XposedModule {
             }));
             for(Method mirror:mirrors) {
                 boolean systemIconFrame="SystemIconFakeFrame".equals(mirror.getDeclaringClass().getSimpleName());
+                boolean notificationFrame="NotificationFakeFrame".equals(mirror.getDeclaringClass().getSimpleName());
                 installed.add(hook(mirror).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     View original=(View)source.invoke(chain.getThisObject());
                     var transform=visibility.mirrored(original);
@@ -445,10 +492,15 @@ public final class StatusIconsModule extends XposedModule {
                     boolean systemMirror=shade!=null&&systemIconFrame;
                     if(systemMirror)previous=shade.enterMirror(mirrorView);
                     try {
-                        if(transform.dx()==0 && transform.alpha()==1)return chain.proceed();
+                        // Only fade the panel's transient copy. Keep the notification
+                        // views, their home display lists and their hit targets untouched.
+                        float fade=notificationFrame && shade!=null ? shade.notificationOpacity(mirrorView) : 1;
+                        if(transform.dx()==0 && transform.alpha()==1 && fade==1)return chain.proceed();
                         Canvas canvas=(Canvas)chain.getArg(0);int save=canvas.save();
                         try {
                             canvas.translate(transform.dx(),0);
+                            if (fade<=0) canvas.clipRect(0,0,0,0);
+                            else if (fade<1) canvas.saveLayerAlpha(null,Math.round(255*fade));
                             if(transform.alpha()<1) {
                                 boolean right=original.getParent() instanceof ViewGroup parent && visibility.rightAnchored(parent);
                                 if(visibility.reveal(original)) {
@@ -512,6 +564,7 @@ public final class StatusIconsModule extends XposedModule {
                     if(right!=null && carrier!=null && mirror!=null){
                         BooleanSupplier keyguardVisible = controls ? controlKeyguardVisibility(controller) : () -> false;
                         var notifications = panelNotificationMirror(controller, controls, source.getDeclaringClass());
+                        visibility.panelCarrier(carrier);
                         shadeOrdering.register(right,carrier,mirror,notifications,source,controls,keyguardVisible);
                         if(controls)controlMirrors.put(controller,new java.lang.ref.WeakReference<>(mirror));
                     } else DiagnosticReporter.detail(DiagnosticPoint.ICON_SHADE_HANDOFF, DiagnosticPoint.State.PARTIAL,
@@ -626,15 +679,33 @@ public final class StatusIconsModule extends XposedModule {
             if(step!=diagnosticFraction) {diagnosticFraction=step;Log.d("COSIconDraw",source+" fraction="+value+", combined="+combined);}
         }
     }
+    private final java.util.concurrent.atomic.AtomicInteger bluetoothEvent = new java.util.concurrent.atomic.AtomicInteger();
     private void installBluetooth(ClassLoader loader) {
         try {
             Class<?> policy = Class.forName("com.oplus.systemui.statusbar.phone.OplusPhoneStatusBarPolicyExImpl", false, loader);
-            Method update = IconReflection.method(policy, "updateBluetooth$1");
+            Method update = IconReflection.optional(policy, "updateBluetooth$1");
+            if (update == null) update = IconReflection.method(policy, "updateBluetooth");
             hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
-                var state = BluetoothStateReader.read(chain.getThisObject());
-                if (Looper.myLooper() == main.getLooper()) visibility.bluetooth(state);
-                else main.post(() -> visibility.bluetooth(state));
+                Object owner = chain.getThisObject();
+                int event = bluetoothEvent.incrementAndGet();
+                // Some cached-device getters call Bluetooth services. Use the policy's worker,
+                // and discard older reads if the accessory disconnects before delivery.
+                Runnable sample = () -> {
+                    if (bluetoothEvent.get() != event) return;
+                    BluetoothStateReader.Snapshot state;
+                    try { state = BluetoothStateReader.snapshot(owner); }
+                    catch (RuntimeException | LinkageError error) { warn("蓝牙状态读取", error); return; }
+                    main.post(() -> {
+                        if (bluetoothEvent.get() != event) return;
+                        try {
+                            visibility.bluetooth(state.visibility());
+                            if (styles != null) styles.bluetooth(state.display());
+                        } catch (RuntimeException | LinkageError error) { warn("蓝牙状态更新", error); }
+                    });
+                };
+                if (!(IconReflection.read(owner, "bgHandler") instanceof Handler worker) || !worker.post(sample))
+                    sample.run();
                 return result;
             });
         } catch (ReflectiveOperationException | RuntimeException unavailable) { warn("蓝牙接口", unavailable); }
@@ -699,7 +770,10 @@ public final class StatusIconsModule extends XposedModule {
         }
     }
     private boolean registerBatteryDraws(View view, ViewGroup icons,String location) {
-        if(view.getClass().getName().endsWith("BatteryMeterView")) {visibility.panelBattery(icons,view,location);return true;}
+        if(view.getClass().getName().endsWith("BatteryMeterView")) {
+            if (styles != null) styles.register(view, "battery");
+            visibility.panelBattery(icons,view,location);return true;
+        }
         boolean found=false;
         if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++)found|=registerBatteryDraws(group.getChildAt(i),icons,location);
         return found;

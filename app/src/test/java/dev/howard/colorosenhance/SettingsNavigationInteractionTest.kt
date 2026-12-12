@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -28,7 +29,14 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
+import com.howard.batterypercentweight.TypographySettings
+import dev.howard.colorosenhance.icons.IconImport
+import dev.howard.colorosenhance.icons.IconPreviewRenderer
+import dev.howard.colorosenhance.icons.IconStyles
+import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -46,6 +54,120 @@ import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 @Config(sdk = [36], manifest = Config.NONE, application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsNavigationInteractionTest {
+    @get:Rule val composeTeardown = ComposeTeardownRule()
+
+    @Test fun iconListShowsImportedCountAndOpensGridWithEnhancementOff() {
+        val png = ByteArrayOutputStream()
+        Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.MAGENTA)
+            compress(Bitmap.CompressFormat.PNG, 100, png)
+            recycle()
+        }
+        val image = IconImport.read(png.toByteArray().inputStream(), false)
+        val styles = IconStyles.STOCK.withImage("wifi", "warning", image)
+        for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
+                val activity = controller.get()
+                val renderer = IconPreviewRenderer(activity, TypographySettings.defaults())
+                val slot = mutableStateOf("")
+                val selection = mutableStateOf("warning")
+                activity.setContent {
+                    SettingsTheme(style, dark = style == SettingsPresentation.MIUIX, systemAccent = false) {
+                        CompositionLocalProvider(LocalSquircleEnabled provides false) {
+                            if (slot.value.isEmpty()) IconStyleList(Modifier, listOf("wifi"), renderer, styles,
+                                shadeSlots = listOf("clock", "wifi"), shadeOnly = emptySet(), startInShade = false,
+                                toggleShade = { _, _ -> error("Unexpected rule change") },
+                                searching = false, enabled = true, active = false, toggle = { error("Unexpected toggle") },
+                                preset = { error("Unexpected preset") }, open = { slot.value = it })
+                            else IconStateGrid(renderer, styles, slot.value, IconStyles.states(slot.value), selection.value) {
+                                selection.value = it
+                            }
+                        }
+                    }
+                }
+                fun root() = checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode
+                val row = root().children.flatMap { it.clickableNodes() }.first {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text == "自定义 · 1/5" } == true
+                }
+                assertTrue(row.config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals("wifi", slot.value)
+                val grid = root()
+                assertTrue(grid.button("已连接，互联网不可用").config[SemanticsProperties.Selected])
+                assertTrue(grid.button("2 格").config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals("2", selection.value)
+                assertTrue(root().button("2 格").config[SemanticsProperties.Selected])
+                assertEquals(image, styles.image("wifi", "warning"))
+            }
+        }
+    }
+
+    @Test fun mergedIconRulesUseRealSlotsAndLeaveArtworkAlone() {
+        for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
+                val activity = controller.get()
+                val renderer = IconPreviewRenderer(activity, TypographySettings.defaults())
+                val selected = mutableStateOf(setOf("clock"))
+                val active = mutableStateOf(true)
+                activity.setContent {
+                    SettingsTheme(style, dark = false, systemAccent = false) {
+                        CompositionLocalProvider(LocalSquircleEnabled provides false) {
+                            IconStyleList(Modifier, listOf("network","battery"), renderer, IconStyles.STOCK,
+                                searching = false, enabled = true, active = active.value, shadeSlots = listOf("clock","battery"),
+                                shadeOnly = selected.value, startInShade = true, toggleShade = { slot, on ->
+                                    selected.value = if (on) selected.value + slot else selected.value - slot
+                                }, toggle = { active.value = it }, preset = { error("Unexpected preset") },
+                                open = { error("Unexpected navigation") })
+                        }
+                    }
+                }
+                fun nodes(): Sequence<SemanticsNode> {
+                    val root = checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode
+                    return generateSequence(listOf(root)) { layer -> layer.flatMap { it.children }.takeIf { it.isNotEmpty() } }.flatten()
+                }
+                fun rule(slot: String) = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "shade_only.$slot" }
+                assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "shade_only.network" })
+                assertTrue(rule("battery").config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(setOf("clock","battery"), selected.value)
+                assertTrue(rule("clock").config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(setOf("battery"), selected.value)
+                active.value = false
+                val disabled = rule("battery").config
+                assertTrue(disabled.getOrNull(SemanticsActions.OnClick) == null || disabled.contains(SemanticsProperties.Disabled))
+                assertEquals(setOf("battery"), selected.value)
+            }
+        }
+    }
+
+    private fun SemanticsNode.clickableNodes(): List<SemanticsNode> =
+        listOfNotNull(takeIf { it.config.getOrNull(SemanticsActions.OnClick) != null }) +
+            children.flatMap { it.clickableNodes() }
+
+    @Test fun selectingALateDualSignalTileKeepsItInTheCollapsedGrid() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
+            val activity = controller.get()
+            val renderer = IconPreviewRenderer(activity, TypographySettings.defaults())
+            val slot = "stacked_mobile"
+            val selected = mutableStateOf("4-3")
+            var collapsed = 0
+            activity.setContent {
+                SettingsTheme(SettingsPresentation.MATERIAL, dark = false, systemAccent = false) {
+                    IconStateGrid(renderer, IconStyles.STOCK, slot, IconStyles.states(slot), selected.value,
+                        onCollapse = { collapsed++ }) { selected.value = it }
+                }
+            }
+            fun root() = checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode
+            val expand = root().clickableNodes().first {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text.contains("36") } == true
+            }
+            assertTrue(expand.config[SemanticsActions.OnClick].action!!.invoke())
+            val title = stateTitle(slot, "sos-0")
+            assertTrue(root().button(title).config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals("sos-0", selected.value)
+            assertEquals(1, collapsed)
+            assertTrue(root().button(title).config[SemanticsProperties.Selected])
+        }
+    }
+
     @Test fun toolbarGlyphsAreCenteredInTheirButtonsAndSlightlyInsideTheCardEdges() {
         for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
             for (gutter in listOf(SettingsPageGutter, SettingsAppListGutter)) {

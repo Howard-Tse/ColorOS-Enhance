@@ -31,6 +31,17 @@ public class NotificationCloudGroupingTest {
         var groups = NotificationCloudGrouping.groups(List.of(a, b, c, d), true);
         assertEquals(3, groups.size()); assertEquals(List.of(a, b), groups.get(0)); assertSame(a, groups.get(0).get(0));
     }
+    @Test public void ongoingIconFollowsTheVisibleMemberEvenIfTheGroupKeyStaysTheSame() {
+        var first = item("test.app", 1, "one");
+        var latest = item("test.app", 2, "one");
+        latest.value().getNotification().flags |= Notification.FLAG_ONGOING_EVENT;
+        assertNull(NotificationCloudGrouping.ongoingSourceKey(null));
+        assertEquals(latest.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(first, latest)));
+        assertNull(NotificationCloudGrouping.ongoingSourceKey(List.of(latest, first)));
+        first.value().getNotification().flags |= Notification.FLAG_ONGOING_EVENT;
+        assertEquals(latest.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(first, latest)));
+        assertEquals(first.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(first)));
+    }
     @Test public void mainAppAndEachCloneKeepSeparateGroupsAndRenderIdentity() {
         var main = item("test.app", 1, "one");
         var firstClone = item("test.app", 1, "one", 1_112_345);
@@ -148,6 +159,38 @@ public class NotificationCloudGroupingTest {
         assertSame(third, expanded.current(first.key()).member());
         assertSame(third, expanded.resolve(group, false).member());
         assertSame(second, shade.current(first.key()).member());
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void openingTemplateHasTheSameTitleHeightAsTheFirstPageEvenAfterTurning() {
+        var older = item("app", 1, "thread");
+        var latest = item("app", 2, "thread");
+        String title = "测试通知服务-编号036";
+        older.value().getNotification().extras.putString(Notification.EXTRA_TITLE, title + " 另一条长标题");
+        latest.value().getNotification().extras.putString(Notification.EXTRA_TITLE, title);
+        var group = List.of(older, latest);
+        var pages = new NotificationShadePages();
+        var first = pages.resolve(group, false);
+        pages.turned(first.step(1));
+        var selected = pages.resolve(group, false);
+        var opening = selected.firstPage();
+        assertSame(older, selected.member());
+        assertSame(latest, opening.member());
+        assertSame(older, pages.current(older.key()).member());
+        var nativeRow = NotificationCloudActions.copyMember(group, opening);
+        assertEquals(older.key(), nativeRow.getKey());
+        var initial = nativeRow.getNotification().extras.getString(Notification.EXTRA_TITLE);
+        var visible = NotificationCloudActions.copyMember(group, first).getNotification().extras.getString(Notification.EXTRA_TITLE);
+        var summary = NotificationCloudActions.copyMember(group, null).getNotification().extras.getString(Notification.EXTRA_TITLE);
+        assertEquals(title, initial);
+        assertEquals(title + " · 2 条", summary);
+        var paint = new android.text.TextPaint();
+        paint.setTextSize(32);
+        int width = (int) Math.ceil(android.text.Layout.getDesiredWidth(visible, paint)) + 1;
+        java.util.function.ToIntFunction<String> height = text ->
+                android.text.StaticLayout.Builder.obtain(text, 0, text.length(), paint, width).build().getHeight();
+        assertTrue(height.applyAsInt(summary) > height.applyAsInt(visible));
+        assertEquals(height.applyAsInt(visible), height.applyAsInt(initial));
     }
 
     @Test public void pageKeepsRowIdentityButBindsTheDisplayedMembersContentAndActions() {
