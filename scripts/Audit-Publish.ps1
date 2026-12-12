@@ -121,7 +121,20 @@ public static class PublishAuditDex {
             if ($entry.FullName -notmatch '^(?:classes\d*\.dex|resources\.arsc|assets/.+|AndroidManifest\.xml)$') { continue }
             $stream = $entry.Open()
             $buffer = [System.IO.MemoryStream]::new()
-            try { $stream.CopyTo($buffer); $data = $buffer.ToArray() }
+            try {
+                $stream.CopyTo($buffer)
+                $fontPath = 'app/src/main/' + $entry.FullName
+                if ($fontPath -cin $reviewedFonts.Keys) {
+                    # Binary glyph instructions can resemble serials. Check the entire
+                    # packaged font against the same reviewed digest as the source.
+                    $buffer.Position = 0
+                    if ((Get-FileHash -InputStream $buffer -Algorithm SHA256).Hash -ne $reviewedFonts[$fontPath]) {
+                        Add-Issue 'ApkBinaryReview' $entry.FullName
+                    }
+                    continue
+                }
+                $data = $buffer.ToArray()
+            }
             finally { $buffer.Dispose(); $stream.Dispose() }
             $texts = if ($entry.FullName -match '^classes\d*\.dex$') { @([PublishAuditDex]::Strings($data)) }
                 else { @([System.Text.Encoding]::UTF8.GetString($data), [System.Text.Encoding]::Unicode.GetString($data)) }
