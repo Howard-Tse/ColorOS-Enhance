@@ -45,6 +45,7 @@ public final class IconStyleCatalog {
     public static String title(String slot) {
         return switch (slot) {
             case "network" -> "网络类型字标";
+            case DynamicStatusEvents.VOICE -> "人声突显";
             case "stacked_mobile" -> "双卡堆叠信号";
             case "mobile" -> "单卡信号";
             default -> StatusIconCatalog.label(slot);
@@ -53,11 +54,13 @@ public final class IconStyleCatalog {
 
     public static boolean matches(String slot, String query) {
         String aliases = switch (slot) {
+            case DynamicStatusEvents.GROUP -> "人声突显 通话降噪 privacy_noise";
             case "network" -> "整合 网络文字 字重 字号 字宽 字距 后缀 间距 " + String.join(" ", IconStyles.TYPES);
             case "mobile", "stacked_mobile" -> "蜂窝 移动网络 角标 隐藏原厂网络类型 数据箭头 SOS 间距";
             case "wifi" -> "无线 整合 版本号 数据箭头 角标 网络异常 感叹号 不可用 间距";
-            case "battery" -> "内显 隐藏文字 数字 充电 省电 低电量 百分比 间距";
-            case "bluetooth" -> "耳机 头戴式 AirPods 连接箭头 配件电量 传输";
+            case "battery" -> "内显 隐藏文字 数字 充电 省电 低电量 百分比 间距 部件 外壳 填充 闪电 SVG";
+            case "bluetooth" -> "耳机 头戴式 AirPods 连接箭头 配件电量 传输 主图 部件 外壳 填充 SVG";
+            case "network_speed", "networkspeed" -> "网速 速率 字体 字号 字重 单位 小数位 单排 双排 KB/s MB/s Mbps";
             default -> "";
         };
         return normalize(title(slot) + " " + StatusIconCatalog.label(slot) + " " + slot + " " + aliases).contains(normalize(query));
@@ -77,8 +80,15 @@ public final class IconStyleCatalog {
     }
 
     public static String source(IconStyles styles, String slot, String state) {
-        if (styles.image(slot, state) != null) return "已导入";
-        if (slot.equals("bluetooth") && styles.image(slot, "default") != null) return "通用图片";
+        if (slot.equals("dynamic_info")) return STOCK;
+        if (IconParts.custom(styles, slot, state)) return "自定义部件";
+        if (SpeedStyle.slot(slot)) return switch (styles.speed().layout()) {
+            case STOCK -> STOCK;
+            case DOUBLE -> "双排";
+            case SINGLE -> "单排";
+        };
+        var image = styles.image(slot, state);
+        if (image != null) return image.svg() ? "已导入 SVG" : "已导入";
         if (slot.equals("volume") && state.equals("vibrate")) return STOCK;
         return styles.style(slot).ios() ? IOS : STOCK;
     }
@@ -97,16 +107,23 @@ public final class IconStyleCatalog {
         };
         int count = 0;
         String first = null;
+        if (IconParts.layered(slot)) {
+            String prefix = slot + "/";
+            for (String key : styles.images().keySet()) if (key.startsWith(prefix)) count++;
+            if (count > 0) {
+                for (String state : states) {
+                    if (IconParts.custom(styles, slot, state) && (first == null || preferred.equals(state))) first = state;
+                }
+                return new Sample(first == null ? preferred : first, count, "部件 · " + count);
+            }
+        }
         for (var key : states) {
             if (styles.image(slot, key) == null) continue;
             count++;
             if (first == null || preferred.equals(key)) first = key;
         }
         if (first == null) return new Sample(preferred, 0, source(styles, slot, preferred));
-        // Bluetooth's legacy catch-all is an image, not a seventh device state.
-        if (slot.equals("bluetooth") && styles.image(slot, "default") != null)
-            return new Sample(first.equals("default") ? preferred : first, count, "自定义 · 通用");
-        int total = slot.equals("bluetooth") ? states.size() - 1 : states.size();
+        int total = states.size();
         return new Sample(first, count, count == total ? "自定义" : "自定义 · " + count + "/" + total);
     }
 }

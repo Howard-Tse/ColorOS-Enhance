@@ -31,6 +31,7 @@ import dev.howard.colorosenhance.SectionHeading
 import dev.howard.colorosenhance.SettingsCatalog
 import dev.howard.colorosenhance.SettingsChoice
 import dev.howard.colorosenhance.SettingsColors
+import dev.howard.colorosenhance.SettingsCoordinator
 import dev.howard.colorosenhance.SettingsLayout
 import dev.howard.colorosenhance.SettingsPageGutter
 import dev.howard.colorosenhance.SettingsPresentation
@@ -42,7 +43,9 @@ import dev.howard.colorosenhance.MainActivity
 import dev.howard.colorosenhance.settingsPageSideInsets
 import dev.howard.colorosenhance.navigation.NavigationAppearance
 import dev.howard.colorosenhance.navigation.NavigationLongPress
-import dev.howard.colorosenhance.navigation.NavigationInsetRules
+import dev.howard.colorosenhance.icons.DynamicStatusEvents
+import dev.howard.colorosenhance.icons.StatusIconConfig
+import dev.howard.colorosenhance.icons.IconStyleCatalog
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
 import dev.howard.colorosenhance.notifications.NotificationSettingsOptions
 import android.content.Intent
@@ -65,42 +68,30 @@ class DiagnosticsActivity : AppCompatActivity() {
     }
 }
 
-private data class PointStatus(val point: DiagnosticPoint, val configured: Boolean?, val lamp: StatusLamp, val summary: String)
-private data class FeatureStatus(val route: String, val key: String, val title: String, val lamp: StatusLamp,
-                                 val points: List<PointStatus>, val tab: Int = 0, val section: String? = null)
-private data class ModuleStatus(val environment: String, val service: String, val rows: List<PointStatus>,
-                                val features: List<FeatureStatus>, val safety: Map<DiagnosticPoint, DiagnosticStore.Latest>)
+internal data class PointStatus(val point: DiagnosticPoint, val configured: Boolean?, val lamp: StatusLamp, val summary: String)
+internal data class FeatureStatus(val route: String, val key: String, val title: String, val lamp: StatusLamp,
+                                 val points: List<PointStatus>, val tab: Int = 0, val section: String? = null,
+                                 val selection: String? = null)
+internal data class ModuleStatus(val environment: String, val service: String, val rows: List<PointStatus>,
+                                val features: List<FeatureStatus>, val safety: Map<DiagnosticPoint, DiagnosticStore.Latest>,
+                                val settings: List<String>)
 private data class ExportOptions(val duration: Duration, val interfaces: Boolean)
 private val reportRanges = listOf("15 分钟" to Duration.ofMinutes(15), "1 小时" to Duration.ofHours(1), "24 小时" to Duration.ofHours(24))
 private val reportTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss XXX").withZone(ZoneId.systemDefault())
 
-private fun status(app: EnhanceApplication): ModuleStatus {
+internal fun status(app: EnhanceApplication, settings: SettingsCoordinator = app.settings()): ModuleStatus {
     val store = DiagnosticStore.get(app)
     val boot = DiagnosticStore.boot(app)
     val reports = store.latest()
     val details = store.latestDetails()
-    val preferences = (DiagnosticPoint.entries.map { it.group } + SettingsCatalog.GROUPS.map { it.key() })
-        .distinct().associateWith { app.settings().read(it) }
+    // Crash protection reports have no preferences. A disconnected group must not hide the other reports.
+    val inputs = (SettingsCatalog.GROUPS.map { it.key() } + "integration").mapNotNull { group ->
+        val state = settings.read(group) ?: return@mapNotNull null
+        if (state.writable() && state.revision() >= 0) group to state.values() else null
+    }.toMap()
+    val config = DiagnosticSettings(inputs)
     val rows = DiagnosticPoint.entries.map { point ->
-        val snapshot = preferences[point.group]?.takeIf { it.revision() >= 0 && it.writable() }
-        val values = snapshot?.values()
-        val default = point == DiagnosticPoint.SETTINGS || point == DiagnosticPoint.TOKEN_FADE
-        val flag = values?.get(point.key) as? Boolean ?: default
-        val configured = values?.let {
-            if (point == DiagnosticPoint.NAVIGATION_APPEARANCE)
-                flag || it[NavigationAppearance.OPACITY_ENABLED] == true
-            else if (point == DiagnosticPoint.NAVIGATION_BACK_MATERIAL)
-                (it[point.key] as? Int ?: 0) != 0
-            else if (point == DiagnosticPoint.NAVIGATION_OCR_ACTION)
-                NavigationLongPress.action(it) != NavigationLongPress.STOCK
-            else if (point == DiagnosticPoint.NAVIGATION_WINDOW_INSET)
-                flag && NavigationInsetRules.from(it[NavigationInsetRules.KEY]).apps().isNotEmpty()
-            else if (point.group == "integration" || point.key == "enabled" ||
-                point == DiagnosticPoint.NAVIGATION_BACKGROUND || point == DiagnosticPoint.NAVIGATION_INSET ||
-                point == DiagnosticPoint.NAVIGATION_OCR_HOLD || point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND) flag
-            else flag && it["enabled"] == true && (point.key == "notification_cloud_enabled" ||
-                SettingsCatalog.controlEnabled(point.group, point.key, it))
-        }
+        val configured = config.configured(point)
         val report = reports[point]
         val matching = report != null && report.boot() == boot && report.update() == store.appUpdated()
         val live = matching && DiagnosticProvider.live(point)
@@ -116,52 +107,68 @@ private fun status(app: EnhanceApplication): ModuleStatus {
         }?.detail().orEmpty() else ""
         val summary = runtime + (if (detail.isBlank()) "" else " · $detail") + last
         val state = if (live) report.signal().state() else null
-        val observed = if (point == DiagnosticPoint.MEDIA_WAVE_CAPTURE && state == DiagnosticPoint.State.NATIVE)
-            DiagnosticPoint.State.FAILED else state
-        PointStatus(point, configured, StatusLamp.resolve(configured, observed), summary)
+        val lamp = if (configured == true && report != null && !live) StatusLamp.PREVIOUS
+            else StatusLamp.resolve(configured, state)
+        PointStatus(point, configured, lamp, summary)
     }
     val bySetting = rows.groupBy { it.point.group to it.point.key }
     val remaining = SettingsLayout.routes().minus("home").filter { SettingsLayout.page(it) != null }
     val features = buildList {
         for (route in remaining) {
             val page = SettingsLayout.page(route) ?: continue
-            val snapshot = preferences[page.group()]?.takeIf { it.revision() >= 0 && it.writable() }
-            val values = snapshot?.values()
+            val values = inputs[page.group()]
             if (route == page.group()) {
                 val master = bySetting[page.group() to "enabled"].orEmpty()
                 val enabled = values?.let { it["enabled"] == true }
                 add(FeatureStatus(route, "enabled", SettingsCatalog.masterTitle(SettingsCatalog.find(page.group(), app)),
                     StatusLamp.summarize(enabled, master.map { it.lamp }), master))
             }
-            for (item in SettingsLayout.items(app, route)) {
-                val standaloneChoice = item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.BACK_MATERIAL ||
-                    item.key() == NavigationLongPress.ACTION
-                if (item.valueOnly() && !standaloneChoice || item.key() == NavigationLongPress.GOOGLE_SCREEN ||
-                    item.key() == "landscape_follow_portrait" ||
-                    item.key().startsWith("wave_")) continue
+            val items = SettingsLayout.items(app, route)
+            if (route == "icons_styles") {
+                for (row in rows.filter { it.point.group == "icons" && it.point.extended() &&
+                    it.point != DiagnosticPoint.ICON_WAKE && it.point != DiagnosticPoint.ICON_LOCK_ORDER &&
+                    it.point != DiagnosticPoint.ICON_HOME_ORDER }) {
+                    add(FeatureStatus(route, row.point.key, row.point.label, row.lamp, listOf(row)))
+                }
+                val slots = items.map { it.key().removePrefix(StatusIconConfig.PREFIX) }
+                for (slot in (slots + IconStyleCatalog.slots(slots) + DynamicStatusEvents.keys()).distinct()) {
+                    val enabled = values?.let { config.display.enabled() &&
+                        (config.display.display(slot) != 0 || config.styles.changed(slot)) }
+                    add(FeatureStatus(route, StatusIconConfig.PREFIX + slot, IconStyleCatalog.title(slot),
+                        StatusLamp.summarize(enabled, emptyList()), emptyList(), selection = config.iconSubtitle(slot)))
+                }
+                continue
+            }
+            for (item in items) {
+                if (item.key() == NavigationLongPress.GOOGLE_SCREEN || item.key() == "notification_capsule_max_dp") continue
                 if (values != null && !item.visible(values)) continue
-                val key = if (page.group() == "navigation" && (item.key() == NavigationAppearance.OPACITY_ENABLED
-                        || item.key() == NavigationAppearance.OPACITY_ANIMATION))
+                val key = if (page.group() == "navigation" && item.key() == NavigationAppearance.OPACITY_ENABLED)
                     NavigationAppearance.ENABLED else item.key()
                 val points = bySetting[page.group() to key].orEmpty()
-                val independent = points.any { it.point == DiagnosticPoint.NAVIGATION_APPEARANCE ||
-                    it.point == DiagnosticPoint.NAVIGATION_BACKGROUND || it.point == DiagnosticPoint.NAVIGATION_INSET ||
-                    it.point == DiagnosticPoint.NAVIGATION_OCR_HOLD || it.point == DiagnosticPoint.CONTROL_CENTER_BACKGROUND } ||
-                    item.key() == dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE
-                val enabled = values?.let { if (standaloneChoice) item.selectedOption(it) != item.valueDefault() else
-                    (it["enabled"] == true || independent)
-                    && SettingsCatalog.controlEnabled(page.group(), item.key(), it)
-                    && item.checked(it) }
-                add(FeatureStatus(route, item.key(), item.title(), StatusLamp.summarize(enabled, points.map { it.lamp }), points,
-                    SettingsPresentation.itemTab(route, item), item.section()))
+                val bounds = item.key() == "notification_capsule_min_dp"
+                val enabled = if (bounds) config.configured(DiagnosticPoint.CAPSULE_BOUNDS) else config.item(page.group(), item)
+                val selected = when {
+                    values == null -> null
+                    bounds -> "最小 ${values[item.key()] as? Int ?: 120} dp · 最大 " +
+                        ((values["notification_capsule_max_dp"] as? Int)?.takeIf { it > 0 }?.let { "$it dp" } ?: "跟随系统")
+                    item.options().isNotEmpty() -> item.options().getOrNull(item.selectedOption(values))
+                    else -> null
+                }
+                add(FeatureStatus(route, item.key(), if (bounds) "通知胶囊长度" else item.title(),
+                    StatusLamp.summarize(enabled, points.map { it.lamp }), points,
+                    SettingsPresentation.itemTab(route, item), item.section(), selected))
+                if (route == "icons" && key == DiagnosticPoint.ICON_HOME_ORDER.key) {
+                    val panel = rows.first { it.point == DiagnosticPoint.ICON_SHADE_HANDOFF }
+                    add(FeatureStatus(route, panel.point.key, panel.point.label, panel.lamp, listOf(panel)))
+                }
             }
             if (route == "cloud_notifications") {
                 val rules = NotificationCloudRules.from(values.orEmpty())
-                for (option in NotificationSettingsOptions.ALL.filter { it.toggle() && it.key() != "denylist" }) {
+                for (option in NotificationSettingsOptions.ALL) {
                     val enabled = values?.let { it["enabled"] == true && it[NotificationCloudRules.ENABLED] == true
-                        && option.available(rules) && option.selection(rules) == 1 }
-                    add(FeatureStatus(route, option.key(), option.title(), StatusLamp.resolve(enabled, null), emptyList(),
-                        SettingsPresentation.notificationTab(option.section(), option.key()), option.section()))
+                        && option.available(rules) && (!option.toggle() || option.selection(rules) == 1) }
+                    add(FeatureStatus(route, option.key(), option.title(), StatusLamp.summarize(enabled, emptyList()), emptyList(),
+                        SettingsPresentation.notificationTab(option.section(), option.key()), option.section(), if (!option.toggle() && values != null) option.description(rules) else null))
                 }
             }
         }
@@ -172,7 +179,7 @@ private fun status(app: EnhanceApplication): ModuleStatus {
 
     val connection = if (app.frameworkService() == null) "LSPosed 服务未连接" else "LSPosed 服务已连接"
     return ModuleStatus(DiagnosticEnvironment.summary(), connection, rows, features,
-        reports.filterKeys { it.isCrashGuard })
+        reports.filterKeys { it.isCrashGuard }, config.summary())
 }
 
 @Composable
@@ -245,7 +252,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                     val grantedScopes = runCatching { app.frameworkService()?.scope?.toSet() }.getOrNull()
                     val report = buildString {
                         appendLine("ColorOS 增强 · 模块诊断")
-                        appendLine("格式 3")
+                        appendLine("格式 4")
                         appendLine("导出时间 ${reportTime.format(Instant.ofEpochMilli(now))}")
                         appendLine(current.service)
                         appendLine()
@@ -262,6 +269,11 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                             appendLine("${point.scope.label} · $state" +
                                 (last?.let { " · ${reportTime.format(Instant.ofEpochMilli(it.time()))}" }.orEmpty()))
                         }
+                        appendLine("\n配置摘要（仅选项与数量）")
+                        current.settings.forEach { appendLine(it) }
+                        appendLine("\n功能状态（已配置表示没有独立运行探针）")
+                        current.features.filter { it.lamp != StatusLamp.OFF && !it.key.startsWith(StatusIconConfig.PREFIX) }
+                            .forEach { appendLine("${it.route} / ${it.title} · ${it.lamp.label}") }
                         appendLine("\n关键 Hook 状态")
                         for (host in DiagnosticPoint.Scope.entries) {
                             val permission = when (grantedScopes?.contains(host.requestName())) {
@@ -315,7 +327,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
         item("module") { Card(Modifier.fillMaxWidth()) {
             BasicComponent(title = snapshot?.service ?: if (loadFailed) "状态暂不可用" else "正在读取…",
                 summary = snapshot?.environment.orEmpty())
-            BasicComponent(title = "刷新状态", onClick = { revision++ })
+            BasicComponent(title = "刷新状态", summary = "已配置表示选项已开启，已生效表示当前进程已实际触发。", onClick = { revision++ })
             SwitchPreference(showDisabled, { showDisabled = it }, "同时显示未开启的功能")
         } }
         if (snapshot != null && features.isEmpty()) item("empty") {
@@ -401,11 +413,11 @@ private fun StatusBranch(route: String, features: List<FeatureStatus>, expanded:
     direct.sortedBy { it.tab }.forEach { feature ->
         val id = "$route/${feature.key}"
         val location = feature.section.takeIf { direct.count { row -> row.title == feature.title } > 1 }
-        BasicComponent(title = feature.title, summary = location, modifier = Modifier.padding(start = ((depth + 1) * 12).dp),
+        BasicComponent(title = feature.title, summary = feature.selection ?: location, modifier = Modifier.padding(start = ((depth + 1) * 12).dp),
             endActions = { StatusLight(feature.lamp) }, onClick = { toggle(id) })
         if (id in expanded) {
-            if (feature.points.isEmpty()) BasicComponent(title = "暂无运行报告",
-                summary = "此设置暂无独立运行数据。", modifier = Modifier.padding(start = ((depth + 2) * 12).dp))
+            if (feature.points.isEmpty()) BasicComponent(title = "配置状态",
+                summary = "此选项随所属功能运行，未单独追踪触发情况。", modifier = Modifier.padding(start = ((depth + 2) * 12).dp))
             else feature.points.forEach { row ->
                 BasicComponent(title = row.point.label, summary = "${row.point.scope.label} · ${row.summary}",
                     modifier = Modifier.padding(start = ((depth + 2) * 12).dp), endActions = { StatusLight(row.lamp) })
@@ -434,7 +446,7 @@ private fun StatusLight(lamp: StatusLamp) {
         StatusLamp.FAIL, StatusLamp.PARTIAL -> SettingsColors.error
         else -> SettingsColors.onSurfaceVariantSummary
     }
-    if (lamp != StatusLamp.OFF && lamp != StatusLamp.UNKNOWN && lamp != StatusLamp.RELOAD && lamp != StatusLamp.NATIVE) {
+    if (lamp == StatusLamp.ON || lamp == StatusLamp.WAIT || lamp == StatusLamp.FAIL || lamp == StatusLamp.PARTIAL) {
         Box(Modifier.size(7.dp).background(color, CircleShape))
         Spacer(Modifier.width(6.dp))
     }

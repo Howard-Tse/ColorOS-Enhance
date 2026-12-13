@@ -11,6 +11,34 @@ public final class StatusBarCapsuleBounds {
     private static final WeakHashMap<View, StatusBarCapsuleBounds> byWindow = new WeakHashMap<>();
     private static final WeakHashMap<View, Instant> instants = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> statusBars = new WeakHashMap<>();
+    private static final WeakHashMap<View, Guard> guards = new WeakHashMap<>();
+    private static final WeakHashMap<View, WeakReference<NativeCapsulePosition>> positions = new WeakHashMap<>();
+    /** Screen coordinates of the two fixed glyphs, including their requested clearances. */
+    public record Guard(int left, int clockTop, int clockBottom, int right, int batteryTop, int batteryBottom) {
+        int constrain(int dx, int x1, int top, int x2, int bottom) {
+            if (dx < 0 && top < clockBottom && bottom > clockTop)
+                return Math.max(dx, Math.min(0, left - x1));
+            if (dx > 0 && top < batteryBottom && bottom > batteryTop)
+                return Math.min(dx, Math.max(0, right - x2));
+            return dx;
+        }
+    }
+
+    public static void protect(View bar, Guard guard) {
+        View window = bar.getRootView();
+        Guard old = guard == null ? guards.remove(window) : guards.put(window, guard);
+        if (java.util.Objects.equals(old, guard)) return;
+        var ref = positions.get(window);
+        NativeCapsulePosition position = ref == null ? null : ref.get();
+        if (position != null) position.reapply(window);
+    }
+
+    static Guard guard(View root, NativeCapsulePosition position) {
+        View window = root.getRootView();
+        var ref = positions.get(window);
+        if (ref == null || ref.get() != position) positions.put(window, new WeakReference<>(position));
+        return guards.get(window);
+    }
     private static final int[] instantLocation = new int[2];
     private static final Matrix instantMatrix = new Matrix();
     private static final float[] instantOrigin = new float[2];

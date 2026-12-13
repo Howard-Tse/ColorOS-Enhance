@@ -115,7 +115,7 @@ final class NativeNotificationCapsule {
             hooks.add(feature.module.hook(drawableWidth).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 View view = (View) chain.getThisObject();
                 int requested = (int) chain.getArg(0);
-                int bounded = Math.min(requested, feature.module.capsuleDrawableLimit(view, widthLimit(view)));
+                int bounded = feature.drawableWidth(view, requested, widthLimit(view));
                 return requested == bounded ? chain.proceed() : chain.proceed(new Object[]{bounded});
             }));
             installWidthAnimation(loader, capsule, flattened);
@@ -172,10 +172,13 @@ final class NativeNotificationCapsule {
             Object bound = Reflect.get(owner, chain.getThisObject());
             if (!capsule.isInstance(bound)) return chain.proceed();
             int limit = widthLimit((View) bound);
-            if (limit == Integer.MAX_VALUE) return chain.proceed();
+            int minimum = feature.capsuleMinimum((View) bound);
+            if (limit == Integer.MAX_VALUE && minimum == 0) return chain.proceed();
+            // Limit the floor to the parent, without capping growth at the previous compact width.
+            if (minimum > 0) minimum = Math.min(minimum, feature.module.capsuleDrawableLimit((View) bound, limit));
             Bundle params = (Bundle) chain.getArg(0);
             Object template = templateView == null ? null : Reflect.get(templateView, chain.getThisObject());
-            Bundle capped = constrainWidthAnimation(params, limit, template instanceof View view ? view : null);
+            Bundle capped = constrainWidthAnimation(params, minimum, limit, template instanceof View view ? view : null);
             if (capped == null) return null;
             return capped == params ? chain.proceed() : chain.proceed(new Object[]{capped});
         }));
@@ -187,10 +190,14 @@ final class NativeNotificationCapsule {
     }
 
     static Bundle constrainWidthAnimation(Bundle params, int limit, View template) {
+        return constrainWidthAnimation(params, 0, limit, template);
+    }
+
+    static Bundle constrainWidthAnimation(Bundle params, int minimum, int limit, View template) {
         String steps = params.getString("animValue");
         if (steps == null || params.getInt("type", -1) != 0) return params;
         WidthAnimation result;
-        try { result = boundedAnimation(steps, limit); }
+        try { result = boundedAnimation(steps, minimum, limit); }
         catch (JSONException invalid) { return params; }
         if (result == null) return params;
         if (result.stationary() && applyStationaryTemplateUpdate(params, template)) return null;
@@ -214,13 +221,18 @@ final class NativeNotificationCapsule {
     record WidthAnimation(String segments, boolean stationary) { }
 
     static WidthAnimation boundedAnimation(String steps, int limit) throws JSONException {
+        return boundedAnimation(steps, 0, limit);
+    }
+
+    static WidthAnimation boundedAnimation(String steps, int minimum, int limit) throws JSONException {
         JSONArray segments = new JSONArray(steps);
         boolean changed = false, stationary = true;
         Integer position = null;
         for (int i = 0; i < segments.length(); i++) {
             var segment = segments.getJSONObject(i);
             int from = segment.getInt("startValue"), to = segment.getInt("endValue");
-            int cappedStart = Math.min(limit, from), cappedEnd = Math.min(limit, to);
+            int cappedStart = CapsuleSize.boundedWidth(from, minimum, limit);
+            int cappedEnd = CapsuleSize.boundedWidth(to, minimum, limit);
             if (from != cappedStart || to != cappedEnd) {
                 segment.put("startValue", cappedStart);
                 segment.put("endValue", cappedEnd);

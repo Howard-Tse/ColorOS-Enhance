@@ -28,7 +28,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.RichTooltip as MaterialRichTooltip
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +72,7 @@ import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
+import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
@@ -306,6 +306,36 @@ internal fun BasicComponent(title: String, summary: String? = null, modifier: Mo
 internal fun SwitchPreference(checked: Boolean, onCheckedChange: (Boolean) -> Unit, title: String,
                               modifier: Modifier = Modifier, summary: String? = null, enabled: Boolean = true,
                               bottomAction: (@Composable () -> Unit)? = null, tip: String? = null) {
+    SwitchFeedback(checked, onCheckedChange, enabled) { onToggle ->
+        if (LocalMaterialSettings.current) {
+            BasicComponent(title, summary, modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
+                enabled, bottomAction = bottomAction, tip = tip, endActions = {
+                    MaterialSwitch(checked, onCheckedChange = null, enabled = enabled)
+                })
+        } else {
+            MiuixSwitchPreference(checked, onToggle, title, modifier = modifier, summary = summary,
+                enabled = enabled, bottomAction = bottomAction, endActions = { if (tip != null) SettingTip(title, tip) })
+        }
+    }
+}
+
+/** Align the library switch to the centre of the whole header, including taller touch targets. */
+@Composable
+internal fun SwitchHeader(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean,
+                          modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    SwitchFeedback(checked, onCheckedChange, enabled) { onToggle ->
+        Row(modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
+            verticalAlignment = Alignment.CenterVertically) {
+            content()
+            if (LocalMaterialSettings.current) MaterialSwitch(checked, onCheckedChange = null, enabled = enabled)
+            else MiuixSwitch(checked, onCheckedChange = onToggle, enabled = enabled)
+        }
+    }
+}
+
+@Composable
+private fun SwitchFeedback(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean,
+                           content: @Composable ((Boolean) -> Unit) -> Unit) {
     val haptic = LocalHapticFeedback.current
     val onToggle: (Boolean) -> Unit = { value ->
         if (enabled && value != checked) {
@@ -314,10 +344,7 @@ internal fun SwitchPreference(checked: Boolean, onCheckedChange: (Boolean) -> Un
         }
     }
     if (LocalMaterialSettings.current) {
-        BasicComponent(title, summary, modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
-            enabled, bottomAction = bottomAction, tip = tip, endActions = {
-                MaterialSwitch(checked, onCheckedChange = null, enabled = enabled)
-            })
+        content(onToggle)
     } else {
         val rowHaptic = remember(haptic) {
             object : HapticFeedback {
@@ -329,8 +356,7 @@ internal fun SwitchPreference(checked: Boolean, onCheckedChange: (Boolean) -> Un
             }
         }
         CompositionLocalProvider(LocalHapticFeedback provides rowHaptic) {
-            MiuixSwitchPreference(checked, onToggle, title, modifier = modifier, summary = summary,
-                enabled = enabled, bottomAction = bottomAction, endActions = { if (tip != null) SettingTip(title, tip) })
+            content(onToggle)
         }
     }
 }
@@ -594,19 +620,7 @@ internal fun SettingsAppSelectionRow(name: String, pkg: String, checked: Boolean
 }
 
 @Composable
-internal fun SettingsNumberButton(value: String, enabled: Boolean, onClick: () -> Unit, onReset: () -> Unit) {
-    Box(Modifier.widthIn(min = 76.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(14.dp))
-        .background(SettingsColors.control)
-        .combinedClickable(enabled = enabled, role = Role.Button, onClickLabel = "输入数值",
-            onLongClickLabel = SettingsCatalog.RESET_NUMBER_LABEL, onLongClick = onReset, onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Text(value, fontSize = 13.sp, maxLines = 1,
-            color = if (enabled) SettingsColors.onSurface else SettingsColors.onSurfaceVariantSummary)
-    }
-}
-
-@Composable
-private fun SettingTip(title: String, tip: String) {
+internal fun SettingTip(title: String, tip: String) {
     val scope = rememberCoroutineScope()
     if (LocalMaterialSettings.current) {
         val state = MaterialRememberTooltipState(isPersistent = true)

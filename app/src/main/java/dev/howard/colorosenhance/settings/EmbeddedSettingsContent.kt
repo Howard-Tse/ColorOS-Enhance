@@ -39,7 +39,7 @@ import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsPresentation
 import dev.howard.colorosenhance.SettingsTabHeader
 import dev.howard.colorosenhance.SettingsTabTransition
-import dev.howard.colorosenhance.SettingsNumberButton
+import dev.howard.colorosenhance.NumberScale
 import dev.howard.colorosenhance.SettingsRestartMenu
 import dev.howard.colorosenhance.ScopeRestarter
 import dev.howard.colorosenhance.TextButton
@@ -49,7 +49,7 @@ import dev.howard.colorosenhance.icons.IconOrderContent
 import dev.howard.colorosenhance.SettingsProgress
 import dev.howard.colorosenhance.SettingsTheme
 import dev.howard.colorosenhance.SimPinDialog
-import dev.howard.colorosenhance.Slider
+import dev.howard.colorosenhance.NumberSlider
 import dev.howard.colorosenhance.SwitchPreference
 import dev.howard.colorosenhance.Text
 import dev.howard.colorosenhance.navigation.NavigationAppearance
@@ -61,7 +61,6 @@ import dev.howard.colorosenhance.notifications.NotificationCloudRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /** Renders the host preference model without taking over the activity, back stack or bridge. */
 internal class EmbeddedSettingsContent private constructor(
@@ -377,39 +376,25 @@ private fun EmbeddedRow(row: EmbeddedSettingsContent.Row) {
         SettingsChoice(row.title, choice.options, choice.selected, choice.choose::accept, enabled = row.enabled)
     } else if (row.checked != null && click != null) {
         SwitchPreference(row.checked, { click.run() }, row.title, summary = row.summary, enabled = row.enabled, tip = row.tip)
+    } else if (row.number != null && row.numberState != null) {
+        EmbeddedNumber(row, row.number, row.numberState)
     } else {
-        val binding = row.number
-        val snapshot = row.numberState
         BasicComponent(row.title, row.summary, enabled = row.enabled, tip = row.tip,
-            onClick = if (binding == null && click != null) click::run else null,
-            endActions = if (binding == null && click != null) { { Text("›") } } else null,
-            bottomAction = if (binding != null && snapshot != null) { { EmbeddedNumber(binding, snapshot) } } else null)
+            onClick = if (row.number == null && click != null) click::run else null,
+            endActions = if (row.number == null && click != null) { { Text("›") } } else null)
     }
 }
 
 @Composable
-private fun EmbeddedNumber(binding: NativeNumberRow, state: NativeNumberRow.State) {
+private fun EmbeddedNumber(row: EmbeddedSettingsContent.Row, binding: NativeNumberRow, state: NativeNumberRow.State) {
     val item = binding.item()
-    var draft by remember { mutableIntStateOf(state.value()) }
-    var revision by remember { mutableLongStateOf(-1L) }
-    LaunchedEffect(state) { if (!state.writable()) revision = -1L }
-    val value = if (revision >= 0) draft else state.value()
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Slider(value.toFloat(), { progress ->
-            if (revision < 0) revision = binding.snapshot().revision()
-            draft = (item.min() + ((progress - item.min()) / item.step()).roundToInt() * item.step())
-                .coerceIn(item.min(), item.max())
-        }, Modifier.weight(1f), state.writable(), item.min().toFloat()..item.max().toFloat(),
-            ((item.max() - item.min()) / item.step() - 1).coerceAtLeast(0), {
-                val started = revision
-                revision = -1L
-                if (started >= 0) binding.save(draft, started)
-            })
-        SettingsNumberButton("${NativeDialogs.format(value, item.divisor())} ${item.unit()}".trim(), state.writable(),
-            onClick = binding::openInput, onReset = {
-                val latest = binding.snapshot()
-                if (latest.writable()) binding.save(item.valueDefault(), latest.revision())
-            })
+    var revision by remember(binding) { mutableLongStateOf(-1L) }
+    NumberSlider(row.title, NumberScale(item), state.value(), row.enabled && state.writable(), tag = item.valueKey(),
+        summary = row.summary, tip = row.tip,
+        openInput = binding::openInput, startDrag = { revision = binding.snapshot().revision() },
+        finishDrag = { binding.save(it, revision) }) { target ->
+        val latest = binding.snapshot()
+        if (latest.writable()) binding.save(target, latest.revision())
+        latest.writable()
     }
 }

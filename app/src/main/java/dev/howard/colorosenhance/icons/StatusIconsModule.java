@@ -3,6 +3,8 @@ package dev.howard.colorosenhance.icons;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
+import dev.lsposed.fluidcloud.CapsuleAvoidance;
+import dev.lsposed.fluidcloud.CloudConfig;
 
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -28,9 +30,10 @@ public final class StatusIconsModule extends XposedModule {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final IconVisibility visibility = new IconVisibility(() -> config);
     private final ShadeProgress progress = new ShadeProgress();
-    private final ShadeProgress keyguardProgress = new ShadeProgress();
     private SharedPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
+    private SharedPreferences cloudPreferences;
+    private SharedPreferences.OnSharedPreferenceChangeListener cloudListener;
     private boolean allowed, initialized;
     private int diagnosticFraction = -1;
     private final Map<Object,List<String>> homeBlocks = new WeakHashMap<>();
@@ -39,6 +42,7 @@ public final class StatusIconsModule extends XposedModule {
     private NativeNotificationOverflow notificationOverflow;
     private NativeStatusClockSize nativeClockSize;
     private StatusStyleHooks styles;
+    private final CarrierNames carrierNames = new CarrierNames();
     private ShadeIconOrder shadeOrdering;
     private final Map<Object, java.lang.ref.WeakReference<View>> controlMirrors=new WeakHashMap<>();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
@@ -50,19 +54,32 @@ public final class StatusIconsModule extends XposedModule {
         if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
         ClassLoader loader = param.getClassLoader();
-        try { styles = new StatusStyleHooks(this, main, loader, this::warn, (view, resized) -> {
+        Method inAreas = null;
+        try {
+            Class<?> dispatcher = Class.forName("com.android.systemui.plugins.DarkIconDispatcher", false, loader);
+            inAreas = IconReflection.method(dispatcher, "isInAreas", Collection.class, View.class);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            warn("图标取色区域", unavailable);
+        }
+        try { styles = new StatusStyleHooks(this, main, loader, inAreas, this::warn, (view, resized) -> {
             if (resized && shadeOrdering != null) shadeOrdering.nativeChanged(view);
             if (resized && view.getParent() instanceof View parent) parent.invalidate();
             orderedTintChanged(view);
         }); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { warn("图标样式", unavailable); }
+        for (var point : List.of(DiagnosticPoint.ICON_STYLE, DiagnosticPoint.ICON_RADIO, DiagnosticPoint.ICON_POWER,
+                DiagnosticPoint.ICON_SPEED, DiagnosticPoint.ICON_ACCESSORY))
+            DiagnosticReporter.report(point, styles == null ? DiagnosticPoint.State.UNSUPPORTED : DiagnosticPoint.State.INSTALLED);
         try {
             preferences = getRemotePreferences(StatusIconConfig.GROUP);
             listener = (prefs, key) -> reload();
             preferences.registerOnSharedPreferenceChangeListener(listener);
             reload();
         } catch (RuntimeException unavailable) { warn("配置通道", unavailable); DiagnosticReporter.report(DiagnosticPoint.ICONS, DiagnosticPoint.State.UNSUPPORTED); return; }
-        installOrdering(loader);
+        installOrdering(loader, inAreas);
+        installCapsuleAvoidance(loader);
+        DiagnosticReporter.report(DiagnosticPoint.ICON_HOME_ORDER, ordering == null
+                ? DiagnosticPoint.State.UNSUPPORTED : DiagnosticPoint.State.INSTALLED);
         if (ordering != null) installRightPrivacyFade(loader);
         try {
             notificationOverflow = NativeNotificationOverflow.install(this, loader,
@@ -73,11 +90,21 @@ public final class StatusIconsModule extends XposedModule {
         }
         installNativeClockSize(loader);
         if (ordering != null) NativeStatusClockBounds.install(this, loader, ordering,
-                () -> config.placesSystemIcons() || config.homeAppearance().adjustsLeftBoundaries());
+                () -> ordering.smartAvoidance() || config.placesSystemIcons() || config.homeAppearance().adjustsLeftBoundaries());
         installSeamless(loader);
         if(shadeOrdering!=null)installShadeOrdering(loader);
-        installKeyguardFraction(loader);
+        DiagnosticReporter.report(DiagnosticPoint.ICON_LOCK_ORDER, shadeOrdering == null
+                ? DiagnosticPoint.State.UNSUPPORTED : DiagnosticPoint.State.INSTALLED);
+        if (shadeOrdering == null) DiagnosticReporter.report(DiagnosticPoint.ICON_SHADE_HANDOFF, DiagnosticPoint.State.UNSUPPORTED);
         installSlots(loader);
+        DynamicEventHooks.install(this, loader, () -> config, (view, slot) -> {
+            if (styles != null) styles.register(view, slot);
+            visibility.lockNativeChanged(view);
+            if (shadeOrdering != null) shadeOrdering.nativeChanged(view);
+            if (view.getParent() instanceof View parent) parent.invalidate();
+            view.requestLayout();
+            view.invalidate();
+        });
         installHomeOverrides(loader);
         installPanelClock(loader);
         if (ordering != null) {
@@ -88,7 +115,54 @@ public final class StatusIconsModule extends XposedModule {
         }
         installBluetooth(loader);
         installSpecials(loader);
+        for (boolean lock : new boolean[]{false, true}) {
+            var point = lock ? DiagnosticPoint.ICON_LOCK_NAME : DiagnosticPoint.ICON_PANEL_NAME;
+            try {
+                carrierNames.install(this, loader, lock);
+                DiagnosticReporter.report(point, DiagnosticPoint.State.INSTALLED);
+            }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                DiagnosticReporter.report(point, DiagnosticPoint.State.UNSUPPORTED);
+                warn(lock ? "锁屏运营商名称" : "下拉面板运营商名称", unavailable);
+            }
+        }
         synchronized (warned) { DiagnosticReporter.report(DiagnosticPoint.ICONS, warned.isEmpty() ? DiagnosticPoint.State.INSTALLED : DiagnosticPoint.State.PARTIAL); }
+    }
+    private void installCapsuleAvoidance(ClassLoader loader) {
+        var point = DiagnosticPoint.CAPSULE_AVOIDANCE;
+        if (ordering == null) {
+            DiagnosticReporter.report(point, DiagnosticPoint.State.UNSUPPORTED);
+            return;
+        }
+        NativeCapsuleAreas installed = null;
+        try {
+            installed = NativeCapsuleAreas.install(this, loader);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            log(Log.INFO, "StatusIcons", "小胶囊原厂避让接口不可用，保留模块排序避让");
+        }
+        NativeCapsuleAreas bridge = installed;
+        try {
+            cloudPreferences = getRemotePreferences(CloudConfig.GROUP);
+            Runnable read = () -> {
+                try {
+                    ordering.avoidance(CapsuleAvoidance.from(cloudPreferences.getAll()), bridge);
+                } catch (RuntimeException unavailable) {
+                    ordering.avoidance(CapsuleAvoidance.DEFAULT, bridge);
+                    DiagnosticReporter.report(point, DiagnosticPoint.State.FAILED);
+                }
+            };
+            cloudListener = (prefs, key) -> {
+                if (key == null || key.equals("enabled") || key.startsWith("capsule_")) {
+                    main.removeCallbacks(read);
+                    main.post(read);
+                }
+            };
+            cloudPreferences.registerOnSharedPreferenceChangeListener(cloudListener);
+            DiagnosticReporter.report(point, bridge == null ? DiagnosticPoint.State.PARTIAL : DiagnosticPoint.State.INSTALLED);
+            main.post(read);
+        } catch (RuntimeException unavailable) {
+            DiagnosticReporter.report(point, DiagnosticPoint.State.UNSUPPORTED);
+        }
     }
     private void reload() {
         StatusIconConfig previous=config;
@@ -97,8 +171,16 @@ public final class StatusIconsModule extends XposedModule {
         catch (RuntimeException unavailable) { values = Map.of(); warn("配置读取", unavailable); }
         config = StatusIconConfig.from(values);
         IconStyles next = config.enabled() ? IconStyles.from(values) : IconStyles.STOCK;
+        if (styles != null) {
+            boolean invalid = values.containsKey(IconStyles.KEY) && next == IconStyles.STOCK && config.enabled();
+            DiagnosticReporter.report(DiagnosticPoint.ICON_STYLE, invalid ? DiagnosticPoint.State.FAILED : DiagnosticPoint.State.READY);
+            if (invalid) DiagnosticReporter.detail(DiagnosticPoint.ICON_STYLE, DiagnosticPoint.State.FAILED, "invalid_style_snapshot");
+        }
+        StatusIconConfig current = config;
+        MobileDisplay display = config.enabled() ? MobileDisplay.from(values) : MobileDisplay.DEFAULT;
         main.post(()->{
-            if (styles != null) styles.configure(next);
+            carrierNames.configure(display);
+            if (styles != null) styles.configure(next, display.source(), current);
             visibility.refresh();
             if(ordering!=null)ordering.refresh();
             if(notificationOverflow!=null)notificationOverflow.refresh();
@@ -106,7 +188,7 @@ public final class StatusIconsModule extends XposedModule {
         });
         if(previous.enabled()!=config.enabled() || previous.forceHdHome()!=config.forceHdHome()) main.post(this::refreshHomeOverrides);
     }
-    private void installOrdering(ClassLoader loader){
+    private void installOrdering(ClassLoader loader, Method inAreas){
         try{
             Class<?> container=Class.forName("com.android.systemui.statusbar.phone.StatusIconContainer",false,loader);
             Class<?> state=Class.forName("com.android.systemui.statusbar.phone.StatusIconContainer$StatusIconState",false,loader);
@@ -125,6 +207,7 @@ public final class StatusIconsModule extends XposedModule {
             if (styles != null) adapter.styles(styles::item, styles::merged);
             hook(apply).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 if(adapter.placesIcons()&&chain.getArg(0) instanceof View view){
+                    if (config.ordersKeyguard()) visibility.lockNativeChanged(view);
                     if(shadeOrdering!=null)shadeOrdering.nativeChanged(view);
                     try{
                         var target=adapter.target(view);
@@ -146,7 +229,7 @@ public final class StatusIconsModule extends XposedModule {
             });
             deoptimize(update);ordering=adapter;visibility.ordering(adapter);
             installNotificationOverflow(loader, adapter);
-            installTintRegions(loader, adapter);
+            if (inAreas != null) installTintRegions(inAreas, adapter);
             log(Log.INFO,"StatusIcons","保留原生索引的左右排序接口已加载");
         }catch(ReflectiveOperationException|RuntimeException error){warn("左右图标排序接口",error);}
     }
@@ -182,11 +265,9 @@ public final class StatusIconsModule extends XposedModule {
         }
     }
 
-    private void installTintRegions(ClassLoader loader, HomeIconOrder adapter) {
+    private void installTintRegions(Method inAreas, HomeIconOrder adapter) {
         try {
-            Class<?> dispatcher = Class.forName("com.android.systemui.plugins.DarkIconDispatcher", false, loader);
-            Method inArea = IconReflection.method(dispatcher, "isInArea", Rect.class, View.class);
-            Method inAreas = IconReflection.method(dispatcher, "isInAreas", Collection.class, View.class);
+            Method inArea = IconReflection.method(inAreas.getDeclaringClass(), "isInArea", Rect.class, View.class);
             if (inArea.getReturnType() != boolean.class) return;
             deoptimize(inAreas);
             hook(inArea).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -298,10 +379,10 @@ public final class StatusIconsModule extends XposedModule {
             hook(add).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
-                    if (styles != null && result instanceof View view && chain.getArg(1) instanceof String slot)
-                        styles.register(view, slot);
                     ViewGroup group = (ViewGroup) IconReflection.field(chain.getThisObject(), "mGroup");
                     Object location = IconReflection.field(chain.getThisObject(), "mLocation");
+                    if (styles != null && result instanceof View view && chain.getArg(1) instanceof String slot)
+                        styles.register(view, slot, String.valueOf(location));
                     NativeIconPolicy policy=NativeIconPolicy.read(chain.getThisObject(),group);
                     visibility.group(group, String.valueOf(location),policy);
                     if(ordering!=null&&"HOME".equals(String.valueOf(location)))ordering.group(group,policy);
@@ -334,13 +415,15 @@ public final class StatusIconsModule extends XposedModule {
         if (!hooked.add(visible)) return;
         hook(visible).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
-            if (!config.enabled() || (config.bluetoothMode() == 0 && (visibility.seamless()
+            if (!config.enabled() || (config.hidden().isEmpty() && config.bluetoothMode() == 0 && (visibility.seamless()
                     || config.shadeOnly().isEmpty() && !config.keyguardFollow()))
                     || !Boolean.TRUE.equals(result) || !(chain.getThisObject() instanceof View icon)) return result;
             try {
                 // Different subclasses can share isIconVisible but override getSlot.
-                if (visibility.seamless() && Looper.myLooper() == main.getLooper()
-                        && visibility.knownNonBluetooth(icon)) return result;
+                if (Looper.myLooper() == main.getLooper()) {
+                    String known = visibility.registeredSlot(icon);
+                    if (known != null) return visibility.visible(icon, known, true);
+                }
                 Method getter = slotMethods.get(icon.getClass());
                 if (getter == null) return result;
                 String slotName = (String) getter.invoke(icon);
@@ -394,6 +477,7 @@ public final class StatusIconsModule extends XposedModule {
     private void orderedTintChanged(View icon) {
         if (!config.placesSystemIcons() || Looper.myLooper() != main.getLooper()) return;
         if (ordering != null && ordering.onLeft(icon)) ordering.invalidateRoot(icon);
+        if (config.ordersKeyguard()) visibility.lockOrder.pixels(icon);
         if (shadeOrdering != null) shadeOrdering.pixelsChanged(icon);
     }
     private void installSeamless(ClassLoader loader) {
@@ -437,7 +521,9 @@ public final class StatusIconsModule extends XposedModule {
             }
             installed.add(hook(controls).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();float value=(Float)chain.getArg(0);
-                visibility.keyguardFraction(keyguardProgress.controls(value));
+                // A resting lockscreen may report a fully expanded notification
+                // shade. Only a control-center pull reveals its hidden slots.
+                visibility.keyguardFraction(value);
                 updateFraction("controls",value,progress.controls(value));return result;
             }));
             installed.add(hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
@@ -472,8 +558,7 @@ public final class StatusIconsModule extends XposedModule {
                     }
                     if(transform.alpha()<1) {
                         if(visibility.reveal(child)) {
-                            var reveal=IconDrawPlan.reveal(child.getX(),child.getWidth(),visibility.rightAnchored(parent),transform.alpha());
-                            canvas.clipRect(reveal.left(),child.getY(),reveal.right(),child.getY()+child.getHeight());
+                            IconDrawPlan.revealFromRight(canvas,child.getX(),child.getY(),child.getWidth(),child.getHeight(),transform.alpha());
                         }
                         canvas.saveLayerAlpha(null,Math.round(255*transform.alpha()));
                     }
@@ -502,10 +587,8 @@ public final class StatusIconsModule extends XposedModule {
                             if (fade<=0) canvas.clipRect(0,0,0,0);
                             else if (fade<1) canvas.saveLayerAlpha(null,Math.round(255*fade));
                             if(transform.alpha()<1) {
-                                boolean right=original.getParent() instanceof ViewGroup parent && visibility.rightAnchored(parent);
                                 if(visibility.reveal(original)) {
-                                    var reveal=IconDrawPlan.reveal(0,original.getWidth(),right,transform.alpha());
-                                    canvas.clipRect(reveal.left(),0,reveal.right(),original.getHeight());
+                                    IconDrawPlan.revealFromRight(canvas,0,0,original.getWidth(),original.getHeight(),transform.alpha());
                                 }
                                 canvas.saveLayerAlpha(null,Math.round(255*transform.alpha()));
                             }
@@ -517,6 +600,8 @@ public final class StatusIconsModule extends XposedModule {
             }
             installed.add(hook(bind).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();String type=String.valueOf(chain.getArg(1));
+                visibility.lockOrder.mirror((View)chain.getThisObject(),
+                        "KEYGUARD_FAKE_CARRIER".equals(type) ? (View)chain.getArg(0) : null);
                 visibility.mirror((View)chain.getThisObject(),chain.getArg(0)!=null &&
                         Set.of("FAKE_CLOCK","FAKE_NOTIFICATION","FAKE_SYSTEM_ICON","KEYGUARD_FAKE_SYSTEM_ICON").contains(type));
                 return result;
@@ -648,26 +733,6 @@ public final class StatusIconsModule extends XposedModule {
         return null;
     }
 
-    private void installKeyguardFraction(ClassLoader loader) {
-        try {
-            // The normal notification panel fraction is already 1 on the resting lockscreen.
-            // This OEM transition instead runs from lockscreen=0 to notification center=1.
-            Class<?> transition=Class.forName("com.oplus.systemui.notification.lockscreen.stack.OplusLockscreenShadeTransitionControllerExImpl",false,loader);
-            Method set=IconReflection.method(transition,"setRawFraction",float.class);
-            hook(set).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                Object result=chain.proceed();
-                visibility.keyguardFraction(keyguardProgress.notification((Float)chain.getArg(0)));return result;
-            });
-            for(var constructor:transition.getDeclaredConstructors())hook(constructor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                        Object result=chain.proceed();
-                        try {visibility.keyguardFraction(keyguardProgress.notification((Float)IconReflection.field(chain.getThisObject(),"rawFraction")));}
-                        catch(ReflectiveOperationException | RuntimeException failure){warn("锁屏下拉初始进度",failure);}
-                        return result;
-                    });
-            log(Log.INFO,"StatusIcons","锁屏专用下拉进度接口已加载");
-        }catch(ReflectiveOperationException | RuntimeException failure){warn("锁屏下拉进度",failure);}
-    }
     private void updateFraction(float value) {
         updateFraction("notification",value,progress.notification(value));
     }
@@ -733,7 +798,10 @@ public final class StatusIconsModule extends XposedModule {
             Class<?> keyguard=Class.forName("com.android.systemui.statusbar.phone.KeyguardStatusBarView",false,loader);
             hook(IconReflection.method(keyguard,"onFinishInflate")).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();
-                if(chain.getThisObject() instanceof ViewGroup group)registerSpecials(group,"KEYGUARD");
+                if(chain.getThisObject() instanceof ViewGroup group) {
+                    registerSpecials(group,"KEYGUARD");
+                    visibility.lockOrder.register(group);
+                }
                 return result;
             });
             log(Log.INFO,"StatusIcons","锁屏状态栏图标接口已加载");
@@ -760,7 +828,10 @@ public final class StatusIconsModule extends XposedModule {
             if (nativeClockSize != null && "HOME".equals(location) && view instanceof android.widget.TextView clock)
                 nativeClockSize.registerHome(clock);
         }
-        else if (type.endsWith("BatteryMeterView")) visibility.special(view, "battery",location);
+        else if (type.endsWith("BatteryMeterView")) {
+            visibility.special(view, "battery",location);
+            if (styles != null) styles.register(view, "battery", location);
+        }
         else if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) registerSpecials(group.getChildAt(i),location);
     }
     private void registerPanelBattery(ViewGroup icons,String location) {
@@ -771,7 +842,7 @@ public final class StatusIconsModule extends XposedModule {
     }
     private boolean registerBatteryDraws(View view, ViewGroup icons,String location) {
         if(view.getClass().getName().endsWith("BatteryMeterView")) {
-            if (styles != null) styles.register(view, "battery");
+            if (styles != null) styles.register(view, "battery", location);
             visibility.panelBattery(icons,view,location);return true;
         }
         boolean found=false;

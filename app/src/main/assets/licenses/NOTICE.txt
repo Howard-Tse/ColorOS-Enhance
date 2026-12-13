@@ -13,6 +13,8 @@ https://github.com/Kyant0/AndroidLiquidGlass
 https://github.com/Kyant0/Shapes
 libxposed service/interface 102.0.0 — libxposed contributors
 https://github.com/libxposed/service
+AndroidSVG 1.4 — Paul LeBeau and contributors
+https://github.com/BigBadaboom/androidsvg
 AndroidX / Jetpack Compose — The Android Open Source Project
 https://android.googlesource.com/platform/frameworks/support/
 Material Components / Error Prone / Guava / JSpecify — respective Google and project contributors
@@ -111,6 +113,7 @@ androidx.viewpager:viewpager:1.0.0 — Apache-2.0
 androidx.viewpager2:viewpager2:1.0.0 — Apache-2.0
 androidx.window:window-core-android:1.5.0 — Apache-2.0
 androidx.window:window:1.5.0 — Apache-2.0
+com.caverock:androidsvg-aar:1.4 — Apache-2.0
 com.google.android.material:material:1.13.0 — Apache-2.0
 com.google.errorprone:error_prone_annotations:2.15.0 — Apache-2.0
 com.google.guava:listenablefuture:1.0 — Apache-2.0

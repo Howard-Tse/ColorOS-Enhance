@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.*;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.ImageView;
 import com.howard.batterypercentweight.TypographySettings;
 import java.io.ByteArrayInputStream;
@@ -48,15 +49,63 @@ public class IconStylesTest {
         assertTrue(IconStyleCatalog.options("wifi").containsAll(List.of(MERGE, NO_WIFI_VERSION, NO_WIFI_DATA)));
         assertFalse(IconStyleCatalog.options("network").contains(NO_MOBILE_DATA));
     }
+    @Test public void networkGridUsesOnlyDistinctDisplayedColorOsLabels() {
+        var states = IconStyles.states("network");
+        var visible = Set.of("5G", "5GA", "5G+", "5G++", "5.5G", "5GE", "5GUC", "5GUW",
+                "4G", "4G+", "4.5G", "4.5G+", "LTE", "LTE+", "3G", "3G+", "H", "H+", "2G", "1x", "E", "G");
+        assertEquals(visible.size(), states.size());
+        assertEquals(visible, Set.copyOf(states));
+        for (var label : states) {
+            assertEquals(label, StatusSignals.label(label));
+            assertTrue(IconStyleCatalog.matches("network", label));
+        }
+        for (var old : List.of("5GSA", "EDGE", "GPRS", "LTE-A", "SAT"))
+            assertFalse(old, IconStyleCatalog.matches("network", old));
+        assertEquals("5G", StatusSignals.label("5G SA"));
+        assertEquals("5G", StatusSignals.label("TIGO_5G_NOT_RESTRICTED"));
+        assertEquals("5GUW", StatusSignals.label("5GUWB"));
+        assertEquals("E", StatusSignals.label("EDGE"));
+        assertEquals("G", StatusSignals.label("GPRS"));
+        assertNull(StatusSignals.label("LTE-A"));
+        assertNull(StatusSignals.label("SAT"));
+    }
+    @Test public void retiredNetworkImagesSurviveBackupsWithoutAffectingActiveIcons() throws Exception {
+        var image = sample(Bitmap.CompressFormat.PNG);
+        var old = IconStyles.STOCK.withImage("wifi", "3", image).withGap(20);
+        for (var key : List.of("5GSA", "EDGE", "GPRS", "LTE-A", "SAT"))
+            old = old.withImage("network", key, image);
+        String backup = old.encode();
+        assertTrue(IconStyles.valid(backup));
+        var restored = IconStyles.from(Map.of(IconStyles.KEY, backup));
+        assertEquals(backup, restored.encode());
+        assertTrue(restored.changed("wifi"));
+        assertFalse(restored.changed("network"));
+        assertEquals(0, IconStyleCatalog.sample(restored, "network").count());
+        assertFalse(IconStyles.valid(backup + "|network/OTHER,1," + image.encoded()));
+        assertFalse(IconStyles.valid(backup + "|mobile/SAT,1," + image.encoded()));
+        var active = restored.withImage("network", "5G", image);
+        assertTrue(active.changed("network"));
+        assertEquals(new IconStyleCatalog.Sample("5G", 1, "自定义 · 1/22"), IconStyleCatalog.sample(active, "network"));
+        assertEquals(image, active.reset("network").image("wifi", "3"));
+    }
+    @Test public void colorOsResourceNamesRetainCompoundNetworkLabels() {
+        for (var entry : Map.of("5g_uwb_global", "5GUW", "5g_uc", "5GUC", "5g_a", "5GA", "5g_e", "5GE",
+                "5g_plus", "5G+", "5g_plus_plus", "5G++", "5_dot_5g", "5.5G", "h_plus", "H+").entrySet())
+            assertEquals(entry.getValue(), StatusIconPainter.typeResource("stat_sys_data_fully_connected_" + entry.getKey()));
+        for (var entry : Map.of("4_5g_lte_big", "4.5G", "4_5g_plus", "4.5G+", "big_4g_plus", "4G+",
+                "soft_4gp_lte_big", "4G+", "3gp_lte_big", "3G+", "h_p_lte_big", "H+", "lte_plus_big", "LTE+").entrySet())
+            assertEquals(entry.getValue(), StatusIconPainter.typeResource("stat_signal_connected_" + entry.getKey()));
+        assertNull(StatusIconPainter.typeResource("stat_satellite_icon"));
+    }
     @Test public void listRepresentsImportsEvenWhenOnlyAnUncommonStateWasEdited() throws Exception {
         var image = sample(Bitmap.CompressFormat.PNG);
-        for (var slot : List.of("mobile", "stacked_mobile", "wifi", "network", "battery", "volume", "bluetooth")) {
+        for (var slot : List.of("mobile", "stacked_mobile", "wifi", "network", "volume")) {
             var states = IconStyles.states(slot);
             var chosen = IconStyleCatalog.sample(ios, slot);
             assertTrue(states.contains(chosen.state()));
             assertEquals("iOS 27", chosen.label());
             assertEquals("原厂", IconStyleCatalog.sample(IconStyles.STOCK, slot).label());
-            int total = slot.equals("bluetooth") ? states.size()-1 : states.size();
+            int total = states.size();
             var changed = ios;
             for (var state : states.subList(0, total)) {
                 var one = ios.withImage(slot, state, image);
@@ -72,23 +121,24 @@ public class IconStylesTest {
     }
     @Test public void editorUsesExactThenCommonThenFallbackIncludingTint() throws Exception {
         var image = sample(Bitmap.CompressFormat.PNG);
-        var tinted = new IconStyles.Image(image.png(), true);
-        var common = ios.withImage("bluetooth", "default", image);
-        var exact = common.withImage("bluetooth", "transfer", tinted);
-        assertEquals("自定义 · 通用", IconStyleCatalog.sample(common, "bluetooth").label());
-        assertEquals("transfer", IconStyleCatalog.sample(exact, "bluetooth").state());
-        assertEquals("通用图片", IconStyleCatalog.source(exact, "bluetooth", "connected"));
-        assertEquals("已导入", IconStyleCatalog.source(exact, "bluetooth", "transfer"));
+        var tinted = new IconStyles.Image(image.encoded(), true);
+        var common = ios.withImage("bluetooth", "main", image);
+        var exact = common.withImage("bluetooth", "transfer.main", tinted);
+        assertEquals("部件 · 1", IconStyleCatalog.sample(common, "bluetooth").label());
+        assertEquals("transfer", IconStyleCatalog.sample(ios.withImage("bluetooth","transfer.main",tinted), "bluetooth").state());
+        assertEquals("自定义部件", IconStyleCatalog.source(exact, "bluetooth", "connected"));
+        assertEquals("自定义部件", IconStyleCatalog.source(exact, "bluetooth", "transfer"));
         var renderer = new IconPreviewRenderer(app, TypographySettings.defaults());
         var pixels = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888);
-        for (var key : List.of("transfer", "headphones_power")) {
+        for (var key : List.of("transfer", "idle")) {
             pixels.eraseColor(Color.TRANSPARENT);
-            renderer.mark(exact, "bluetooth", key, 10, true).draw(new Canvas(pixels), new RectF(0,0,80,80), Color.GREEN);
+            var mark = renderer.mark(exact, "bluetooth", key, 10, true);
+            mark.draw(new Canvas(pixels), new RectF(0,20,40*mark.aspect(),60), Color.GREEN);
             assertEquals(key.equals("transfer") ? Color.GREEN : Color.MAGENTA, pixels.getPixel(40,40));
             assertEquals(Color.TRANSPARENT, pixels.getPixel(40,10));
         }
-        assertEquals(common, exact.withImage("bluetooth","transfer",null));
-        assertEquals(ios, common.withImage("bluetooth","default",null));
+        assertEquals(common, exact.withImage("bluetooth","transfer.main",null));
+        assertEquals(ios, common.withImage("bluetooth","main",null));
     }
     @Test public void nativeSamplesRetainColoredLayersAndOnlyTrimIndependentIcons() {
         var renderer = new IconPreviewRenderer(app, TypographySettings.defaults());
@@ -135,9 +185,9 @@ public class IconStylesTest {
     @Test public void comboRespectsTheActiveGridTileEvenForImportedStates() throws Exception {
         var renderer = new IconPreviewRenderer(app, TypographySettings.defaults());
         var image = sample(Bitmap.CompressFormat.PNG);
-        for (var entry : Map.of("mobile","2", "stacked_mobile","1-sos", "wifi","1", "network","5GSA", "battery","low").entrySet()) {
+        for (var entry : Map.of("mobile","2", "stacked_mobile","1-sos", "wifi","1", "network","5GUW", "battery","low").entrySet()) {
             var slot = entry.getKey();
-            var styles = ios.withImage(slot,entry.getValue(),image);
+            var styles = ios.withImage(slot,entry.getValue() + (slot.equals("battery") ? ".shell" : ""),image);
             var pixels = Bitmap.createBitmap(720,120,Bitmap.Config.ARGB_8888);
             renderer.combination(new Canvas(pixels), styles,360,60,4,Color.BLACK,
                     slot.equals("mobile") ? IconArtwork.SignalPreview.SINGLE : IconArtwork.SignalPreview.DUAL,
@@ -184,7 +234,7 @@ public class IconStylesTest {
         bg.setColor(0xff17171b);
         canvas.drawRect(480,0,960,960,bg);
         int row = 0;
-        for (String label : List.of("Wi-Fi","5GA","5G","4G","5G+","5GUC","5GUW","LTE","LTE-A","5.5G")) {
+        for (String label : List.of("Wi-Fi","5GA","5G","4G","5G+","5GUC","5GUW","LTE","LTE+","5.5G")) {
             for (int i = 0; i < 2; i++)
                 art.preview(app, canvas, row < 8 ? ios : ios.flag(NUMBER, false), settings,
                         240 + 480*i, 44 + row*78, 3.5f, i == 0 ? Color.BLACK : Color.WHITE,
@@ -377,21 +427,21 @@ public class IconStylesTest {
         expected.recycle();
     }
 
-    @Test public void bluetoothSettingsAndLegacyImagesSurvivePresetsAndResetIndependently() throws Exception {
+    @Test public void bluetoothSettingsAndPartsSurvivePresetsAndResetIndependently() throws Exception {
         var old = IconStyles.from(Map.of(IconStyles.KEY, "v1|bluetooth,1,120,0,0,0"));
         assertEquals(IconStyles.Bluetooth.DEFAULT, old.bluetooth());
         var custom = sample(Bitmap.CompressFormat.PNG);
         var opts = new IconStyles.Bluetooth(true,false,true,false,true,120,7,false);
-        var edited = old.withBluetooth(opts).withImage("bluetooth","default",custom)
+        var edited = old.withBluetooth(opts).withImage("bluetooth","headset",custom)
                 .withImage("wifi","warning",custom).withGap(23);
         var restored = IconStyles.from(Map.of(IconStyles.KEY,edited.encode()));
         assertEquals(edited,restored);
         assertEquals(opts,restored.preset(false).preset(true).bluetooth());
-        assertEquals(2f,art.mark(app,restored,"bluetooth","headphones_power",false).aspect(),.001f);
+        assertEquals(2f,art.mark(app,restored,"bluetooth","headphones",false).aspect(),.001f);
         assertEquals(2f,art.mark(app,restored,"wifi","warning",false).aspect(),.001f);
         var reset = restored.reset("bluetooth");
         assertEquals(IconStyles.Bluetooth.DEFAULT, reset.bluetooth());
-        assertNull(reset.image("bluetooth","default"));
+        assertNull(reset.image("bluetooth","headset"));
         assertEquals(custom,reset.image("wifi","warning"));
         assertFalse(IconStyles.valid("v1|@bt,1,1,1,1,1,300,6"));
         assertFalse(IconStyles.valid("v1|@bt,1,1,1,1,1,100,-1"));
@@ -412,9 +462,10 @@ public class IconStylesTest {
             var regular = art.mark(app,old,"bluetooth",state,false);
             var pods = art.mark(app,changed,"bluetooth",state,false);
             assertNotEquals(regular.aspect(),pods.aspect(),.01f);
-            for (String key : List.of("default",state)) {
+            for (String key : List.of("headset",state+".main")) {
                 var imported = changed.withImage("bluetooth",key,custom);
-                assertEquals(2f,art.mark(app,imported,"bluetooth",state,false).aspect(),.001f);
+                float aspect = state.endsWith("_power") ? (20 + 1.75f + 12*11f/30)/12 : 2;
+                assertEquals(aspect,art.mark(app,imported,"bluetooth",state,false).aspect(),.001f);
             }
         }
         var off = changed.withBluetooth(new IconStyles.Bluetooth(false,false,true,false,true,120,7,true));
@@ -571,6 +622,37 @@ public class IconStylesTest {
         assertNull(item.node);
         assertNull(item.cached);
     }
+    @Test public void batteryCompositesOnceAtItsActualBoundsIncludingImportedLayers() throws Exception {
+        var signals = new StatusSignals(new Handler(Looper.getMainLooper()), () -> {});
+        signals.battery = 50;
+        var painter = new StatusIconPainter(art, signals, new StackedSignalState());
+        painter.styles = ios.withStyle("battery", new IconStyles.Style(true, 175, -8, -8, -8))
+                .withImage("battery", "charging.fill", sample(Bitmap.CompressFormat.PNG));
+        var item = new StatusIconPainter.Item("battery");
+        var view = new View(app);
+        var plan = painter.prepared(view, item, 24);
+        var b = plan.main().box();
+        assertTrue(b.x() < 0 && b.y() < 0);
+        var row = new RenderNode("row");
+        row.setPosition(0, 0, 100, 32);
+        item.setTint(0xccffffff, false);
+        item.batteryDark = 1;
+        for (boolean imported : new boolean[]{false, true, false}) {
+            signals.charging = imported;
+            item.recorded = null;
+            var canvas = row.beginRecording();
+            try { assertTrue(painter.draw(canvas, view, item, plan)); }
+            finally { row.endRecording(); }
+            assertTrue(item.node.getUseCompositingLayer());
+            assertEquals(.8f, item.node.getAlpha(), .001);
+            assertEquals(imported ? 0x4dffffff : 0x80ffffff, item.batteryMotion.colors().track());
+            assertTrue(item.node.getLeft() <= b.x() && item.node.getTop() <= b.y());
+            assertTrue(item.node.getRight() >= b.x() + b.width());
+            assertTrue(item.node.getBottom() >= b.y() + b.height());
+        }
+        item.release();
+        assertNull(item.batteryMotion);
+    }
     private Bitmap batterySample(IconStyles style, TypographySettings settings, int percent,
                                  boolean charging, boolean saver, int tint) {
         var image = Bitmap.createBitmap(128,60,Bitmap.Config.ARGB_8888);
@@ -594,8 +676,8 @@ public class IconStylesTest {
                 assertTrue(without.sameAs(batterySample(plain,paused,percent,charging,saver,tint)));
             }
         }
-        var custom = ios.withImage("battery","normal",sample(Bitmap.CompressFormat.PNG));
-        assertTrue(batterySample(custom,normal,68,false,false,Color.BLACK)
+        var custom = ios.withImage("battery","normal.fill",sample(Bitmap.CompressFormat.PNG));
+        assertFalse(batterySample(custom,normal,68,false,false,Color.BLACK)
                 .sameAs(batterySample(custom,hide,68,false,false,Color.BLACK)));
     }
     @Test public void combinedPreviewAlsoHonoursHideWhenDemonstratingIosOnStock() {
@@ -623,7 +705,7 @@ public class IconStylesTest {
             assertTrue(art.battery(app,new Canvas(image),plain,new RectF(0,0,128,60),
                     color,percent,false,false,com.howard.batterypercentweight.TypographySettings.defaults()));
             for (int x : new int[]{30,86}) {
-                int expected = x < 116f*percent/100 ? 255 : 85;
+                int expected = x < 116f*percent/100 ? 255 : percent <= 20 || color == Color.BLACK ? 77 : 128;
                 for (int y : new int[]{2,30,57}) assertEquals(expected,Color.alpha(image.getPixel(x,y)));
             }
             assertEquals(0, Color.alpha(image.getPixel(118,30)));
@@ -638,8 +720,13 @@ public class IconStylesTest {
         for (int percent : new int[]{15,40,86,100}) {
             bitmap.eraseColor(Color.TRANSPARENT);
             assertTrue(art.battery(app,canvas,ios,target,0x80ffffff,percent,percent>50,percent==40,settings));
+            // Digits can be transparent or opaque. Test the opaque fill and the
+            // translucent track separately, outside the text and bolt.
+            assertEquals(128, Color.alpha(bitmap.getPixel(13,30)), 1.0);
+            int trackAlpha = percent == 40 ? 64 : 39;
+            assertEquals(percent == 100 ? 128 : trackAlpha, Color.alpha(bitmap.getPixel(109,30)), 1.0);
             for (int y=7; y<53; y++) for(int x=13;x<103;x++)
-                assertEquals(128, Color.alpha(bitmap.getPixel(x,y)), 1.0);
+                assertTrue(Color.alpha(bitmap.getPixel(x,y)) <= 129);
         }
         bitmap.eraseColor(Color.TRANSPARENT);
         var original = sample(Bitmap.CompressFormat.PNG);
@@ -696,7 +783,7 @@ public class IconStylesTest {
             var rect = new RectF(0, 0, 40, 20);
             art.draw(new Canvas(output), image, rect, Color.GREEN, custom);
             assertTrue(Color.red(output.getPixel(20, 10)) > 240);
-            art.draw(new Canvas(output), image, rect, Color.GREEN, new IconStyles.Image(custom.png(), true));
+            art.draw(new Canvas(output), image, rect, Color.GREEN, new IconStyles.Image(custom.encoded(), true));
             assertEquals(Color.GREEN, output.getPixel(20, 10));
         }
     }
@@ -732,6 +819,91 @@ public class IconStylesTest {
         assertTrue(StatusStyleHooks.omit(ios, "mobile_type_text"));
         assertTrue(StatusStyleHooks.omit(ios, "wifi_left"));
     }
+    @Test @SuppressWarnings("deprecation") public void selectedStockSignalUsesOemSingleResourceAndHonorsStateImageFirst() throws Exception {
+        var signals = new StatusSignals(new Handler(Looper.getMainLooper()), () -> {});
+        signals.data = signals.slotTwo = 8;
+        signals.slotOne = 7;
+        signals.activeIds = Set.of(7, 8);
+        signals.source = 1;
+        var model = new StackedSignalState();
+        model.accept("getDualSim", new Dual());
+        var painter = new StatusIconPainter(art, signals, model);
+        var source = app.getResources();
+        var lookups = new ArrayList<String>();
+        var resources = new android.content.res.Resources(source.getAssets(), source.getDisplayMetrics(), source.getConfiguration()) {
+            @Override public int getIdentifier(String name, String type, String pkg) {
+                if (!"com.android.systemui".equals(pkg) || !"drawable".equals(type)) return 0;
+                lookups.add(name);
+                return "stat_signal_signal_lte_single_1_os17".equals(name) ? android.R.drawable.ic_menu_call : 0;
+            }
+        };
+        var view = new android.widget.FrameLayout(app) {
+            @Override public android.content.res.Resources getResources() { return resources; }
+        };
+        var item = new StatusIconPainter.Item("stacked_mobile");
+        var nativePlan = painter.plan(view, item, 24);
+        assertEquals("mobile", nativePlan.main().slot());
+        assertNotNull(nativePlan.main().mark());
+        assertEquals(List.of("stat_signal_signal_lte_single_1_os17"), lookups);
+        signals.source = 2;
+        var custom = sample(Bitmap.CompressFormat.PNG);
+        for (var style : List.of(IconStyles.STOCK, ios)) {
+            painter.styles = style.withImage("mobile", "4", custom);
+            var single = painter.plan(view, item, 24).main();
+            assertEquals("4", single.state());
+            var bitmap = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888);
+            single.mark().draw(new Canvas(bitmap), new RectF(0,0,40,20), Color.BLACK);
+            assertEquals(Color.MAGENTA, bitmap.getPixel(20, 10));
+        }
+        assertEquals(1, lookups.size());
+    }
+
+    @Test public void selectedSimUsesSingleArtworkWithoutChangingDataOrWifiRoute() throws Exception {
+        var signals = new StatusSignals(new Handler(Looper.getMainLooper()), () -> {});
+        signals.data = signals.slotTwo = 8;
+        signals.voice = signals.slotOne = 7;
+        signals.activeIds = Set.of(8, 7);
+        signals.route = StatusRoutes.Path.CELLULAR;
+        signals.wifiLevel = 2;
+        var model = new StackedSignalState();
+        model.accept("getDualSim", new Dual());
+        model.accept("getNetworkTypeTextInfo", new Network());
+        var painter = new StatusIconPainter(art, signals, model);
+        var mobile = new android.widget.FrameLayout(app);
+        var wifi = new android.widget.FrameLayout(app);
+        var group = new android.widget.FrameLayout(app);
+        group.addView(mobile);
+        group.addView(wifi);
+        var item = new StatusIconPainter.Item("stacked_mobile");
+        var wireless = new StatusIconPainter.Item("wifi");
+        painter.items.put(mobile, item);
+        painter.items.put(wifi, wireless);
+        signals.source = 1;
+        assertTrue(painter.active("stacked_mobile"));
+        painter.styles = ios;
+        for (int source : List.of(1, 2, 3, 4)) {
+            signals.source = source;
+            String state = source % 2 == 1 ? "1" : "4";
+            for (var path : List.of(StatusRoutes.Path.CELLULAR, StatusRoutes.Path.WIFI, StatusRoutes.Path.NONE)) {
+                signals.route = path;
+                var plan = painter.plan(mobile, item, 24);
+                assertEquals("mobile", plan.main().slot());
+                assertEquals(state, plan.main().state());
+                if (path == StatusRoutes.Path.NONE) assertNull(plan.network());
+                else assertEquals(path == StatusRoutes.Path.WIFI ? "2" : "5GA", plan.network().state());
+                if (path == StatusRoutes.Path.WIFI) assertSame(StatusIconPainter.Plan.HIDDEN, painter.plan(wifi, wireless, 24));
+            }
+        }
+        signals.source = 0;
+        assertEquals("4-1", painter.plan(mobile, item, 24).main().state());
+        signals.source = 3;
+        signals.voice = -1;
+        assertEquals("4-1", painter.plan(mobile, item, 24).main().state());
+        signals.source = 1;
+        signals.airplane = true;
+        assertSame(StatusIconPainter.Plan.HIDDEN, painter.plan(mobile, item, 24));
+    }
+
     @Test public void dataCardDeterminesTheUpperRow() throws Exception {
         var models = new StackedSignalState();
         assertTrue(models.accept("getDualSim", new Dual()));
@@ -763,6 +935,18 @@ public class IconStylesTest {
         String getName() { return name; }
         String getPrefix() { return "5G"; }
         String getSuffix() { return suffix; }
+    }
+    record NameOnlyType(String name) {
+        NameOnlyType getNetworkTypeText() { return this; }
+        String getName() { return name; }
+    }
+    @Test public void legacyModelsUseTheSameDisplayLabelsAsThePrefixAndSuffixModels() throws Exception {
+        var model = new StackedSignalState();
+        for (var entry : Map.of("5G_PLUS", "5G", "5Ge", "5G", "5GSA", "5G", "5G+", "5G+",
+                "5GE", "5GE", "5GUWB", "5GUW", "5GUC", "5GUC", "5GBasic", "5G").entrySet()) {
+            model.accept("getNetworkTypeTextInfo", new NameOnlyType(entry.getKey()));
+            assertEquals(entry.getValue(), model.type);
+        }
     }
     @Test public void visibleSuffixTakesPrecedenceOverInternalCarrierNames() throws Exception {
         var model = new StackedSignalState();
@@ -843,6 +1027,19 @@ public class IconStylesTest {
         var custom = painter.plan(mobile, signalItem, 24);
         assertEquals(4, custom.network().box().x() - custom.main().box().rect().right, .51);
         assertEquals(9, custom.width() - custom.network().box().rect().right + battery.main().box().x(), .51);
+        painter.display = StatusIconConfig.from(Map.of("enabled",true,"hidden.wifi",true));
+        assertNull(painter.plan(mobile,signalItem,24).network());
+        painter.display = StatusIconConfig.from(Map.of("enabled",true,"hidden.stacked_mobile",true));
+        assertEquals("wifi",painter.plan(wifi,wifiItem,24).main().slot());
+        painter.display = StatusIconConfig.from(Map.of("enabled",true,"shade_only.wifi",true));
+        assertNull(painter.plan(mobile,signalItem,24).network());
+        assertEquals("wifi",painter.plan(wifi,wifiItem,24).main().slot());
+        signals.route = StatusRoutes.Path.CELLULAR;
+        painter.display = StatusIconConfig.from(Map.of("enabled",true,"hidden.network",true,"keyguard_follow",false));
+        assertNull(painter.plan(mobile,signalItem,24).network());
+        signalItem.keyguard = true;
+        assertEquals("network",painter.plan(mobile,signalItem,24).network().slot());
+        signals.route = StatusRoutes.Path.WIFI;
         group.removeView(mobile);
         assertEquals("wifi", painter.plan(wifi, wifiItem, 24).main().slot());
     }

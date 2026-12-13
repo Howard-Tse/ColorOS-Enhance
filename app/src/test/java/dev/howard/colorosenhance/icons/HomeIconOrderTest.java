@@ -1,6 +1,8 @@
 package dev.howard.colorosenhance.icons;
 
 import android.app.Activity;
+import android.graphics.Rect;
+import dev.lsposed.fluidcloud.CapsuleAvoidance;
 import android.view.View;
 import android.widget.*;
 import java.util.*;
@@ -12,6 +14,126 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36)
 public class HomeIconOrderTest {
+    @Test public void eachRowHasItsOwnVerticalBandAndRestorationThreshold() {
+        var clearance = new CapsuleClearance();
+        var smart = CapsuleAvoidance.from(Map.of("enabled", true, "capsule_avoid_mode", 1));
+        var gaps = new CapsuleAvoidance.Gaps(2, 5, 0);
+        var pill = new android.graphics.RectF(200, 30, 700, 50);
+        clearance.reset();
+        for (float dx : new float[]{0, -1, -2, 0}) {
+            clearance.begin();
+            clearance.leftRow.add(10, 28);
+            clearance.rightRow.add(32, 48);
+            pill.right = 700 + dx;
+            clearance.add(pill, smart, gaps, 2, 900);
+            clearance.finish(2);
+            assertTrue(Float.isInfinite(clearance.left));
+            assertEquals(dx == -2 ? 708 : 710, clearance.right, .001);
+        }
+        clearance.begin();
+        clearance.leftRow.add(32, 48);
+        clearance.rightRow.add(10, 28);
+        clearance.add(pill, smart, gaps, 2, 900);
+        clearance.finish(2);
+        assertEquals(196, clearance.left, .001);
+        assertTrue(Float.isInfinite(clearance.right));
+    }
+
+    @Test public void smartAvoidanceKeepsCompactNetworkPriorityAndRespectsHiddenSlots() throws Exception {
+        try (var f = new Fixture()) {
+            var item = new StatusIconPainter.Item("mobile");
+            item.styled = true;
+            item.lastWidth = 40;
+            item.fit = new IconOrderPlan.NetworkFit(36, 19, 16);
+            f.wifi.layout(0, 0, 0, 40);
+            f.adapter.styles(view -> view == f.mobile ? item : null, () -> true);
+            var pill = new CapsuleView(f.activity.get());
+            f.contents.addView(pill);
+            pill.layout(510, 0, 881, 40);
+            f.adapter.avoidance(CapsuleAvoidance.from(Map.of("enabled", true, "capsule_avoid_mode", 1,
+                    "capsule_avoid_left", 0)), null);
+            assertTrue(f.adapter.target(f.mobile).visible());
+            assertTrue(item.single);
+            pill.setTranslationY(60);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(item.single);
+            f.adapter.group(f.icons, new NativeIconPolicy(List.of(Set.of("mobile")), true));
+            f.adapter.refresh();
+            assertNull(f.adapter.target(f.mobile));
+            assertTrue(f.failures.toString(), f.failures.isEmpty());
+        }
+    }
+    @Test public void offCenterPillFollowsBothAxesAndReleasesOnIgnoreOrHide() throws Exception {
+        try (var f = new Fixture()) {
+            var pill = new CapsuleView(f.activity.get());
+            f.contents.addView(pill);
+            pill.layout(65, 0, 250, 40);
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,
+                    IconOrder.KEY, new IconOrder(List.of("wifi"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+            assertTrue(f.adapter.target(f.wifi).visible());
+            var smart = CapsuleAvoidance.from(Map.of("enabled", true, "capsule_avoid_mode", 1));
+            f.adapter.avoidance(smart, null);
+            assertFalse(f.adapter.target(f.wifi).visible());
+            assertTrue(f.adapter.target(f.mobile).visible());
+            pill.setTranslationX(640);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(f.adapter.target(f.wifi).visible());
+            assertFalse(f.adapter.target(f.mobile).visible());
+            pill.setTranslationY(41);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(f.adapter.target(f.mobile).visible());
+            pill.setTranslationY(0);
+            pill.setScaleX(.4f);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(f.adapter.target(f.mobile).visible());
+            pill.setScaleX(1);
+            pill.setTranslationX(0);
+            pill.layout(55, 0, 890, 40);
+            f.adapter.refresh();
+            assertFalse(f.adapter.target(f.wifi).visible());
+            assertFalse(f.adapter.target(f.mobile).visible());
+            f.adapter.avoidance(CapsuleAvoidance.from(Map.of("enabled", true, "capsule_avoid_mode", 2)), null);
+            assertTrue(f.adapter.target(f.mobile).visible());
+            assertTrue(f.adapter.target(f.wifi).visible());
+            f.adapter.avoidance(CapsuleAvoidance.DEFAULT, null);
+            assertFalse(f.adapter.target(f.mobile).visible());
+            assertTrue(f.failures.toString(), f.failures.isEmpty());
+        }
+    }
+
+    @Test public void stockBarReplaysChangedAreasOnlyAndRestoresLatestNativeReport() throws Exception {
+        try (var f = new Fixture()) {
+            var events = new ArrayList<Rect>();
+            var nativeAreas = new NativeCapsuleAreas((owner, where, list) -> events.add(list.get(0)));
+            var pill = new CapsuleView(f.activity.get());
+            f.contents.addView(pill);
+            pill.layout(200, 0, 680, 40);
+            var owner = new Object();
+            var stock = new Rect(260, 0, 740, 80);
+            assertEquals(stock, nativeAreas.report(f.root.getRootView(), owner, "HOME", stock));
+            f.adapter.avoidance(CapsuleAvoidance.from(Map.of("enabled", true, "capsule_avoid_mode", 1,
+                    "capsule_avoid_left", 0)), nativeAreas);
+            int[] xy = new int[2];
+            f.root.getLocationOnScreen(xy);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(List.of(new Rect(xy[0] + 200, 0, xy[0] + 680, 80)), events);
+            assertNull(f.adapter.target(f.wifi));
+            pill.setTranslationY(50);
+            f.root.getViewTreeObserver().dispatchOnPreDraw();
+            assertTrue(events.get(1).isEmpty());
+            var resized = new Rect(170, 0, 830, 80);
+            assertTrue(nativeAreas.report(f.root.getRootView(), owner, "HOME", resized).isEmpty());
+            f.adapter.avoidance(CapsuleAvoidance.DEFAULT, nativeAreas);
+            assertEquals(resized, events.get(2));
+            f.adapter.avoidance(CapsuleAvoidance.from(Map.of("enabled", true, "capsule_avoid_mode", 2)), nativeAreas);
+            assertTrue(events.get(3).isEmpty());
+            assertTrue(nativeAreas.report(f.root.getRootView(), owner, "HOME", new Rect()).isEmpty());
+            f.adapter.avoidance(CapsuleAvoidance.DEFAULT, nativeAreas);
+            assertEquals(4, events.size());
+            assertTrue(f.failures.toString(), f.failures.isEmpty());
+        }
+    }
     @Test public void relocatedGlyphIgnoresOnlyTheRightPrivacyFade() throws Exception {
         try (var f = new Fixture()) {
             View right = f.icons;
@@ -1253,10 +1375,10 @@ public class HomeIconOrderTest {
                     float actual = right.getX()+moved.getX()+shade.offset(moved);
                     if (p == 1) {
                         assertEquals(edge+gap,actual,.1);
-                        assertEquals(1,shade.carrierOpacity(carrier),.001);
+                        assertEquals(1,shade.carrierTransform(carrier).alpha(),.001);
                     } else {
-                        if (actual < edge) assertEquals(0,shade.carrierOpacity(carrier),.001);
-                        if (shade.carrierOpacity(carrier) > 0) assertTrue(actual >= edge);
+                        if (actual < edge) assertEquals(0,shade.carrierTransform(carrier).alpha(),.001);
+                        if (shade.carrierTransform(carrier).alpha() > 0) assertTrue(actual >= edge);
                         if (p < .4f) assertTrue(actual < edge);
                     }
                 }
@@ -1355,6 +1477,238 @@ public class HomeIconOrderTest {
             assertFalse(shade.suppressed(wifi));
             assertTrue(f.failures.isEmpty());
         }
+    }
+
+    @Test @Config(qualifiers="land-mdpi")
+    public void sidewaysSpeedNeverLeavesTheNativeRowWhenAMirrorRetiresEarly() throws Exception {
+        try (var f = new Fixture()) {
+            String slot = "network_speed";
+            var ctx = f.activity.get();
+            var outgoing = new NativeIcon(ctx,slot);
+            f.icons.addView(outgoing);
+            outgoing.layout(0,0,60,40);
+            f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,IconOrder.KEY,
+                    new IconOrder(List.of(),List.of("mobile","wifi",slot)).encode()));
+            f.adapter.refresh();
+            var panel = new FrameLayout(ctx);
+            var group = new NativeGroup(ctx);
+            var incoming = new NativeIcon(ctx,slot);
+            var label = new TextView(ctx);
+            var mirror = new Mirror(ctx,f.icons);
+            f.root.addView(panel);
+            panel.addView(label);panel.addView(group);panel.addView(mirror);
+            group.addView(incoming);
+            panel.layout(0,0,1000,80);
+            label.layout(0,0,240,40);
+            group.layout(500,0,800,40);
+            incoming.layout(240,0,300,40);
+            mirror.layout(500,0,800,40);
+            var shade = new ShadeIconOrder(()->StatusIconConfig.from(f.prefs),f.adapter,v->1f,f.failures::add);
+            shade.group(group,new NativeIconPolicy(List.of(),true));
+            shade.icon(incoming,slot,NativeIcon.class.getMethod("isIconVisible"),NativeIcon.class.getMethod("isIconBlocked"));
+            group.setAlpha(0);
+            for (boolean controls : new boolean[]{false,true}) {
+                shade.register(group,label,mirror,null,Mirror.class.getMethod("getMView"),controls,()->false);
+                for (float p : new float[]{.15f,.8f,.16f,.04f,.01f,0}) {
+                    mirror.setAlpha(p < .03f ? 0 : 1-p);
+                    if (controls) shade.controlsFraction(mirror,p); else shade.notificationFraction(p);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    assertFalse(shade.suppressed(incoming));
+                    assertFalse(shade.suppressed(outgoing));
+                    assertEquals(1,shade.homeOpacity(outgoing),0);
+                    var scope=shade.enterMirror(mirror);
+                    try {
+                        assertFalse(shade.suppressed(outgoing));
+                        assertNull(shade.offset(outgoing));
+                    } finally { shade.exitMirror(scope); }
+                    if (p > .05f) assertNotNull(shade.offset(incoming));
+                }
+                incoming.blocked=true;
+                shade.nativeChanged(incoming);
+                if (controls) shade.controlsFraction(mirror,.6f); else shade.notificationFraction(.6f);
+                panel.getViewTreeObserver().dispatchOnPreDraw();
+                assertNull(shade.offset(incoming));
+                incoming.blocked=false;
+            }
+            assertTrue(f.failures.toString(),f.failures.isEmpty());
+        }
+    }
+
+    @Test public void wideMotionTracksBothMirroredDirectionsAndFallsBackForStationaryHeaders() {
+        for (float span : new float[]{-314, -131, 131, 314}) {
+            for (int i = 0; i <= 100; i++) {
+                float p = i / 100f;
+                assertEquals(p, ShadeMotion.wideTravel(0, span*p, span*(p-1)), .0001);
+                assertEquals(0, ShadeMotion.wideHorizontal(p) * ShadeMotion.wideNotifications(p), .0001);
+            }
+        }
+        assertEquals(.3f, ShadeMotion.wideTravel(.3f, 0, 0), 0);
+        assertEquals(.3f, ShadeMotion.wideTravel(.3f, 20, 10), 0);
+        assertEquals(.3f, ShadeMotion.wideTravel(.3f, Float.NaN, 10), 0);
+        assertEquals(0, ShadeMotion.wideHorizontal(0), 0);
+        assertEquals(1, ShadeMotion.wideHorizontal(1), 0);
+        assertEquals(1, ShadeMotion.wideNotifications(0), 0);
+    }
+
+    @Test @Config(qualifiers="land-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void closingWideHeadersIgnoreTitleAlphaAndEarlyZeroWhileTheWrapperStillSlides() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true, IconOrder.KEY,
+                    new IconOrder(List.of("wifi"), List.of("mobile")).encode()));
+            f.adapter.refresh();
+            var ctx = f.activity.get();
+            var panel = new FrameLayout(ctx);
+            var right = new NativeGroup(ctx);
+            var moved = new NativeIcon(ctx, "wifi");
+            var carrier = new TextView(ctx);
+            var wrapper = new FrameLayout(ctx);
+            var mirror = new Mirror(ctx, f.icons);
+            var apps = new Mirror(ctx, f.notifications);
+            f.root.addView(panel);
+            panel.addView(carrier);
+            panel.addView(right);
+            panel.addView(wrapper);
+            wrapper.addView(mirror);
+            panel.addView(apps);
+            right.addView(moved);
+            panel.layout(0,0,1000,100);
+            right.layout(600,0,900,40);
+            moved.layout(270,0,300,40);
+            wrapper.layout(500,0,920,40);
+            mirror.layout(0,0,420,40);
+            apps.layout(90,0,330,40);
+            carrier.setText("Two carrier names");
+            carrier.measure(View.MeasureSpec.makeMeasureSpec(300,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(40,View.MeasureSpec.EXACTLY));
+            carrier.layout(200,0,500,40);
+            var shade = new ShadeIconOrder(()->StatusIconConfig.from(f.prefs), f.adapter, v->1f, f.failures::add);
+            var visibility = new IconVisibility(()->StatusIconConfig.from(f.prefs));
+            visibility.shadeOrdering(shade);
+            visibility.seamless(true);
+            visibility.panelCarrier(carrier);
+            shade.group(right, new NativeIconPolicy(List.of(), true));
+            shade.icon(moved, moved.slot, NativeIcon.class.getMethod("isIconVisible"),
+                    NativeIcon.class.getMethod("isIconBlocked"));
+            for (boolean controls : new boolean[]{false,true}) {
+                shade.register(right,carrier,mirror,new ShadeIconOrder.NotificationMirror(apps,0),
+                        Mirror.class.getMethod("getMView"),controls,()->false);
+                float span = controls ? 131 : 314;
+                float[] closing = new float[101];
+                for (int frame = 100; frame >= -100; frame--) {
+                    int step = Math.abs(frame);
+                    float p = step / 100f;
+                    wrapper.setTranslationX(-span * p);
+                    right.setTranslationX(span * (1-p));
+                    wrapper.setTranslationY(step%2 == 0 ? -4 : 0);
+                    carrier.setTranslationX(40*p);
+                    apps.setTranslationX(40*p);
+                    carrier.setTransitionAlpha(frame > 10 ? 1 : 0);
+                    mirror.setAlpha(1-p);
+                    right.setAlpha(p);
+                    float reported = frame > 0 && step < 18 ? 0 : p;
+                    if (controls) shade.controlsFraction(mirror,reported); else shade.notificationFraction(reported);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    var title = visibility.transform(panel,carrier);
+                    assertEquals(1,title.alpha(),0);
+                    if (step == 0) {
+                        assertEquals(0,title.dx(),0);
+                        assertEquals(1,shade.notificationOpacity(apps),0);
+                        continue;
+                    }
+                    assertNotNull("controls=" + controls + " frame=" + frame + " errors=" + f.failures, shade.offset(moved));
+                    float x = right.getX()+moved.getX()+shade.offset(moved);
+                    assertTrue(x >= carrier.getX()+title.dx()+carrier.getLayout().getLineRight(0));
+                    if (frame > 0) {
+                        closing[step] = x;
+                        if (step < 100) {
+                            float delta = closing[step+1] - x;
+                            assertTrue("Unexpected step " + step + " dx=" + delta, delta >= -.1f && delta < 24);
+                        }
+                    } else assertEquals(closing[step], x, .1f);
+                    if (step == 3) assertTrue(shade.notificationOpacity(apps) > 0 && shade.notificationOpacity(apps) < 1);
+                    if (step == 18) assertTrue(title.dx() < 0);
+                }
+            }
+            assertTrue(f.failures.toString(), f.failures.isEmpty());
+        }
+    }
+
+    @Test @Config(qualifiers="land-mdpi")
+    public void sidewaysHeadersUseOneRightTrajectoryAndNeverDimTheCarrier() throws Exception {
+        try (var f=new Fixture()) {
+            f.prefs.putAll(Map.of("enabled",true,"order_enabled",true,IconOrder.KEY,
+                    new IconOrder(List.of("wifi"),List.of("mobile")).encode()));
+            f.adapter.refresh();
+            var ctx=f.activity.get();
+            var panel=new FrameLayout(ctx);
+            var right=new FrameLayout(ctx);
+            var group=new NativeGroup(ctx);
+            var mobile=new NativeIcon(ctx,"mobile");
+            var wifi=new NativeIcon(ctx,"wifi");
+            var carrier=new TextView(ctx);
+            var mirror=new Mirror(ctx,f.icons);
+            f.root.addView(panel);panel.addView(carrier);panel.addView(right);panel.addView(mirror);
+            right.addView(group);group.addView(wifi);group.addView(mobile);
+            panel.layout(0,0,1000,100);right.layout(540,0,780,40);group.layout(0,0,240,40);
+            wifi.layout(0,0,30,40);mobile.layout(200,0,240,40);mirror.layout(530,0,900,40);
+            carrier.setText("Carrier");
+            carrier.measure(View.MeasureSpec.makeMeasureSpec(230,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(40,View.MeasureSpec.EXACTLY));
+            carrier.layout(270,0,500,40);
+            var shade=new ShadeIconOrder(()->StatusIconConfig.from(f.prefs),f.adapter,v->1f,f.failures::add);
+            shade.group(group,new NativeIconPolicy(List.of(),true));
+            for (var icon:List.of(wifi,mobile)) shade.icon(icon,icon.slot,
+                    NativeIcon.class.getMethod("isIconVisible"),NativeIcon.class.getMethod("isIconBlocked"));
+            int[] xy=new int[2];
+            mobile.getLocationOnScreen(xy);
+            float end=xy[0];
+            for (boolean controls:new boolean[]{false,true}) {
+                shade.register(right,carrier,mirror,null,Mirror.class.getMethod("getMView"),controls,()->false);
+                float previous = 0, previousP = 0;
+                for (float p:new float[]{.12f,.35f,.5f,.7f,1,.5f,.12f}) {
+                    // The battery is a sibling of the ordered group. The notification
+                    // spring can arrive before the raw gesture fraction reaches 1.
+                    float travel = controls ? p : 1 - (1-p)*(1-p);
+                    right.setTranslationX(120*(1-travel));mirror.setTranslationX(-120*travel);
+                    right.setTranslationY(p>.4f ? 1 : -6);
+                    mirror.setTranslationY(right.getTranslationY());
+                    carrier.setTranslationX(30*p);carrier.setTransitionAlpha(p);
+                    mirror.setAlpha(1-p);right.setAlpha(p);
+                    if (controls) shade.controlsFraction(mirror,p); else shade.notificationFraction(p);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    mobile.getLocationOnScreen(xy);
+                    float target = end + right.getTranslationX();
+                    assertEquals(target,xy[0]+shade.offset(mobile),.1);
+                    assertEquals(right.getX()+right.getWidth(),
+                            xy[0]+shade.offset(mobile)+mobile.getWidth(),.1);
+                    var title = shade.carrierTransform(carrier);
+                    assertEquals(1,title.alpha(),0);
+                    assertEquals(p,carrier.getTransitionAlpha(),0);
+                    float left = right.getX()+wifi.getX()+shade.offset(wifi);
+                    assertTrue(left >= carrier.getX()+title.dx()+carrier.getLayout().getLineRight(0));
+                    if (controls) assertTrue("Icon reversed between "+previousP+" and "+p,
+                            p>previousP ? left >= previous-.1f : left <= previous+.1f);
+                    previous = left;
+                    previousP = p;
+                    assertFalse(shade.suppressed(mobile));
+                    assertFalse(shade.suppressed(f.mobile));
+                }
+            }
+            assertTrue(f.failures.toString(), f.failures.isEmpty());
+        }
+    }
+
+    @Test public void longCarrierPacksLeftGroupBeforeRightGroupWithoutChangingOrder() {
+        var order=new IconOrder(List.of("volume","bluetooth"),List.of("wifi","mobile"));
+        var cells=List.of(new IconOrderPlan.Cell(0,"mobile",39,false),new IconOrderPlan.Cell(1,"wifi",30,false),
+                new IconOrderPlan.Cell(2,"volume",23,false),new IconOrderPlan.Cell(3,"bluetooth",21,false));
+        var fit=ShadeIconOrder.landscapePositions(order,cells,140,300,4,150);
+        assertEquals(187,fit.get(2).left(),0);assertEquals(210,fit.get(3).left(),0);
+        assertEquals(231,fit.get(1).left(),0);assertEquals(261,fit.get(0).left(),0);
+        var tight=ShadeIconOrder.landscapePositions(order,cells,203,300,4,150);
+        assertFalse(tight.containsKey(2));assertEquals(210,tight.get(3).left(),0);
+        assertEquals(231,tight.get(1).left(),0);
     }
 
     @Test public void controlCenterRightIconsShareOnePathAndKeepTheirPanelAnchorWhenSwitching() throws Exception {

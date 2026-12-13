@@ -3,9 +3,6 @@ package dev.howard.colorosenhance
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-import dev.howard.colorosenhance.settings.NativeNumberInput
 import com.howard.batterypercentweight.TypographySettings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.howard.colorosenhance.icons.*
 import dev.howard.colorosenhance.icons.IconStyles.Flag
 import dev.howard.colorosenhance.icons.IconStyles.Style
@@ -43,7 +39,7 @@ internal fun stateTitle(slot: String, key: String): String = when (slot) {
         "headphones" -> "蓝牙耳机 · 无电量信息"
         "headphones_power" -> "蓝牙耳机 · 有电量"
         "transfer" -> "文件传输"
-        else -> "通用图片 · 未单独导入的状态"
+        else -> key
     }
     else -> when (key) {
         "normal" -> "普通"
@@ -60,7 +56,7 @@ internal fun stateTitle(slot: String, key: String): String = when (slot) {
 @Composable
 internal fun IconStylePage(activity: MainActivity, controller: SettingsUiController,
                           state: SettingsCoordinator.State, battery: SettingsCoordinator.State,
-                          modifier: Modifier, slots: List<String>, shadeSlots: List<String>, selected: String?, searching: Boolean,
+                          modifier: Modifier, slots: List<String>, shadeSlots: List<String>, requested: String?, searching: Boolean,
                           onModal: (SettingsModal) -> Unit, feedback: (String) -> Unit, initialTab: Int) {
     val styles = remember(state.revision()) { IconStyles.from(state.values()) }
     val typography = remember(battery.revision()) { TypographySettings.from(battery.values()) }
@@ -71,11 +67,9 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
     var revision by rememberSaveable { mutableLongStateOf(-1L) }
     val enabled = state.writable() && !importing
     val active = state.values()["enabled"] == true
-    val shadeOnly = remember(state.revision(), shadeSlots) {
-        shadeSlots.filterTo(mutableSetOf()) { state.values()[StatusIconConfig.PREFIX + it] == true }
-    }
-    fun toggleShade(slot: String, checked: Boolean) {
-        feedback(controller.toggle("icons", StatusIconConfig.PREFIX + slot, checked))
+    val display = remember(state.revision()) { StatusIconConfig.from(state.values()) }
+    fun changeDisplay(slot: String, mode: Int) {
+        if (mode != display.display(slot)) feedback(controller.iconDisplay(slot, mode, state.revision()))
     }
     fun message(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
     fun save(value: IconStyles) {
@@ -83,21 +77,29 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
         if (encoded.length > IconStyles.MAX_LENGTH) message("图标配置已超过 320 KiB，请移除部分导入图片或换用更小的图片。")
         else feedback(controller.put("icons", IconStyles.KEY, encoded, state.revision()))
     }
-    if (selected == null) {
+    if (requested == null) {
         IconStyleList(modifier, slots, renderer, styles, searching, enabled, active,
-            shadeSlots, shadeOnly, initialTab == IconStyleCatalog.SHADE_TAB, ::toggleShade,
+            shadeSlots, display, initialTab == IconStyleCatalog.SHADE_TAB, ::changeDisplay,
             { feedback(controller.toggle("icons", "enabled", it)) },
             { ios -> if (ios) feedback(controller.applyIconPreset(state.revision())) else save(styles.preset(false)) },
-            activity::openIconStyle)
+            activity::openIconStyle, display.shadeAnimation(),
+            { feedback(controller.put("icons", StatusIconConfig.SHADE_ANIMATION, it, state.revision())) })
         return
     }
+    val dynamic = requested == DynamicStatusEvents.GROUP
+    val events = remember { listOf(DynamicStatusEvents.GROUP) + DynamicStatusEvents.keys() }
+    var event by rememberSaveable(requested) { mutableIntStateOf(0) }
+    val selected = if (dynamic) events.getOrElse(event) { requested } else requested
     val states = remember(selected) { IconStyles.states(selected) }
     val representative = remember(styles, selected) { IconStyleCatalog.sample(styles, selected) }
-    var status by rememberSaveable(selected) { mutableStateOf(representative.state()) }
+    var savedStatus by rememberSaveable(selected) { mutableStateOf(representative.state()) }
+    val status = savedStatus.takeIf { it in states } ?: representative.state()
     val image = styles.image(selected, status)
     val style = styles.style(selected)
-    val source = IconStyleCatalog.source(styles, selected, status)
-    var level by rememberSaveable { mutableIntStateOf(72) }
+    val speed = SpeedStyle.slot(selected)
+    val layered = IconParts.layered(selected)
+    val live = selected == "dynamic_info"
+    var level by rememberSaveable(selected, status) { mutableIntStateOf(previewLevel(selected, status)) }
     val supportCombo = selected in listOf("network", "mobile", "stacked_mobile", "wifi", "battery")
     var combo by rememberSaveable { mutableStateOf(initialTab == 2 && supportCombo) }
     var signal by rememberSaveable { mutableIntStateOf(0) }
@@ -120,7 +122,7 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
         "wifi", "network" -> network == 0
         else -> true
     }
-    var draft by remember(styles) { mutableStateOf<IconStyles?>(null) }
+    var draft by remember(styles, selected) { mutableStateOf<IconStyles?>(null) }
     fun change(value: IconStyles, commit: Boolean) {
         draft = if (commit) null else value
         if (commit && value != styles) save(value)
@@ -131,7 +133,7 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
         if (uri != null && target.size == 2) {
             val (slot, key) = target
             val tint = styles.image(slot, key)?.tint() ?: true
-            if (revision != state.revision()) feedback("conflict")
+            if (slot != selected || revision != state.revision() || !IconParts.accepts(slot, key)) feedback("conflict")
             else scope.launch {
                 importing = true
                 try {
@@ -148,6 +150,11 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                 } finally { importing = false }
             }
         }
+    }
+    fun pick(key: String) {
+        pending = selected + "/" + key
+        revision = state.revision()
+        picker.launch(arrayOf("image/svg+xml", "image/png", "image/webp", "image/jpeg"))
     }
     val list = rememberLazyListState()
     BoxWithConstraints(modifier.padding(horizontal = SettingsPageGutter)) {
@@ -175,11 +182,34 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                 }
                 item("states") {
                     Card(Modifier.fillMaxWidth()) {
-                        if (selected in shadeSlots) {
-                            SwitchPreference(selected in shadeOnly, { toggleShade(selected, it) }, "仅下拉后显示",
-                                enabled = enabled && active, summary = if (active)
-                                    "普通状态栏隐藏，下拉通知中心或控制中心时按系统状态显示。"
-                                else "请先启用状态栏图标增强。")
+                        if (dynamic) {
+                            SettingsChoice("编辑范围", events.map { if (it == DynamicStatusEvents.GROUP) "通用规则" else IconStyleCatalog.title(it) },
+                                event, { event = it }, enabled = !importing)
+                        }
+                        if (selected in shadeSlots || dynamic) {
+                            SettingsChoice("显示方式", StatusIconConfig.DISPLAY, display.display(selected),
+                                { changeDisplay(selected, it) }, enabled = enabled && active)
+                            if (!active) BasicComponent("请先启用状态栏图标增强")
+                        } else if (selected == "network") {
+                            SwitchPreference(display.display(selected) == 2, { changeDisplay(selected, if (it) 2 else 0) },
+                                "始终隐藏网络类型字标", enabled = enabled && active,
+                                summary = "同时隐藏原厂和整合位置的字标，保留信号柱与 Wi-Fi。")
+                        }
+                        if (live) {
+                            BasicComponent("通用规则", "适用于所有动态信息。可在上方选择「人声突显」单独调整。其他事件保留系统图案、文字和显示时长。")
+                            return@Card
+                        }
+                        if (dynamic) BasicComponent("通话中生效",
+                            "保留系统提示文字和显示时长。通用规则和单项规则同时生效，优先隐藏。")
+                        if (speed) {
+                            SpeedControls(styles.speed(), enabled, level, { level = it }) { value, commit ->
+                                change(styles.withSpeed(value), commit)
+                            }
+                            return@Card
+                        }
+                        if (selected == "mobile" || selected == "stacked_mobile") {
+                            MobileSignalChoice(state, controller, feedback)
+                            BasicComponent("信号来源", "选定卡后仅显示该卡的单卡信号，网络类型仍跟随实际联网通道。所选卡不可用时跟随系统。")
                         }
                         if (selected == "stacked_mobile") {
                             SwitchPreference(styles.has(Flag.STACK), { save(styles.flag(Flag.STACK, it)) },
@@ -193,7 +223,7 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                                 Modifier.padding(top = 6.dp, bottom = 10.dp))
                             IconStateGrid(renderer, styles, selected, states, status,
                                 onCollapse = { list.requestScrollToItem(if (combo) 1 else 0) }) {
-                                status = it
+                                savedStatus = it
                                 when (selected) {
                                     "network", "wifi" -> network = 0
                                     "mobile", "stacked_mobile" -> signal = 0
@@ -201,23 +231,31 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                                 }
                             }
                         }
+                        if (layered) {
+                            if (!combo && IconParts.compose(styles, selected, status) &&
+                                (selected == "battery" || status.endsWith("_power") && styles.bluetooth().battery())) {
+                                val low = if (status == "normal") 21 else 0
+                                val high = if (status == "low") 20 else 100
+                                key(selected, status) {
+                                    NumberSetting(if (selected == "battery") "预览电量" else "预览配件电量", level,
+                                        NumberScale(low..high, previewLevel(selected, status), "%"),
+                                        summary = "仅影响上方预览") { value, _ -> level = value }
+                                }
+                            }
+                            return@Card
+                        }
                         val caption = when {
-                            selected == "bluetooth" && status == "default" -> "通用图片用于所有未单独导入的蓝牙状态。"
-                            source == "通用图片" -> "使用蓝牙通用图片。单独导入后优先使用此状态的图片。"
                             selected == "volume" && status == "vibrate" && image == null -> "振动状态沿用原厂图标，也可单独导入。"
+                            image?.svg() == true -> "已导入 SVG，按显示尺寸绘制矢量图形。"
                             image != null -> "已导入的图片优先于所选样式。"
-                            else -> "支持 PNG、WebP、JPEG，最长边缩至 128 像素。"
+                            else -> "支持静态 SVG（最多 72 KiB）。PNG、WebP、JPEG 最长边缩至 128 像素。"
                         }
                         val action = if (importing) "正在读取图片…" else if (image == null) "导入图片" else "更换图片"
                         BasicComponent(if (states.size > 1) action + " · " + stateTitle(selected, status) else action,
-                            caption, enabled = enabled, onClick = {
-                                pending = selected + "/" + status
-                                revision = state.revision()
-                                picker.launch(arrayOf("image/png", "image/webp", "image/jpeg"))
-                            })
+                            caption, enabled = enabled, onClick = { pick(status) })
                         if (image != null) {
                             SwitchPreference(image.tint(), {
-                                save(styles.withImage(selected, status, IconStyles.Image(image.png(), it)))
+                                save(styles.withImage(selected, status, image.withTint(it)))
                             }, "随系统着色", summary = "关闭后保留图片原色。", enabled = enabled)
                             val target = status
                             BasicComponent("移除此状态图片", enabled = enabled, onClick = {
@@ -226,11 +264,10 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                                 })
                             })
                         }
-                        if (selected == "bluetooth" && status.endsWith("_power") && source == IconStyleCatalog.IOS && styles.bluetooth().battery()) {
-                            BasicComponent("预览配件电量", "仅影响上方预览", endActions = { Text(level.toString() + "%", fontSize = 14.sp) },
-                                bottomAction = { Slider(level.toFloat(), { level = it.roundToInt() }, Modifier.fillMaxWidth(), true, 0f..100f, 99) {} })
-                        }
                     }
+                }
+                if (layered) item("parts") {
+                    PartImports(styles, selected, status, enabled, ::pick, ::save, onModal)
                 }
                 val options = IconStyleCatalog.options(selected)
                 if (options.isNotEmpty()) item("options") {
@@ -241,9 +278,11 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                         }
                         if (selected == "wifi" && style.ios()) BasicComponent("网络异常提示",
                             "Wi-Fi 需登录或持续未通过互联网验证时显示感叹号。实际走移动网络时，整合位置显示蜂窝字标。")
+                        if (selected == "network") BasicComponent("字标显示条件",
+                            "跟随系统实际显示的字标。5GUW、5GUC 等取决于运营商和地区，预览不会切换手机网络。")
                     }
                 }
-                if (selected == "bluetooth" && style.ios()) item("bluetooth") {
+                if (selected == "bluetooth" && (style.ios() || representative.count() > 0)) item("bluetooth") {
                     Card(Modifier.fillMaxWidth()) {
                         BluetoothStyle(styles.bluetooth(), enabled) { value, commit -> change(styles.withBluetooth(value), commit) }
                     }
@@ -252,11 +291,11 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                     Card(Modifier.fillMaxWidth()) {
                         val hidden = typography.hidesInsideText()
                         SwitchPreference(!hidden && styles.has(Flag.NUMBER), { save(styles.flag(Flag.NUMBER, it)) },
-                            "iOS 27 电池内显数字", enabled = enabled && !hidden,
+                            "iOS 27 和自定义电池内显数字", enabled = enabled && !hidden,
                             summary = if (hidden) "已启用「隐藏内显文字」。取消隐藏后恢复之前的选择。"
                                 else "关闭后只显示电量。充电时绿色加闪电，省电时黄色，普通电量不超过 20% 时红色。")
                         SwitchPreference(typography.enabled(), { feedback(controller.toggle("battery", "enabled", it)) },
-                            "启用电池文字调整", summary = "原厂和 iOS 27 共用内显文字设置。导入图片中已有的数字保持原样。",
+                            "启用电池文字调整", summary = "原厂、iOS 27 和自定义电池共用内显文字设置。",
                             enabled = battery.writable())
                         for (item in SettingsCatalog.find("battery").items()) key(item.key()) {
                             SettingItem("battery", item, battery, controller, onModal, feedback)
@@ -287,12 +326,28 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                         fun adjust(commit: Boolean, size: Int = style.size(), left: Float = style.left(),
                                    right: Float = style.right(), offset: Float = style.offset()) =
                             change(styles.withStyle(selected, Style(style.ios(), size, left, right, offset)), commit)
-                        IconSlider("大小", style.size(), 50..200, "%", enabled) { v, done -> adjust(done, size = v) }
-                        QuarterSlider("左间距", style.left(), -32..64, enabled) { v, done -> adjust(done, left = v) }
-                        QuarterSlider("右间距", style.right(), -32..64, enabled) { v, done -> adjust(done, right = v) }
-                        QuarterSlider("上下偏移", style.offset(), -32..32, enabled) { v, done -> adjust(done, offset = v) }
-                        BasicComponent("重置此图标", "恢复原厂样式与尺寸，移除此图标的全部导入图片。",
+                        NumberSetting("大小", style.size(), NumberScale(50..200, Style.STOCK.size(), "%"), enabled) { v, done ->
+                            adjust(done, size = v)
+                        }
+                        val margin = NumberScale(-32..64, 0, "dp", divisor = 4)
+                        NumberSetting("左间距", (style.left() * 4).roundToInt(), margin, enabled) { v, done ->
+                            adjust(done, left = v / 4f)
+                        }
+                        NumberSetting("右间距", (style.right() * 4).roundToInt(), margin, enabled) { v, done ->
+                            adjust(done, right = v / 4f)
+                        }
+                        NumberSetting("上下偏移", (style.offset() * 4).roundToInt(),
+                            NumberScale(-32..32, 0, "dp", divisor = 4), enabled) { v, done ->
+                            adjust(done, offset = v / 4f)
+                        }
+                        BasicComponent(if (speed) "重置实时网速" else "重置此图标",
+                            when {
+                                speed -> "恢复原厂布局、字体、单位和尺寸。"
+                                live -> "恢复原厂大小、间距和位置。"
+                                else -> "恢复原厂样式与尺寸，移除此图标的全部导入图片。"
+                            },
                             enabled = enabled && (styles.changed(selected) || selected == "network" && styles.hasLettering()
+                                    || speed && styles.speed() != SpeedStyle.DEFAULT
                                     || selected == "bluetooth" && styles.bluetooth() != IconStyles.Bluetooth.DEFAULT),
                             onClick = {
                                 if (representative.count() == 0) save(styles.reset(selected))
@@ -309,13 +364,139 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
 }
 
 @Composable
+private fun PartImports(styles: IconStyles, slot: String, state: String, enabled: Boolean, pick: (String) -> Unit,
+                        save: (IconStyles) -> Unit, onModal: (SettingsModal) -> Unit) {
+    var specific by rememberSaveable(slot) { mutableStateOf(false) }
+    val battery = slot == "battery"
+    Card(Modifier.fillMaxWidth()) {
+        SettingsChoice("部件范围", listOf("共用", "仅当前状态"), if (specific) 1 else 0, { specific = it == 1 }, enabled = enabled)
+        BasicComponent(stateTitle(slot, state), if (specific)
+            "本状态的部件优先，移除后恢复共用部件。"
+            else "共用部件适用于未单独设置的状态。缺少的部件用 iOS 27 补齐，未自定义的状态沿用所选样式。")
+        for (part in IconParts.parts(slot, state)) {
+            val shared = IconParts.sharedKey(styles, slot, state, part)
+            val single = part == "bolt"
+            val local = "$state.$part"
+            val target = if (specific && !single) local else shared
+            val image = styles.image(slot, target)
+            val visible = IconParts.visible(styles, slot, state, part)
+            if (!visible && image == null) continue
+            val name = when (part) {
+                "main" -> if (specific) "当前状态主图" else if (shared == "headset") "耳机主图" else "蓝牙主图"
+                "arrows" -> "连接箭头"
+                "shell" -> if (battery) "电池外壳" else "配件电池外壳"
+                "fill" -> if (battery) "满电填充" else "配件电池填充"
+                else -> "充电闪电"
+            }
+            val hint = when {
+                !visible -> "当前显示选项下不绘制此部件。"
+                !single && !specific && styles.image(slot, local) != null -> "当前状态已单独设置。"
+                image != null -> if (image.svg()) "已导入 SVG" else "已导入位图"
+                !single && specific && styles.image(slot, shared) != null -> "使用共用部件"
+                single -> "仅在充电时显示，自动为数字留出空间。"
+                part == "arrows" -> "传输时跟随箭头闪烁设置。"
+                else -> "未导入"
+            }
+            key(target) {
+                BasicComponent((if (image == null) "导入" else "更换") + name, hint, enabled = enabled,
+                    onClick = { pick(target) })
+                if (image != null) {
+                    SwitchPreference(image.tint(), { save(styles.withImage(slot, target, image.withTint(it))) },
+                        "随系统着色", summary = if (part == "fill") "开启后跟随电量状态变色，关闭后保留原色。" else "关闭后保留图片原色。",
+                        enabled = enabled)
+                    BasicComponent("移除$name", enabled = enabled, onClick = {
+                        val scope = if (single || specific) stateTitle(slot, state) else "共用"
+                        onModal(SettingsModal.Confirm("移除部件", "移除「$scope · $name」？其他部件不受影响。") {
+                            save(styles.withImage(slot, target, null))
+                        })
+                    })
+                }
+            }
+        }
+        BasicComponent("素材规格", if (battery)
+            "外壳和填充使用 32 × 15 画布。左侧 29 格为电芯，右侧留给电池头。外壳内部留透明，填充按电量从左向右显示。闪电单独导入。"
+            else "主图与箭头单独导入。配件外壳比例为 11 ∶ 30，填充为 5 ∶ 21，从下向上显示。")
+    }
+}
+
+@Composable
+private fun SpeedControls(s: SpeedStyle, enabled: Boolean, sample: Int, selectSample: (Int) -> Unit,
+                          commit: (SpeedStyle, Boolean) -> Unit) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    fun update(layout: SpeedStyle.Layout = s.layout(), units: SpeedStyle.Units = s.units(),
+               suffix: SpeedStyle.Suffix = s.suffix(), custom: String = s.custom(), decimals: Int = s.decimals(),
+               font: SpeedStyle.Font = s.font(), valueSize: Int = s.numberSize(), unitSize: Int = s.unitSize(),
+               valueWeight: Int = s.numberWeight(), unitWeight: Int = s.unitWeight(), gap: Int = s.gap(),
+               done: Boolean = true) =
+        commit(SpeedStyle(layout, units, suffix, custom, decimals, font, valueSize, unitSize,
+            valueWeight, unitWeight, gap), done)
+    SettingsChoice("显示布局", listOf("跟随原厂", "自定义双排", "自定义单排"), s.layout().ordinal,
+        { update(layout = SpeedStyle.Layout.values()[it]) }, enabled = enabled)
+    SettingsChoice("预览样例", listOf("空闲", "875 KB/s", "1.25 MB/s", "125 MB/s"), sample, selectSample)
+    if (!s.enabled()) {
+        BasicComponent("实时读数", "跟随系统网速开关和刷新频率。选择自定义布局后可调整字体与单位。")
+        return
+    }
+    SettingsChoice("速率单位", listOf("跟随原厂", "自动字节 · B/s", "自动比特 · bps", "固定 KB/s",
+        "固定 MB/s", "固定 Mbps"), s.units().ordinal,
+        { update(units = SpeedStyle.Units.values()[it]) }, enabled = enabled)
+    if (s.units() != SpeedStyle.Units.SYSTEM) {
+        SettingsChoice("小数位", listOf("自动", "整数", "1 位", "2 位"), s.decimals() + 1,
+            { update(decimals = it - 1) }, enabled = enabled)
+    }
+    SettingsChoice("单位显示", listOf("完整", "去掉 /s 或 ps", "仅前缀 · K、M、G", "隐藏", "自定义"),
+        s.suffix().ordinal, {
+            if (SpeedStyle.Suffix.values()[it] == SpeedStyle.Suffix.CUSTOM) editing = true
+            else update(suffix = SpeedStyle.Suffix.values()[it])
+        }, enabled = enabled)
+    if (s.suffix() == SpeedStyle.Suffix.CUSTOM)
+        BasicComponent("自定义单位文字", s.custom(), enabled = enabled, onClick = { editing = true })
+    if (editing) {
+        var input by rememberSaveable { mutableStateOf(s.custom().ifBlank { "{unit}/秒" }) }
+        WindowDialog(true, "自定义单位文字", { editing = false },
+            "最多 16 个字符。{unit} 代表 KB、MB 等，{prefix} 代表 K、M 等。修改文字不改变换算方式。") {
+            Column(Modifier.imePadding()) {
+                TextField(input, { input = it }, "单位文字", Modifier.fillMaxWidth(), singleLine = true)
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton("取消", { editing = false }, Modifier.weight(1f))
+                    TextButton("保存", {
+                        update(suffix = SpeedStyle.Suffix.CUSTOM, custom = input)
+                        editing = false
+                    }, Modifier.weight(1f), enabled && input.isNotBlank() && SpeedStyle.validText(input))
+                }
+            }
+        }
+    }
+    SettingsChoice("字体", listOf("系统字体", "紧凑字体", "等宽字体"), s.font().ordinal,
+        { update(font = SpeedStyle.Font.values()[it]) }, enabled = enabled)
+    val defaults = SpeedStyle.DEFAULT
+    NumberSetting("数字字号", s.numberSize(), NumberScale(12..40, defaults.numberSize(), "dp", divisor = 2), enabled) { v, done ->
+        update(valueSize = v, done = done)
+    }
+    NumberSetting("数字字重", s.numberWeight(), NumberScale(100..900, defaults.numberWeight(), step = 10), enabled) { v, done ->
+        update(valueWeight = v, done = done)
+    }
+    if (s.suffix() != SpeedStyle.Suffix.HIDDEN) {
+        NumberSetting("单位字号", s.unitSize(), NumberScale(10..36, defaults.unitSize(), "dp", divisor = 2), enabled) { v, done ->
+            update(unitSize = v, done = done)
+        }
+        NumberSetting("单位字重", s.unitWeight(), NumberScale(100..900, defaults.unitWeight(), step = 10), enabled) { v, done ->
+            update(unitWeight = v, done = done)
+        }
+        NumberSetting(if (s.layout() == SpeedStyle.Layout.DOUBLE) "行间距" else "数字与单位间距", s.gap(),
+            NumberScale(0..24, defaults.gap(), "dp", divisor = 4), enabled) { v, done -> update(gap = v, done = done) }
+    }
+    BasicComponent("单位换算", "使用系统实时读数。字节按 1024 进位，比特按 1000 进位。预览样例不会改变实际网速。")
+}
+
+@Composable
 private fun BluetoothStyle(bt: IconStyles.Bluetooth, enabled: Boolean, save: (IconStyles.Bluetooth, Boolean) -> Unit) {
     fun update(headphones: Boolean = bt.headphones(), arrows: Boolean = bt.arrows(), battery: Boolean = bt.battery(),
                red: Boolean = bt.lowRed(), animate: Boolean = bt.animate(), size: Int = bt.size(), gap: Int = bt.gapQuarters(),
                airPods: Boolean = bt.airPods(), done: Boolean = true) =
         save(IconStyles.Bluetooth(headphones, arrows, battery, red, animate, size, gap, airPods), done)
     SwitchPreference(bt.headphones(), { update(headphones = it) }, "自动切换耳机图标",
-        enabled = enabled, summary = "所有识别到的蓝牙耳机共用所选图标。导入的整张图片优先。")
+        enabled = enabled, summary = "识别到耳机时优先使用耳机主图。配件电量单独显示。")
     if (bt.headphones()) SettingsChoice("耳机图标", listOf("头戴式", "AirPods"), if (bt.airPods()) 1 else 0,
         { update(airPods = it == 1) }, enabled = enabled)
     SwitchPreference(bt.arrows(), { update(arrows = it) }, "显示连接箭头",
@@ -326,10 +507,13 @@ private fun BluetoothStyle(bt: IconStyles.Bluetooth, enabled: Boolean, save: (Ic
     if (bt.battery()) {
         SwitchPreference(bt.lowRed(), { update(red = it) }, "低电量显示红色", enabled = enabled,
             summary = "配件电量不超过 20% 时，电池填充变为红色。")
-        IconSlider("配件电池大小", bt.size(), 60..150, "%", enabled) { value, done -> update(size = value, done = done) }
+        NumberSetting("配件电池大小", bt.size(), NumberScale(60..150, IconStyles.Bluetooth.DEFAULT.size(), "%"), enabled) { v, done ->
+            update(size = v, done = done)
+        }
     }
-    if (bt.battery() || bt.arrows()) QuarterSlider("箭头或电池间距", bt.gapQuarters() / 4f, 0..20, enabled) { value, done ->
-        update(gap = (value * 4).roundToInt(), done = done)
+    if (bt.battery() || bt.arrows()) NumberSetting("箭头或电池间距", bt.gapQuarters(),
+        NumberScale(0..20, IconStyles.Bluetooth.DEFAULT.gapQuarters(), "dp", divisor = 4), enabled) { value, done ->
+        update(gap = value, done = done)
     }
 }
 
@@ -339,74 +523,38 @@ private fun NetworkLettering(s: IconStyles.Lettering, enabled: Boolean, commit: 
                suffix: Int = s.suffixSize(), offset: Int = s.suffixOffset(), done: Boolean = true) =
         commit(IconStyles.Lettering(size, weight, width, spacing, suffix, offset), done)
     BasicComponent("网络文字高级设置", "适用于内置 iOS 27 字标。不同网络共用设置，已导入的图片优先。")
-    IconSlider("字号", s.size(), 60..150, "%", enabled) { value, done -> update(size = value, done = done) }
-    IconSlider("字重", s.weight(), 100..1000, "", enabled, step = 10) { value, done -> update(weight = value, done = done) }
-    SwitchPreference(s.width() == 0, { update(width = if (it) 0 else 100) }, "按网络类型自动选择字宽",
+    val defaults = IconStyles.Lettering.DEFAULT
+    NumberSetting("字号", s.size(), NumberScale(60..150, defaults.size(), "%"), enabled) { v, done -> update(size = v, done = done) }
+    NumberSetting("字重", s.weight(), NumberScale(100..1000, defaults.weight(), step = 10), enabled) { v, done ->
+        update(weight = v, done = done)
+    }
+    // A width of zero is the separate automatic mode. Resetting manual width keeps that switch off.
+    val manualWidth = NumberScale(60..100, 100, "%")
+    SwitchPreference(s.width() == 0, { update(width = if (it) 0 else manualWidth.default) }, "按网络类型自动选择字宽",
         summary = "为 5GA、LTE、5G+ 等分别匹配字宽。", enabled = enabled)
-    if (s.width() != 0) IconSlider("字宽", s.width(), 60..100, "%", enabled) { value, done -> update(width = value, done = done) }
-    QuarterSlider("字距", s.spacing() / 4f, -4..12, enabled) { value, done -> update(spacing = (value * 4).roundToInt(), done = done) }
-    IconSlider("后缀大小", s.suffixSize(), 50..150, "%", enabled) { value, done -> update(suffix = value, done = done) }
-    QuarterSlider("后缀垂直偏移", s.suffixOffset() / 4f, -16..16, enabled) { value, done -> update(offset = (value * 4).roundToInt(), done = done) }
+    if (s.width() != 0) NumberSetting("字宽", s.width(), manualWidth, enabled) { v, done -> update(width = v, done = done) }
+    NumberSetting("字距", s.spacing(), NumberScale(-4..12, defaults.spacing(), "dp", divisor = 4), enabled) { v, done ->
+        update(spacing = v, done = done)
+    }
+    NumberSetting("后缀大小", s.suffixSize(), NumberScale(50..150, defaults.suffixSize(), "%"), enabled) { v, done ->
+        update(suffix = v, done = done)
+    }
+    NumberSetting("后缀垂直偏移", s.suffixOffset(), NumberScale(-16..16, defaults.suffixOffset(), "dp", divisor = 4), enabled) { v, done ->
+        update(offset = v, done = done)
+    }
     BasicComponent("重置网络文字", enabled = enabled && s != IconStyles.Lettering.DEFAULT,
         onClick = { commit(IconStyles.Lettering.DEFAULT, true) })
 }
 
 @Composable
-private fun QuarterSlider(title: String, value: Float, range: IntRange, enabled: Boolean, save: (Float, Boolean) -> Unit) {
-    IconSlider(title, (value * 4).roundToInt(), range, " dp", enabled, divisor = 4) { v, done -> save(v / 4f, done) }
-}
-
-@Composable
-private fun IconSlider(title: String, value: Int, range: IntRange, unit: String, enabled: Boolean, divisor: Int = 1,
-                       step: Int = 1, save: (Int, Boolean) -> Unit) {
-    var current by remember(title, value) { mutableIntStateOf(value) }
-    val label = if (divisor == 1) current.toString() else (current.toFloat() / divisor).toString().removeSuffix(".0")
-    BasicComponent(title, enabled = enabled, endActions = { Text(label + unit, fontSize = 14.sp) },
-        bottomAction = {
-            Slider(current.toFloat(), { current = (it / step).roundToInt() * step; save(current, false) }, Modifier.fillMaxWidth(), enabled,
-                range.first.toFloat()..range.last.toFloat(), (range.last - range.first) / step - 1) {
-                save(current, true)
-            }
-        })
-}
-
-@Composable
 private fun GapControl(savedGap: Int, enabled: Boolean, commitGap: (Int, Boolean) -> Unit) {
-    var gap by remember(savedGap) { mutableIntStateOf(savedGap) }
-    var editing by rememberSaveable { mutableStateOf(false) }
-    val label = (gap / 4f).toString().removeSuffix(".0")
-    fun applyGap(value: Int) {
-        gap = value
-        commitGap(value, true)
-    }
-    BasicComponent("网络与电池间距", "调整信号、网络字标或 Wi-Fi 与电池之间的留白。长按数值恢复 6 dp。",
-        enabled = enabled, endActions = {
-            SettingsNumberButton("$label dp", enabled, { editing = true }, { applyGap(IconStyles.DEFAULT_GAP) })
-        }, bottomAction = {
-            Column {
-                Slider(gap.toFloat(), { gap = it.roundToInt(); commitGap(gap, false) }, Modifier.fillMaxWidth(), enabled, 0f..48f, 47) {
-                    applyGap(gap)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton("紧凑 5", { applyGap(20) }, Modifier.weight(1f), enabled)
-                    TextButton("标准 6", { applyGap(IconStyles.DEFAULT_GAP) }, Modifier.weight(1f), enabled)
-                    TextButton("宽松 8", { applyGap(32) }, Modifier.weight(1f), enabled)
-                }
+    NumberSetting("网络与电池间距", savedGap, NumberScale(0..48, IconStyles.DEFAULT_GAP, "dp", divisor = 4), enabled,
+        summary = "调整信号、网络字标或 Wi-Fi 与电池之间的留白。长按数值恢复 6 dp。",
+        extra = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton("紧凑 5", { commitGap(20, true) }, Modifier.weight(1f), enabled)
+                TextButton("标准 6", { commitGap(IconStyles.DEFAULT_GAP, true) }, Modifier.weight(1f), enabled)
+                TextButton("宽松 8", { commitGap(32, true) }, Modifier.weight(1f), enabled)
             }
-        })
-    if (editing) {
-        var input by rememberSaveable { mutableStateOf(label) }
-        val value = NativeNumberInput.parse(input, 0, 48, 1, 4)
-        WindowDialog(true, "网络与电池间距", { editing = false }, "0 – 12 dp，步长 0.25 dp") {
-            Column(Modifier.imePadding()) {
-                TextField(input, { input = it }, "间距（dp）", Modifier.fillMaxWidth(), singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton("取消", { editing = false }, Modifier.weight(1f))
-                    TextButton("保存", { if (value != null) { applyGap(value); editing = false } },
-                        Modifier.weight(1f), enabled && value != null)
-                }
-            }
-        }
-    }
+        }, change = commitGap)
 }

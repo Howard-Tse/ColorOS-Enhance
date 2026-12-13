@@ -12,6 +12,14 @@ final class IconDrawPlan {
         static final Transform NONE = new Transform(0, 1);
     }
     record Reveal(float left,float right) {}
+    // Only the expansion fraction controls the exposed width. Native view
+    // opacity and the handoff between the two rows must never crop the glyph.
+    static void revealFromRight(android.graphics.Canvas canvas, float x, float y,
+                                float width, float height, float progress) {
+        if (progress >= 1) return;
+        Reveal clip = reveal(x, width, true, progress);
+        canvas.clipRect(clip.left, y, clip.right, y + height);
+    }
     static Reveal reveal(float left,float width,boolean toRight,float progress) {
         float p=Float.isFinite(progress)?Math.max(0,Math.min(1,progress)):0;
         float w=Math.max(0,width);

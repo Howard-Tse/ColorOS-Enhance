@@ -21,16 +21,23 @@ final class NativeCapsuleSize {
     private final WeakHashMap<View, WeakReference<View>> probed = new WeakHashMap<>();
     private final ThreadLocal<View> measuringCapsule = new ThreadLocal<>();
     private final View.OnLayoutChangeListener layout = this::layout;
-    private record Size(CapsuleSize options, int widthLimit, int height, boolean compacted) { }
+    private record Size(CapsuleSize options, int widthLimit, int minimum, int height, boolean compacted, boolean reflow) { }
     interface WidthHint { int fit(View view, int nativeWidth, int height); }
     private final WidthHint hint;
+    private final java.util.function.ToIntFunction<View> minimumWidth;
 
     NativeCapsuleSize(NativeCapsuleAppearance.Lookup lookup) throws ReflectiveOperationException {
         this(lookup, (view, width, height) -> 0);
     }
 
     NativeCapsuleSize(NativeCapsuleAppearance.Lookup lookup, WidthHint hint) throws ReflectiveOperationException {
+        this(lookup, hint, view -> 0);
+    }
+
+    NativeCapsuleSize(NativeCapsuleAppearance.Lookup lookup, WidthHint hint, java.util.function.ToIntFunction<View> minimumWidth)
+            throws ReflectiveOperationException {
         this.hint = hint;
+        this.minimumWidth = minimumWidth;
         capsule = lookup.load(NativeCapsuleAppearance.VIEWS + "CapsuleView");
         measure = Reflect.method(capsule, "onMeasure", void.class, int.class, int.class);
         if (measure.getDeclaringClass() != capsule) throw new NoSuchMethodException("Native capsule measurement");
@@ -50,6 +57,7 @@ final class NativeCapsuleSize {
 
     int drawableLimit(View view, int limit) {
         Size size = views.get(view);
+        if (size != null && size.minimum() > 0) limit = Math.min(limit, size.widthLimit());
         return size != null && size.compacted() && view.getMeasuredWidth() > 0
                 ? Math.min(view.getMeasuredWidth(), limit) : limit;
     }
@@ -74,9 +82,10 @@ final class NativeCapsuleSize {
 
     @android.annotation.SuppressLint("DiscouragedApi")
     void afterMeasure(View view, int widthSpec, int heightSpec, CapsuleSize size, int externalLimit) {
+        int minimum = size.mode() == CapsuleSize.Mode.FIXED ? 0 : minimumWidth.applyAsInt(view);
         int w = view.getMeasuredWidth(), h = view.getMeasuredHeight();
         int fitted = size.mode() == CapsuleSize.Mode.FIXED ? 0 : hint.fit(view, w, h);
-        if (size.original() && fitted <= 0) {
+        if (size.original() && fitted <= 0 && minimum <= 0) {
             if (views.remove(view) != null) view.removeOnLayoutChangeListener(layout);
             return;
         }
@@ -87,14 +96,16 @@ final class NativeCapsuleSize {
         heightLimit = Math.min(heightLimit, limit(heightSpec, heightLimit));
         float density = view.getResources().getDisplayMetrics().density;
         int width = size.widthPx(fitted > 0 ? fitted : w, density, widthLimit);
+        width = CapsuleSize.boundedWidth(width, minimum, widthLimit);
         int height = size.heightPx(h, density, heightLimit);
-        if (views.put(view, new Size(size, widthLimit, height, fitted > 0 && fitted < w)) == null)
+        boolean reflow = !size.original() || width > w;
+        if (views.put(view, new Size(size, widthLimit, minimum, height, fitted > 0 && fitted < w, reflow)) == null)
             view.addOnLayoutChangeListener(layout);
         Reflect.call(measured, view, width | (view.getMeasuredWidthAndState() & View.MEASURED_STATE_MASK),
                 height | (view.getMeasuredHeightAndState() & View.MEASURED_STATE_MASK));
         // A compact strip replaces the whole payload. Preserve the original two
         // sections for overflow detection and for the next native measurement.
-        if (!size.original() && width > 0 && height > 0) {
+        if (reflow && width > 0 && height > 0) {
             View template = template(view);
             if (template != null) measureTemplate(view, template, width, height);
             else {
@@ -247,9 +258,10 @@ final class NativeCapsuleSize {
         }
         int nativeWidth = template.getMeasuredWidth() + horizontal;
         int fitted = size.options().mode() == CapsuleSize.Mode.FIXED ? 0 : hint.fit(owner, nativeWidth, size.height());
-        if (size.options().original() && fitted <= 0) return null;
+        if (size.options().original() && fitted <= 0 && nativeWidth >= size.minimum()) return null;
         int width = size.options().widthPx(fitted > 0 ? fitted : nativeWidth,
                 owner.getResources().getDisplayMetrics().density, size.widthLimit());
+        width = CapsuleSize.boundedWidth(width, size.minimum(), size.widthLimit());
         probed.put(owner, new WeakReference<>(template));
         return new int[]{exact(width - horizontal), exact(size.height() - vertical)};
     }
@@ -267,7 +279,7 @@ final class NativeCapsuleSize {
 
     private void layout(View view, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
         Size size = views.get(view);
-        if (size == null || size.options().original() || !(view instanceof ViewGroup group)) return;
+        if (size == null || !size.reflow() || !(view instanceof ViewGroup group)) return;
         View template = template(view);
         List<View> path = template == null ? wrappedTemplate(view) : List.of();
         if (!path.isEmpty()) template = path.get(0);
@@ -295,7 +307,8 @@ final class NativeCapsuleSize {
         if (capsule.isInstance(root)) {
             Size previous = views.get(root);
             // A mode change can remove the compact strip without changing the sizing preferences.
-            if (previous == null ? !size.original() : previous.compacted() || !size.equals(previous.options()))
+            if (minimumWidth.applyAsInt(root) > 0 || (previous == null ? !size.original()
+                    : previous.minimum() > 0 || previous.compacted() || !size.equals(previous.options())))
                 root.requestLayout();
         }
         if (root instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) refresh(group.getChildAt(i), size);

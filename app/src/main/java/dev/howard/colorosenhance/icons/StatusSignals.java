@@ -53,10 +53,15 @@ final class StatusSignals {
     }
     static String label(String value) {
         if (value == null) return null;
-        String name = value.trim().toUpperCase(Locale.ROOT).replace(" ", "").replace("_", "")
-                .replace("PLUS", "+").replace("5GBASIC", "5G").replace("5GUWB", "5GUW");
-        if (name.equals("1X")) return "1x";
-        return IconStyles.TYPES.contains(name) ? name : null;
+        String name = value.trim().toUpperCase(Locale.ROOT).replace(" ", "").replace("_", "").replace("PLUS", "+");
+        return switch (name) {
+            case "5GBASIC", "5GSA", "TIGO5GCONNECTED", "TIGO5GNOTRESTRICTED" -> "5G";
+            case "5GUWB" -> "5GUW";
+            case "EDGE" -> "E";
+            case "GPRS" -> "G";
+            case "1X" -> "1x";
+            default -> IconStyles.TYPES.contains(name) ? name : null;
+        };
     }
     static String networkType(int network, int override) {
         return switch (override) {
@@ -125,6 +130,7 @@ final class StatusSignals {
         }
     }
     int battery = -1, wifiLevel = -1, data = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+    int source, slotOne = -1, slotTwo = -1, voice = -1;
     boolean charging, saver;
     StatusRoutes.Path route = StatusRoutes.Path.UNKNOWN;
     boolean airplane, noSim;
@@ -207,6 +213,12 @@ final class StatusSignals {
             checkingWifi = null;
             wifiWarning = wifi != null && internet == StatusRoutes.Internet.LIMITED;
         }
+        if (route != path || old != wifiWarning) {
+            dev.howard.colorosenhance.diagnostics.DiagnosticReporter.detail(
+                    dev.howard.colorosenhance.diagnostics.DiagnosticPoint.ICON_RADIO,
+                    dev.howard.colorosenhance.diagnostics.DiagnosticPoint.State.READY,
+                    "path=" + path + " validation=" + internet + " warning=" + wifiWarning);
+        }
         if (route == path && wifiLevel == bars && old == wifiWarning) return;
         route = path;
         wifiLevel = bars;
@@ -245,7 +257,7 @@ final class StatusSignals {
                 ringer = null;
             }
         }
-        boolean networkNeeded = styles.has(IconStyles.Flag.MERGE) || styles.has(IconStyles.Flag.STACK)
+        boolean networkNeeded = source != 0 || styles.has(IconStyles.Flag.MERGE) || styles.has(IconStyles.Flag.STACK)
                 || styles.changed("network") || styles.changed("mobile") || styles.changed("stacked_mobile")
                 || styles.changed("wifi") || styles.changed("nosim_all") || styles.changed("nosim_one")
                 || styles.changed("nosim_two") || styles.has(IconStyles.Flag.NO_TYPE) || styles.has(IconStyles.Flag.NO_MOBILE_DATA);
@@ -285,6 +297,8 @@ final class StatusSignals {
         if (connectivity != null) attempt(this::watchDefaultNetwork);
         if (subscriptions != null) attempt(() -> subscriptions.addOnSubscriptionsChangedListener(main::post, sim));
         IntentFilter changes = new IntentFilter("android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED");
+        changes.addAction("android.intent.action.ACTION_DEFAULT_VOICE_SUBSCRIPTION_CHANGED");
+        changes.addAction(SubscriptionManager.ACTION_DEFAULT_SUBSCRIPTION_CHANGED);
         changes.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);
         changes.addAction("android.intent.action.SIM_STATE_CHANGED");
         attempt(() -> context.registerReceiver(dataChange, changes, null, main, Context.RECEIVER_NOT_EXPORTED));
@@ -305,7 +319,9 @@ final class StatusSignals {
     }
     @android.annotation.SuppressLint("MissingPermission")
     private void updateSubscriptions() {
+        voice = data = slotOne = slotTwo = -1;
         attempt(() -> data = SubscriptionManager.getDefaultDataSubscriptionId());
+        attempt(() -> voice = SubscriptionManager.getDefaultVoiceSubscriptionId());
         attempt(() -> airplane = android.provider.Settings.Global.getInt(context.getContentResolver(),
                 android.provider.Settings.Global.AIRPLANE_MODE_ON, 0) != 0);
         activeIds = null;
@@ -315,7 +331,12 @@ final class StatusSignals {
             var infos = subscriptions.getActiveSubscriptionInfoList();
             if (infos == null) return;
             var ids = new LinkedHashSet<Integer>();
-            for (var info : infos) if (!info.isOpportunistic()) ids.add(info.getSubscriptionId());
+            for (var info : infos) if (!info.isOpportunistic()) {
+                int id = info.getSubscriptionId();
+                ids.add(id);
+                if (info.getSimSlotIndex() == 0) slotOne = id;
+                if (info.getSimSlotIndex() == 1) slotTwo = id;
+            }
             activeIds = ids;
             if (!ids.equals(radios.keySet())) clearRadios();
             TelephonyManager phone = context.getSystemService(TelephonyManager.class);
@@ -353,6 +374,12 @@ final class StatusSignals {
     private static void attempt(Runnable action) {
         try { action.run(); } catch (RuntimeException | LinkageError unavailable) { /* Prefer native indicators. */ }
     }
+    int selected() {
+        if (source == 0 || airplane || noSim) return -1;
+        int id = MobileDisplay.selected(source, activeIds, slotOne, slotTwo, voice, data);
+        return id >= 0 && !service(id).nativeOnly() ? id : -1;
+    }
+
     Service service(int id) {
         Radio radio = radios.get(id);
         return radio == null ? Service.UNKNOWN : radio.restricted ? Service.RESTRICTED : radio.service;

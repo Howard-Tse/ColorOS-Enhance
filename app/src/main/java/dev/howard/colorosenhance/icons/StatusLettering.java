@@ -99,7 +99,7 @@ final class StatusLettering {
         return switch (label) {
             case "5GA" -> 82;
             case "5G+", "5GE", "5GUC", "5GUW", "4G+", "3G+" -> 86;
-            case "1x", "SAT" -> 90;
+            case "1x" -> 90;
             default -> label.length() >= 4 ? 76 : 100;
         };
     }
@@ -111,7 +111,6 @@ final class StatusLettering {
         String suffix = switch (label) {
             case "5GA", "5GE" -> label.substring(2);
             case "5GUC", "5GUW" -> label.substring(2);
-            case "LTE-A" -> "-A";
             default -> label.endsWith("++") ? "++" : label.endsWith("+") ? "+" : "";
         };
         String primary = label.substring(0, label.length() - suffix.length());
@@ -137,6 +136,11 @@ final class StatusLettering {
 
     void number(Context context, Canvas canvas, String digits, int color, int weight,
                 float centerX, float centerY, float height, float maxWidth) {
+        number(context, canvas, digits, color, weight, centerX, centerY, height, maxWidth, BlendMode.SRC_OVER);
+    }
+
+    void number(Context context, Canvas canvas, String digits, int color, int weight,
+                float centerX, float centerY, float height, float maxWidth, BlendMode mode) {
         String key = digits + "/" + weight;
         Run run = numbers.get(key);
         if (run == null) {
@@ -144,6 +148,7 @@ final class StatusLettering {
             numbers.put(key, run);
         }
         float width = Math.min(maxWidth, run.width(height));
+        run.paint.setBlendMode(mode);
         run.draw(canvas, color, centerX - width / 2, centerY - height / 2, width, height);
     }
 }

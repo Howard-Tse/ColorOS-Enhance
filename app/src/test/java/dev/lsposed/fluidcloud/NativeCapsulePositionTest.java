@@ -15,6 +15,24 @@ import static org.junit.Assert.assertEquals;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, qualifiers = "mdpi", application = android.app.Application.class)
 public class NativeCapsulePositionTest {
+    @Test public void fixedGlyphsClampOnlySameRowAndLiveChangesDoNotAccumulate() throws Exception {
+        var position = createPosition();
+        var host = newHost(position);
+        var container = host.getChildAt(0);
+        position.refresh(new CapsulePosition(-80, 0), CapsulePosition.OEM);
+        assertFrame(container, 0, 0);
+        var guard = new StatusBarCapsuleBounds.Guard(90, 10, 35, 245, 10, 35);
+        StatusBarCapsuleBounds.protect(host, guard);
+        assertFrame(container, 60, 0);
+        position.refresh(new CapsulePosition(80, 0), CapsulePosition.OEM);
+        assertFrame(container, 115, 0);
+        position.refresh(new CapsulePosition(80, 32), CapsulePosition.OEM);
+        assertFrame(container, 160, 18);
+        position.refresh(new CapsulePosition(80, 0), CapsulePosition.OEM);
+        StatusBarCapsuleBounds.protect(host, null);
+        assertFrame(container, 160, 0);
+        position.close();
+    }
     @Test public void offsetsMoveTheTouchFrameAndSurviveLayoutWithoutAccumulating() throws Exception {
         var position = createPosition();
         var host = newHost(position);

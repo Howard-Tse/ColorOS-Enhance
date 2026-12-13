@@ -52,6 +52,9 @@ final class DiagnosticStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE IF NOT EXISTS crash_latest (point TEXT PRIMARY KEY, state TEXT NOT NULL, time INTEGER NOT NULL, boot INTEGER NOT NULL, app_update INTEGER NOT NULL)");
         // This optional column is additive. Older APKs use explicit column lists
         // and can still read the database when a test build is rolled back.
+        // Old versions parse enum names strictly. Keep newer probes out of their queries.
+        db.execSQL("CREATE TABLE IF NOT EXISTS feature_events (_id INTEGER PRIMARY KEY, point TEXT NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL, detail TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS feature_latest (point TEXT PRIMARY KEY, state TEXT NOT NULL, time INTEGER NOT NULL, boot INTEGER NOT NULL, app_update INTEGER NOT NULL)");
         try (Cursor columns = db.rawQuery("PRAGMA table_info(events)", null)) {
             int name = columns.getColumnIndexOrThrow("name");
             while (columns.moveToNext()) if ("detail".equals(columns.getString(name))) return;
@@ -70,12 +73,12 @@ final class DiagnosticStore extends SQLiteOpenHelper {
                 if (signal.time >= now - RETENTION_MS) {
                     values.put("detail", signal.detail);
                     if (crash) db.insertWithOnConflict("crash_events", null, values, SQLiteDatabase.CONFLICT_IGNORE);
-                    else db.insertOrThrow("events", null, values);
+                    else db.insertOrThrow(signal.point.extended() ? "feature_events" : "events", null, values);
                     values.remove("detail");
                 }
                 if (!signal.detail.isEmpty()) continue;
                 values.put("boot", boot); values.put("app_update", updated);
-                db.replaceOrThrow(crash ? "crash_latest" : "latest", null, values);
+                db.replaceOrThrow(crash ? "crash_latest" : signal.point.extended() ? "feature_latest" : "latest", null, values);
             }
             trim(db, now);
             db.setTransactionSuccessful();
@@ -85,11 +88,13 @@ final class DiagnosticStore extends SQLiteOpenHelper {
     private static void trim(SQLiteDatabase db, long now) {
         String[] cutoff = {Long.toString(now - RETENTION_MS)};
         db.delete("events", "time < ?", cutoff);
+        db.delete("feature_events", "time < ?", cutoff);
+        db.execSQL("DELETE FROM feature_events WHERE _id IN (SELECT _id FROM feature_events ORDER BY _id DESC LIMIT -1 OFFSET 128)");
         db.delete("crash_events", "time < ?", cutoff);
         db.execSQL("DELETE FROM crash_events WHERE _id IN (SELECT _id FROM crash_events ORDER BY time DESC, _id DESC LIMIT -1 OFFSET "
                 + CRASH_LIMIT + ")");
         db.execSQL("DELETE FROM events WHERE _id IN (SELECT _id FROM events ORDER BY _id DESC LIMIT -1 OFFSET ("
-                + LIMIT + " - (SELECT COUNT(*) FROM crash_events)))");
+                + LIMIT + " - (SELECT COUNT(*) FROM crash_events) - (SELECT COUNT(*) FROM feature_events)))");
     }
 
     List<Signal> recent(long now, long duration) {
@@ -98,6 +103,7 @@ final class DiagnosticStore extends SQLiteOpenHelper {
         List<Signal> result = new ArrayList<>();
         try (Cursor cursor = db.rawQuery("SELECT point,state,time,detail FROM ("
                 + "SELECT _id,point,state,time,detail,0 AS crash FROM events UNION ALL "
+                + "SELECT _id,point,state,time,detail,0 AS crash FROM feature_events UNION ALL "
                 + "SELECT _id,point,state,time,detail,1 AS crash FROM crash_events"
                 + ") WHERE time >= ? AND time <= ? ORDER BY time ASC, crash ASC, _id ASC",
                 new String[]{Long.toString(now - Math.min(duration, RETENTION_MS)), Long.toString(now)})) {
@@ -110,6 +116,7 @@ final class DiagnosticStore extends SQLiteOpenHelper {
     Map<DiagnosticPoint, Latest> latest() {
         Map<DiagnosticPoint, Latest> result = new EnumMap<>(DiagnosticPoint.class);
         try (Cursor cursor = getReadableDatabase().rawQuery("SELECT point,state,time,boot,app_update FROM latest UNION ALL "
+                + "SELECT point,state,time,boot,app_update FROM feature_latest UNION ALL "
                 + "SELECT point,state,time,boot,app_update FROM crash_latest", null)) {
             while (cursor.moveToNext()) {
                 Signal signal = signal(cursor);
@@ -121,8 +128,8 @@ final class DiagnosticStore extends SQLiteOpenHelper {
 
     Map<DiagnosticPoint, Signal> latestDetails() {
         Map<DiagnosticPoint, Signal> result = new EnumMap<>(DiagnosticPoint.class);
-        try (Cursor cursor = getReadableDatabase().query("events", new String[]{"point", "state", "time", "detail"},
-                "detail <> ''", null, null, null, "_id DESC", Integer.toString(LIMIT))) {
+        try (Cursor cursor = getReadableDatabase().rawQuery("SELECT point,state,time,detail FROM events WHERE detail <> '' "
+                + "UNION ALL SELECT point,state,time,detail FROM feature_events WHERE detail <> '' ORDER BY time DESC", null)) {
             while (cursor.moveToNext()) {
                 DiagnosticPoint point = DiagnosticPoint.valueOf(cursor.getString(0));
                 if (!result.containsKey(point)) result.put(point, new Signal(point, DiagnosticPoint.State.valueOf(cursor.getString(1)),

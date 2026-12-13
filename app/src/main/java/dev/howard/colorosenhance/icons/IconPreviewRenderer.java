@@ -29,12 +29,15 @@ public final class IconPreviewRenderer {
     }
 
     public IconArtwork.Mark mark(IconStyles styles, String slot, String state, int level, boolean dim) {
-        if (slot.equals("battery") && (styles.style(slot).ios() || styles.image(slot, state) != null)) {
+        if (SpeedStyle.slot(slot)) {
+            var speed = styles.speed();
+            return SpeedText.preview(speed.enabled() ? speed : SpeedStyle.DEFAULT, level);
+        }
+        if (slot.equals("battery") && IconParts.compose(styles, slot, state)) {
             int percent = switch (state) {
-                case "low" -> 15;
-                case "charging" -> 86;
-                case "lowpower" -> 42;
-                default -> 68;
+                case "low" -> Math.clamp(level, 0, 20);
+                case "normal" -> Math.clamp(level, 21, 100);
+                default -> Math.clamp(level, 0, 100);
             };
             return new IconArtwork.Mark(32f / 15, 12, (canvas, rect, color) ->
                     art.battery(context, canvas, styles, rect, color, percent, state.equals("charging"),
@@ -51,7 +54,14 @@ public final class IconPreviewRenderer {
     }
 
     private IconArtwork.Mark nativeSample(String slot, String state) {
-        if (slot.equals("network_speed") || slot.equals("networkspeed")) return label("1.2 KB/s");
+        if (DynamicStatusEvents.VOICE.equals(slot)) {
+            try {
+                String pkg = DynamicStatusEvents.MANAGER;
+                var raw = drawable(context.getPackageManager().getResourcesForApplication(pkg),pkg,"ic_voice_call_nc_status_bar");
+                if (raw != null) return raw;
+            } catch (PackageManager.NameNotFoundException | SecurityException ignored) { /* Not installed. */ }
+            return label("人声");
+        }
         if (slot.equals("network")) return label(state);
         if (slot.equals("battery")) return batterySample(state);
         if (slot.equals("stacked_mobile")) {

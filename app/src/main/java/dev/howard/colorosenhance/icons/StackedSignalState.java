@@ -56,6 +56,13 @@ final class StackedSignalState {
         }
     }
 
+    int level(int id, StatusSignals signals) {
+        Dual d = dual;
+        if (d != null && d.firstId == id && d.firstLevel >= 0) return d.firstLevel;
+        if (d != null && d.secondId == id && d.secondLevel >= 0) return d.secondLevel;
+        return signals.bars(id);
+    }
+
     StatusSignals.Pair strength(StatusSignals signals) {
         Dual d = dual;
         StatusSignals.Pair pair = d == null ? null : signals.pair(d.firstId, d.firstLevel, d.secondId, d.secondLevel);
@@ -157,7 +164,11 @@ final class StackedSignalState {
             if (prefix instanceof String first && suffix instanceof String last)
                 return StatusSignals.label(first + last);
         } catch (NoSuchMethodException olderModel) { /* Older firmware only exposes the name. */ }
-        return StatusSignals.label((String) IconReflection.call(network, "getName"));
+        String name = (String) IconReflection.call(network, "getName");
+        // Preserve the distinction between the internal NR/LTE aliases and
+        // actual FiveGPlus ("5G+") and FiveGE ("5GE") on name-only models.
+        if ("5G_PLUS".equals(name) || "5Ge".equals(name)) return "5G";
+        return StatusSignals.label(name);
     }
 
     private static int resource(Object model, boolean primary) {

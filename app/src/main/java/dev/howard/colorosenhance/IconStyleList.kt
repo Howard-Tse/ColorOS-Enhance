@@ -2,6 +2,8 @@ package dev.howard.colorosenhance
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -57,9 +59,10 @@ private fun PresetAction(label: String, ios: Boolean, enabled: Boolean, modifier
 @Composable
 internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: IconPreviewRenderer,
                            styles: IconStyles, searching: Boolean, enabled: Boolean, active: Boolean,
-                           shadeSlots: List<String>, shadeOnly: Set<String>, startInShade: Boolean,
-                           toggleShade: (String, Boolean) -> Unit,
-                           toggle: (Boolean) -> Unit, preset: (Boolean) -> Unit, open: (String) -> Unit) {
+                           shadeSlots: List<String>, display: StatusIconConfig, startInShade: Boolean,
+                           changeDisplay: (String, Int) -> Unit,
+                           toggle: (Boolean) -> Unit, preset: (Boolean) -> Unit, open: (String) -> Unit,
+                           animation: Int = 0, changeAnimation: (Int) -> Unit = {}) {
     var shade by rememberSaveable { mutableStateOf(startInShade) }
     var query by rememberSaveable(searching) { mutableStateOf("") }
     val visibleSlots = if (shade) shadeSlots else slots
@@ -70,7 +73,7 @@ internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: Ico
     val visibility = rememberLazyListState()
     val results = rememberLazyListState()
     Column(modifier.imePadding()) {
-        SettingsTabs(listOf("图标样式", "仅下拉后显示"), if (shade) 1 else 0, {
+        SettingsTabs(listOf("图标样式", "显示方式"), if (shade) 1 else 0, {
             shade = it == 1
             if (searching) results.requestScrollToItem(0)
         }, Modifier.padding(horizontal = SettingsPageGutter, vertical = 6.dp))
@@ -84,9 +87,13 @@ internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: Ico
             if (!searching) item("master") {
                 Card(Modifier.fillMaxWidth()) {
                     SwitchPreference(active, toggle, "启用状态栏图标增强", enabled = enabled,
-                        summary = if (shade) "已选择 ${shadeOnly.size} 项。普通状态栏隐藏，下拉通知中心或控制中心时按系统状态显示。"
+                        summary = if (shade) "仅下拉后显示 ${display.shadeOnly().size} 项，始终隐藏 ${display.hidden().size} 项。锁屏按「锁屏沿用图标隐藏规则」处理。"
                             else "状态栏、锁屏和下拉面板共用设置。应用通知图标保持原样。")
-                    if (shade) return@Card
+                    if (shade) {
+                        SettingsChoice("仅下拉后显示的动画", StatusIconConfig.ANIMATIONS, animation, changeAnimation,
+                            enabled = enabled && active)
+                        return@Card
+                    }
                     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         if (maxWidth.value / LocalDensity.current.fontScale < 266f) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -115,7 +122,7 @@ internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: Ico
                     val row = Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom))
                         .background(SettingsColors.card)
                     if (shade) {
-                        Row(row.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(row.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             val icon = Modifier.size(40.dp, 30.dp)
                             if (slot == "clock") Box(icon, contentAlignment = Alignment.Center) {
                                 Text("9:41", fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -123,9 +130,8 @@ internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: Ico
                                 val sample = remember(styles, slot) { IconStyleCatalog.sample(styles, slot) }
                                 IconThumbnail(preview, styles, slot, sample.state(), icon)
                             }
-                            SwitchPreference(slot in shadeOnly, { toggleShade(slot, it) }, IconStyleCatalog.title(slot),
-                                modifier = Modifier.weight(1f).testTag(StatusIconConfig.PREFIX + slot),
-                                enabled = enabled && active)
+                            Text(IconStyleCatalog.title(slot), Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 15.sp)
+                            DisplayButtons(slot, display.display(slot), enabled && active, changeDisplay)
                         }
                         return@itemsIndexed
                     }
@@ -137,7 +143,9 @@ internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: Ico
                         IconThumbnail(preview, styles, slot, sample.state(), Modifier.size(40.dp, 30.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(IconStyleCatalog.title(slot), fontSize = 16.sp)
-                            if (slot in shadeOnly) Text("仅下拉后显示", color = SettingsColors.primary, fontSize = 12.sp)
+                            val rule = display.display(slot)
+                            if (rule != 0) Text(StatusIconConfig.DISPLAY[rule], color = SettingsColors.primary, fontSize = 12.sp)
+                            if (slot == "dynamic_info") Text("人声突显等系统事件", color = SettingsColors.onSurfaceVariantSummary, fontSize = 12.sp)
                             if (geometry.isNotEmpty()) Text(geometry, color = SettingsColors.onSurfaceVariantSummary, fontSize = 12.sp)
                         }
                         Text(sample.label(), color = if (sample.count() > 0) SettingsColors.primary
@@ -145,6 +153,23 @@ internal fun IconStyleList(modifier: Modifier, slots: List<String>, preview: Ico
                         SettingsIcon("expand", null, Modifier.size(18.dp).rotate(-90f))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DisplayButtons(slot: String, selected: Int, enabled: Boolean, select: (String, Int) -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(SettingsColors.control).selectableGroup()) {
+        listOf("系统", "仅下拉", "隐藏").forEachIndexed { index, title ->
+            val chosen = index == selected
+            val color = if (chosen) SettingsColors.primary else SettingsColors.onSurfaceVariantSummary
+            Box(Modifier.testTag("display.$slot.$index").clip(RoundedCornerShape(14.dp))
+                .background(color.copy(alpha = if (chosen) .14f else 0f))
+                .selectable(chosen, enabled, Role.RadioButton) { if (!chosen) select(slot, index) }
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center) {
+                Text(title, fontSize = 13.sp, color = color.copy(alpha = if (enabled) 1f else .45f))
             }
         }
     }

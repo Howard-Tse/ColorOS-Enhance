@@ -18,17 +18,30 @@ public final class IconArtwork {
     private AssetManager assets;
     private ZipFile archive;
     private final LruCache<IconStyles.Image, Bitmap> bitmaps = new LruCache<>(24);
+    private final LruCache<IconStyles.Image, Mark> importedVectors = new LruCache<>(16);
     private final StatusVectors vectors = new StatusVectors();
     final StatusLettering text = new StatusLettering(this);
     private final LruCache<String, Mark> symbols = new LruCache<>(64);
     private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF boltBox = new RectF();
     public interface Layer { void draw(Canvas canvas, RectF bounds, int tint); }
+    // Only built-in, multi-level symbols expose a separately adjustable dim layer.
+    interface LevelLayer extends Layer {
+        void draw(Canvas canvas, RectF bounds, int tint, int detail);
+        @Override default void draw(Canvas canvas, RectF bounds, int tint) {
+            draw(canvas, bounds, tint, 255);
+        }
+    }
     public record Mark(float aspect, float height, Layer layer) {
         public void draw(Canvas canvas, RectF bounds, int tint) { layer.draw(canvas, bounds, tint); }
+        void draw(Canvas canvas, RectF bounds, int tint, int detail) {
+            if (layer instanceof LevelLayer levels) levels.draw(canvas, bounds, tint, detail);
+            else layer.draw(canvas, bounds, tint);
+        }
     }
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF box = new RectF();
+    private final RectF bitmapBox = new RectF();
     private final Path clip = new Path();
     private final Path terminal = batteryTerminal();
 
@@ -65,15 +78,32 @@ public final class IconArtwork {
     }
 
     Bitmap bitmap(IconStyles.Image custom) {
-        if (custom == null) return null;
+        if (custom == null || custom.svg()) return null;
         Bitmap cached = bitmaps.get(custom);
         if (cached != null) return cached;
         try {
-            byte[] data = Base64.getDecoder().decode(custom.png());
+            byte[] data = Base64.getDecoder().decode(custom.encoded());
             cached = BitmapFactory.decodeByteArray(data, 0, data.length);
             if (cached != null) bitmaps.put(custom, cached);
             return cached;
         } catch (RuntimeException unavailable) { return null; }
+    }
+
+    private Mark imported(IconStyles.Image custom) {
+        if (custom == null) return null;
+        if (custom.svg()) {
+            Mark result = importedVectors.get(custom);
+            if (result == null) {
+                try {
+                    result = SvgIcon.compile(custom);
+                    importedVectors.put(custom, result);
+                } catch (RuntimeException | LinkageError invalid) { return null; }
+            }
+            return result;
+        }
+        Bitmap image = bitmap(custom);
+        return image == null ? null : new Mark(Math.min(3f, (float) image.getWidth() / image.getHeight()),
+                12, (c, box, color) -> draw(c, image, box, color, custom));
     }
 
     private Mark symbol(Context context, String slot, String state) {
@@ -92,14 +122,12 @@ public final class IconArtwork {
 
     public Mark mark(Context context, IconStyles styles, String slot, String state, boolean forceIos,
                      int percent, boolean dimTransfer) {
-        IconStyles.Image custom = styles.image(slot, state);
-        if (custom == null && slot.equals("bluetooth")) custom = styles.image(slot, "default");
-        IconStyles.Image selected = custom;
-        Bitmap image = bitmap(custom);
-        if (image != null) return new Mark(Math.min(3f, (float) image.getWidth() / image.getHeight()),
-                12, (c, box, color) -> draw(c, image, box, color, selected));
+        if (slot.equals("dynamic_info") || slot.equals("battery")) return null;
+        if (slot.equals("bluetooth"))
+            return forceIos || IconParts.compose(styles, slot, state) ? bluetooth(context, styles, state, percent, dimTransfer) : null;
+        Mark imported = imported(styles.image(slot, state));
+        if (imported != null) return imported;
         if (!forceIos && !styles.style(slot).ios()) return null;
-        if (slot.equals("bluetooth")) return bluetooth(context, styles.bluetooth(), state, percent, dimTransfer);
         if (slot.equals("network")) {
             var line = text.line(context, state, styles.lettering());
             return new Mark(line.width() / line.height(), line.height(), line::draw);
@@ -107,21 +135,29 @@ public final class IconArtwork {
         return symbol(context, slot, state);
     }
 
-    private Mark bluetooth(Context context, IconStyles.Bluetooth options, String state, int percent, boolean dim) {
-        boolean headset = options.headphones() && (state.equals("headphones") || state.equals("headphones_power"));
+    private Mark btPart(Context context, IconStyles styles, String state, String part, String fallback) {
+        Mark custom = imported(IconParts.resolve(styles, "bluetooth", state, part));
+        return custom != null || fallback == null ? custom : symbol(context, fallback, "default");
+    }
+
+    private Mark bluetooth(Context context, IconStyles styles, String state, int percent, boolean dim) {
+        var options = styles.bluetooth();
+        boolean headset = IconParts.headset(styles, state);
         boolean battery = options.battery() && percent >= 0 && percent <= 100
                 && (state.equals("device_power") || state.equals("headphones_power"));
         boolean arrows = !battery && !headset && options.arrows() && !state.equals("idle") && !state.equals("default");
         String headphones = options.airPods() ? "bt_airpods" : "bt_head";
-        Mark main = symbol(context, headset ? headphones : "bluetooth", "default");
+        Mark main = btPart(context, styles, state, "main", headset ? headphones : "bluetooth");
         if (main == null) return null;
         float mainH = headset ? 10 : 12;
         if (!battery && !arrows) return new Mark(main.aspect, mainH, main.layer);
-        Mark extra = symbol(context, battery ? "bt_shell" : "bt_arrows", "default");
+        Mark extra = battery ? btPart(context, styles, state, "shell", "bt_shell")
+                : btPart(context, styles, state, "arrows", "bt_arrows");
+        Mark fill = battery ? btPart(context, styles, state, "fill", null) : null;
         if (extra == null) return null;
         float mainW = mainH * main.aspect;
         float sideH = battery ? options.size() / 10f : 4.8f;
-        float sideW = sideH * extra.aspect;
+        float sideW = sideH * (battery ? 11f / 30 : extra.aspect);
         float width = mainW + options.gapQuarters() / 4f + sideW;
         float height = Math.max(mainH, sideH);
         boolean pulse = arrows && state.equals("transfer") && options.animate() && dim;
@@ -138,16 +174,26 @@ public final class IconArtwork {
             if (!battery || percent == 0) return;
             // The 11 x 30 headset battery has a 5 x 21 interior at (3, 6).
             float sx = box.width() / 11, sy = box.height() / 30;
-            body.setColor(options.lowRed() && percent <= 20 ? (alpha << 24) | 0xff453a : color);
-            canvas.drawRoundRect(box.left + 3*sx, box.bottom - (3 + 21*percent/100f)*sy,
-                    box.right - 3*sx, box.bottom - 3*sy, sx, sy, body);
+            int fillColor = options.lowRed() && percent <= 20 ? (alpha << 24) | 0xff453a : color;
+            float top = box.bottom - (3 + 21*percent/100f)*sy;
+            box.set(box.left + 3*sx, box.top + 6*sy, box.right - 3*sx, box.bottom - 3*sy);
+            if (fill == null) {
+                body.setColor(fillColor);
+                canvas.drawRoundRect(box.left, top, box.right, box.bottom, sx, sy, body);
+            } else {
+                int save = canvas.save();
+                try {
+                    canvas.clipRect(box.left, top, box.right, box.bottom);
+                    fill.draw(canvas, box, fillColor);
+                } finally { canvas.restoreToCount(save); }
+            }
         });
     }
 
     public void draw(Canvas canvas, Bitmap bitmap, RectF target, int color, IconStyles.Image custom) {
         float scale = Math.min(target.width() / bitmap.getWidth(), target.height() / bitmap.getHeight());
         float w = bitmap.getWidth() * scale / 2, h = bitmap.getHeight() * scale / 2;
-        box.set(target.centerX() - w, target.centerY() - h, target.centerX() + w, target.centerY() + h);
+        bitmapBox.set(target.centerX() - w, target.centerY() - h, target.centerX() + w, target.centerY() + h);
         if (color != lastTint || tint == null) {
             lastTint = color;
             tint = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN);
@@ -155,7 +201,7 @@ public final class IconArtwork {
         paint.setColorFilter(custom == null || custom.tint() ? tint : null);
         paint.setColor(Color.WHITE);
         if (custom != null && !custom.tint()) paint.setAlpha(Color.alpha(color));
-        canvas.drawBitmap(bitmap, null, box, paint);
+        canvas.drawBitmap(bitmap, null, bitmapBox, paint);
         paint.setColorFilter(null);
     }
 
@@ -214,91 +260,169 @@ public final class IconArtwork {
             canvas.scale(fit, fit);
             first.draw(canvas, a.rect(), color);
             if (second != null) second.draw(canvas, b.rect(), color);
-            var config = styles.style("battery").ios() ? styles :
-                    styles.withStyle("battery", styles.style("battery").ios(true)).flag(IconStyles.Flag.NUMBER, true);
             int level = switch (power) { case 1 -> 15; case 2 -> 86; case 3 -> 42; case 4 -> 100; default -> 68; };
+            var config = IconParts.compose(styles, "battery", IconStyles.powerState(level, power == 2 || power == 4, power == 3))
+                    ? styles : styles.withStyle("battery", styles.style("battery").ios(true)).flag(IconStyles.Flag.NUMBER, true);
             battery(context, canvas, config, c.rect(), color, level, power == 2 || power == 4, power == 3, settings);
         } finally { canvas.restoreToCount(save); }
     }
 
+    // The lock screen and shade may redraw on each frame of a tint transition.
+    // Resolve and decode assets only when a style or power state changes.
+    private record BatteryParts(Mark shell, Mark fill, Mark track, Mark bolt, float left, float right) {}
+    private final LruCache<IconStyles.Image, RectF> cellExtents = new LruCache<>(8);
+
+    // A shell often needs transparent margins around the texture. Include those
+    // margins in placement, never in the percentage. Only measure on a cache miss.
+    private RectF cellExtent(IconStyles.Image key, Mark texture) {
+        RectF cached = cellExtents.get(key);
+        if (cached != null) return cached;
+        int scale = 8, width = 32 * scale, height = 15 * scale;
+        Bitmap mask = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+            texture.draw(new Canvas(mask), new RectF(0,0,width,height), Color.WHITE);
+            int limit = 29 * scale, left = limit, right = 0;
+            int[] row = new int[limit];
+            for (int y = 0; y < height; y++) {
+                mask.getPixels(row,0,limit,0,y,limit,1);
+                for (int x = 0; x < limit; x++) {
+                    if (Color.alpha(row[x]) == 0) continue;
+                    left = Math.min(left, x);
+                    right = Math.max(right, x + 1);
+                }
+            }
+            RectF result = left < right ? new RectF((float)left/scale,0,(float)right/scale,15) : new RectF();
+            cellExtents.put(key, result);
+            return result;
+        } finally { mask.recycle(); }
+    }
+    private IconStyles batteryStyle;
+    private String batteryState;
+    private BatteryParts layers;
+    private BatteryParts batteryParts(IconStyles styles, String state) {
+        if (batteryStyle != styles || !state.equals(batteryState)) {
+            if (!IconParts.compose(styles, "battery", state)) return null;
+            var fill = IconParts.resolve(styles, "battery", state, "fill");
+            Mark paint = imported(fill);
+            RectF visible = paint == null ? null : cellExtent(fill, paint);
+            if (visible != null && visible.isEmpty()) paint = null;
+            // A full-colour texture must not colour the empty part of the battery.
+            Mark track = fill != null && !fill.tint() ? imported(fill.withTint(true)) : paint;
+            layers = new BatteryParts(imported(IconParts.resolve(styles, "battery", state, "shell")),
+                    paint, track, imported(styles.image("battery", "bolt")),
+                    paint == null ? 0 : visible.left, paint == null ? 29 : visible.right);
+            batteryStyle = styles;
+            batteryState = state;
+        }
+        return layers;
+    }
+
     public boolean battery(Context context, Canvas canvas, IconStyles styles, RectF target, int color,
                            int percent, boolean charging, boolean saver, TypographySettings settings) {
+        return battery(context, canvas, styles, target, color, percent, charging, saver, settings, null);
+    }
+
+    boolean battery(Context context, Canvas canvas, IconStyles styles, RectF target, int color,
+                    int percent, boolean charging, boolean saver, TypographySettings settings, BatteryColors colors) {
+        return battery(context, canvas, styles, target, color, percent, charging, saver, settings, colors, 255);
+    }
+
+    boolean battery(Context context, Canvas canvas, IconStyles styles, RectF target, int color,
+                    int percent, boolean charging, boolean saver, TypographySettings settings, BatteryColors colors,
+                    int detail) {
         if (percent < 0 || percent > 100) return false;
         String state = IconStyles.powerState(percent, charging, saver);
-        var custom = styles.image("battery", state);
-        Bitmap bitmap = bitmap(custom);
-        if (bitmap != null) {
-            draw(canvas, bitmap, target, color, custom);
-            return true;
-        }
-        if (!styles.style("battery").ios()) return false;
-        // Composite overlapping layers once, including fixed charging colors and
-        // the digits. The hardware path normally delegates this to its RenderNode.
-        if (Color.alpha(color) != 255) {
-            int layer = canvas.saveLayerAlpha(target, Color.alpha(color));
-            try {
-                return battery(context, canvas, styles, target, color | Color.BLACK, percent, charging, saver, settings);
-            } finally { canvas.restoreToCount(layer); }
-        }
+        BatteryParts parts = batteryParts(styles, state);
+        if (parts == null) return false;
         boolean numbered = styles.has(IconStyles.Flag.NUMBER) && !settings.hidesInsideText();
-        boolean light = Color.luminance(color | Color.BLACK) > .5f;
-        int fill = switch (state) {
-            case "charging" -> 0xff30d158;
-            case "lowpower" -> 0xffffcc00;
-            case "low" -> 0xffff453a;
-            default -> color;
-        };
-        int digit = light || saver && !charging ? 0xff080808 : Color.WHITE;
+        if (colors == null) colors = BatteryColors.resolve(state, color, BatteryColors.inferredDark(color));
+        // Confine destination-out to this icon. A partially transparent row needs
+        // the same isolation on software canvases; RenderNode applies its own alpha.
+        int alpha = Color.alpha(color);
+        int layer = alpha < 255 ? canvas.saveLayerAlpha(target, alpha)
+                : numbered && Color.alpha(colors.digits()) < 255 ? canvas.saveLayer(target, null) : -1;
+        try {
+            drawBattery(context, canvas, target, color | Color.BLACK, percent, settings, numbered, colors, detail, parts);
+        } finally {
+            if (layer >= 0) canvas.restoreToCount(layer);
+        }
+        return true;
+    }
+
+    private void drawBattery(Context context, Canvas canvas, RectF target, int ink, int percent,
+                             TypographySettings settings, boolean numbered, BatteryColors colors, int detail, BatteryParts parts) {
+        int track = percent == 100 ? colors.fill() : LockscreenInk.track(colors, detail);
+        float boundary = parts.left + (parts.right - parts.left) * percent / 100;
+        if (parts.fill != null) {
+            // Shell and full texture share the 32 x 15 artboard, including the cap.
+            // Reveal the visible portion without rescaling the texture.
+            int mask = canvas.save();
+            try {
+                float edge = target.left + target.width() * 29 / 32;
+                canvas.clipRect(target.left, target.top, edge, target.bottom);
+                if (percent < 100 && parts.track != null) parts.track.draw(canvas, target, track);
+                if (percent > 0) {
+                    canvas.clipRect(target.left, target.top, target.left + target.width()*boundary/32, target.bottom);
+                    parts.fill.draw(canvas, target, colors.fill());
+                }
+            } finally { canvas.restoreToCount(mask); }
+        }
         int save = canvas.save();
         try {
             canvas.translate(target.left, target.top);
             canvas.scale(target.width() / 32, target.height() / 15);
-            // Match the numbered track, including when the fill reaches 100%.
-            // The caller already applies the status bar's opacity to the whole icon.
-            int track = light ? 0xff909092 : 0xff858588;
-            body.setColor(numbered ? track : (color & 0xffffff) | 0x8c000000);
-            canvas.drawPath(terminal, body);
-            // Both modes use the same borderless silhouette and charge scale.
-            // Keep enough contrast for digits on the unfilled part.
-            float radius = 5.65f;
-            clip.rewind();
-            clip.addRoundRect(0, 0, 29, 15, radius, radius, Path.Direction.CW);
-            if (percent < 100) {
-                body.setColor(numbered ? track : (color & 0xffffff) | 0x55000000);
+            body.setColor(track);
+            if (parts.shell == null) canvas.drawPath(terminal, body);
+            if (clip.isEmpty()) clip.addRoundRect(0, 0, 29, 15, 5.65f, 5.65f, Path.Direction.CW);
+            if (parts.fill == null && percent < 100) {
                 canvas.drawPath(clip, body);
             }
-            if (percent > 0) {
-                body.setColor(fill);
+            if (parts.fill == null && percent > 0) {
+                body.setColor(colors.fill());
                 int clipped = canvas.save();
-                canvas.clipRect(0, 0, 29f * percent / 100, 15);
+                canvas.clipRect(0, 0, boundary, 15);
                 canvas.drawPath(clip, body);
                 canvas.restoreToCount(clipped);
             }
-            if (numbered) {
+        } finally { canvas.restoreToCount(save); }
+        if (parts.shell != null) parts.shell.draw(canvas, target, ink);
+        if (numbered) {
+            save = canvas.save();
+            try {
+                canvas.translate(target.left, target.top);
+                canvas.scale(target.width() / 32, target.height() / 15);
                 float height = settings.appliesTextSize() ? settings.textSizeTenthsDp() / 10f : 10;
                 float dx = settings.appliesHorizontalOffset() ? settings.horizontalOffsetTenthsDp() / 8f : 0;
                 float dy = settings.appliesVerticalOffset() ? settings.verticalOffsetTenthsDp() / 8f : 0;
                 int weight = settings.appliesWeight() ? settings.weight() : 790;
-                int inner = canvas.save();
                 canvas.clipPath(clip);
-                text.number(context, canvas, Integer.toString(percent), digit, weight, (charging ? 10.8f : 14.5f) + dx,
-                        7.5f + dy, height, charging ? 16.75f : 24);
-                canvas.restoreToCount(inner);
-            }
-        } finally { canvas.restoreToCount(save); }
-        if (charging) {
-            Mark bolt = symbol(context, "bolt", "default");
+                // During a dissolve replace the glyph's coverage with partially
+                // opaque ink. A source-over fade would leave the fill behind it.
+                int digit = colors.digits();
+                BlendMode blend = switch (Color.alpha(digit)) {
+                    case 0 -> BlendMode.DST_OUT;
+                    case 255 -> BlendMode.SRC_OVER;
+                    default -> BlendMode.SRC;
+                };
+                text.number(context, canvas, Integer.toString(percent),
+                        blend == BlendMode.DST_OUT ? Color.WHITE : digit, weight,
+                        14.5f - 3.7f * colors.bolt() + dx, 7.5f + dy, height,
+                        24 - 7.25f * colors.bolt(), blend);
+            } finally { canvas.restoreToCount(save); }
+        }
+        if (colors.bolt() > 0) {
+            Mark bolt = parts.bolt != null ? parts.bolt : symbol(context, "bolt", "default");
             if (bolt != null) {
                 // Resolve the symbol at screen size outside the battery's 32 x 15 design grid.
                 float x = numbered ? 23.3f : 14.5f;
                 // The iOS 27 reference leaves about 2.75 units above and below the bolt.
                 float cx = target.left + target.width() * x / 32;
                 float halfH = target.height() * 4.75f / 15;
-                float halfW = halfH * bolt.aspect;
+                float halfW = Math.min(halfH * bolt.aspect, target.width() * (numbered ? 4 : 12) / 32);
                 boltBox.set(cx - halfW, target.centerY() - halfH, cx + halfW, target.centerY() + halfH);
-                bolt.draw(canvas, boltBox, numbered ? digit : color);
+                int boltInk = numbered ? Color.WHITE : ink;
+                bolt.draw(canvas, boltBox, (boltInk & 0xffffff) | (Math.round(255 * colors.bolt()) << 24));
             }
         }
-        return true;
     }
 }

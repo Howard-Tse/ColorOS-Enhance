@@ -7,6 +7,25 @@ import org.junit.Test;
 
 /** Renderer-independent refresh/commit regressions retained from the former View-based shell. */
 public class MainActivityRefreshTest {
+    @Test public void visibilityWritesAreAtomicAndDoNotResetThePresetOrOrder() {
+        var f = new SettingsUiControllerTest.Fixture();
+        f.store("icons").values.putAll(Map.of("enabled",true,"shade_only.battery",true,"hidden.event.privacy_noise",true));
+        long old = f.ui.state("icons").revision();
+        assertEquals("ok", f.ui.iconDisplay("battery",2,old));
+        assertEquals(1, f.store("icons").writes);
+        assertEquals(false, f.ui.state("icons").values().get("shade_only.battery"));
+        assertEquals(true, f.ui.state("icons").values().get("hidden.battery"));
+        assertEquals("conflict",f.ui.iconDisplay("battery",0,old));
+        assertEquals("ok",f.ui.applyIconPreset(f.ui.state("icons").revision()));
+        assertEquals(true,f.ui.state("icons").values().get("hidden.battery"));
+        assertEquals("ok",f.ui.iconDisplay("battery",1,f.ui.state("icons").revision()));
+        assertEquals(false,f.ui.state("icons").values().get("hidden.battery"));
+        assertEquals(true,f.ui.state("icons").values().get("hidden.event.privacy_noise"));
+        assertEquals("invalid",f.ui.iconDisplay("cos_notification_icons",2,f.ui.state("icons").revision()));
+        assertEquals("invalid",f.ui.iconDisplay("battery",3,f.ui.state("icons").revision()));
+        assertEquals("ok",f.ui.toggle("icons","enabled",false));
+        assertEquals("invalid",f.ui.iconDisplay("battery",0,f.ui.state("icons").revision()));
+    }
     @Test public void spectrumSliderWritesAnIntegerAndTurnsOffWithTheMediaSwitch(){
         var f=new SettingsUiControllerTest.Fixture();
         f.store("cloud").values.putAll(Map.of("enabled",true,"realtime_media_wave",true));

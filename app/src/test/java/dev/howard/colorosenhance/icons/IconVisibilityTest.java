@@ -15,6 +15,28 @@ import static org.junit.Assert.*;
 public class IconVisibilityTest {
     private final Map<String,Object> prefs=new HashMap<>();
     private final IconVisibility adapter=new IconVisibility(()->StatusIconConfig.from(prefs));
+    @Test public void bothHeadersAndMirrorsUseTheSameSelectedAnimationWithoutCustomOrdering() throws Exception {
+        var context=RuntimeEnvironment.getApplication();
+        prefs.putAll(Map.of("enabled",true,"shade_only.wifi",true));
+        adapter.seamless(true);
+        for (String location : List.of("HOME","QS","SHADE_CARRIER_GROUP","KEYGUARD")) {
+            var row=new LinearLayout(context);
+            var wifi=new FakeIcon(context);
+            row.addView(wifi);wifi.layout(0,0,40,20);
+            adapter.group(row,location);
+            adapter.icon(wifi,"wifi",IconReflection.method(FakeIcon.class,"isIconVisible"),
+                    IconReflection.method(FakeIcon.class,"isIconBlocked"));
+            for (int mode:new int[]{0,1,0}) {
+                prefs.put(StatusIconConfig.SHADE_ANIMATION,mode);
+                for(float p:new float[]{0,.2f,.75f,1,.75f,.2f,0}) {
+                    adapter.fraction(p);adapter.keyguardFraction(p);
+                    assertEquals(mode==1,adapter.reveal(wifi));
+                    assertEquals(p,adapter.mirrored(wifi).alpha(),0);
+                    assertEquals(p,adapter.overlayAlpha(wifi),0);
+                }
+            }
+        }
+    }
     @Test public void seamlessRenderingKeepsNativeVisibilityAndInterpolatesPresentationOnly() throws Exception {
         var context=RuntimeEnvironment.getApplication();var home=new LinearLayout(context);
         var left=new FakeIcon(context);var wifi=new FakeIcon(context);var right=new FakeIcon(context);
@@ -126,7 +148,7 @@ public class IconVisibilityTest {
             assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(row,mirror));
             assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(row,date));
         }
-        assertFalse(adapter.reveal(clock));assertTrue(adapter.reveal(date));
+        assertFalse(adapter.reveal(clock));assertFalse(adapter.reveal(date));
         prefs.put("shade_only.clock",false);
         assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(row,mirror));
         assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(row,clock));

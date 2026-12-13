@@ -10,6 +10,26 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class SettingsCatalogCloudTest {
+    @Test public void smartAvoidanceOffersIndependentPortraitAndLandscapeQuarterSteps() {
+        var v = new java.util.HashMap<String, Object>();
+        v.put("enabled", true);
+        String prefix = "capsule_avoid_";
+        assertEquals(3, item(prefix + "mode").options().size());
+        assertFalse(item(prefix + "protect").visible(v));
+        v.put(prefix + "mode", 1);
+        assertTrue(item(prefix + "protect").checked(v));
+        assertTrue(SettingsCatalog.controlEnabled("cloud", prefix + "left", v));
+        assertEquals(4, item(prefix + "left").divisor());
+        assertFalse(item(prefix + "right").visible(v));
+        assertFalse(item(prefix + "landscape_left").visible(v));
+        v.put(prefix + "follow", false);
+        v.put(prefix + "landscape_sync", false);
+        assertTrue(item(prefix + "landscape_right").visible(v));
+        assertFalse(item(prefix + "right").visible(v));
+        v.put(prefix + "mode", 2);
+        assertFalse(item(prefix + "landscape_right").visible(v));
+        assertTrue(item(prefix + "mode").visible(v));
+    }
     @Test public void expandedCardSpacingIsNumericAndIndependentOfUnbindAndCorners() {
         for (String key : List.of("card_side_margin_dp", "card_gap_dp", "card_content_horizontal_dp", "card_content_vertical_dp")) {
             var option = item(key);
@@ -109,7 +129,7 @@ public class SettingsCatalogCloudTest {
         assertNotNull(cloud);
         assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds",
                 dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND,
-                "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+                "notification_capsule_min_dp", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
                 MediaWaveOptions.REST_ON_FAILURE_KEY, "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
                 "capsule_size_enabled", "capsule_width_percent", "capsule_height_percent",
                 "capsule_fixed_size_enabled", "capsule_fixed_width_dp", "capsule_fixed_height_dp",
@@ -119,6 +139,9 @@ public class SettingsCatalogCloudTest {
                 "hide_capsule_stroke", "hide_capsule_arrows",
                 "capsule_corners_enabled", "capsule_continuous_corners", "capsule_keep_in_foreground",
                 "capsule_offset_x_dp", "capsule_offset_y_dp", "capsule_landscape_offset_x_dp", "capsule_landscape_offset_y_dp",
+                "capsule_avoid_mode", "capsule_avoid_protect", "capsule_avoid_sync", "capsule_avoid_left",
+                "capsule_avoid_right", "capsule_avoid_vertical", "capsule_avoid_follow", "capsule_avoid_landscape_sync",
+                "capsule_avoid_landscape_left", "capsule_avoid_landscape_right", "capsule_avoid_landscape_vertical",
                 "persistent_empty_capsule", "persistent_capsule_width_dp", "persistent_capsule_landscape",
                 "skip_empty_capsule", "keep_capsule_selection", "block_capsule_click_top", "selected_card_first", "camera_card_expansion", "card_dim_enabled",
                 "card_corners_enabled", "card_continuous_corners", "card_side_margin_dp", "card_gap_dp",
@@ -128,7 +151,8 @@ public class SettingsCatalogCloudTest {
                 "landscape_follow_portrait", "landscape_fullscreen", "landscape_fullscreen_animation", "landscape_recents", "landscape_recents_shrink",
                 "landscape_shade_keep", "landscape_shade_collapse_on_open", "landscape_other_keep", "landscape_other_animation"),
                 cloud.items().stream().map(SettingsCatalog.Item::key).toList());
-        assertEquals(List.of(MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_keep_during_launch"),
+        assertEquals(List.of(MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_avoid_protect", "capsule_avoid_sync",
+                        "capsule_avoid_follow", "capsule_avoid_landscape_sync", "capsule_keep_during_launch"),
                 cloud.items().stream().filter(SettingsCatalog.Item::defaultFlag).map(SettingsCatalog.Item::key).toList());
     }
 
@@ -220,9 +244,15 @@ public class SettingsCatalogCloudTest {
     @Test public void notificationConversionControlsRespectTheirOwnSwitchAndTheCloudMaster() {
         String conversion = "notification_cloud_enabled";
         String landscape = dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND;
-        var parameters = List.of("notification_popup_seconds", landscape, "notification_capsule_max_dp");
+        var parameters = List.of("notification_popup_seconds", landscape, "notification_capsule_min_dp", "notification_capsule_max_dp");
+        assertEquals(120, item("notification_capsule_min_dp").valueDefault());
+        for (String key : parameters.subList(2, 4)) {
+            assertEquals(1, SettingsPresentation.itemTab("cloud_notifications", item(key)));
+            assertFalse(SettingsCatalog.controlEnabled("cloud", key, Map.of("enabled", true, conversion, true,
+                    "capsule_fixed_size_enabled", true)));
+        }
         assertEquals("cloud", SettingsLayout.group("cloud_notifications"));
-        assertEquals(List.of(conversion, parameters.get(0), landscape, parameters.get(2)),
+        assertEquals(List.of(conversion, parameters.get(0), landscape, parameters.get(2), parameters.get(3)),
                 SettingsLayout.items(null, "cloud_notifications").stream().map(SettingsCatalog.Item::key).toList());
         assertFalse(item(landscape).defaultFlag());
         assertTrue(SettingsCatalog.controlEnabled("cloud", conversion, Map.of("enabled", true)));

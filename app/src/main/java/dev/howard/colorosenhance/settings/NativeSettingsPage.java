@@ -249,7 +249,7 @@ final class NativeSettingsPage {
             }
             if(management!=null && "icons".equals(route)) {
                 Object help=jump(management,"icons_help","显示说明",()->{});
-                host.call(help,"setSummary","仅下拉后显示可逐项设置，包含时钟和电池，不影响应用通知小图标。蓝牙规则可与下拉开关同时使用；仅在系统当前需要显示时出现。锁屏默认沿用隐藏规则，可单独关闭；锁屏大时钟与息屏保持系统处理。更新模块后重启系统界面加载，之后可即时调整。");
+                host.call(help,"setSummary","在图标样式与网络整合的「显示方式」中，可逐项选择跟随系统、仅下拉后显示或始终隐藏。蓝牙显示条件仍然生效。锁屏默认沿用隐藏规则，可单独关闭。不影响应用通知小图标、锁屏大时钟与息屏。更新模块后重启系统界面加载，之后可即时调整。");
                 host.call(help,"setSelectable",false);
             }
             if(groupReset) jump(management,"reset","恢复本组默认设置",()->confirmReset(route));

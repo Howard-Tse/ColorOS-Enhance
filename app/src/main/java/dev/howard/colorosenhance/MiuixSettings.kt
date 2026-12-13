@@ -45,18 +45,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,15 +57,14 @@ import dev.howard.colorosenhance.icons.IconOrder
 import dev.howard.colorosenhance.icons.IconOrderContent
 import dev.howard.colorosenhance.icons.StatusIconCatalog
 import dev.howard.colorosenhance.icons.StatusIconConfig
+import dev.howard.colorosenhance.icons.MobileDisplay
 import dev.howard.colorosenhance.installer.InstallerChoices
 import dev.howard.colorosenhance.navigation.NavigationAppearance
 import dev.howard.colorosenhance.navigation.NavigationLongPress
 import dev.howard.colorosenhance.navigation.NavigationColorDialog
 import dev.howard.colorosenhance.navigation.NavigationFollowModule
-import dev.howard.colorosenhance.settings.NativeNumberInput
 import dev.howard.colorosenhance.ui.WaveBandAxisView
 import dev.lsposed.fluidcloud.MediaWaveBands
-import java.math.BigDecimal
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -93,6 +80,7 @@ object MiuixSettings {
 }
 
 internal sealed interface SettingsModal {
+    data class Carrier(val key: String, val title: String, val revision: Long, val value: String) : SettingsModal
     data class Number(val group: String, val item: SettingsCatalog.Item, val revision: Long, val value: Int) : SettingsModal
     data class HandleColor(val option: NavigationAppearance.ColorOption, val revision: Long, val value: String) : SettingsModal
     data class Bands(val revision: Long, val bands: MediaWaveBands) : SettingsModal
@@ -286,6 +274,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
         when (val current = modal) {
             null -> Unit
             is SettingsModal.Number -> NumberDialog(current, controller, { modal = null }, ::feedback)
+            is SettingsModal.Carrier -> CarrierDialog(current, controller, { modal = null }, ::feedback)
             is SettingsModal.HandleColor -> NavigationColorDialog(current.option, current.value, { modal = null }) {
                 feedback(controller.put(NavigationFollowModule.GROUP, current.option.key(), it, current.revision))
             }
@@ -563,7 +552,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                     key(item.key()) { SettingItem(page.group(), item, state, controller, onModal, onStatus) }
                 }
                 children.forEach { child ->
-                    val summary = if (child.route() == "icons_styles") "图标外观、网络与电池、仅下拉后显示" else null
+                    val summary = if (child.route() == "icons_styles") "图标外观、网络与电池、仅下拉后显示或始终隐藏" else null
                     NavigationRow(child.title(), summary, { open(child.route()) })
                 }
             }
@@ -574,6 +563,22 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                 SettingsChoice("蓝牙显示规则", StatusIconConfig.BLUETOOTH_LABELS.toList(), config.bluetoothMode(),
                     { index -> onStatus(controller.put("icons", "bluetooth_mode", index, state.revision())) },
                     enabled = state.writable() && config.enabled())
+                MobileSignalChoice(state, controller, onStatus)
+            }
+        }
+        if (page.route() == "icons") item("carrier_names") {
+            Card(Modifier.fillMaxWidth()) {
+                val mobile = MobileDisplay.from(state.values())
+                val editable = state.writable() && state.values()["enabled"] == true
+                for ((key, title, value) in listOf(Triple(MobileDisplay.PANEL, "下拉面板运营商名称", mobile.panel()),
+                    Triple(MobileDisplay.LOCK, "锁屏运营商名称", mobile.lock()))) {
+                    NavigationRow(title, value.ifBlank { "跟随系统" }, {
+                        onModal(SettingsModal.Carrier(key, title, state.revision(), value))
+                    }, enabled = editable)
+                }
+                SwitchPreference(mobile.keepPrompts(), {
+                    onStatus(controller.put("icons", MobileDisplay.PROMPTS, it, state.revision()))
+                }, "保留系统提示", summary = "在下拉面板和锁屏上保留飞行模式、无 SIM 卡、仅限紧急呼叫等提示。", enabled = editable)
             }
         }
         if (page.route() == "icons") item("icon_order") {
@@ -767,93 +772,68 @@ internal fun SettingItem(group: String, item: SettingsCatalog.Item, state: Setti
         }
         return
     }
-    val bottom: (@Composable () -> Unit)? = if (item.adjustable()) {
-        { NumericControl(group, item, state, controller, onModal, onStatus) }
-    } else null
     val description = item.summary(state.values())
     val summary = SettingsPresentation.summary(item.key(), description)
     val tip = SettingsPresentation.help(item.key(), description)
-    if (item.valueOnly()) {
-        BasicComponent(title = item.title(), summary = summary, tip = tip, enabled = enabled, bottomAction = bottom,
-            modifier = Modifier.testTag(item.key()))
-    } else {
-        SwitchPreference(item.checked(state.values()),
-            { onStatus(controller.toggle(group, item.key(), it)) }, item.title(), summary = summary, tip = tip,
-            enabled = enabled, bottomAction = bottom, modifier = Modifier.testTag(item.key()))
+    val toggle: (Boolean) -> Unit = { onStatus(controller.toggle(group, item.key(), it)) }
+    if (!item.adjustable()) {
+        SwitchPreference(item.checked(state.values()), toggle, item.title(), summary = summary, tip = tip,
+            enabled = enabled, modifier = Modifier.testTag(item.key()))
+        return
+    }
+    val scale = NumberScale(item)
+    val value = scale.align((state.values()[item.valueKey()] as? Number)?.toInt() ?: scale.default)
+    val editable = enabled && item.valueEnabled(state.values())
+    var revision by remember(item.key()) { mutableLongStateOf(-1L) }
+    NumberSlider(item.title(), scale, value, editable, tag = item.valueKey(),
+        modifier = Modifier.testTag(item.key()), summary = summary, tip = tip,
+        switch = if (item.valueOnly()) null else NumberSwitch(item.checked(state.values()), enabled, toggle),
+        openInput = {
+            val latest = controller.state(group)
+            onModal(SettingsModal.Number(group, item, latest.revision(),
+                (latest.values()[item.valueKey()] as? Number)?.toInt() ?: scale.default))
+        }, startDrag = { revision = state.revision() },
+        finishDrag = { onStatus(controller.number(group, item, it, revision)) }) { target ->
+        val current = controller.state(group)
+        if (current.writable() && ((current.values()[item.valueKey()] as? Number)?.toInt() ?: scale.default) == target) true
+        else {
+            val status = controller.number(group, item, target, current.revision())
+            onStatus(status)
+            status == "ok"
+        }
     }
 }
 
 @Composable
-private fun NumericControl(group: String, item: SettingsCatalog.Item, state: SettingsCoordinator.State,
-                           controller: SettingsUiController, onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit) {
-    val confirmed = alignNumber(item, (state.values()[item.valueKey()] as? Number)?.toInt() ?: item.valueDefault())
-    val editable = state.writable() && SettingsCatalog.controlEnabled(group, item.key(), state.values()) && item.valueEnabled(state.values())
-    var dragging by remember(item.key()) { mutableStateOf(false) }
-    var draft by remember(item.key()) { mutableIntStateOf(confirmed) }
-    var revision by remember(item.key()) { mutableLongStateOf(-1L) }
-    LaunchedEffect(editable, confirmed) { if (!editable) dragging = false; if (!dragging) draft = confirmed }
-    val displayed = if (dragging) draft else confirmed
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    fun semanticCommit(value: Int): Boolean {
-        if (!editable || dragging) return false
-        val current = controller.state(group)
-        val target = alignNumber(item, value)
-        if (current.writable() && ((current.values()[item.valueKey()] as? Number)?.toInt() ?: item.valueDefault()) == target) return true
-        val status = controller.number(group, item, target, current.revision())
-        onStatus(status)
-        return status == "ok"
-    }
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.weight(1f).testTag("value:${item.valueKey()}").semantics {
-            contentDescription = item.title()
-            progressBarRangeInfo = ProgressBarRangeInfo(displayed.toFloat(), item.min().toFloat()..item.max().toFloat(), ((item.max() - item.min()) / item.step() - 1).coerceAtLeast(0))
-            if (!editable) disabled() else setProgress { semanticCommit(it.roundToInt()) }
-        }.onPreviewKeyEvent { event ->
-            val direction = when (event.key) { Key.DirectionRight -> if (rtl) -1 else 1; Key.DirectionLeft -> if (rtl) 1 else -1; else -> 0 }
-            if (event.type != KeyEventType.KeyDown || direction == 0) false
-            else {
-                val current = controller.state(group)
-                semanticCommit(((current.values()[item.valueKey()] as? Number)?.toInt() ?: confirmed) + direction * item.step())
+internal fun MobileSignalChoice(state: SettingsCoordinator.State, controller: SettingsUiController, feedback: (String) -> Unit) {
+    SettingsChoice("多卡信号显示", MobileDisplay.SOURCES, MobileDisplay.from(state.values()).source(),
+        { feedback(controller.put("icons", MobileDisplay.SOURCE, it, state.revision())) },
+        enabled = state.writable() && state.values()["enabled"] == true)
+}
+
+@Composable
+private fun CarrierDialog(dialog: SettingsModal.Carrier, controller: SettingsUiController, dismiss: () -> Unit, feedback: (String) -> Unit) {
+    var input by remember(dialog.key) { mutableStateOf(dialog.value) }
+    WindowDialog(show = true, title = dialog.title, summary = "替换整行运营商名称，最多 64 个字符。留空跟随系统。", onDismissRequest = dismiss) {
+        Column(Modifier.imePadding()) {
+            TextField(value = input, onValueChange = { if (MobileDisplay.valid(dialog.key, it)) input = it },
+                label = "自定义名称", singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton("取消", dismiss, Modifier.weight(1f))
+                TextButton("清空", { input = "" }, Modifier.weight(1f))
+                TextButton("保存", {
+                    feedback(controller.put("icons", dialog.key, input.trim(), dialog.revision))
+                    dismiss()
+                }, Modifier.weight(1f))
             }
-        }) {
-        Slider(value = displayed.toFloat(), onValueChange = { value ->
-            if (editable) {
-                if (!dragging) { revision = controller.state(group).revision(); dragging = true }
-                draft = alignNumber(item, value.roundToInt())
-            }
-        }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
-            enabled = editable, valueRange = item.min().toFloat()..item.max().toFloat(), steps = ((item.max() - item.min()) / item.step() - 1).coerceAtLeast(0),
-            onValueChangeFinished = {
-                if (dragging) { dragging = false; onStatus(controller.number(group, item, draft, revision)) }
-            })
         }
-        SettingsNumberButton(formatNumber(item, displayed), editable, onClick = {
-            val latest = controller.state(group)
-            onModal(SettingsModal.Number(group, item, latest.revision(),
-                (latest.values()[item.valueKey()] as? Number)?.toInt() ?: item.valueDefault()))
-        }, onReset = { semanticCommit(item.valueDefault()) })
     }
 }
 
 @Composable
 private fun NumberDialog(dialog: SettingsModal.Number, controller: SettingsUiController, dismiss: () -> Unit, feedback: (String) -> Unit) {
-    var input by remember { mutableStateOf(formatDecimal(dialog.value, dialog.item.divisor())) }
-    var error by remember { mutableStateOf("") }
-    WindowDialog(show = true, title = dialog.item.title(), summary = "${formatNumber(dialog.item, dialog.item.min())} – ${formatNumber(dialog.item, dialog.item.max())}，步长 ${formatDecimal(dialog.item.step(), dialog.item.divisor())}", onDismissRequest = dismiss) {
-        Column(Modifier.imePadding()) {
-            TextField(value = input, onValueChange = { input = it; error = "" }, label = "数值", singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = if (dialog.item.min() < 0) KeyboardType.Ascii else KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            if (error.isNotBlank()) Text(error, Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xffc24747))
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton("取消", dismiss, Modifier.weight(1f))
-                TextButton("保存", {
-                    val item = dialog.item
-                    val value = NativeNumberInput.parse(input, item.min(), item.max(), item.step(), item.divisor())
-                    if (value == null) error = "请输入范围内且符合步长的数值"
-                    else { feedback(controller.number(dialog.group, item, value, dialog.revision)); dismiss() }
-                }, Modifier.weight(1f))
-            }
-        }
+    NumberInputDialog(dialog.item.title(), NumberScale(dialog.item), dialog.value, dismiss) {
+        feedback(controller.number(dialog.group, dialog.item, it, dialog.revision))
     }
 }
 
@@ -959,9 +939,6 @@ private fun NavigationRow(title: String, summary: String?, action: () -> Unit, i
 @Composable private fun rootPadding() = PaddingValues(SettingsPageGutter, 8.dp, SettingsPageGutter,
     if (LocalFloatingSettingsBar.current) 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 24.dp)
 @Composable private fun Modifier.verticalScrollCompat() = this.then(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
-private fun alignNumber(item: SettingsCatalog.Item, value: Int) = (item.min() + ((value - item.min()) / item.step().toFloat()).roundToInt() * item.step()).coerceIn(item.min(), item.max())
-private fun formatDecimal(value: Int, divisor: Int) = BigDecimal.valueOf(value.toLong()).divide(BigDecimal.valueOf(divisor.toLong())).stripTrailingZeros().toPlainString()
-private fun formatNumber(item: SettingsCatalog.Item, value: Int) = formatDecimal(value, item.divisor()) + if (item.unit().isBlank()) "" else " ${item.unit()}"
 private fun toast(context: Context, message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
 private fun resultMessage(status: String) = when (status) {
     "conflict" -> "配置已在另一页面更改，请重新操作。"

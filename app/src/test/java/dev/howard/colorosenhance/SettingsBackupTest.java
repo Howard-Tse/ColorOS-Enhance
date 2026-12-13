@@ -22,16 +22,42 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void capsuleAvoidanceRoundTripsWithoutIconSettings() {
+        var cloud = new LinkedHashMap<String, Object>();
+        cloud.put("capsule_avoid_mode", 1);
+        cloud.put("capsule_avoid_protect", false);
+        cloud.put("capsule_avoid_follow", false);
+        for (String p : List.of("capsule_avoid_", "capsule_avoid_landscape_")) {
+            cloud.put(p + "sync", false);
+            cloud.put(p + "left", 13);
+            cloud.put(p + "right", 79);
+            cloud.put(p + "vertical", 40);
+        }
+        var encoded = SettingsBackup.encode(Map.of("cloud", cloud), Set.of("cloud"), List.of());
+        var plan = SettingsBackup.decode(encoded);
+        assertTrue(plan.issues().isEmpty());
+        cloud.forEach((key, value) -> assertEquals(key, value, plan.groups().get("cloud").get(key)));
+    }
+    @Test public void carrierNamesSignalChoiceAndMinimumLengthArePortable() {
+        var icons = Map.of("carrier_panel", "面板", "carrier_lock", "锁屏", "signal_source", 4, "carrier_keep_prompts", false);
+        var cloud = Map.of("notification_capsule_min_dp", 130);
+        var encoded = SettingsBackup.encode(Map.of("icons", icons, "cloud", cloud), Set.of("icons", "cloud"), List.of());
+        var restored = SettingsBackup.decode(encoded).groups();
+        icons.forEach((key, value) -> assertEquals(value, restored.get("icons").get(key)));
+        assertEquals(130, restored.get("cloud").get("notification_capsule_min_dp"));
+    }
+
     @Test public void statusIconStylesRoundTripWithTheExistingOrder() {
         var preset = dev.howard.colorosenhance.icons.IconStyles.STOCK.preset(true)
                 .withStyle("wifi",new dev.howard.colorosenhance.icons.IconStyles.Style(true,105,-.5f,1.25f,.25f))
                 .withLettering(new dev.howard.colorosenhance.icons.IconStyles.Lettering(105,650,88,1,95,-1)).withGap(21);
         String key = dev.howard.colorosenhance.icons.IconStyles.KEY;
-        var saved = Map.of(key, preset.encode(), "order_layout", "v1|volume|wifi");
+        var saved = Map.of(key, preset.encode(), "order_layout", "v1|volume|wifi", "wake_contrast", true);
         var encoded = SettingsBackup.encode(Map.of("icons", saved), Set.of("icons"), List.of("wifi"));
         var restored = SettingsBackup.decode(encoded).groups().get("icons");
         assertEquals(preset, dev.howard.colorosenhance.icons.IconStyles.from(restored));
         assertEquals("v1|volume|wifi", restored.get("order_layout"));
+        assertEquals(true, restored.get("wake_contrast"));
     }
     @Test public void googleSearchChoiceIsPortableButScreenConsentIsNot() throws Exception {
         var group = Map.of("ocr_handle_action", 3, "ocr_handle_google_screen", true);
@@ -66,7 +92,7 @@ public class SettingsBackupTest {
         var raw = Map.of("cloud", Map.of("enabled", true, NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND, true),
                 "sim", Map.of("enabled", true, "pin", "fake-placeholder"),
                 "integration", Map.of("show_entry", false, "ready", true),
-                "icons", Map.of("shade_only.custom_slot", true),
+                "icons", Map.of("shade_only.custom_slot", true, "hidden.event.privacy_noise", true, "hidden.network", true),
                 SettingsBackup.UPDATES, Map.of("update_prompts", true, "skipped_releases", Set.of("1")));
         Set<String> scopes = new java.util.HashSet<>(raw.keySet());
         scopes.add(SettingsBackup.NOTIFICATION_APPS);
@@ -78,6 +104,9 @@ public class SettingsBackupTest {
         assertNull(plan.groups().get("cloud").get("notification_popup_seconds"));
         assertEquals(true, plan.groups().get("icons").get("shade_only.custom_slot"));
         assertTrue(plan.groups().get("icons").containsKey("shade_only.bluetooth"));
+        assertTrue(plan.groups().get("icons").containsKey("hidden.bluetooth"));
+        assertEquals(true, plan.groups().get("icons").get("hidden.event.privacy_noise"));
+        assertEquals(true, plan.groups().get("icons").get("hidden.network"));
         assertFalse(file.contains("fake-placeholder"));
         assertFalse(plan.groups().get("sim").containsKey("pin"));
         assertFalse(plan.groups().get("integration").containsKey("ready"));

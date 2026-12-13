@@ -13,20 +13,20 @@ final class SymbolMask {
     private static final int SCALE = 4;
     private static final int MAX_EDGE = 160;
     // Each loaded symbol owns one immutable set of paths. Identical sizes need not imply identical icons.
-    private record Key(Path[] paths, int width16, int height16, int parityX, int parityY, int level, boolean mirror) {}
+    private record Key(Path[] paths, int width16, int height16, int parityX, int parityY, boolean mirror) {}
     private final LruCache<Key, Bitmap> masks = new LruCache<>(128 * 1024) {
         @Override protected int sizeOf(Key key, Bitmap mask) { return mask.getByteCount(); }
     };
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint coverage = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    boolean draw(Canvas canvas, RectF box, int tint, RectF bounds, Path[] paths, int level, boolean mirror) {
+    boolean draw(Canvas canvas, RectF box, int tint, RectF bounds, Path[] paths, boolean mirror) {
         if (box.isEmpty() || box.width() > MAX_EDGE || box.height() > MAX_EDGE) return false;
         // Align the axis to the nearest pixel centre or boundary. A whole-pixel
         // bitmap origin then avoids filtering the mask twice in the resting row.
         int cx = Math.round(2 * box.centerX()), cy = Math.round(2 * box.centerY());
         Key key = new Key(paths, Math.round(16 * box.width()), Math.round(16 * box.height()), cx & 1, cy & 1,
-                level, mirror);
+                mirror);
         Bitmap mask = masks.get(key);
         if (mask == null) {
             mask = rasterize(bounds, key);
@@ -51,11 +51,9 @@ final class SymbolMask {
             c.translate(source.getWidth() * .5f, source.getHeight() * .5f);
             c.scale(SCALE * key.width16 / (16f * bounds.width()), SCALE * key.height16 / (16f * bounds.height()));
             c.translate(-bounds.centerX(), -bounds.centerY());
-            // Merge the layers before applying tint so overlaps fade with the rest of the icon.
-            for (int i = 0; i < key.paths.length; i++) {
-                coverage.setAlpha(i < key.paths.length - key.level ? 64 : 255);
-                c.drawPath(key.paths[i], coverage);
-            }
+            // Store only geometric coverage. Neither signal strength nor doze opacity
+            // is baked into the anti-aliased edges.
+            for (Path path : key.paths) c.drawPath(path, coverage);
             return reduce(source, w, h, key.mirror);
         } finally {
             source.recycle();

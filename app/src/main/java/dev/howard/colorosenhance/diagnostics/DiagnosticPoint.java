@@ -6,7 +6,7 @@ public enum DiagnosticPoint {
     CRASH_LAUNCHER(Scope.LAUNCHER, "crash_safety", "launcher", "系统桌面安全模式"),
     BATTERY(Scope.UI, "battery", "enabled", "电池图标字重、字号与位置"),
     ICONS(Scope.UI, "icons", "enabled", "图标布局、排序与下拉显示"),
-    ICON_SHADE_HANDOFF(Scope.UI, "icons", "order_enabled", "通知中心与控制中心的图标衔接"),
+    ICON_SHADE_HANDOFF(Scope.UI, "icons", "shade_handoff", "下拉面板图标排序与衔接"),
     CONTROL_CENTER(Scope.UI, "control_center", "enabled", "磁贴布局、滑动与回弹"),
     CONTROL_CENTER_BACKGROUND(Scope.UI, "control_center",
             dev.howard.colorosenhance.controlcenter.ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "通知中心与控制中心的背景缩放"),
@@ -52,7 +52,35 @@ public enum DiagnosticPoint {
     SIM(Scope.PHONE, "sim", "enabled", "SIM PIN 运行接口"),
     SETTINGS(Scope.SETTINGS, "integration", "show_entry", "系统设置入口"),
     INSTALLER(Scope.SYSTEM, "installer", "enabled", "安装器选择"),
-    INSTALLER_CONFIRM(Scope.SYSTEM, "installer", "skip_confirmation", "安装器打开确认");
+    INSTALLER_CONFIRM(Scope.SYSTEM, "installer", "skip_confirmation", "安装器打开确认"),
+
+    ICON_STYLE(Scope.UI, "icons", "status_icon_styles", "图标样式与图片绘制"),
+    ICON_RADIO(Scope.UI, "icons", "radio", "信号、Wi-Fi 与网络整合"),
+    ICON_SPEED(Scope.UI, "icons", "speed", "实时网速读数与排版"),
+    ICON_POWER(Scope.UI, "icons", "power", "电池图标与动态电量"),
+    ICON_ACCESSORY(Scope.UI, "icons", "accessory", "蓝牙与耳机样式"),
+    ICON_HOME_ORDER(Scope.UI, "icons", "order_enabled", "普通状态栏图标排序"),
+    ICON_LOCK_ORDER(Scope.UI, "icons", "keyguard_order", "锁屏图标排序"),
+    ICON_WAKE(Scope.UI, "icons", "wake_contrast", "锁屏渐亮进度与补偿"),
+    ICON_PANEL_NAME(Scope.UI, "icons", "carrier_panel", "下拉面板运营商替换"),
+    ICON_LOCK_NAME(Scope.UI, "icons", "carrier_lock", "锁屏运营商替换"),
+    ICON_EVENT(Scope.UI, "icons", "event_source", "人声突显事件识别"),
+    ICON_EVENT_BIND(Scope.UI, "icons", "event_binding", "动态信息图标绑定"),
+    ICON_EVENT_TIP(Scope.UI, "icons", "event_tip", "动态信息提示拦截"),
+    CAPSULE_MARQUEE(Scope.UI, "cloud", "capsule_marquee_enabled", "胶囊滚动与挖孔避让"),
+    CAPSULE_BOUNDS(Scope.UI, "cloud", "notification_capsule_min_dp", "通知胶囊宽度约束"),
+    CAPSULE_AVOIDANCE(Scope.UI, "cloud", dev.lsposed.fluidcloud.CapsuleAvoidance.MODE, "小胶囊图标避让");
+
+    boolean extended() { return ordinal() >= ICON_STYLE.ordinal(); }
+
+    // Initialised only by the injected host. Hot paths only read a volatile after the first hit.
+    volatile State reported;
+    public void observed() { observed(null); }
+    public void observed(String detail) {
+        State current = reported;
+        if (current == State.INSTALLED || current == State.READY || current == State.WAITING || current == State.NATIVE)
+            DiagnosticReporter.observed(this, detail);
+    }
 
     public enum Scope {
         UI("系统界面", "com.android.systemui"), SYSTEM("系统框架", "android"),

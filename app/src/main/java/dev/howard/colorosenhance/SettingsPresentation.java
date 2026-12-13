@@ -30,7 +30,8 @@ public final class SettingsPresentation {
                     "保留默认助理。首次使用需勾选系统框架和系统界面，完整重启手机。"),
             Map.entry("notification_cloud_enabled", "按应用、渠道与通知种类转换。"),
             Map.entry("notification_popup_seconds", "自动展开的卡片停留多久。"),
-            Map.entry("notification_capsule_max_dp", "0 dp 使用系统宽度。"),
+            Map.entry("notification_capsule_min_dp", "0 dp 不设下限。受最大长度和可用空间限制，固定尺寸优先。"),
+            Map.entry("notification_capsule_max_dp", "0 dp 使用系统上限。"),
             Map.entry("realtime_media_wave", "柱子随声音变化，更新模块后需重载系统界面。"),
             Map.entry("wave_interval_ms", "间隔越短，波形更新越快。"),
             Map.entry("wave_attack_ms", "关闭弹簧动效时使用。"),
@@ -84,7 +85,7 @@ public final class SettingsPresentation {
             default -> NAVIGATION_APPEARANCE_TAB;
         };
         if ("cloud_notifications".equals(route))
-            return "notification_capsule_max_dp".equals(item.key()) ? 1 : 0;
+            return "notification_capsule_max_dp".equals(item.key()) || "notification_capsule_min_dp".equals(item.key()) ? 1 : 0;
         if ("cloud_capsule".equals(route)) return switch (item.section()) {
             case "小胶囊文字滚动" -> 1;
             case "小胶囊切换", "点击交互" -> 2;

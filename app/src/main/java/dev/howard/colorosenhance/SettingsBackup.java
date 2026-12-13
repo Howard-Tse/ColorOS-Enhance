@@ -29,6 +29,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import dev.howard.colorosenhance.icons.IconStyleBackup;
+import dev.howard.colorosenhance.icons.IconStyleCatalog;
+import dev.howard.colorosenhance.icons.IconStyles;
 
 /** Portable settings snapshots. Missing keys are untouched; explicit nulls restore defaults. */
 final class SettingsBackup {
@@ -57,7 +60,7 @@ final class SettingsBackup {
         boolean merges() { return this == MERGE_LOCAL || this == MERGE_FILE; }
     }
     record Plan(Map<String, Map<String, Object>> groups, List<Issue> issues,
-                ImportMode navigationMode, ImportMode notificationMode) {}
+                ImportMode navigationMode, ImportMode notificationMode, Set<String> skippedIcons) {}
     record Result(int restored, List<Issue> issues) {}
     record Scope(String key, String title) {}
     static final class BackupException extends IllegalArgumentException {
@@ -67,7 +70,12 @@ final class SettingsBackup {
     static List<Scope> exportScopes() {
         var scopes = new ArrayList<Scope>();
         for (SettingsCatalog.Group group : SettingsCatalog.GROUPS) {
-            scopes.add(new Scope(group.key(), "cloud".equals(group.key()) ? "流体云与通知全局规则" : group.title()));
+            scopes.add(new Scope(group.key(), switch (group.key()) {
+                case "cloud" -> "流体云与通知全局规则";
+                case "battery" -> "电池内显文字与位置";
+                case "icons" -> "状态栏图标（含电池样式、图片与部件）";
+                default -> group.title();
+            }));
             if ("cloud".equals(group.key())) scopes.add(new Scope(NOTIFICATION_APPS, NOTIFICATION_APPS_TITLE));
             if (NAV.equals(group.key())) scopes.add(new Scope(NAVIGATION_INSET_APPS, NAVIGATION_INSET_APPS_TITLE));
         }
@@ -79,6 +87,10 @@ final class SettingsBackup {
     }
 
     static String export(EnhanceApplication app, Set<String> scopes) {
+        return export(app, scopes, new ArrayList<>());
+    }
+
+    static String export(EnhanceApplication app, Set<String> scopes, List<Issue> issues) {
         var snapshot = new LinkedHashMap<String, Map<String, ?>>();
         SettingsCoordinator coordinator = app.settings();
         synchronized (coordinator) {
@@ -99,11 +111,17 @@ final class SettingsBackup {
         }
         if (scopes.contains(UPDATES)) snapshot.put(UPDATES, app.updatePreferences().getAll());
         if (scopes.contains(MANAGEMENT)) snapshot.put(MANAGEMENT, Map.of(LAUNCHER, new LauncherVisibility(app).visible()));
-        return encode(snapshot, scopes, scopes.contains("icons") ? StatusIconCatalog.slots(app) : List.of());
+        return encode(snapshot, scopes, scopes.contains("icons") ? StatusIconCatalog.slots(app) : List.of(), issues);
     }
 
     static String encode(Map<String, ? extends Map<String, ?>> snapshot, Set<String> scopes, List<String> iconSlots) {
+        return encode(snapshot, scopes, iconSlots, new ArrayList<>());
+    }
+
+    static String encode(Map<String, ? extends Map<String, ?>> snapshot, Set<String> scopes, List<String> iconSlots,
+                         List<Issue> issues) {
         try {
+            var skippedIcons = new LinkedHashSet<String>();
             var settings = new JSONObject();
             for (String group : KEYS.keySet()) {
                 boolean included = scopes.contains(group);
@@ -115,7 +133,14 @@ final class SettingsBackup {
                 if (included) {
                     var keys = new LinkedHashSet<>(KEYS.get(group));
                     if (StatusIconConfig.GROUP.equals(group)) {
-                        for (String slot : iconSlots) if (StatusIconConfig.validSlot(slot)) keys.add(StatusIconConfig.PREFIX + slot);
+                        var slots = new LinkedHashSet<>(iconSlots);
+                        slots.addAll(IconStyleCatalog.slots(iconSlots));
+                        slots.addAll(dev.howard.colorosenhance.icons.DynamicStatusEvents.keys());
+                        slots.add("network");
+                        for (String slot : slots) if (StatusIconConfig.validSlot(slot)) {
+                            keys.add(StatusIconConfig.PREFIX + slot);
+                            keys.add(StatusIconConfig.HIDDEN + slot);
+                        }
                         stored.keySet().stream().filter(key -> knownKey(group, key)).sorted().forEach(keys::add);
                     }
                     for (String key : keys) {
@@ -123,21 +148,35 @@ final class SettingsBackup {
                         if (NAV.equals(group) && NavigationInsetRules.KEY.equals(key)) continue;
                         Object value = stored.get(key);
                         if (value == null) values.put(key, JSONObject.NULL);
+                        else if (IconStyles.KEY.equals(key) && value instanceof String text) {
+                            try { values.put(key, IconStyleBackup.checked(text, skippedIcons)); }
+                            catch (IllegalArgumentException invalid) { issues.add(new Issue("状态栏图标", "样式格式异常，未导出样式")); }
+                        }
                         else if (validValue(group, key, value)) values.put(key, normalize(group, key, value));
+                        else issues.add(new Issue(group + " / " + key, "值无效，未导出"));
                     }
                 }
-                if (cloud) exportRules(stored, included, appRules, values);
+                if (cloud) {
+                    exportRules(stored, included, appRules, values);
+                    if (!values.has(NotificationCloudRules.KEY)) issues.add(new Issue("通知转流体云", "规则无效，未导出"));
+                }
                 if (NAV.equals(group) && scopes.contains(NAVIGATION_INSET_APPS)) {
                     Object configured = stored.get(NavigationInsetRules.KEY);
                     if (configured == null) values.put(NavigationInsetRules.KEY, JSONObject.NULL);
                     else if (validValue(group, NavigationInsetRules.KEY, configured))
                         values.put(NavigationInsetRules.KEY, configured);
+                    else issues.add(new Issue(NAVIGATION_INSET_APPS_TITLE, "规则无效，未导出"));
                 }
                 settings.put(group, values);
             }
-            String encoded = new JSONObject().put("format", FORMAT).put("schema", 1)
+            var document = new JSONObject().put("format", FORMAT).put("schema", 1)
                     .put("versionName", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
-                    .put("settings", settings).toString(2);
+                    .put("settings", settings);
+            if (!skippedIcons.isEmpty()) {
+                document.put("skippedIcons", new JSONArray(skippedIcons));
+                for (String part : skippedIcons) issues.add(new Issue("状态栏图标 / " + part, "无效或重复，未导出"));
+            }
+            String encoded = document.toString(2);
             if (encoded.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) throw invalid("配置文件过大。");
             return encoded;
         } catch (JSONException failure) { throw invalid("无法生成配置文件。"); }
@@ -189,6 +228,7 @@ final class SettingsBackup {
             // App version is informational. A newer envelope with the same settings map is still readable.
             var issues = new ArrayList<Issue>();
             var groups = new LinkedHashMap<String, Map<String, Object>>();
+            var skippedIcons = new LinkedHashSet<String>();
             for (var names = settings.keys(); names.hasNext();) {
                 String group = names.next();
                 if (!KEYS.containsKey(group)) {
@@ -205,6 +245,21 @@ final class SettingsBackup {
                     String key = entries.next();
                     Object value = fields.get(key);
                     String destination = group;
+                    if ("icons".equals(group) && scopes.contains(group) && IconStyles.KEY.equals(key)
+                            && value instanceof String raw) {
+                        try {
+                            value = IconStyleBackup.checked(raw, skippedIcons);
+                            JSONArray skipped = root.optJSONArray("skippedIcons");
+                            if (skipped != null && skipped.length() > 518) throw new IllegalArgumentException();
+                            if (skipped != null) for (int i = 0; i < skipped.length(); i++)
+                                skippedIcons.add(IconStyleBackup.safeKey(skipped.optString(i)));
+                            for (String part : skippedIcons)
+                                issues.add(new Issue("状态栏图标 / " + part, "未导入，保留本机设置"));
+                        } catch (IllegalArgumentException invalid) {
+                            issues.add(new Issue("状态栏图标", "样式格式异常，已保留本机样式"));
+                            continue;
+                        }
+                    }
                     if (ControlCenterConfig.GROUP.equals(group) && MOVED_HANDLE.equals(key)) {
                         if (contains(settings, NAV, MOVED_HANDLE)) continue;
                         destination = NAV;
@@ -218,7 +273,8 @@ final class SettingsBackup {
                 }
             }
             groups.replaceAll((key, value) -> Collections.unmodifiableMap(value));
-            return new Plan(Collections.unmodifiableMap(groups), List.copyOf(issues), navigationMode, notificationMode);
+            return new Plan(Collections.unmodifiableMap(groups), List.copyOf(issues), navigationMode, notificationMode,
+                    Set.copyOf(skippedIcons));
         } catch (JSONException | StackOverflowError malformed) { throw invalid("配置文件格式无效。"); }
     }
 
@@ -310,6 +366,13 @@ final class SettingsBackup {
                     }
                     reconcile(group, state.values(), changes, issues,
                             NAV.equals(group) ? plan.navigationMode() : plan.notificationMode());
+                    if ("icons".equals(group) && !plan.skippedIcons().isEmpty() && changes.get(IconStyles.KEY) instanceof String raw) {
+                        try { changes.put(IconStyles.KEY, IconStyleBackup.restore(raw, state.values(), plan.skippedIcons())); }
+                        catch (IllegalArgumentException invalid) {
+                            changes.remove(IconStyles.KEY);
+                            issues.add(new Issue("状态栏图标", "合并后超出限制，已保留本机样式"));
+                        }
+                    }
                     int accepted = changes.size();
                     if (changes.isEmpty()) continue;
                     if ("installer".equals(group)) restoreExplicitDefault(changes, InstallerPreferences.TARGET_KEY, "");
@@ -496,8 +559,7 @@ final class SettingsBackup {
 
     private static boolean knownKey(String group, String key) {
         return KEYS.getOrDefault(group, Set.of()).contains(key)
-                || StatusIconConfig.GROUP.equals(group) && key.startsWith(StatusIconConfig.PREFIX)
-                && StatusIconConfig.validSlot(key.substring(StatusIconConfig.PREFIX.length()));
+                || StatusIconConfig.GROUP.equals(group) && StatusIconConfig.displayKey(key);
     }
 
     private static boolean validValue(String group, String key, Object value) {
@@ -550,9 +612,13 @@ final class SettingsBackup {
                 if (item.adjustable()) keys.add(item.valueKey());
             }
             switch (group.key()) {
-                case StatusIconConfig.GROUP -> keys.addAll(List.of("bluetooth_mode", "force_hd_home", "keyguard_follow",
+                case StatusIconConfig.GROUP -> {
+                    keys.addAll(dev.howard.colorosenhance.icons.MobileDisplay.KEYS);
+                    keys.addAll(List.of("bluetooth_mode", "force_hd_home", "keyguard_follow",
                         "order_enabled", IconOrder.KEY, dev.howard.colorosenhance.icons.IconStyles.KEY,
-                        StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT));
+                        StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT, StatusIconConfig.KEYGUARD_ORDER,
+                        StatusIconConfig.SHADE_ANIMATION, StatusIconConfig.WAKE_CONTRAST));
+                }
                 case "cloud" -> {
                     keys.add(NotificationCloudRules.KEY);
                     for (int count = MediaWaveBands.MIN_COLUMNS; count <= MediaWaveBands.MAX_COLUMNS; count++)

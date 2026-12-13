@@ -141,10 +141,10 @@ final class ShadeIconOrder {
         return 1;
     }
 
-    float carrierOpacity(View label) {
+    IconDrawPlan.Transform carrierTransform(View label) {
         for (Row row : rows.values())
-            if (row.carrier.get() == label) return row.carrierOpacity;
-        return 1;
+            if (row.carrier.get() == label) return row.carrierTransform;
+        return IconDrawPlan.Transform.NONE;
     }
 
     void refresh() {
@@ -201,11 +201,11 @@ final class ShadeIconOrder {
         final WeakReference<View> right, carrier, mirror, notificationMirror;
         final int notificationInset;
         float notificationOpacity = 1;
-        float carrierOpacity = 1;
+        IconDrawPlan.Transform carrierTransform = IconDrawPlan.Transform.NONE;
 
-        private void carrierOpacity(float value) {
-            if (carrierOpacity == value) return;
-            carrierOpacity = value;
+        private void moveCarrier(float dx, float alpha) {
+            if (carrierTransform.dx() == dx && carrierTransform.alpha() == alpha) return;
+            carrierTransform = dx == 0 && alpha == 1 ? IconDrawPlan.Transform.NONE : new IconDrawPlan.Transform(dx, alpha);
             View label = carrier.get();
             if (label != null) invalidateParent(label);
         }
@@ -230,6 +230,10 @@ final class ShadeIconOrder {
         int seenRevision = -1;
         float previousFraction = Float.NaN, previousRightX, previousCarrierX, previousScale;
         boolean previousKeyguard, previousSwitching, carrierScrolled, closeFollowsCarrier;
+        boolean landscape;
+        int lastRotation = -1, lastWidth = -1;
+        private WeakReference<TextView> cachedCarrier = new WeakReference<>(null);
+        private final List<WeakReference<ViewGroup>> panelGroups = new ArrayList<>();
         Boolean lastNotificationMotion;
         boolean laidOut;
         private IconOrder rowOrder;
@@ -252,7 +256,18 @@ final class ShadeIconOrder {
             }
             return value;
         }
-        final ViewTreeObserver.OnGlobalLayoutListener layout = () -> laidOut = true;
+        final ViewTreeObserver.OnGlobalLayoutListener layout = () -> {
+            laidOut = true;
+            cachedCarrier.clear();
+        };
+        private TextView carrierLabel(View label, View host) {
+            TextView text = cachedCarrier.get();
+            if (text == null || !text.isShown() || text.getLayout() == null || text.getText().length() == 0) {
+                text = carrierText(label,host);
+                if (text != null) cachedCarrier = new WeakReference<>(text);
+            }
+            return text;
+        }
         final Map<View, Float> offsets = new WeakHashMap<>(), mirrorOffsets = new WeakHashMap<>();
         private WeakReference<ViewTreeObserver> observer = new WeakReference<>(null);
         float controlsFraction = 1;
@@ -328,10 +343,22 @@ final class ShadeIconOrder {
             View anchor = commonAncestor(rightView, label);
             View common = anchor == null ? null : commonAncestor(anchor, fake);
             if (!(common instanceof ViewGroup host) || host.getWidth() <= 0) { reset(); return true; }
+            boolean wide = host.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            int rotation = host.getDisplay() == null ? 0 : host.getDisplay().getRotation();
+            if (lastWidth != host.getWidth() || lastRotation != rotation || wide != landscape) {
+                if (lastWidth >= 0) reset();
+                lastWidth = host.getWidth();
+                lastRotation = rotation;
+                landscape = wide;
+                rowCells = null;
+                cachedCarrier.clear();
+                closeFollowsCarrier = false;
+            }
             if (controls && fraction == 1) {
                 // Closing can reset the scroll before the carrier has a chance
                 // to draw again. Use the viewport from the fully open panel.
-                TextView text = carrierScrolled ? carrierText(label, host) : null;
+                TextView text = carrierScrolled ? carrierLabel(label, host) : null;
                 closeFollowsCarrier = text != null && !hasVisibleBounds(text, carrierClip);
             }
             // An offscreen row fades with the carrier. Only a visible, scrolled
@@ -341,10 +368,20 @@ final class ShadeIconOrder {
             // A fast close can report zero while the system mirror is still
             // travelling. Let it reach the status bar before handing X back.
             View previousSource = lastSource.get();
+            float wideProgress = fraction;
+            if (landscape && fraction < 1 && !keyguard && !switching) {
+                // ColorOS translates the wrapper of SystemIconFakeFrame. Older
+                // layouts may put the frame itself directly in the header.
+                View wrapper = parent(fake);
+                float mirrorSlide = wrapper == null || wrapper == host
+                        ? fake.getTranslationX() : wrapper.getTranslationX();
+                wideProgress = ShadeMotion.wideTravel(fraction, mirrorSlide, rightView.getTranslationX());
+            }
             boolean settling = fraction == 0 && !keyguard && !switching && rightShown
                     && !closeFollowsCarrier && previousSource != null && previousSource.isAttachedToWindow()
                     && effectiveAlpha(fake) > 0
-                    && relativeTop(fake, host) + overlay.returnY > relativeTop(previousSource, host) + 1;
+                    && (landscape ? wideProgress > 0
+                            : relativeTop(fake, host) + overlay.returnY > relativeTop(previousSource, host) + 1);
             if (!switching && !settling && (fraction == 0 || !rightShown && (handoff || effectiveAlpha(fake) > 0))) {
                 if (!keyguard && !closeFollowsCarrier) {
                     try { finishAtHome(rightView, fake, host); }
@@ -369,9 +406,10 @@ final class ShadeIconOrder {
             previousRightX = rightX;
             previousCarrierX = carrierX;
             previousScale = scale;
+            if (laidOut || seenRevision != iconRevision) panelGroups.clear();
             laidOut = false;
             seenRevision = iconRevision;
-            try { place(rightView, label, fake, host, carrierX, fraction, keyguard, switching); }
+            try { place(rightView, label, fake, host, carrierX, fraction, wideProgress, keyguard, switching); }
             catch (ReflectiveOperationException | RuntimeException unavailable) { reset(); failure.accept(unavailable); }
             return true;
         }
@@ -388,10 +426,14 @@ final class ShadeIconOrder {
         }
 
         private void place(View rightView, View label, View fake, ViewGroup host, float carrierX, float fraction,
-                           boolean keyguard, boolean switching) throws ReflectiveOperationException {
+                           float wideProgress, boolean keyguard, boolean switching) throws ReflectiveOperationException {
 
             List<Member> members = new ArrayList<>();
-            collectPanel(rightView, members);
+            if (panelGroups.isEmpty()) findGroups(rightView, panelGroups);
+            for (var ref : panelGroups) {
+                ViewGroup group = ref.get();
+                if (group != null && group.isShown()) collectPanel(group, members);
+            }
             if (fraction == 1) {
                 tracked.clear();
                 for (Member member : members) tracked.add(new WeakReference<>(member.view));
@@ -412,11 +454,20 @@ final class ShadeIconOrder {
                             + (group.getWidth() - group.getPaddingRight()) * scaleX(group));
             }
             float gap = host.getResources().getDisplayMetrics().density * 4;
-            TextView text = label.isShown() ? carrierText(label, host) : null;
+            TextView text = label.isShown() ? carrierLabel(label, host) : null;
             float carrierEnd = text == null ? Float.NaN : layoutX(text, host) + textRight(text);
             boolean hasCarrier = Float.isFinite(carrierEnd);
             float start = hasCarrier ? hostX + carrierEnd * hostScale + gap
                     : hostX + Math.max(0, host.getWidth() * hostScale - (end - hostX));
+            if (landscape) {
+                var insets = host.getRootWindowInsets();
+                if (insets != null && insets.getDisplayCutout() != null) {
+                    var cutout = insets.getDisplayCutout();
+                    float windowX = screenX(host.getRootView());
+                    start = Math.max(start, windowX + cutout.getSafeInsetLeft());
+                    end = Math.min(end, windowX + host.getRootView().getWidth() - cutout.getSafeInsetRight());
+                }
+            }
             float carrierShift = (carrierX - layoutX(label, host)) * hostScale;
             IconOrder saved = config.get().homeOrder();
             if (members.stream().anyMatch(member -> "volume".equals(member.slot))
@@ -424,12 +475,14 @@ final class ShadeIconOrder {
             var cells = new ArrayList<IconOrderPlan.Cell>(members.size());
             for (int i = 0; i < members.size(); i++) {
                 Member member = members.get(i);
-                cells.add(new IconOrderPlan.Cell(i, member.slot, member.width, false));
+                cells.add(new IconOrderPlan.Cell(i, member.slot, member.width,
+                        landscape && !saved.onLeft(member.slot) && config.get().shade(member.view,member.slot)));
             }
             // The handoff moves both rows every frame, but the target layout
             // usually stays fixed. Cache only dimensions and IDs, never Views.
             if (saved != rowOrder || start != rowStart || end != rowEnd || gap != rowGap || !cells.equals(rowCells)) {
-                rowPositions = positions(saved, cells, start, end, gap);
+                rowPositions = landscape ? landscapePositions(saved, cells, start, end, gap,
+                        hostX + host.getWidth() * hostScale * .5f) : positions(saved, cells, start, end, gap);
                 rowOrder = saved;
                 rowCells = cells;
                 rowStart = start;
@@ -468,6 +521,7 @@ final class ShadeIconOrder {
             }
             float motion = Float.NaN;
             float labelOpacity = 1;
+            float carrierDx = 0;
             boolean crossing = false;
             if (blend == 0) overlay.handedBack.clear();
             List<OverlayIcon> overlayIcons = new ArrayList<>();
@@ -489,41 +543,55 @@ final class ShadeIconOrder {
             float nativeRightSlide = rightView == host || rightParent == null ? 0
                     : rightView.getTranslationX() * scaleX(rightParent);
             // Keep the ordinary native clipping if the row cannot be safely matched.
-            if (!carrierDriven && positions.size() != members.size()) { reset(); return; }
+            if (!carrierDriven && positions.size() != members.size() && (!landscape || positions.isEmpty())) {
+                reset(); return;
+            }
             for (int i = 0; i < members.size(); i++) {
                 Member member = members.get(i);
                 View from = matchedSources.get(i);
                 View parent = member.view.getParent() instanceof View view ? view : null;
                 if (parent == null) continue;
-                if (carrierDriven && saved.onLeft(member.slot)) {
+                var position = positions.get(i);
+                if (carrierDriven && saved.onLeft(member.slot) && (position == null || position.onLeft())) {
                     suppressReal.put(member.view, true);
                     if (from != null) coveredMirrors.add(from);
-                    var position = switchingLeft.get(i);
-                    if (position != null) {
-                        float destination = position.left() + (home.styled(member.view) ? 0 : member.view.getPaddingLeft() * carrierScale);
+                    var anchored = switchingLeft.get(i);
+                    if (anchored != null) {
+                        float destination = anchored.left() + (home.styled(member.view) ? 0 : member.view.getPaddingLeft() * carrierScale);
                         real.put(member.view, (destination - screenX(member.view)) / scaleX(parent));
                         overlayIcons.add(new OverlayIcon(member.view, null, null, null, carrierText,
                                 (destination - hostX) / hostScale, false, 0, true, true));
                     }
                     continue;
                 }
-                var position = positions.get(i);
-                if (position == null) continue;
+                if (position == null) {
+                    if (landscape && saved.onLeft(member.slot)) {
+                        suppressReal.put(member.view,true);
+                        if (from != null) coveredMirrors.add(from);
+                    }
+                    continue;
+                }
                 boolean followsCarrier = position.onLeft() && hasCarrier;
                 float target = position.left() + member.leading;
                 float nativeX = screenX(member.view);
                 float parentX = relativeLeft(parent, host);
                 float groupShift = (parentX - layoutX(parent, host)) * hostScale;
                 float shift = followsCarrier ? carrierShift : groupShift;
-                boolean controlRight = controls && !keyguard && !position.onLeft();
-                // ColorOS already translates the right row from the status bar.
-                // Remove that slide from the endpoint before interpolating our
-                // ordered mirror. A panel switch starts at the panel's own anchor.
-                float panelX = target + shift - (controlRight ? nativeRightSlide : 0);
-                boolean panelAnchor = controlRight && switching;
+                boolean movingRight = !keyguard && !position.onLeft();
+                // Both wide headers already move the battery and the entire right
+                // row together. Sort within that row and keep the HOME display list
+                // intact: a panel overlay can disappear a frame before HOME redraws.
+                if (landscape && !position.onLeft() && (from == null || !home.onLeft(from))) {
+                    float rowX = target + groupShift + position.compactDx() * (1 - fraction);
+                    real.put(member.view, (rowX - nativeX) / scaleX(parent));
+                    continue;
+                }
+                float panelX = target + shift - (movingRight ? nativeRightSlide : 0);
+                boolean panelAnchor = movingRight && switching;
                 float destination;
                 boolean borrowed = false;
-                boolean fadeInPlace = position.onLeft() && (keyguard || from == null
+                boolean shadeOnly = config.get().shade(member.view,member.slot);
+                boolean fadeInPlace = position.onLeft() && (keyguard || from == null || shadeOnly
                         || home.overflowedOnLeft(from) || Float.valueOf(0f).equals(home.alpha(from)));
                 Float homeOffset = fadeInPlace || from == null ? null : home.offset(from, 0);
                 if (fadeInPlace) {
@@ -538,7 +606,8 @@ final class ShadeIconOrder {
                         // Match the rendered row even if the OEM progress callback
                         // has already run ahead of the closing spring.
                         if (!Float.isFinite(motion)) {
-                            motion = overlay.motion(host, from, original, fake, member.view, fraction);
+                            motion = landscape ? wideProgress
+                                    : overlay.motion(host, from, original, fake, member.view, fraction);
                             overlay.progress = motion;
                         }
                         float x0 = (departure - hostX) / hostScale;
@@ -550,11 +619,17 @@ final class ShadeIconOrder {
                         float x1 = textBounds.isEmpty() ? (panelX - hostX) / hostScale
                                 : textBounds.right + (gap + target - start) / hostScale;
                         crossing |= overlay.followsNotifications;
-                        float pathX = interpolate(x0, x1, ShadeMotion.horizontal(motion));
-                        // Don't snap to the end the instant the title gets a nonzero
-                        // alpha. Reveal it in the space the first moving icon frees.
-                        if (hasCarrier) labelOpacity = Math.min(labelOpacity,
-                                ShadeMotion.carrier((x1 - pathX) * hostScale, gap));
+                        float pathX = interpolate(x0, x1, landscape
+                                ? ShadeMotion.wideHorizontal(motion) : ShadeMotion.horizontal(motion));
+                        if (landscape && !textBounds.isEmpty()) {
+                            // Keep the native title fade. Slide its trailing edge
+                            // with the glyph instead of pinning the glyph until
+                            // the last nonzero alpha frame.
+                            float drawnX = interpolate(pathX, (departure - hostX) / hostScale, homeBlend(motion));
+                            carrierDx = Math.min(carrierDx, drawnX - x1);
+                        } else if (!landscape && hasCarrier) {
+                            labelOpacity = Math.min(labelOpacity, ShadeMotion.carrier((x1 - pathX) * hostScale, gap));
+                        }
                         destination = hostX + pathX * hostScale;
                     } else destination = panelAnchor ? panelX : interpolate(departure, panelX, fraction);
                     float nativeMirrorX = mirrorX + (fromX - originalX) / sourceScale * fakeScale;
@@ -573,11 +648,12 @@ final class ShadeIconOrder {
                 // A HOME-only icon leaves different spacing in the two native rows.
                 // Keep shared right icons on one path until the HOME mirror fades out.
                 boolean sharedRightHandoff = borrowed && !position.onLeft() && !home.onLeft(from)
-                        && hasHomeOnlyRightIcon && visibleAlpha(fake, host) > 0;
+                        && (hasHomeOnlyRightIcon || shadeOnly && !switching)
+                        && visibleAlpha(fake, host) > 0;
                 boolean drawOverlay = sharedRightHandoff || position.onLeft() || borrowed && home.onLeft(from)
                         || outsideIconGroup(destination, member.view.getWidth() * scaleX(member.view),
                                 clipLeft, parent.getWidth() * parentScale);
-                if (controlRight && "wifi".equals(member.slot) && Log.isLoggable("COSIconDraw", Log.DEBUG)) {
+                if (movingRight && "wifi".equals(member.slot) && Log.isLoggable("COSIconDraw", Log.DEBUG)) {
                     Log.d("COSIconDraw", "QS wifi p=" + fraction + " overlay=" + drawOverlay
                             + " rightX=" + screenX(parent) + " x=" + destination + " y=" + relativeTop(member.view, host)
                             + " fakeY=" + relativeTop(fake, host) + " realAlpha=" + visibleAlpha(member.view, host)
@@ -599,8 +675,11 @@ final class ShadeIconOrder {
                             followsCarrier && (fadeInPlace || fraction == 1), false));
                 }
             }
-            notificationOpacity(crossing ? ShadeMotion.notifications(motion) : 1);
-            carrierOpacity(labelOpacity);
+            notificationOpacity(!crossing ? 1 : landscape
+                    ? ShadeMotion.wideNotifications(motion) : ShadeMotion.notifications(motion));
+            View carrierParent = parent(label);
+            moveCarrier(carrierDx == 0 || carrierParent == null ? 0 : carrierDx * hostScale / scaleX(carrierParent),
+                    labelOpacity);
             // A status-only glyph has no destination in the carrier row.
             if (original != null) for (View from : originals.values()) {
                 if (!home.onLeft(from) && !home.overflowedOnLeft(from)) continue;
@@ -626,6 +705,9 @@ final class ShadeIconOrder {
                 mirrorOffsets.clear(); mirrorOffsets.putAll(copy);
                 fake.invalidate();
             }
+            // A right-only order is applied even when no left notification mirror is needed.
+            if (fraction > 0 && !saved.equals(IconOrder.EMPTY) && (!real.isEmpty() || !overlayIcons.isEmpty()))
+                DiagnosticPoint.ICON_SHADE_HANDOFF.observed();
         }
 
         private Map<Integer, IconOrderPlan.Position> switchingLeftPositions(IconOrder order, List<Member> members,
@@ -660,7 +742,7 @@ final class ShadeIconOrder {
             replaceTransfers(java.util.Set.of());
             previousFraction = 0;
             notificationOpacity(1);
-            carrierOpacity(1);
+            moveCarrier(0, 1);
             Map<Key, View> originals = new HashMap<>();
             collectHome(original, originals, new HashMap<>());
             List<OverlayIcon> tail = new ArrayList<>();
@@ -759,7 +841,7 @@ final class ShadeIconOrder {
 
         private void clearPlacement() {
             notificationOpacity(1);
-            carrierOpacity(1);
+            moveCarrier(0, 1);
             for (View child : offsets.keySet()) {
                 realOffsets.remove(child);
                 invalidateParent(child);
@@ -774,6 +856,8 @@ final class ShadeIconOrder {
 
         void reset() {
             tracked.clear();
+            panelGroups.clear();
+            cachedCarrier.clear();
             previousFraction = Float.NaN;
             previousSwitching = false;
             lastSource.clear();
@@ -1017,6 +1101,9 @@ final class ShadeIconOrder {
             int saved = canvas.save();
             try {
                 canvas.concat(transform);
+                Icon icon = icons.get(view);
+                if (icon != null && config.get().reveals(view,icon.slot))
+                    IconDrawPlan.revealFromRight(canvas, 0, 0, view.getWidth(), view.getHeight(), overlayAlpha.apply(view));
                 if (alpha < 1) canvas.saveLayerAlpha(0, 0, view.getWidth(), view.getHeight(), Math.round(alpha * 255));
                 view.draw(canvas);
             } finally { canvas.restoreToCount(saved); }
@@ -1063,13 +1150,19 @@ final class ShadeIconOrder {
         return screenX(view) + (offset == null || owner == null ? 0 : home.shadeDepartureOffset(view, offset) * scaleX(owner));
     }
 
+    private void findGroups(View view, List<WeakReference<ViewGroup>> result) {
+        if (!(view instanceof ViewGroup group)) return;
+        if (groups.containsKey(group)) result.add(new WeakReference<>(group));
+        else for (int i=0;i<group.getChildCount();i++) findGroups(group.getChildAt(i),result);
+    }
+
     private void collectPanel(View view, List<Member> result) throws ReflectiveOperationException {
         if (!view.isShown() || view.getWidth() <= 0) return;
         String slot = null;
         float leading = 0, width = view.getWidth();
         if (view.getParent() instanceof ViewGroup parent && groups.containsKey(parent)) {
             Icon icon = icons.get(view);
-            if (icon == null || !groups.get(parent).allows(icon.slot)
+            if (icon == null || config.get().hidden(view,icon.slot,"QS") || !groups.get(parent).allows(icon.slot)
                     || !Boolean.TRUE.equals(icon.visible.invoke(view)) || Boolean.TRUE.equals(icon.blocked.invoke(view))
                     || icon.state != null && Integer.valueOf(2).equals(icon.state.invoke(view))) return;
             slot = icon.slot;
@@ -1111,6 +1204,25 @@ final class ShadeIconOrder {
         float spacing = leftWidth == 0 ? 0 : Math.max(0, Math.min(gap, end - start - totalWidth));
         return IconOrderPlan.create(order, cells,
                 new IconOrderPlan.Bounds(start, split, Math.min(end, split + spacing), end));
+    }
+
+    static Map<Integer, IconOrderPlan.Position> landscapePositions(IconOrder saved, List<IconOrderPlan.Cell> cells,
+            float start, float end, float gap, float middle) {
+        float leftWidth=0, rightWidth=0;
+        for (var cell : cells) {
+            if (saved.onLeft(cell.slot())) leftWidth+=cell.width();
+            else rightWidth+=cell.width();
+        }
+        if (leftWidth == 0 || start+leftWidth <= middle && start+leftWidth+rightWidth <= end)
+            return positions(saved,cells,start,end,gap);
+        // A long carrier can consume the start half of the header. Keep the end
+        // group anchored, packing complete left slots immediately before it.
+        if (start+rightWidth > end) return Map.of();
+        IconOrder order = saved.withAvailable(cells.stream().map(IconOrderPlan.Cell::slot).toList());
+        Map<Integer,IconOrderPlan.Position> result = new HashMap<>();
+        IconOrderPlan.place(order.right(),cells,start,end,false,result);
+        IconOrderPlan.place(order.left(),cells,start,end-rightWidth,false,result);
+        return result;
     }
 
     static float interpolate(float from, float to, float fraction) { return from + (to - from) * bounded(fraction); }
@@ -1171,7 +1283,7 @@ final class ShadeIconOrder {
         return rightmost;
     }
 
-    private static float textRight(TextView text) {
+    static float textRight(TextView text) {
         float right = 0;
         for (int i = 0; i < text.getLayout().getLineCount(); i++) right = Math.max(right, text.getLayout().getLineRight(i));
         return Math.min(text.getWidth(), text.getCompoundPaddingLeft() + right - text.getScrollX());

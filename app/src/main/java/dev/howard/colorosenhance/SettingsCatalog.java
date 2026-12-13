@@ -14,6 +14,7 @@ import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
 import dev.lsposed.fluidcloud.CapsulePosition;
+import dev.lsposed.fluidcloud.CapsuleAvoidance;
 import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.PersistentCapsuleOptions;
 import dev.lsposed.fluidcloud.CloudConfig;
@@ -62,6 +63,7 @@ public final class SettingsCatalog {
         public boolean adjustable() { return valueKey != null; }
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
         public List<String> options() {
+            if (CapsuleAvoidance.MODE.equals(key)) return CapsuleAvoidance.LABELS;
             if (NavigationLongPress.ACTION.equals(key)) return NavigationLongPress.LABELS;
             if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
             if (CapsuleMarqueeOptions.MODE.equals(key)) return CapsuleMarqueeOptions.Mode.LABELS;
@@ -81,6 +83,7 @@ public final class SettingsCatalog {
             return values.get(key) instanceof Boolean enabled ? enabled : defaultFlag;
         }
         public boolean visible(Map<String, ?> values) {
+            if (key.startsWith(CapsuleAvoidance.PREFIX)) return CapsuleAvoidance.visible(key, values);
             if (NavigationLongPress.GOOGLE_SCREEN.equals(key))
                 return NavigationLongPress.action(values) == NavigationLongPress.GOOGLE_SEARCH;
             if (key.startsWith("landscape_") && !key.equals("landscape_follow_portrait")
@@ -160,8 +163,11 @@ public final class SettingsCatalog {
         items.add(new Item("通知转流体云", NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND, "横屏时自动展开",
                 "默认横屏只显示胶囊。开启后，横屏也按通知种类、应用和渠道的规则自动展开。", false,
                 null, 0, 0, 0, 1, 1, "", new Visibility(NotificationCloudRules.ENABLED, true), null));
+        items.add(new Item("通知转流体云", "notification_capsule_min_dp", "通知胶囊最小长度",
+                "0 dp 不设下限。受最大长度和可用空间限制，固定尺寸优先。", false,
+                "notification_capsule_min_dp", 120, 0, 240, 1, 1, "dp", new Visibility(NotificationCloudRules.ENABLED, true), null));
         items.add(new Item("通知转流体云", "notification_capsule_max_dp", "通知胶囊最大长度",
-                "0 dp 使用系统长度。开启固定尺寸后，通知胶囊也使用设定的固定长度。", false,
+                "0 dp 使用系统上限。开启固定尺寸后，通知胶囊也使用设定的固定长度。", false,
                 "notification_capsule_max_dp", 0, 0, 240, 1, 1, "dp", new Visibility(NotificationCloudRules.ENABLED, true), null));
         items.add(flag("媒体","keep_paused_music","保持媒体流体云",
                 "有效媒体会话未播放或暂停时也保持显示；会话结束或应用退出后恢复系统处理。"));
@@ -267,6 +273,15 @@ public final class SettingsCatalog {
                 "开启后，来源应用在前台时仍可显示自己的胶囊。关闭时保持 ColorOS 原厂行为。"));
         addCapsulePosition(items, "竖屏", "capsule_");
         addCapsulePosition(items, "横屏", "capsule_landscape_");
+        String avoidance = "小胶囊图标避让";
+        items.add(value(avoidance, CapsuleAvoidance.MODE, "避让方式",
+                "智能避让按移动后的胶囊位置给两侧图标留空。选择不避让时，图标可能与胶囊重叠。",
+                CapsuleAvoidance.MODE, 0, 0, 2, 1, 1, ""));
+        items.add(flag(avoidance, CapsuleAvoidance.PROTECT, "保护时钟和电池",
+                "胶囊与时钟或电池同排时，限制向该侧移动的距离。", true));
+        addAvoidanceGaps(items, avoidance, "竖屏", CapsuleAvoidance.PREFIX);
+        items.add(flag(avoidance, CapsuleAvoidance.FOLLOW, "横屏间距跟随竖屏", "关闭后可单独调整横屏间距。", true));
+        addAvoidanceGaps(items, avoidance, "横屏", CapsuleAvoidance.LAND);
         items.add(flag("小胶囊切换",PersistentCapsuleOptions.ENABLED,"常驻小胶囊",
                 "空白档位显示一颗无内容的胶囊。左右滑动可切换，点击或长按时不会展开卡片。开启后无法跳过空白状态。"));
         var persistentVisible = new Visibility(PersistentCapsuleOptions.ENABLED,true);
@@ -325,6 +340,15 @@ public final class SettingsCatalog {
         return new Item(section, key, title, description, false, key, fallback, min, max, 1, 1, unit,
                 new Visibility(CapsuleMarqueeOptions.ENABLED, true), null);
     }
+    private static void addAvoidanceGaps(List<Item> items, String section, String orientation, String prefix) {
+        items.add(flag(section, prefix + "sync", orientation + "左右间距同步", "开启后，右侧沿用左侧间距。", true));
+        items.add(value(section, prefix + "left", orientation + "左侧间距", "胶囊与左侧图标之间的最小距离。",
+                prefix + "left", 16, 0, 80, 1, 4, "dp"));
+        items.add(value(section, prefix + "right", orientation + "右侧间距", "胶囊与右侧图标之间的最小距离。",
+                prefix + "right", 16, 0, 80, 1, 4, "dp"));
+        items.add(value(section, prefix + "vertical", orientation + "垂直间距", "胶囊与图标行上下分开达到此距离时，恢复图标。",
+                prefix + "vertical", 0, 0, 40, 1, 4, "dp"));
+    }
     private static void addCapsulePosition(List<Item> items, String orientation, String prefix) {
         String horizontal = prefix + "offset_x_dp", vertical = prefix + "offset_y_dp";
         items.add(value("小胶囊位置", horizontal, orientation + "横向位置",
@@ -352,7 +376,9 @@ public final class SettingsCatalog {
     public static boolean controlEnabled(String group,String key,Map<String,?> values) {
         if (PreferenceKeys.GROUP.equals(group) && PreferenceKeys.HIDE_INSIDE_TEXT.equals(key))
             return Boolean.TRUE.equals(values.get(PreferenceKeys.ENABLED));
-        if ("icons".equals(group)) return Boolean.TRUE.equals(values.get("enabled"));
+        if ("icons".equals(group)) return Boolean.TRUE.equals(values.get("enabled"))
+                && (!dev.howard.colorosenhance.icons.StatusIconConfig.KEYGUARD_ORDER.equals(key)
+                || Boolean.TRUE.equals(values.get("order_enabled")));
         if (NavigationFollowModule.GROUP.equals(group)) {
             if (NavigationFollowModule.TRANSITION_OPTIMIZATIONS.equals(key) || NavigationFollowModule.OVERVIEW_IOS.equals(key))
                 return Boolean.TRUE.equals(values.get("enabled"));
@@ -360,12 +386,13 @@ public final class SettingsCatalog {
         }
         if (!"cloud".equals(group)) return true;
         if (!Boolean.TRUE.equals(values.get("enabled"))) return false;
+        if (key.startsWith(CapsuleAvoidance.PREFIX)) return CapsuleAvoidance.visible(key, values);
         if (PersistentCapsuleOptions.ENABLED.equals(key)) return true;
         boolean persistentCapsule = Boolean.TRUE.equals(values.get(PersistentCapsuleOptions.ENABLED));
         if (PersistentCapsuleOptions.WIDTH.equals(key) || PersistentCapsuleOptions.LANDSCAPE.equals(key)) return persistentCapsule;
         if ("skip_empty_capsule".equals(key)) return !persistentCapsule;
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
-        if ("notification_capsule_max_dp".equals(key))
+        if ("notification_capsule_min_dp".equals(key) || "notification_capsule_max_dp".equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED)) && !CapsuleSize.fixedEnabled(values);
         if ("notification_popup_seconds".equals(key) || NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND.equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));

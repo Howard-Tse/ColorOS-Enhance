@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import dev.howard.colorosenhance.LocalMaterialSettings
+import dev.howard.colorosenhance.NumberScale
+import dev.howard.colorosenhance.NumberSliderLayout
+import kotlin.math.roundToInt
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.Text
 import dev.howard.colorosenhance.TextButton
@@ -74,7 +77,7 @@ internal fun NavigationColorDialog(
                 Box(Modifier.width(102.dp).height(4.dp)
                     .background(Color(color.argb()), RoundedCornerShape(50)))
             }
-            HandleColorSliders(color) {
+            HandleColorSliders(color, defaultColor) {
                 color = it
                 input = String.format(Locale.ROOT, "#%06X", it.argb() and 0x00ffffff)
             }
@@ -115,30 +118,38 @@ internal fun NavigationColorDialog(
 }
 
 @Composable
-private fun HandleColorSliders(color: HandleHsv, change: (HandleHsv) -> Unit) {
+private fun HandleColorSliders(color: HandleHsv, default: HandleHsv, change: (HandleHsv) -> Unit) {
     val material = LocalMaterialSettings.current
     val haptics = SliderHapticEffect.Edge
     // Miuix displays the hue in degrees and reports the slider position as a fraction.
     val changeHue: (Float) -> Unit = { change(color.withHueFraction(it)) }
+    val degree = NumberScale(0..3600, (default.hue * 10).roundToInt(), "°", divisor = 10)
+    val percent = NumberScale(0..1000, (default.saturation * 1000).roundToInt(), "%", divisor = 10)
     Column {
-        Text("色相", fontSize = 12.sp)
-        if (material) {
-            MaterialColorSlider(color.hueFraction, 0f..1f, Color(HandleHsv(color.hue, 1f, 1f).argb()), changeHue)
-        } else HsvHueSlider(color.hue, changeHue, haptics)
+        NumberSliderLayout("色相", degree, (color.hue * 10).roundToInt(), true, compact = true,
+            commit = { changeHue(it / 3600f) }, reset = { change(color.copy(hue = default.hue)) }) {
+            if (material) {
+                MaterialColorSlider(color.hueFraction, 0f..1f, Color(HandleHsv(color.hue, 1f, 1f).argb()), changeHue)
+            } else HsvHueSlider(color.hue, changeHue, haptics)
+        }
 
-        Text("饱和度", fontSize = 12.sp)
-        if (material) {
-            MaterialColorSlider(color.saturation, 0f..1f, Color(color.copy(value = 1f).argb())) {
-                change(color.copy(saturation = it))
-            }
-        } else HsvSaturationSlider(color.hue, color.saturation, { change(color.copy(saturation = it)) }, haptics)
+        NumberSliderLayout("饱和度", percent, (color.saturation * 1000).roundToInt(), true, compact = true,
+            commit = { change(color.copy(saturation = it / 1000f)) }) {
+            if (material) {
+                MaterialColorSlider(color.saturation, 0f..1f, Color(color.copy(value = 1f).argb())) {
+                    change(color.copy(saturation = it))
+                }
+            } else HsvSaturationSlider(color.hue, color.saturation, { change(color.copy(saturation = it)) }, haptics)
+        }
 
-        Text("亮度", fontSize = 12.sp)
-        if (material) {
-            MaterialColorSlider(color.value, 0f..1f, Color(color.argb())) {
-                change(color.copy(value = it))
-            }
-        } else HsvValueSlider(color.hue, color.saturation, color.value, { change(color.copy(value = it)) }, haptics)
+        NumberSliderLayout("亮度", percent.copy(default = (default.value * 1000).roundToInt()),
+            (color.value * 1000).roundToInt(), true, compact = true, commit = { change(color.copy(value = it / 1000f)) }) {
+            if (material) {
+                MaterialColorSlider(color.value, 0f..1f, Color(color.argb())) {
+                    change(color.copy(value = it))
+                }
+            } else HsvValueSlider(color.hue, color.saturation, color.value, { change(color.copy(value = it)) }, haptics)
+        }
     }
 }
 

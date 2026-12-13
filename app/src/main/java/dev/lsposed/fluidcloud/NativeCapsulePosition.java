@@ -14,6 +14,7 @@ final class NativeCapsulePosition {
     final Method hidden;
     private final WeakHashMap<ViewGroup, Origin> origins = new WeakHashMap<>();
     private final Rect bounds = new Rect();
+    private final int[] location = new int[2];
     Runnable overflowChanged = () -> { };
     private CapsulePosition portrait = CapsulePosition.OEM;
     private CapsulePosition landscape = CapsulePosition.OEM;
@@ -75,6 +76,13 @@ final class NativeCapsulePosition {
         return !portrait.equals(CapsulePosition.OEM) || !landscape.equals(CapsulePosition.OEM);
     }
 
+    void reapply(View window) {
+        if (!hasCustomPosition()) return;
+        for (var entry : origins.entrySet()) {
+            if (entry.getKey().getRootView() == window) apply(entry.getKey(), entry.getValue());
+        }
+    }
+
     private void apply(ViewGroup container, Origin origin) {
         int x = origin.left;
         int y = origin.top;
@@ -107,6 +115,17 @@ final class NativeCapsulePosition {
                             y + capsuleBounds.top, y + capsuleBounds.bottom, root.getHeight());
                     y += nativeY;
                     if (!isLandscape) overflowY = Math.max(0, requestedY - nativeY);
+                    if (x != origin.left) {
+                        var guard = StatusBarCapsuleBounds.guard(root, this);
+                        if (guard != null) {
+                            root.getLocationOnScreen(location);
+                            int left = location[0] + origin.left;
+                            int top = location[1] + y + overflowY;
+                            x = origin.left + guard.constrain(x - origin.left,
+                                    left + capsuleBounds.left, top + capsuleBounds.top,
+                                    left + capsuleBounds.right, top + capsuleBounds.bottom);
+                        }
+                    }
                 }
             }
         }

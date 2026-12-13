@@ -311,7 +311,10 @@ public final class BatteryHookInstaller {
         return module.hook(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
-                    if (canHideText && controller.hidesInsideText()) return null;
+                    if (canHideText && controller.hidesInsideText()) {
+                        dev.howard.colorosenhance.diagnostics.DiagnosticPoint.BATTERY.observed("hidden");
+                        return null;
+                    }
                     if (!adjustPosition || !(chain.getArg(0) instanceof Canvas canvas)) {
                         return chain.proceed();
                     }

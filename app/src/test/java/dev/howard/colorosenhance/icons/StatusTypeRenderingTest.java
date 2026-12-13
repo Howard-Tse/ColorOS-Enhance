@@ -48,7 +48,7 @@ public class StatusTypeRenderingTest {
         }
     }
 
-    @Test public void terminalFollowsNumberedTrackAndCompositesExactlyOnce() {
+    @Test public void terminalFollowsTrackUntilFullAndCompositesExactlyOnce() {
         var settings = TypographySettings.defaults();
         var bitmap = Bitmap.createBitmap(320,150,Bitmap.Config.ARGB_8888);
         var canvas = new Canvas(bitmap);
@@ -60,9 +60,14 @@ public class StatusTypeRenderingTest {
                 int level = state == 0 ? 15 : state == 1 ? 100 : 62;
                 assertTrue(art.battery(app,canvas,config,box,tint,level,state==2,state==3,settings));
                 int terminal = bitmap.getPixel(306,75);
-                assertEquals(digits ? Color.alpha(tint) : Math.round(140*Color.alpha(tint)/255f),
-                        Color.alpha(terminal), 1f);
-                if (digits && level < 100) assertEquals(bitmap.getPixel(282,75), terminal);
+                float opacity = switch (state) {
+                    case 1 -> 1f;
+                    case 3 -> Color.red(tint) == 0 ? .2f : .5f;
+                    case 4 -> Color.red(tint) == 0 ? .3f : .5f;
+                    default -> .3f;
+                };
+                assertEquals(Math.round(opacity * Color.alpha(tint)), Color.alpha(terminal), 1f);
+                assertEquals(bitmap.getPixel(282,75), terminal);
                 assertEquals(terminal, bitmap.getPixel(301,56));
                 assertEquals(0, Color.alpha(bitmap.getPixel(318,56)));
                 assertEquals(0, Color.alpha(bitmap.getPixel(295,75)));

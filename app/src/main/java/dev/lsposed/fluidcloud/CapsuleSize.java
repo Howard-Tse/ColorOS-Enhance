@@ -53,6 +53,11 @@ public record CapsuleSize(Mode mode, int width, int height) {
         return mode == Mode.NATIVE || mode == Mode.PROPORTIONAL && width == 100 && height == 100;
     }
 
+    static int boundedWidth(int width, int minimum, int limit) {
+        // Native transitions use zero and negative values to dismiss or reset the capsule.
+        return width <= 0 ? width : Math.min(limit, Math.max(minimum, width));
+    }
+
     int widthPx(int nativeWidth, float density, int limit) {
         return resolve(nativeWidth, width, density, limit);
     }

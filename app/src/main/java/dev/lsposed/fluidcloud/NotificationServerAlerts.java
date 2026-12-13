@@ -67,7 +67,10 @@ final class NotificationServerAlerts {
                 if (context == null) rememberContext((Context) Reflect.get(contextField, chain.getThisObject()));
                 Object item = chain.getArg(0);
                 Object previous = quiet.get();
-                if (canMute(item)) quiet.set(item); else quiet.remove();
+                if (canMute(item)) {
+                    quiet.set(item);
+                    dev.howard.colorosenhance.diagnostics.DiagnosticPoint.NOTIFICATION_ALERTS.observed();
+                } else quiet.remove();
                 try { return chain.proceed(); }
                 finally { if (previous == null) quiet.remove(); else quiet.set(previous); }
             });

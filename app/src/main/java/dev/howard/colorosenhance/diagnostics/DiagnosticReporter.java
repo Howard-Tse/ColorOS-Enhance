@@ -56,9 +56,18 @@ public final class DiagnosticReporter {
         if (previous != null && previous.state == state) return;
         Signal next = new Signal(point, state, now, "");
         last.put(point, next);
+        point.reported = state;
         // Coalesce a burst for a single probe while retaining its final state.
         if (previous != null && now - previous.elapsed < MIN_INTERVAL_MS) pending.remove(previous);
         enqueue(next);
+    }
+
+    static synchronized void observed(DiagnosticPoint point, String reason) {
+        var state = point.reported;
+        if (state != DiagnosticPoint.State.INSTALLED && state != DiagnosticPoint.State.READY
+                && state != DiagnosticPoint.State.WAITING && state != DiagnosticPoint.State.NATIVE) return;
+        report(point, DiagnosticPoint.State.ACTIVE);
+        if (reason != null) detail(point, DiagnosticPoint.State.ACTIVE, reason);
     }
 
     /** Adds bounded technical context to history without changing the live Hook state. */

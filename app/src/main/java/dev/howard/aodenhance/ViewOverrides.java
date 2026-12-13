@@ -235,6 +235,8 @@ final class ViewOverrides {
                     view.setTransitionAlpha(drawingAlpha);
                 if (!Objects.equals(view.getClipBounds(), clip)) view.setClipBounds(clip);
             }
+            if (module.config.enabled && panoramic && (target != entry.nativeAlpha || entry.fade.opacity() < 1))
+                dev.howard.colorosenhance.diagnostics.DiagnosticPoint.AOD.observed();
         } finally { writing.set(false); }
     }
 }

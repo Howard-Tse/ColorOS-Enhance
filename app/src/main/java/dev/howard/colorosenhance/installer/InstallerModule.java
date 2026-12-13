@@ -64,7 +64,10 @@ public final class InstallerModule extends XposedModule {
                                     return InstallerHandlerQuery.query(chain.getThisObject(),candidate,(String)chain.getArg(1),user);
                                 }
                             });
-                    if(routed!=original) launchScope.mark(intent,origin,user);
+                    if (routed != original) {
+                        launchScope.mark(intent,origin,user);
+                        DiagnosticPoint.INSTALLER.observed();
+                    }
                     return routed;
                 } catch (Throwable failure) { warn("resolution",failure); return original; }
             });
@@ -96,6 +99,7 @@ public final class InstallerModule extends XposedModule {
                             && scope.matches((Intent)chain.getArg(2),(ActivityInfo)chain.getArg(1),
                                 (int)chain.getArg(3),(String)chain.getArg(0),(int)chain.getArg(6),config.target())) {
                         if(warnings.add("confirmation applied"))log(Log.INFO,"ColorOSEnhance","Installer APK opening confirmation skipped");
+                        DiagnosticPoint.INSTALLER_CONFIRM.observed();
                         return null; // Earlier malicious-app/blocked-type checks still run natively.
                     }
                 } catch(Throwable failure) {warn("confirmation request",failure);}

@@ -122,6 +122,31 @@ public class CapsuleSizeAndOrderTest {
         assertEquals(200, template.getWidth());
         assertEquals(40, template.getHeight());
     }
+    @Test @Config(qualifiers="mdpi") public void convertedMinimumFollowsCompactionAndRespectsParentMaxAndFixedSize() throws Exception {
+        int[] min = {120};
+        var api = new NativeCapsuleSize(name -> name.endsWith("CapsuleView") ? Capsule.class : SplitTemplate.class,
+                (view, width, height) -> 70, view -> min[0]);
+        var context = RuntimeEnvironment.getApplication();
+        var template = new SplitTemplate(context);
+        var capsule = new Capsule(context, template, new FrameLayout.LayoutParams(-2, -2));
+        measure(api, capsule, CapsuleSize.OEM, 400);
+        assertEquals(120, capsule.getMeasuredWidth());
+        assertEquals(120, View.MeasureSpec.getSize(api.templateProbeSpecs(template)[0]));
+        measure(api, capsule, new CapsuleSize(true, 75, 100), 400, 99);
+        assertEquals(99, capsule.getMeasuredWidth());
+        measure(api, capsule, CapsuleSize.OEM, 86);
+        assertEquals(86, capsule.getMeasuredWidth());
+        measure(api, capsule, new CapsuleSize(CapsuleSize.Mode.FIXED, 96, 28), 400);
+        assertEquals(96, capsule.getMeasuredWidth());
+        min[0] = 0;
+        measure(api, capsule, CapsuleSize.OEM, 400);
+        assertEquals(70, capsule.getMeasuredWidth());
+        assertEquals(0, CapsuleSize.boundedWidth(0, 120, 240));
+        assertEquals(-1, CapsuleSize.boundedWidth(-1, 120, 240));
+        assertTrue(NativeNotificationCapsule.boundedAnimation("[{startValue:70,endValue:90}]", 120, 240).stationary());
+        assertFalse(NativeNotificationCapsule.boundedAnimation("[{startValue:0,endValue:70}]", 120, 240).stationary());
+    }
+
     @Test @Config(qualifiers="mdpi") public void compactWidthUpdatesNativeBoundsAndProbesButRespectsUserSizing() throws Exception {
         int[] caption = {56};
         var api = new NativeCapsuleSize(name -> name.endsWith("CapsuleView") ? Capsule.class : SplitTemplate.class,

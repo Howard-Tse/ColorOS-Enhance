@@ -86,6 +86,61 @@ public class IconVisibilityKeyguardTest {
         adapter.fraction(0);assertEquals(.6f,draw(speed).alpha(),0);
         adapter.keyguardFraction(0);assertEquals(0,draw(speed).alpha(),0);
     }
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void leftGlyphDrawsAfterCarrierAndOnlyUsesControlProgress() throws Exception {
+        try (var screen = Robolectric.buildActivity(android.app.Activity.class).setup().visible()) {
+            var root = new FrameLayout(screen.get());
+            var start = new FrameLayout(screen.get());
+            View carrier = new View(screen.get());
+            root.addView(start);start.addView(carrier);root.addView(row);
+            screen.get().setContentView(root);
+            setup(new NativeIconPolicy(List.of(),true));
+            root.layout(0,0,600,40);start.layout(10,0,250,40);carrier.layout(0,0,70,30);
+            row.layout(350,0,500,40);speed.layout(0,0,28,20);wifi.layout(30,0,50,20);
+            prefs.putAll(Map.of("order_enabled",true,"order_layout","v1|network_speed|wifi","shade_animation",1));
+            speed.setBackgroundColor(android.graphics.Color.RED);
+            adapter.lockOrder.register(root,start,carrier,null,null);
+            adapter.fraction(1);
+            var image=android.graphics.Bitmap.createBitmap(600,40,android.graphics.Bitmap.Config.ARGB_8888);
+            var canvas=new android.graphics.Canvas(image);
+            int left=Math.round(80+4*context.getResources().getDisplayMetrics().density);
+            for(float p:new float[]{0,.5f,1,.5f,0}) {
+                adapter.keyguardFraction(p);
+                root.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(0,draw(speed).alpha(),0);
+                assertEquals(130,wifi.getX()+draw(wifi).dx(),.1);
+                image.eraseColor(0);
+                adapter.drawOrderedLeft(root,canvas);
+                assertEquals(Math.round(255*p),android.graphics.Color.alpha(image.getPixel(left+22,10)),1);
+                assertEquals(p==1?255:0,android.graphics.Color.alpha(image.getPixel(left+5,10)));
+            }
+            prefs.put("keyguard_follow",false);
+            adapter.refresh();
+            root.getViewTreeObserver().dispatchOnPreDraw();
+            assertFalse(adapter.reveal(speed));
+            image.eraseColor(0);
+            adapter.drawOrderedLeft(root,canvas);
+            assertEquals(android.graphics.Color.RED,image.getPixel(left+4,10));
+            prefs.put("keyguard_order",false);
+            adapter.refresh();
+            root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(IconDrawPlan.Transform.NONE,draw(wifi));
+            assertEquals(IconDrawPlan.Transform.NONE,draw(speed));
+            image.recycle();
+        }
+    }
+
+    @Test public void keyguardPositionsRespectCutoutAndFixedBatteryEdge() {
+        var order=new IconOrder(List.of("volume","alarm_clock"),List.of("wifi","mobile"));
+        var cells=List.of(new IconOrderPlan.Cell(0,"mobile",39,false),new IconOrderPlan.Cell(1,"wifi",30,false),
+                new IconOrderPlan.Cell(2,"volume",23,false),new IconOrderPlan.Cell(3,"alarm_clock",21,false));
+        var plan=KeyguardIconOrder.positions(order,cells,80,111,180,300);
+        assertEquals(80,plan.get(2).left(),0);
+        assertFalse(plan.containsKey(3));
+        assertEquals(231,plan.get(1).left(),0);
+        assertEquals(261,plan.get(0).left(),0);
+    }
+
     public static class NativeIcon extends View {
         int state;
         NativeIcon(Context context){super(context);}

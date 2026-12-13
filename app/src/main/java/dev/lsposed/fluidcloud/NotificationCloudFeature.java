@@ -60,6 +60,7 @@ final class NotificationCloudFeature {
     private NotificationCollectionPage collectionPage;
     private final NotificationOpenCleanup openCleanup;
     private int capsuleMaxDp;
+    private int capsuleMinDp;
     private boolean capsuleMarquee;
     private final android.os.Binder alertRenderer = new android.os.Binder();
     private final java.util.concurrent.ExecutorService alertStatusWorker = java.util.concurrent.Executors.newSingleThreadExecutor(
@@ -367,9 +368,12 @@ final class NotificationCloudFeature {
         CapsuleSize sizing = module.config.capsuleSize();
         int max = sizing.mode() == CapsuleSize.Mode.FIXED ? sizing.width()
                 : values.get("notification_capsule_max_dp") instanceof Number n ? Math.max(0, Math.min(240, n.intValue())) : 0;
+        int min = !enabled || sizing.mode() == CapsuleSize.Mode.FIXED ? 0
+                : values.get("notification_capsule_min_dp") instanceof Number n ? Math.max(0, Math.min(240, n.intValue())) : 120;
         boolean marquee = enabled && Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
         main.post(() -> {
-            if (configured == enabled && capsuleMaxDp == max && capsuleMarquee == marquee && rules.equals(next)) return;
+            if (configured == enabled && capsuleMaxDp == max && capsuleMinDp == min
+                    && capsuleMarquee == marquee && rules.equals(next)) return;
             if (!enabled || !rules.equals(next)) {
                 if (capsuleResume != null) capsuleResume.reset();
                 if (presentation != null) presentation.finishUnlock();
@@ -383,7 +387,8 @@ final class NotificationCloudFeature {
                 historySeedPending = true;
                 if (actions != null) actions.closeHistory();
             }
-            rules = next; configured = enabled; capsuleMaxDp = max; capsuleMarquee = marquee;
+            rules = next; configured = enabled; capsuleMaxDp = max; capsuleMinDp = min; capsuleMarquee = marquee;
+            if (enabled) module.report(DiagnosticPoint.CAPSULE_BOUNDS, DiagnosticPoint.State.WAITING);
             changed();
         });
     }
@@ -413,6 +418,14 @@ final class NotificationCloudFeature {
         }
     }
     int capsuleMaxDp() { return capsuleMaxDp; }
+    int capsuleMinimum(View view) {
+        if (capsuleMinDp <= 0 || !isConvertedCapsule(view)) return 0;
+        DiagnosticPoint.CAPSULE_BOUNDS.observed("minimum");
+        return Math.round(capsuleMinDp * view.getResources().getDisplayMetrics().density);
+    }
+    int drawableWidth(View view, int requested, int limit) {
+        return CapsuleSize.boundedWidth(requested, capsuleMinimum(view), module.capsuleDrawableLimit(view, limit));
+    }
     boolean capsuleMarquee() { return capsuleMarquee; }
     int capsuleWidthLimit(View view) { return nativeCloud == null ? Integer.MAX_VALUE : nativeCloud.capsuleWidthLimit(view); }
     boolean isConvertedCapsule(View view) { return nativeCloud != null && nativeCloud.isConvertedCapsule(view); }
@@ -471,7 +484,15 @@ final class NotificationCloudFeature {
             for (var entry : store.entries()) if (!next.containsKey(entry.key())) store.forgetView(entry.key());
             entries.clear(); entries.putAll(next);
             updatingNative = true;
-            try { nativeCloud.update(store.entries().stream().filter(e -> !store.suppressed(e.key())).toList(), rules, autoExpand); }
+            try {
+                var shown = store.entries().stream().filter(e -> !store.suppressed(e.key())).toList();
+                nativeCloud.update(shown, rules, autoExpand);
+                if (!shown.isEmpty()) {
+                    DiagnosticPoint.NOTIFICATION_CLOUD.observed();
+                    DiagnosticPoint.NOTIFICATION_RENDERER.observed();
+                    DiagnosticPoint.CLOUD_EXTRAS.observed();
+                }
+            }
             finally { updatingNative = false; }
             if (presentation != null) presentation.refresh(live);
             if (collectionPage != null) collectionPage.refresh();

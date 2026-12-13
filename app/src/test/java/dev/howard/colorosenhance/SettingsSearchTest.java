@@ -14,6 +14,15 @@ import org.robolectric.annotation.Config;
 public class SettingsSearchTest {
     private Context context(){return RuntimeEnvironment.getApplication();}
 
+    @Test public void wakeContrastLivesInTheLockSectionAndCanBeFoundBySymptom() {
+        var item = SettingsLayout.items(context(), "icons").stream()
+                .filter(option -> option.key().equals("wake_contrast")).findFirst().orElseThrow();
+        assertEquals("锁屏", item.section());
+        assertFalse(item.defaultFlag());
+        assertTrue(SettingsSearch.search(context(), "暗格").stream().anyMatch(result ->
+                result.route().equals("icons") && result.title().equals("锁屏渐亮补偿")));
+    }
+
     @Test public void styleSearchLandsOnTheRequestedEditor() {
         assertTrue(SettingsSearch.search(context(), "连接箭头").stream().anyMatch(result ->
                 result.route().equals("icons_styles") && result.tab() == 3));

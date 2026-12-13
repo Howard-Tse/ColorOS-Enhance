@@ -119,6 +119,7 @@ final class ControlCenterSession {
             if(changedRows)call(api.animationRowsChanged,get(api.tileComponent,component),columns,appliedRows);
             lastSource=List.copyOf(originalLocs);lastItems=items.toArray();lastRows=originalRows;lastColumns=columns;lastCell=cell;
             lastWidth=root.getWidth();lastHeight=root.getHeight();
+            dev.howard.colorosenhance.diagnostics.DiagnosticPoint.CONTROL_CENTER.observed(wide() ? "landscape" : "portrait");
         }finally{applying=false;}
     }
     private boolean sameItems(List<?> items){if(items.size()!=lastItems.length)return false;for(int i=0;i<items.size();i++)if(items.get(i)!=lastItems[i])return false;return true;}

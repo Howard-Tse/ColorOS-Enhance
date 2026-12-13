@@ -30,5 +30,6 @@ final class SettingsEntrance {
         host.call(screen, "addPreference", category);
         try { host.call(category, "addPreference", entry); }
         catch (ReflectiveOperationException failure) { host.call(screen, "removePreference", category); throw failure; }
+        dev.howard.colorosenhance.diagnostics.DiagnosticPoint.SETTINGS.observed();
     }
 }

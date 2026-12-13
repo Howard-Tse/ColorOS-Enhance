@@ -8,7 +8,7 @@ The iOS 27 status bar style includes Apple SF font resources (SFProRoundedStatus
 
 ## Runtime dependencies
 
-This inventory covers the 113 distinct artifacts resolved for version 1.33.0 releaseRuntimeClasspath. The device provides Android platform APIs. The libxposed API is a compile-only dependency.
+This inventory covers the 114 distinct artifacts resolved for version 1.34.0 releaseRuntimeClasspath. The device provides Android platform APIs. The libxposed API is a compile-only dependency.
 
 The attributions and complete applicable license texts are shipped in [assets/licenses](app/src/main/assets/licenses): NOTICE.txt, project-mit.txt, materialkolor-mit.txt, and ui-apache-2.0.txt. MaterialKolor text is taken from upstream tag 5.0.1. AndroidX and Google Maven metadata, Maven Central POMs, and upstream licenses were checked; Guava ListenableFuture inherits its Apache license from guava-parent 26.0-android.
 
@@ -94,6 +94,7 @@ The attributions and complete applicable license texts are shipped in [assets/li
 | androidx.viewpager2:viewpager2:1.0.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.window:window-core-android:1.5.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | androidx.window:window:1.5.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
+| com.caverock:androidsvg-aar:1.4 | Apache-2.0 | [License](https://www.apache.org/licenses/LICENSE-2.0.txt) |
 | com.google.android.material:material:1.13.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | com.google.errorprone:error_prone_annotations:2.15.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |
 | com.google.guava:listenablefuture:1.0 | Apache-2.0 | [License](http://www.apache.org/licenses/LICENSE-2.0.txt) |

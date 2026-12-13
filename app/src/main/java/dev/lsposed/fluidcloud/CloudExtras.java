@@ -214,20 +214,26 @@ final class CloudExtras {
             }
             start=hooks.size();
             try{
-                size=new NativeCapsuleSize(lookup, marquee::compactWidth);
+                size=new NativeCapsuleSize(lookup, marquee::compactWidth, view ->
+                        closing || module.notificationCloud == null ? 0 : module.notificationCloud.capsuleMinimum(view));
                 hooks.add(module.hook(size.measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     View capsule = (View) chain.getThisObject();
                     if (persistent != null && persistent.owns(capsule)) return chain.proceed();
                     CapsuleSize configured = closing ? CapsuleSize.OEM : module.config.capsuleSize();
                     if (configured.original() && !size.tracks(capsule)
+                            && (closing || module.notificationCloud == null || module.notificationCloud.capsuleMinimum(capsule) == 0)
                             && (closing || !marquee.canCompact(capsule))) return chain.proceed();
                     View previous = size.beginNativeMeasure(capsule);
                     Object result;
                     try { result = chain.proceed(); }
                     finally { size.endNativeMeasure(previous); }
-                    safe(() -> size.afterMeasure(capsule, (int) chain.getArg(0), (int) chain.getArg(1), configured,
-                            configured.mode() != CapsuleSize.Mode.PROPORTIONAL || module.notificationCloud == null
-                                    ? Integer.MAX_VALUE : module.notificationCloud.capsuleWidthLimit(capsule)));
+                    safe(() -> {
+                        int limit = closing || configured.mode() == CapsuleSize.Mode.FIXED || module.notificationCloud == null
+                                ? Integer.MAX_VALUE : module.notificationCloud.capsuleWidthLimit(capsule);
+                        size.afterMeasure(capsule, (int) chain.getArg(0), (int) chain.getArg(1), configured, limit);
+                        if (!configured.original() || limit != Integer.MAX_VALUE) DiagnosticPoint.CLOUD_EXTRAS.observed();
+                        if (limit != Integer.MAX_VALUE) DiagnosticPoint.CAPSULE_BOUNDS.observed("maximum");
+                    });
                     return result;
                 }));
                 module.info("Native capsule size controls installed");

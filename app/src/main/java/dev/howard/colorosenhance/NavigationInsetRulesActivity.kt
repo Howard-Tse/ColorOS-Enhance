@@ -23,8 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
@@ -35,7 +33,6 @@ import dev.howard.colorosenhance.navigation.NavigationInsetMarkerProvider
 import dev.howard.colorosenhance.navigation.NavigationInsetRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 abstract class NavigationInsetSettingsActivity : ComponentActivity() {
@@ -471,11 +468,7 @@ private fun InsetApplicationDetailPage(activity: NavigationInsetAppActivity, pkg
 @Composable
 private fun AppDefaultInset(prefKey: String, value: Int, writable: Boolean, save: (Int) -> Unit) {
     var draftDp by rememberSaveable(prefKey) { mutableIntStateOf(value.coerceAtLeast(0)) }
-    var dragging by remember(prefKey) { mutableStateOf(false) }
-    LaunchedEffect(value, writable, dragging) {
-        if (!writable) dragging = false
-        if (value >= 0 && !dragging) draftDp = value
-    }
+    LaunchedEffect(value) { if (value >= 0) draftDp = value }
     val mode = when (value) {
         NavigationInsetRules.INHERIT -> 0
         NavigationInsetRules.SYSTEM -> 1
@@ -483,7 +476,6 @@ private fun AppDefaultInset(prefKey: String, value: Int, writable: Boolean, save
     }
     SettingsChoice("应用默认留白", listOf("跟随全局", "保持原厂", "自定义尺寸"), mode, { next ->
         if (next != mode) {
-            dragging = false
             save(when (next) {
                 0 -> NavigationInsetRules.INHERIT
                 1 -> NavigationInsetRules.SYSTEM
@@ -492,24 +484,13 @@ private fun AppDefaultInset(prefKey: String, value: Int, writable: Boolean, save
         }
     }, enabled = writable)
     if (mode == 2) {
-        val displayed = if (dragging) draftDp else value
-        BasicComponent("留白高度", insetLabel(displayed))
-        Slider(displayed.toFloat(), { height ->
-            dragging = true
-            draftDp = height.roundToInt()
-        }, Modifier.fillMaxWidth().padding(horizontal = 20.dp).semantics {
-            if (writable) setProgress { requested ->
-                val dp = requested.roundToInt().coerceIn(0, NavigationBottomInset.MAX_DP)
-                if (dp != value) save(dp)
-                true
-            }
-        }, writable,
-            0f..NavigationBottomInset.MAX_DP.toFloat(), NavigationBottomInset.MAX_DP - 1, {
-                if (dragging && writable && draftDp != value) save(draftDp)
-                dragging = false
-            })
+        NumberSetting("留白高度", value, insetScale, writable) { height, done ->
+            if (done && height != value) save(height)
+        }
     }
 }
+
+private val insetScale = NumberScale(0..NavigationBottomInset.MAX_DP, 0, "dp")
 
 @Composable
 private fun InsetActivityPicker(
@@ -576,11 +557,7 @@ private fun InsetValueDialog(edit: InsetEdit, dismiss: () -> Unit, save: (Int, B
             },
                 modes.indexOf(mode), { mode = modes[it] })
             if (mode == 0) {
-                Column {
-                    BasicComponent("底部留白", insetLabel(dp))
-                    Slider(dp.toFloat(), { dp = it.roundToInt() }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), true,
-                        0f..NavigationBottomInset.MAX_DP.toFloat(), NavigationBottomInset.MAX_DP - 1, {})
-                }
+                NumberSetting("底部留白", dp, insetScale) { height, _ -> dp = height }
             }
             if (edit.activity) {
                 val choices = listOf(null, true, false)

@@ -138,6 +138,7 @@ public final class DrawableController {
             mutator.recomputeTextBounds(drawable, entry.boundsUpdater());
         }
         if (paintChanged || drawingChanged) {
+            if (settings.enabled()) dev.howard.colorosenhance.diagnostics.DiagnosticPoint.BATTERY.observed("native");
             mutator.invalidate(drawable);
         }
     }

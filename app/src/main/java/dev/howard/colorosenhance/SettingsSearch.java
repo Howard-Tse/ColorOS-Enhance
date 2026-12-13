@@ -2,6 +2,7 @@ package dev.howard.colorosenhance;
 
 import android.content.Context;
 import dev.howard.colorosenhance.icons.IconStyleCatalog;
+import dev.howard.colorosenhance.icons.SpeedStyle;
 import dev.howard.colorosenhance.icons.StatusIconConfig;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
@@ -21,15 +22,21 @@ public final class SettingsSearch {
     }
     private record ItemKey(String group,String key) { }
     private static final List<Result> ACTIONS=List.of(
+            new Result("icons_styles","导入状态栏图标","图标样式与网络整合 · 静态 SVG 矢量图、PNG、WebP、JPEG"),
             new Result("icons_styles","仅下拉后显示","图标样式与网络整合 · 集中选择时钟、电池与系统图标",IconStyleCatalog.SHADE_TAB),
+            new Result("icons_styles","始终隐藏图标","图标样式与网络整合 · 显示方式 · 系统、仅下拉、隐藏",IconStyleCatalog.SHADE_TAB),
+            new Result("icons_styles","人声突显","动态信息 · 通话降噪图标、显示方式与导入图片",0,"dynamic_info"),
+            new Result("icons_styles","图标显示动画","仅下拉后显示 · 淡入淡出、从右向左展开并淡入",IconStyleCatalog.SHADE_TAB),
             new Result("icons_styles","网络文字高级设置","图标样式与网络整合 · 5GA、字重、字号、字宽、字距、后缀大小与垂直偏移",1),
             new Result("icons_styles","网络与电池间距","图标样式与网络整合 · 组合预览、信号、Wi-Fi、网络类型",2),
-            new Result("icons_styles","蓝牙图标","图标样式与网络整合 · 自动切换耳机图标、头戴式、AirPods、显示连接箭头、配件电量和文件传输",3),
+            new Result("icons_styles","蓝牙图标","图标样式与网络整合 · 自动切换耳机图标、头戴式、AirPods、显示连接箭头、配件电量和文件传输、主图和部件导入",3),
             new Result("icons_styles","Wi-Fi 网络异常提示","图标样式与网络整合 · WiFi 已连接但互联网不可用、需要登录、感叹号、隐藏 Wi-Fi 版本号和数据箭头",4),
             new Result("icons_styles","单卡信号","图标样式与网络整合 · 隐藏原厂网络类型、移动数据箭头",5),
             new Result("icons_styles","双卡堆叠信号","图标样式与网络整合 · iOS 27 双卡堆叠、移动网络角标",6),
-            new Result("battery","iOS 27 电池内显数字","图标样式与网络整合 · 电量、充电和省电样式"),
+            new Result("battery","iOS 27 电池内显数字","图标样式与网络整合 · 电量、充电和省电样式、部件导入、电池外壳、满电填充、充电闪电"),
             new Result("icons","蓝牙显示规则","状态栏图标 · 选择蓝牙仅连接、耳机或有电量设备时显示的规则"),
+            new Result("icons","多卡信号显示","状态栏图标 · 仅显示卡 1、卡 2、默认拨号卡或默认上网卡的信号"),
+            new Result("icons","运营商名称","状态栏图标 · 自定义下拉面板、锁屏的运营商名称，保留系统提示、飞行模式、无卡"),
             new Result("installer","选择安装器","安装器替换 · 选择已安装且能处理 APK 的应用，也可恢复跟随系统"),
             new Result("cloud_media", SettingsCatalog.WAVE_BANDS_TITLE, "媒体实时律动 · 按柱数配置频率分界和恢复默认频率", 1),
             new Result("cloud_media", SettingsCatalog.WAVE_RESET_TITLE, "媒体实时律动 · 一次恢复全部调节参数", 1)
@@ -69,6 +76,7 @@ public final class SettingsSearch {
                 String summary=String.join(" · ",location)+"\n"+Objects.toString(item.description(),"");
                 if (page.route().equals("icons_styles") && item.key().startsWith(StatusIconConfig.PREFIX)) {
                     String slot = item.key().substring(StatusIconConfig.PREFIX.length());
+                    if (SpeedStyle.slot(slot)) summary += " · 网速布局、单排、双排、字体、字重、小数位、自定义单位、Mbps";
                     // Clock has visibility settings but no replaceable artwork.
                     addMatch(results,new Result(page.route(),item.title(),summary,IconStyleCatalog.SHADE_TAB,
                             slot.equals("clock") ? null : slot),needle);

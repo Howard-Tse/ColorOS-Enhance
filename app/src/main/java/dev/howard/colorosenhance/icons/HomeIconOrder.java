@@ -8,7 +8,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.TextView;
+import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.lsposed.fluidcloud.StatusBarCapsuleBounds;
+import dev.lsposed.fluidcloud.CapsuleAvoidance;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.*;
@@ -62,6 +64,21 @@ final class HomeIconOrder {
     private boolean notificationDrawing, rootDrawing;
     private java.util.function.Function<View, StatusIconPainter.Item> items = view -> null;
     private java.util.function.BooleanSupplier merged = () -> false;
+    private CapsuleAvoidance avoidance = CapsuleAvoidance.DEFAULT;
+    private NativeCapsuleAreas nativeAreas;
+    boolean smartAvoidance() { return avoidance.mode() == CapsuleAvoidance.SMART; }
+    void avoidance(CapsuleAvoidance next, NativeCapsuleAreas bridge) {
+        if (avoidance.equals(next) && nativeAreas == bridge) return;
+        avoidance = next;
+        nativeAreas = bridge;
+        if (bridge != null) bridge.configure(next.mode());
+        for (State state : new ArrayList<>(roots.values())) {
+            state.clearance.reset();
+            View bar = state.root.get();
+            if (bar != null && !next.protect()) StatusBarCapsuleBounds.protect(bar, null);
+        }
+        refresh();
+    }
     void styles(java.util.function.Function<View, StatusIconPainter.Item> lookup, java.util.function.BooleanSupplier merge) {
         items = lookup;
         merged = merge;
@@ -322,6 +339,8 @@ final class HomeIconOrder {
             int saved = canvas.save();
             try {
                 canvas.concat(matrix);
+                if (config.get().reveals(child,source.slot))
+                    IconDrawPlan.revealFromRight(canvas, 0, 0, child.getWidth(), child.getHeight(), fraction);
                 if (alpha < 1) canvas.saveLayerAlpha(0, 0, child.getWidth(), child.getHeight(), Math.round(alpha * 255));
                 child.draw(canvas);
             } finally {
@@ -426,6 +445,8 @@ final class HomeIconOrder {
         int nextId;
         final List<Capsule> capsules = new ArrayList<>();
         final RectF presentedCapsule = new RectF();
+        final CapsuleClearance clearance = new CapsuleClearance();
+        WeakReference<View> battery = new WeakReference<>(null);
         final int[] statusBarLocation = new int[2];
         WeakReference<View> leftSide=new WeakReference<>(null),rightSide=new WeakReference<>(null);
         boolean rightPrivacyFading;
@@ -449,7 +470,13 @@ final class HomeIconOrder {
             attached=false;if(view.getViewTreeObserver().isAlive()){view.getViewTreeObserver().removeOnPreDrawListener(this);view.getViewTreeObserver().removeOnGlobalLayoutListener(this);}
             clockStyle.apply(null, StatusBarAppearance.STOCK, 0);
             homeNotificationRows.remove(notificationIcons.get());
+            clearAvoidance(view);
             release();
+        }
+        void clearAvoidance(View view) {
+            clearance.reset();
+            StatusBarCapsuleBounds.protect(view, null);
+            if (nativeAreas != null) nativeAreas.frame(view.getRootView(), 0, 0, false);
         }
         @Override public void onGlobalLayout(){
             // The native animation hook may ask for positions before pre-draw,
@@ -477,7 +504,17 @@ final class HomeIconOrder {
                     view.invalidate();
                     pixels.run();
                 }
-                if(!enabled() || failed){if(active)release();return;}
+                if(!enabled() || failed){
+                    if(active)release();
+                    // A stock bar keeps its native ordering and animations. Only publish the revised area.
+                    if (!failed && smartAvoidance() && view.getWidth() > 0) {
+                        if (dirty) rebuild(view);
+                        View side = rightSide.get();
+                        if (side == null || leftSide.get() == null) clearAvoidance(view);
+                        else projectCapsules(view, rightEnd(view, side));
+                    }
+                    return;
+                }
                 boolean entering=!active;
                 var previous=appliedPlan;prepare();if(!active)return;
                 ViewGroup icons = notificationIcons.get();
@@ -505,6 +542,10 @@ final class HomeIconOrder {
                     }
                     appliedPlan=plan;
                 }
+                if (!plan.isEmpty() && lastOrder != null && !lastOrder.equals(IconOrder.EMPTY)) {
+                    DiagnosticPoint.ICON_HOME_ORDER.observed();
+                    DiagnosticPoint.ICONS.observed();
+                }
                 boolean rootAlphaChanged = false;
                 for(Source source:sources){
                     View child = source.view.get();
@@ -525,7 +566,7 @@ final class HomeIconOrder {
                 // the root display list that contains our relocated glyph.
                 if (moved || rootAlphaChanged) view.invalidate();
                 if (moved) pixels.run();
-            }catch(ReflectiveOperationException|RuntimeException error){failed=true;release();failure.accept(error);}
+            }catch(ReflectiveOperationException|RuntimeException error){failed=true;clearAvoidance(view);release();failure.accept(error);}
         }
         private boolean nativePlacementChanged(Map<Integer, IconOrderPlan.Position> before,
                                                Map<Integer, IconOrderPlan.Position> after) {
@@ -561,7 +602,7 @@ final class HomeIconOrder {
                 if(child==null||child.getWidth()<=0||child.getVisibility()==View.GONE)continue;
                 try{
                     NativeIconPolicy policy=groups.get(child.getParent());
-                    source.eligible=policy!=null&&policy.allows(source.slot)&&Boolean.TRUE.equals(source.visible.invoke(child))
+                    source.eligible=policy!=null&&policy.allows(source.slot)&&!settings.hidden(child,source.slot,"HOME")&&Boolean.TRUE.equals(source.visible.invoke(child))
                             &&!Boolean.TRUE.equals(source.blocked.invoke(child));
                 }catch(ReflectiveOperationException|RuntimeException missing){source.eligible=false;}
                 if(!source.eligible || !placeSystem)continue;
@@ -575,7 +616,7 @@ final class HomeIconOrder {
                 var fit = styled && child.getWidth() == source.item.lastWidth ? source.item.fit : null;
                 if (fit != null && padding > 0)
                     fit = new IconOrderPlan.NetworkFit(fit.fullMin()+padding, fit.single()+padding, fit.singleMin()+padding);
-                cells.add(new IconOrderPlan.Cell(source.id, source.slot, width, settings.shadeOnly().contains(source.slot),
+                cells.add(new IconOrderPlan.Cell(source.id, source.slot, width, settings.shade(child,source.slot),
                         source.leading + child.getWidth(), fit));
             }
             var layout=layout(view);if(layout==null){failed=true;release();failure.accept(new IllegalStateException("Native status bar side containers unavailable"));return;}
@@ -641,6 +682,7 @@ final class HomeIconOrder {
                 nativeClockTextSize = clockBaseline.applyAsInt(clockText.get());
                 leftSide=new WeakReference<>(find(view,"status_bar_start_side_container"));
                 View right = find(view,"status_bar_end_side_container");
+                battery = new WeakReference<>(find(view, "battery"));
                 if (right != rightSide.get()) rightPrivacyFading = false;
                 rightSide=new WeakReference<>(right);
                 leftMotion = new SideMotion(findType(leftSide.get(), "StartSideExceptHeadsUpLayout"));
@@ -680,15 +722,18 @@ final class HomeIconOrder {
                 finally{if(animation!=null)animation.setBoolean(group,previous);}
             }}finally{applying=false;}
         }
-        Layout layout(ViewGroup view){
-            View left=leftSide.get(),right=rightSide.get();
-            if(left==null||right==null)return null;
-            float start=origin(left,view)+left.getPaddingLeft(),end=origin(right,view)+right.getWidth()-right.getPaddingRight();
+        float rightEnd(ViewGroup view, View right) {
+            float end=origin(right,view)+right.getWidth()-right.getPaddingRight();
             // The native status icon container ends before the independent battery cluster.
             float groupEnd=Float.NEGATIVE_INFINITY;
             for(ViewGroup group:nativeGroups)if(group.getWidth()>0 && descendant(group,right))
                 groupEnd=Math.max(groupEnd,origin(group,view)+group.getWidth()-group.getPaddingRight());
-            if(Float.isFinite(groupEnd))end=Math.min(end,groupEnd);
+            return Float.isFinite(groupEnd) ? Math.min(end,groupEnd) : end;
+        }
+        Layout layout(ViewGroup view){
+            View left=leftSide.get(),right=rightSide.get();
+            if(left==null||right==null)return null;
+            float start=origin(left,view)+left.getPaddingLeft(),end=rightEnd(view,right);
             float gap=4*view.getResources().getDisplayMetrics().density;
             float centerLeft=view.getWidth()/2f-gap,centerRight=view.getWidth()/2f+gap;
             var insets=view.getRootWindowInsets();
@@ -696,27 +741,33 @@ final class HomeIconOrder {
                 if(cutout.top<view.getHeight()&&cutout.centerX()>view.getWidth()/4&&cutout.centerX()<view.getWidth()*3/4){
                     centerLeft=Math.min(centerLeft,cutout.left-gap);centerRight=Math.max(centerRight,cutout.right+gap);
                 }
-            if (StatusBarCapsuleBounds.read(view, presentedCapsule, statusBarLocation)) {
-                if (presentedCapsule.bottom > 0 && presentedCapsule.top < view.getHeight()) {
+            if (smartAvoidance()) {
+                projectCapsules(view, end);
+                centerLeft = Math.min(centerLeft, clearance.left);
+                centerRight = Math.max(centerRight, clearance.right);
+            } else if (avoidance.mode() == CapsuleAvoidance.STOCK) {
+                if (StatusBarCapsuleBounds.read(view, presentedCapsule, statusBarLocation)) {
+                    if (presentedCapsule.bottom > 0 && presentedCapsule.top < view.getHeight()) {
+                        centerLeft = Math.min(centerLeft, presentedCapsule.left - gap);
+                        centerRight = Math.max(centerRight, presentedCapsule.right + gap);
+                    }
+                } else {
+                    for (var capsule : capsules) {
+                        View cloud = capsule.view().get();
+                        if (cloud == null || cloud.getWidth() <= 0 || !visibleInside(cloud,view)) continue;
+                        Rect drawn = capsule.animatedBounds(cloud);
+                        float x = visualOrigin(cloud, view, drawn == null ? 0 : drawn.left);
+                        float endX = visualOrigin(cloud, view, drawn == null ? cloud.getWidth() : drawn.right);
+                        if (endX>x && endX>view.getWidth()/2f-gap && x<view.getWidth()/2f+gap) {
+                            centerLeft=Math.min(centerLeft,x-gap);
+                            centerRight=Math.max(centerRight,endX+gap);
+                        }
+                    }
+                }
+                if (StatusBarCapsuleBounds.readInstant(view, presentedCapsule, statusBarLocation)) {
                     centerLeft = Math.min(centerLeft, presentedCapsule.left - gap);
                     centerRight = Math.max(centerRight, presentedCapsule.right + gap);
                 }
-            } else {
-                for (var capsule : capsules) {
-                    View cloud = capsule.view().get();
-                    if (cloud == null || cloud.getWidth() <= 0 || !visibleInside(cloud,view)) continue;
-                    Rect drawn = capsule.animatedBounds(cloud);
-                    float x = visualOrigin(cloud, view, drawn == null ? 0 : drawn.left);
-                    float endX = visualOrigin(cloud, view, drawn == null ? cloud.getWidth() : drawn.right);
-                    if (endX>x && endX>view.getWidth()/2f-gap && x<view.getWidth()/2f+gap) {
-                        centerLeft=Math.min(centerLeft,x-gap);
-                        centerRight=Math.max(centerRight,endX+gap);
-                    }
-                }
-            }
-            if (StatusBarCapsuleBounds.readInstant(view, presentedCapsule, statusBarLocation)) {
-                centerLeft = Math.min(centerLeft, presentedCapsule.left - gap);
-                centerRight = Math.max(centerRight, presentedCapsule.right + gap);
             }
             View notification=notifications.get();
             // Prefer the actual visible notification area. It can have a different
@@ -741,7 +792,70 @@ final class HomeIconOrder {
             float width = movable && Float.isFinite(notificationEnd) ? Math.max(0, notificationEnd - nativeNotificationX) : 0;
             return new Layout(new IconOrderPlan.Bounds(leftStart,leftEnd,Math.min(end,centerRight),end),
                     fixedEnd, notificationStart, width, appearance.clockGap() * density,
-                    appearance.notificationGap() * density, appearance.adjustsLeftBoundaries());
+                    appearance.notificationGap() * density, appearance.adjustsLeftBoundaries()
+                    || smartAvoidance() && Float.isFinite(clearance.left));
+        }
+        void projectCapsules(ViewGroup bar, float end) {
+            float density = bar.getResources().getDisplayMetrics().density;
+            boolean landscape = bar.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            var gaps = landscape ? avoidance.landscape() : avoidance.portrait();
+            bar.getLocationOnScreen(statusBarLocation);
+            int x = statusBarLocation[0], y = statusBarLocation[1];
+            clearance.begin();
+            View time = clockText.get() != null ? clockText.get() : clock.get();
+            View power = battery.get();
+            clearance.clock.include(time, bar, density, null);
+            if (power != null) clearance.battery.include(power, bar, density, items.apply(power));
+            if (clearance.battery.bottom <= clearance.battery.top && power == null)
+                clearance.battery.include(rightSide.get(), bar, density, null);
+            if (avoidance.protect()) {
+                float clockEnd = clockTextEnd(clockText.get(), bar);
+                if (!Float.isFinite(clockEnd)) clockEnd = visibleEnd(time, bar);
+                float batteryStart = power == null ? end : origin(power, bar);
+                float v = gaps.vertical() * density;
+                StatusBarCapsuleBounds.protect(bar, new StatusBarCapsuleBounds.Guard(
+                        (int) Math.ceil(x + clockEnd + gaps.left() * density),
+                        (int) Math.floor(y + clearance.clock.top - v), (int) Math.ceil(y + clearance.clock.bottom + v),
+                        (int) Math.floor(x + batteryStart - gaps.right() * density),
+                        (int) Math.floor(y + clearance.battery.top - v), (int) Math.ceil(y + clearance.battery.bottom + v)));
+            }
+            var left = clearance.leftRow;
+            var right = clearance.rightRow;
+            left.include(notifications.get(), bar, density, null);
+            IconOrder order = config.get().homeOrder();
+            for (Source source : sources) {
+                View child = source.view.get();
+                if (child == null || child.getWidth() <= 0 || active && !source.eligible) continue;
+                (order.onLeft(source.slot) ? left : right).include(child, bar, density, items.apply(child));
+            }
+            if (left.top >= left.bottom) left.add(clearance.clock.top, clearance.clock.bottom);
+            if (right.top >= right.bottom) right.add(clearance.battery.top, clearance.battery.bottom);
+            if (StatusBarCapsuleBounds.read(bar, presentedCapsule, statusBarLocation)) {
+                // This surface already includes the extra vertical offset outside the native window.
+                clearance.add(presentedCapsule, avoidance, gaps, density, bar.getWidth());
+            } else {
+                for (Capsule capsule : capsules) {
+                    View cloud = capsule.view().get();
+                    if (cloud == null || cloud.getWidth() <= 0 || !visibleInside(cloud, bar)) continue;
+                    Rect drawn = capsule.animatedBounds(cloud);
+                    presentedCapsule.set(visualOrigin(cloud, bar, drawn == null ? 0 : drawn.left),
+                            CapsuleClearance.y(cloud, bar, drawn == null ? 0 : drawn.top),
+                            visualOrigin(cloud, bar, drawn == null ? cloud.getWidth() : drawn.right),
+                            CapsuleClearance.y(cloud, bar, drawn == null ? cloud.getHeight() : drawn.bottom));
+                    clearance.add(presentedCapsule, avoidance, gaps, density, bar.getWidth());
+                }
+            }
+            if (StatusBarCapsuleBounds.readInstant(bar, presentedCapsule, statusBarLocation))
+                clearance.add(presentedCapsule, avoidance, gaps, density, bar.getWidth());
+            clearance.finish(density);
+            if (clearance.seen) DiagnosticPoint.CAPSULE_AVOIDANCE.observed("smart");
+            if (nativeAreas != null) {
+                int mid = bar.getWidth() / 2;
+                int l = Float.isFinite(clearance.left) ? Math.max(0, (int) Math.floor(clearance.left)) : mid;
+                int r = Float.isFinite(clearance.right) ? Math.min(bar.getWidth(), (int) Math.ceil(clearance.right)) : mid;
+                nativeAreas.frame(bar.getRootView(), x + l, x + r, clearance.seen || !capsules.isEmpty());
+            }
         }
         void relax(View child,ViewGroup root){
             if(child==null)return;

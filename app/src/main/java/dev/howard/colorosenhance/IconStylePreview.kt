@@ -29,17 +29,28 @@ import dev.howard.colorosenhance.icons.*
 
 @Composable
 internal fun IconThumbnail(renderer: IconPreviewRenderer, styles: IconStyles, slot: String, state: String, modifier: Modifier) {
-    val mark = remember(renderer, styles, slot, state) { renderer.mark(styles, slot, state, 72, false) }
+    val mark = remember(renderer, styles, slot, state) { renderer.mark(styles, slot, state, previewLevel(slot, state), false) }
     val ink = SettingsColors.onSurface.toArgb()
-    val image = styles.image(slot, state) ?: if (slot == "bluetooth") styles.image(slot, "default") else null
+    val originalColor = styles.image(slot, state)?.tint() == false || IconParts.parts(slot, state).any {
+        IconParts.visible(styles, slot, state, it) && IconParts.resolve(styles, slot, state, it)?.tint() == false
+    }
     // A mid-tone backing keeps both white and black original-colour artwork visible.
-    val background = if (image?.tint() == false) Modifier.background(androidx.compose.ui.graphics.Color(0xFF85888E),
+    val background = if (originalColor) Modifier.background(androidx.compose.ui.graphics.Color(0xFF85888E),
         RoundedCornerShape(6.dp)).padding(3.dp) else Modifier
     Canvas(modifier.then(background)) {
         val h = minOf(size.height, size.width / mark.aspect(), (mark.height() * 1.65f).dp.toPx())
         val w = h * mark.aspect()
         mark.draw(drawContext.canvas.nativeCanvas, RectF(center.x-w/2, center.y-h/2, center.x+w/2, center.y+h/2), ink)
     }
+}
+
+internal fun previewLevel(slot: String, state: String) = when {
+    SpeedStyle.slot(slot) -> 2
+    slot != "battery" -> 72
+    state == "low" -> 15
+    state == "charging" -> 86
+    state == "lowpower" -> 42
+    else -> 68
 }
 
 private fun shortState(slot: String, key: String) = when (slot) {
@@ -52,7 +63,7 @@ private fun shortState(slot: String, key: String) = when (slot) {
         "headphones" -> "耳机"
         "headphones_power" -> "耳机＋电量"
         "transfer" -> "传输"
-        else -> "通用图片"
+        else -> stateTitle(slot, key)
     }
     else -> stateTitle(slot, key)
 }
@@ -122,8 +133,7 @@ internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles,
                               network: Int, power: Int, compact: Boolean, followSelection: Boolean) {
     var zoom by rememberSaveable { mutableStateOf(true) }
     val source = IconStyleCatalog.source(styles, slot, state)
-    val animate = slot == "bluetooth" && state == "transfer" && source == IconStyleCatalog.IOS &&
-        styles.bluetooth().animate() && styles.bluetooth().arrows()
+    val animate = slot == "bluetooth" && state == "transfer" && IconParts.pulse(styles)
     var dim by remember { mutableStateOf(false) }
     LaunchedEffect(animate) {
         dim = false

@@ -6,6 +6,41 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StatusIconConfigTest {
+    @Test public void wakeContrastIsOptInAndIndependentOfOrderingAndVisibility() {
+        String key = StatusIconConfig.WAKE_CONTRAST;
+        var settings = Map.of("enabled", true, "keyguard_follow", false, key, true);
+        assertFalse(StatusIconConfig.from(Map.of("enabled", true)).wakeContrast());
+        assertFalse(StatusIconConfig.from(Map.of(key, "true")).wakeContrast());
+        assertTrue(StatusIconConfig.from(settings).wakeContrast());
+        assertTrue(SettingsCoordinator.validValue("icons", key, true));
+        assertFalse(SettingsCoordinator.validValue("icons", key, 1));
+        assertTrue(dev.howard.colorosenhance.SettingsCatalog.controlEnabled("icons", key, settings));
+        assertFalse(dev.howard.colorosenhance.SettingsCatalog.controlEnabled("icons", key, Map.of(key, true)));
+    }
+
+    @Test public void lockOrderingIsIndependentAndAnimationIsOneSharedChoice() {
+        var values = new HashMap<String,Object>(Map.of("enabled",true, "order_enabled",true, "keyguard_follow",false,
+                IconOrder.KEY,"v1|volume|wifi", "shade_only.wifi",true, "shade_only.clock",true));
+        var cfg = StatusIconConfig.from(values);
+        assertTrue(cfg.ordersKeyguard());
+        assertFalse(cfg.reveals("wifi"));
+        values.put(StatusIconConfig.SHADE_ANIMATION,1);
+        values.put(StatusIconConfig.KEYGUARD_ORDER,false);
+        cfg=StatusIconConfig.from(values);
+        assertTrue(cfg.ordersHome());
+        assertFalse(cfg.ordersKeyguard());
+        assertTrue(cfg.reveals("wifi"));
+        assertFalse(cfg.reveals("clock"));
+        assertFalse(cfg.reveals("volume"));
+        assertTrue(SettingsCoordinator.validValue("icons","shade_animation",1));
+        assertFalse(SettingsCoordinator.validValue("icons","shade_animation",2));
+        assertFalse(SettingsCoordinator.validValue("icons","keyguard_order",1));
+        assertTrue(dev.howard.colorosenhance.SettingsCatalog.controlEnabled("icons","keyguard_order",values));
+        values.put("order_enabled",false);
+        assertFalse(dev.howard.colorosenhance.SettingsCatalog.controlEnabled("icons","keyguard_order",values));
+        values.put("shade_animation",7);
+        assertEquals(0,StatusIconConfig.from(values).shadeAnimation());
+    }
     @Test public void disabledAndMissingPreferencesLeaveEveryLocationNative() {
         var config=StatusIconConfig.from(Map.of("shade_only.wifi",true,"bluetooth_mode",2));
         for(String location:List.of("HOME","QS","KEYGUARD","SHADE_CARRIER_GROUP"))
@@ -52,14 +87,16 @@ public class StatusIconConfigTest {
     @Test public void firmwareInventoryKeepsUnknownSlotsAndRemovesDuplicatesAndInvalidEntries() {
         var items=StatusIconCatalog.items(List.of("clock","battery","wifi","wifi","future_vendor_icon","bad/slot",""))
                 .stream().filter(item -> StatusBarAppearance.setting(item.key()) == null).toList();
-        assertEquals(8,items.size());
+        assertEquals(10,items.size());
         assertEquals("order_enabled",items.get(0).key());assertFalse(items.get(0).defaultFlag());
         assertEquals(StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT,items.get(1).key());
         assertEquals("keyguard_follow",items.get(2).key());assertTrue(items.get(2).defaultFlag());
-        assertEquals("force_hd_home",items.get(3).key());
-        assertEquals("shade_only.future_vendor_icon",items.get(7).key());
-        assertTrue(items.get(7).title().contains("future_vendor_icon"));
-        assertTrue(items.stream().filter(i->!i.key().equals("keyguard_follow")).noneMatch(i->i.defaultFlag()));
+        assertEquals("keyguard_order",items.get(3).key());assertTrue(items.get(3).defaultFlag());
+        assertEquals(StatusIconConfig.WAKE_CONTRAST,items.get(4).key());assertFalse(items.get(4).defaultFlag());
+        assertEquals("force_hd_home",items.get(5).key());
+        assertEquals("shade_only.future_vendor_icon",items.get(9).key());
+        assertTrue(items.get(9).title().contains("future_vendor_icon"));
+        assertTrue(items.stream().filter(i->!i.section().equals("锁屏")).noneMatch(i->i.defaultFlag()));
     }
     @Test public void overflowCountRequiresBothSwitchesAndDefaultsOff() {
         String key = StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT;

@@ -45,7 +45,7 @@ public record CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int r
         cutoutWidthDp = clamp(cutoutWidthDp, 0, MAX_CUTOUT_DP);
     }
 
-    static CapsuleMarqueeOptions from(Map<String, ?> values) {
+    public static CapsuleMarqueeOptions from(Map<String, ?> values) {
         return new CapsuleMarqueeOptions(Boolean.TRUE.equals(values.get(ENABLED)),
                 number(values, SPEED, DEFAULTS.speed), number(values, PAUSE, DEFAULTS.pause),
                 number(values, REPEATS, DEFAULTS.repeats),

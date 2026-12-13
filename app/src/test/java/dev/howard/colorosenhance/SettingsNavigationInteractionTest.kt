@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -24,15 +25,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.howard.batterypercentweight.TypographySettings
 import dev.howard.colorosenhance.icons.IconImport
 import dev.howard.colorosenhance.icons.IconPreviewRenderer
 import dev.howard.colorosenhance.icons.IconStyles
+import dev.howard.colorosenhance.icons.StatusIconConfig
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,6 +60,122 @@ import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 class SettingsNavigationInteractionTest {
     @get:Rule val composeTeardown = ComposeTeardownRule()
 
+    @Test fun sharedNumberFieldTracksTheSliderAndResetsOnlyItsOwnValueInBothThemes() {
+        for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
+                val activity = controller.get()
+                val gap = mutableStateOf(5)
+                val enabled = mutableStateOf(true)
+                var opened = 0
+                val writes = mutableListOf<Int>()
+                activity.setContent {
+                    SettingsTheme(style, dark = false, systemAccent = false) {
+                        CompositionLocalProvider(LocalSquircleEnabled provides false) {
+                            Column {
+                                NumberSlider("左间距", NumberScale(-32..64, 0, "dp", divisor = 4), gap.value,
+                                    enabled.value, openInput = { opened++ }) {
+                                    writes.add(it)
+                                    gap.value = it
+                                    true
+                                }
+                                NumberSetting("大小", 85, NumberScale(50..200, 100, "%")) { _, _ ->
+                                    error("Unrelated value changed")
+                                }
+                            }
+                        }
+                    }
+                }
+                fun nodes() = generateSequence(listOf(checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode)) {
+                    parents -> parents.flatMap { it.children }.takeIf { it.isNotEmpty() }
+                }.flatten().toList()
+                fun input(text: String) = nodes().first { node ->
+                    node.config.getOrNull(SemanticsActions.OnLongClick) != null &&
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true
+                }
+                val field = input("1.25 dp")
+                assertEquals(SettingsCatalog.RESET_NUMBER_LABEL, field.config[SemanticsActions.OnLongClick].label)
+                assertTrue(field.config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(1, opened)
+                assertTrue(writes.isEmpty())
+                val track = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "value:左间距" }
+                val label = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "左间距" }
+                assertTrue(label.boundsInRoot.right <= field.boundsInRoot.left)
+                assertTrue(abs(label.boundsInRoot.center.y - field.boundsInRoot.center.y) <= 1f)
+                assertTrue(field.boundsInRoot.height >= 48 * activity.resources.displayMetrics.density - 1f)
+                assertTrue(track.boundsInRoot.top >= field.boundsInRoot.bottom)
+                assertEquals(label.boundsInRoot.left, track.boundsInRoot.left, 1f)
+                assertEquals(field.boundsInRoot.right, track.boundsInRoot.right, 1f)
+                val annotated = field.config[SemanticsProperties.Text].single()
+                assertTrue(annotated.spanStyles.any { annotated.text.substring(it.start, it.end) == "dp" })
+                assertTrue(track.config[SemanticsActions.SetProgress].action!!.invoke(-3f))
+                assertTrue(input("-0.75 dp").config[SemanticsActions.OnLongClick].action!!.invoke())
+                assertEquals(listOf(-3, 0), writes)
+                assertEquals(1, opened)
+                input("0 dp")
+                val percent = input("85%")
+                assertEquals(field.boundsInRoot.right, percent.boundsInRoot.right, 1f)
+                assertTrue(percent.config[SemanticsProperties.Text].single().spanStyles.any { it.start == 2 && it.end == 3 })
+                enabled.value = false
+                val disabled = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "value:左间距" }
+                assertTrue(disabled.config.contains(SemanticsProperties.Disabled))
+                assertTrue(disabled.config.getOrNull(SemanticsActions.SetProgress) == null)
+            }
+        }
+    }
+
+    @Test fun numericSwitchKeepsIndependentActionsAndFullWidthSummaryInNarrowRows() {
+        for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
+                val activity = controller.get()
+                var opens = 0
+                val writes = mutableListOf<Int>()
+                val toggles = mutableListOf<Boolean>()
+                val enabled = mutableStateOf(true)
+                val title = "自定义展开卡片圆角"
+                val summary = "调节展开卡片的半径。重新展开卡片后生效。"
+                activity.setContent {
+                    SettingsTheme(style, dark = true, systemAccent = false) {
+                        CompositionLocalProvider(LocalSquircleEnabled provides false, LocalDensity provides Density(1f, 1.3f)) {
+                            Column(Modifier.width(300.dp)) {
+                                NumberSlider(title, NumberScale(0..100, 28, "dp"), 32, enabled.value,
+                                    summary = summary, tip = "说明", openInput = { opens++ },
+                                    switch = NumberSwitch(enabled.value, true) { enabled.value = it; toggles.add(it) }) {
+                                    writes.add(it)
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+                fun nodes() = generateSequence(listOf(checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode)) {
+                    parents -> parents.flatMap { it.children }.takeIf { it.isNotEmpty() }
+                }.flatten().toList()
+                val row = nodes()
+                val field = row.single { it.config.getOrNull(SemanticsActions.OnLongClick)?.label == SettingsCatalog.RESET_NUMBER_LABEL }
+                val track = row.single { it.config.getOrNull(SemanticsProperties.TestTag) == "value:$title" }
+                val support = row.single { it.config.getOrNull(SemanticsProperties.Text)?.any { s -> s.text == summary } == true }
+                assertTrue(field.boundsInRoot.bottom <= support.boundsInRoot.top)
+                assertTrue(support.boundsInRoot.bottom <= track.boundsInRoot.top)
+                assertEquals(268f, track.boundsInRoot.width, 1f)
+                assertTrue(field.config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(1, opens)
+                assertTrue(field.config[SemanticsActions.OnLongClick].action!!.invoke())
+                assertEquals(listOf(28), writes)
+                assertTrue(toggles.isEmpty())
+                val switches = row.filter { it.config.contains(SemanticsProperties.ToggleableState) &&
+                    it.config.contains(SemanticsActions.OnClick) }
+                for (control in switches) {
+                    assertEquals(field.boundsInRoot.center.y, control.boundsInRoot.center.y, 1f)
+                }
+                val toggle = switches.first()
+                assertTrue(toggle.config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(listOf(false), toggles)
+                val disabled = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "value:$title" }
+                assertTrue(disabled.config.contains(SemanticsProperties.Disabled))
+            }
+        }
+    }
+
     @Test fun iconListShowsImportedCountAndOpensGridWithEnhancementOff() {
         val png = ByteArrayOutputStream()
         Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888).apply {
@@ -75,8 +195,8 @@ class SettingsNavigationInteractionTest {
                     SettingsTheme(style, dark = style == SettingsPresentation.MIUIX, systemAccent = false) {
                         CompositionLocalProvider(LocalSquircleEnabled provides false) {
                             if (slot.value.isEmpty()) IconStyleList(Modifier, listOf("wifi"), renderer, styles,
-                                shadeSlots = listOf("clock", "wifi"), shadeOnly = emptySet(), startInShade = false,
-                                toggleShade = { _, _ -> error("Unexpected rule change") },
+                                shadeSlots = listOf("clock", "wifi"), display = StatusIconConfig.from(emptyMap<String,Boolean>()), startInShade = false,
+                                changeDisplay = { _, _ -> error("Unexpected rule change") },
                                 searching = false, enabled = true, active = false, toggle = { error("Unexpected toggle") },
                                 preset = { error("Unexpected preset") }, open = { slot.value = it })
                             else IconStateGrid(renderer, styles, slot.value, IconStyles.states(slot.value), selection.value) {
@@ -106,15 +226,16 @@ class SettingsNavigationInteractionTest {
             Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
                 val activity = controller.get()
                 val renderer = IconPreviewRenderer(activity, TypographySettings.defaults())
-                val selected = mutableStateOf(setOf("clock"))
+                val selected = mutableStateOf(mapOf("shade_only.clock" to true))
                 val active = mutableStateOf(true)
                 activity.setContent {
                     SettingsTheme(style, dark = false, systemAccent = false) {
                         CompositionLocalProvider(LocalSquircleEnabled provides false) {
                             IconStyleList(Modifier, listOf("network","battery"), renderer, IconStyles.STOCK,
                                 searching = false, enabled = true, active = active.value, shadeSlots = listOf("clock","battery"),
-                                shadeOnly = selected.value, startInShade = true, toggleShade = { slot, on ->
-                                    selected.value = if (on) selected.value + slot else selected.value - slot
+                                display = StatusIconConfig.from(selected.value),
+                                startInShade = true, changeDisplay = { slot, mode ->
+                                    selected.value = selected.value + mapOf("shade_only.$slot" to (mode == 1), "hidden.$slot" to (mode == 2))
                                 }, toggle = { active.value = it }, preset = { error("Unexpected preset") },
                                 open = { error("Unexpected navigation") })
                         }
@@ -124,16 +245,19 @@ class SettingsNavigationInteractionTest {
                     val root = checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode
                     return generateSequence(listOf(root)) { layer -> layer.flatMap { it.children }.takeIf { it.isNotEmpty() } }.flatten()
                 }
-                fun rule(slot: String) = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "shade_only.$slot" }
-                assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "shade_only.network" })
-                assertTrue(rule("battery").config[SemanticsActions.OnClick].action!!.invoke())
-                assertEquals(setOf("clock","battery"), selected.value)
-                assertTrue(rule("clock").config[SemanticsActions.OnClick].action!!.invoke())
-                assertEquals(setOf("battery"), selected.value)
+                fun rule(slot: String, mode: Int) = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "display.$slot.$mode" }
+                assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "display.network.1" })
+                assertTrue(rule("battery",1).config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(true, selected.value["shade_only.battery"])
+                assertTrue(rule("clock",0).config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(false, selected.value["shade_only.clock"])
+                assertTrue(rule("battery",2).config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(false, selected.value["shade_only.battery"])
+                assertEquals(true, selected.value["hidden.battery"])
                 active.value = false
-                val disabled = rule("battery").config
+                val disabled = rule("battery",1).config
                 assertTrue(disabled.getOrNull(SemanticsActions.OnClick) == null || disabled.contains(SemanticsProperties.Disabled))
-                assertEquals(setOf("battery"), selected.value)
+                assertEquals(true, selected.value["hidden.battery"])
             }
         }
     }

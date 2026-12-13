@@ -1,5 +1,8 @@
 package dev.lsposed.fluidcloud;
 
+import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
+
 import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -135,8 +138,10 @@ final class NativeCapsuleMarquee {
                                 ? false : chain.proceed();
                     });
             module.info("Capsule marquee drawing hooks installed");
+            DiagnosticReporter.report(DiagnosticPoint.CAPSULE_MARQUEE, DiagnosticPoint.State.INSTALLED);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             stopHooks();
+            DiagnosticReporter.report(DiagnosticPoint.CAPSULE_MARQUEE, DiagnosticPoint.State.UNSUPPORTED);
             module.error("Capsule marquee unavailable", unavailable);
         }
     }
@@ -500,6 +505,7 @@ final class NativeCapsuleMarquee {
                 else drawText(canvas, line, scrollingIcon, rtl);
             };
             track.draw(canvas, viewport, start, y, split, copy);
+            if (distance > 0) DiagnosticPoint.CAPSULE_MARQUEE.observed(split != null ? "cutout" : "continuous");
             if (next) track.draw(canvas, viewport, nextStart, y, split, copy);
             if (fade) line.fade(canvas, label, textLeft, track.right(), density, leftOverflow, rightOverflow);
         } finally { canvas.restoreToCount(save); }

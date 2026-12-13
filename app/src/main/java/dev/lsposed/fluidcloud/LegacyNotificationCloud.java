@@ -150,7 +150,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             hooks.add(feature.module.hook(width).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 int requested = (int) chain.getArg(0);
                 View view = (View) chain.getThisObject();
-                int bounded = Math.min(requested, feature.module.capsuleDrawableLimit(view, capsuleWidthLimit(view)));
+                int bounded = feature.drawableWidth(view, requested, capsuleWidthLimit(view));
                 return requested == bounded ? chain.proceed() : chain.proceed(new Object[] {bounded});
             }));
         } catch (RuntimeException | LinkageError failure) {

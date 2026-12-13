@@ -77,16 +77,22 @@ public final class StatusIconCatalog {
                 "通知图标放不下时，在省略点的位置显示系统统计的通知总数。",
                 false, null, 0, 0, 0, 1, 1, "", null, null));
         result.add(new SettingsCatalog.Item("锁屏", "keyguard_follow", "锁屏沿用图标隐藏规则",
-                "锁屏状态栏也遵循系统隐藏设置、蓝牙显示条件和“仅下拉后显示”选择。仅下拉图标在展开面板时显示；不影响锁屏大时钟和息屏。关闭后恢复锁屏原生处理。",
+                "锁屏状态栏沿用系统隐藏设置、蓝牙显示条件和图标显示方式。仅下拉图标随控制中心展开，始终隐藏的图标保持隐藏。不影响锁屏大时钟和息屏。",
                 true, null, 0, 0, 0, 1, 1, "", null, null));
+        result.add(new SettingsCatalog.Item("锁屏", StatusIconConfig.KEYGUARD_ORDER, "锁屏沿用自定义排序",
+                "按普通状态栏的左右位置和顺序排列锁屏系统图标。左侧图标排在运营商名称之后。",
+                true, null, 0, 0, 0, 1, 1, "", null, null));
+        result.add(new SettingsCatalog.Item("锁屏", StatusIconConfig.WAKE_CONTRAST, "锁屏渐亮补偿",
+                "跟随系统亮屏动画调整 iOS 27 信号、Wi-Fi 暗格和电池底色，减轻短暂发黑。无法获取动画进度时保持原样。",
+                false, null, 0, 0, 0, 1, 1, "", null, null));
         result.add(new SettingsCatalog.Item("高清通话", "force_hd_home", "普通状态栏显示高清通话",
                 "允许普通状态栏显示 VoLTE，仍需当前网络支持且系统未关闭该图标。若在「图标样式与网络整合」中开启 VoLTE 的「仅下拉后显示」，则优先遵循该规则。",
                 false, null, 0, 0, 0, 1, 1, "", null, null));
         result.addAll(appearanceItems());
         for (String slot : unique) if (StatusIconConfig.validSlot(slot)) {
             String title = LABELS.getOrDefault(slot, "系统图标（" + slot + "）");
-            result.add(new SettingsCatalog.Item("仅下拉后显示", StatusIconConfig.PREFIX + slot, title,
-                    "普通状态栏隐藏，下拉通知中心或控制中心后按系统状态显示。" +
+            result.add(new SettingsCatalog.Item("显示方式", StatusIconConfig.PREFIX + slot, title,
+                    "可跟随系统、仅下拉后显示或始终隐藏。" +
                             ("stacked_mobile".equals(slot) ? " 双卡叠加样式使用本项。" : "") +
                             (LABELS.containsKey(slot) ? "" : " 图标标识：" + slot),
                     false, null, 0, 0, 0, 1, 1, "", null, null));

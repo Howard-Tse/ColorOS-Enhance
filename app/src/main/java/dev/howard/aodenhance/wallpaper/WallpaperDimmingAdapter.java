@@ -92,6 +92,8 @@ final class WallpaperDimmingAdapter {
             Object pass=contract.getPass.invoke(renderer,target.pass);
             if(pass==null)return; // Not compiled yet; retry at the next native update.
             contract.setParameter.invoke(pass,BackgroundShader.UNIFORM,new Object[]{dim});
+            if (panoramic && config.enabled && config.dimEnabled)
+                dev.howard.colorosenhance.diagnostics.DiagnosticPoint.WALLPAPER.observed();
             target.applied=dim;
         } catch(ReflectiveOperationException | RuntimeException | LinkageError failure) {errors.accept(failure);}
     }

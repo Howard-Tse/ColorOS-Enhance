@@ -18,7 +18,24 @@ import org.robolectric.annotation.Config;
 public final class DiagnosticStoreTest {
     @Before public void clearDiagnosticTables() {
         var db = DiagnosticStore.get(RuntimeEnvironment.getApplication()).getWritableDatabase();
-        for (String table : List.of("events", "latest", "crash_events", "crash_latest")) db.delete(table, null, null);
+        for (String table : List.of("events", "latest", "crash_events", "crash_latest", "feature_events", "feature_latest"))
+            db.delete(table, null, null);
+    }
+
+    @Test public void keepsHomePanelAndLockReportsIndependentAcrossHistoryTrim() {
+        DiagnosticStore store = DiagnosticStore.get(RuntimeEnvironment.getApplication());
+        long now = 2 * DiagnosticStore.RETENTION_MS;
+        var batch = new ArrayList<DiagnosticStore.Signal>();
+        batch.add(new DiagnosticStore.Signal(DiagnosticPoint.ICON_SHADE_HANDOFF, DiagnosticPoint.State.INSTALLED, now));
+        batch.add(new DiagnosticStore.Signal(DiagnosticPoint.ICON_LOCK_ORDER, DiagnosticPoint.State.WAITING, now));
+        for (int i = 0; i < 150; i++) batch.add(new DiagnosticStore.Signal(DiagnosticPoint.ICON_HOME_ORDER,
+                DiagnosticPoint.State.ACTIVE, now));
+        store.record(batch, 3, now);
+        assertEquals(129, store.recent(now, 1000).size());
+        var latest = store.latest();
+        assertEquals(DiagnosticPoint.State.ACTIVE, latest.get(DiagnosticPoint.ICON_HOME_ORDER).signal().state());
+        assertEquals(DiagnosticPoint.State.INSTALLED, latest.get(DiagnosticPoint.ICON_SHADE_HANDOFF).signal().state());
+        assertEquals(DiagnosticPoint.State.WAITING, latest.get(DiagnosticPoint.ICON_LOCK_ORDER).signal().state());
     }
 
     @Test public void boundsHistoryByAgeAndCountWithoutDiscardingLastFeatureStatus() {

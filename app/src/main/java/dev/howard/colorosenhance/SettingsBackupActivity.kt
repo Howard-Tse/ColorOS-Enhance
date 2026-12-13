@@ -58,10 +58,11 @@ internal class SettingsBackupModel(application: android.app.Application) : Andro
     val state = mutableState.asStateFlow()
 
     fun export(uri: Uri, scopes: Set<String>) = run("正在导出设置…", "无法写入文件，请换一个保存位置后重试。") {
-        val encoded = SettingsBackup.export(app, scopes)
+        val issues = mutableListOf<SettingsBackup.Issue>()
+        val encoded = SettingsBackup.export(app, scopes, issues)
         val output = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
         output.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
-        State(message = "设置已导出。")
+        State(message = if (issues.isEmpty()) "设置已导出。" else "已部分导出，跳过 ${issues.size} 项。", issues = issues)
     }
 
     fun importSettings(uri: Uri, scopes: Set<String>, navigationMode: ImportMode, notificationMode: ImportMode) =
@@ -146,7 +147,7 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Card(Modifier.fillMaxWidth()) {
-                        BasicComponent("导出设置", "将普通设置保存为 JSON 文件。",
+                        BasicComponent("导出设置", "备份可包含自定义图片、文字与逐应用规则，请妥善保管。",
                             enabled = !state.running, onClick = {
                                 selectedScopes = ArrayList(scopes.map { it.key() })
                                 showExportScopes = true

@@ -1,0 +1,125 @@
+package dev.howard.colorosenhance.diagnostics
+
+import dev.howard.colorosenhance.SettingsCatalog
+import dev.howard.colorosenhance.EnhanceApplication
+import dev.howard.colorosenhance.PreferenceSession
+import dev.howard.colorosenhance.SettingsCoordinator
+import dev.howard.colorosenhance.icons.*
+import dev.howard.colorosenhance.navigation.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DiagnosticSettingsTest {
+    @Test fun loadFullStatusWhileDisconnected() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as EnhanceApplication
+        val snapshot = status(app, SettingsCoordinator({ null }, {}))
+        assertEquals(DiagnosticPoint.entries.size, snapshot.rows.size)
+        assertTrue(snapshot.rows.all { it.configured == null })
+        assertTrue(snapshot.features.all { it.lamp == StatusLamp.UNKNOWN })
+        assertTrue(snapshot.settings.isEmpty())
+    }
+    @Test fun loadFullStatusWithSettingsAndLiveStore() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as EnhanceApplication
+        val source = object : SettingsCoordinator.Source {
+            override fun identity(): Any = this
+            override fun open(group: String) = object : PreferenceSession.Store {
+                override fun read(): Map<String, Any> = when (group) {
+                    "icons" -> mapOf("enabled" to true, "hidden.wifi" to true, "order_enabled" to true,
+                        IconOrder.KEY to "v1||mobile,wifi", IconStyles.KEY to IconStyles.STOCK.preset(true).encode())
+                    "cloud" -> mapOf("enabled" to true, "notification_cloud_enabled" to true)
+                    else -> mapOf("enabled" to true)
+                }
+                override fun replace(values: Map<String, Any>): Boolean = true
+            }
+        }
+        val snapshot = status(app, SettingsCoordinator({ source }, {}))
+        assertEquals(DiagnosticPoint.entries.size, snapshot.rows.size)
+        assertTrue(snapshot.features.any { it.key == "shade_only.wifi" && it.selection == "始终隐藏 · iOS 27" })
+        for (point in listOf(DiagnosticPoint.ICON_HOME_ORDER, DiagnosticPoint.ICON_SHADE_HANDOFF, DiagnosticPoint.ICON_LOCK_ORDER)) {
+            val row = snapshot.features.single { it.key == point.key && it.route == "icons" }
+            assertEquals(point, row.points.single().point)
+            assertEquals(true, row.points.single().configured)
+        }
+    }
+
+    @Test fun rightOnlyOrderIsIndependentOfLockScreenAndMirrorMotion() {
+        val input = mapOf("enabled" to true, "order_enabled" to true, "keyguard_order" to false)
+        val empty = DiagnosticSettings(mapOf("icons" to input))
+        val right = DiagnosticSettings(mapOf("icons" to input + (IconOrder.KEY to "v1||wifi,mobile")))
+        for (point in listOf(DiagnosticPoint.ICON_HOME_ORDER, DiagnosticPoint.ICON_SHADE_HANDOFF)) {
+            assertEquals(false, empty.configured(point))
+            assertEquals(true, right.configured(point))
+        }
+        assertEquals(false, right.configured(DiagnosticPoint.ICON_LOCK_ORDER))
+    }
+
+    private fun item(group: String, key: String) = SettingsCatalog.find(group).items().first { it.key() == key }
+
+    @Test fun visibilityTracksAllModesAndDoesNotImplyRuntimeEvidence() {
+        for (mode in 0..2) {
+            val inputs = mapOf("enabled" to true, "shade_only.wifi" to (mode == 1), "hidden.wifi" to (mode == 2))
+            val cfg = DiagnosticSettings(mapOf("icons" to inputs))
+            assertTrue(cfg.iconSubtitle("wifi")!!.startsWith(StatusIconConfig.DISPLAY[mode]))
+            assertEquals(mode != 0, cfg.item("icons", StatusIconCatalog.items(org.robolectric.RuntimeEnvironment.getApplication())
+                .first { it.key() == "shade_only.wifi" }))
+        }
+        assertEquals(StatusLamp.CONFIGURED, StatusLamp.summarize(true, emptyList()))
+        assertEquals(StatusLamp.MIXED, StatusLamp.summarize(true, listOf(StatusLamp.WAIT,StatusLamp.ON)))
+        assertEquals(StatusLamp.ON, StatusLamp.summarize(true, listOf(StatusLamp.OFF,StatusLamp.ON)))
+        assertEquals(StatusLamp.UNKNOWN, StatusLamp.summarize(null, emptyList()))
+    }
+    @Test fun independentSwitchesSurviveDisabledTransition() {
+        val keys = listOf("hide_handle_on_home", "hide_navigation_handle",
+            "show_handle_on_lockscreen", NavigationBottomInset.LANDSCAPE_SAMPLING,
+            NavigationAppearance.OPACITY_ENABLED)
+        val nav = keys.associateWith { true } + mapOf("transition_optimizations" to true)
+        val cfg = DiagnosticSettings(mapOf("navigation" to nav))
+        keys.forEach { assertEquals(it, true, cfg.item("navigation",item("navigation",it))) }
+        assertEquals(false,cfg.configured(DiagnosticPoint.NAVIGATION_TRANSITION))
+        assertEquals(true,cfg.configured(DiagnosticPoint.NAVIGATION_APPEARANCE))
+        assertNull(cfg.configured(DiagnosticPoint.SIM))
+    }
+    @Test fun avoidanceDependsOnlyOnCloudAndSummarizesEffectiveGaps() {
+        for (mode in 0..3) {
+            val cfg = DiagnosticSettings(mapOf("cloud" to mapOf("enabled" to true,
+                "capsule_avoid_mode" to mode, "capsule_avoid_left" to 13)))
+            assertEquals(mode in 1..2, cfg.configured(DiagnosticPoint.CAPSULE_AVOIDANCE))
+            assertEquals(mode == 1, cfg.summary().any { "3.25 / 3.25 / 0.0" in it })
+        }
+    }
+    @Test fun defaultAndDependentFlagsMatchHost() {
+        val cfg = DiagnosticSettings(mapOf("icons" to mapOf("enabled" to true, "order_enabled" to true,
+            "order_layout" to "v1|volume|wifi"), "control_center" to mapOf("enabled" to true,"edge_haptics" to true),
+            "cloud" to mapOf("enabled" to true, "notification_cloud_enabled" to true)))
+        assertEquals(true, cfg.configured(DiagnosticPoint.ICON_LOCK_ORDER))
+        assertEquals(true, cfg.configured(DiagnosticPoint.CAPSULE_BOUNDS))
+        assertEquals(false,cfg.item("control_center",item("control_center","edge_haptics")))
+        assertEquals(false,cfg.configured(DiagnosticPoint.ICON_WAKE))
+        assertEquals(false,cfg.configured(DiagnosticPoint.ICON_POWER))
+    }
+    @Test fun reportOmitsLabelsCustomUnitsArtworkAndRuleIdentifiers() {
+        val speed = SpeedStyle(SpeedStyle.Layout.SINGLE,SpeedStyle.Units.SYSTEM,SpeedStyle.Suffix.CUSTOM,
+            "rawPrivateUnit",1,SpeedStyle.Font.MONO,22,16,650,400,4)
+        val style = IconStyles.STOCK.preset(true).withSpeed(speed)
+        val cfg = DiagnosticSettings(mapOf("icons" to mapOf("enabled" to true, IconStyles.KEY to style.encode(),
+            MobileDisplay.PANEL to "privateCarrierName","hidden.event.privacy_noise" to true)))
+        assertEquals(true,cfg.configured(DiagnosticPoint.ICON_PANEL_NAME))
+        assertEquals(false,cfg.configured(DiagnosticPoint.ICON_LOCK_NAME))
+        assertEquals(true,cfg.configured(DiagnosticPoint.ICON_SPEED))
+        assertEquals(true,cfg.configured(DiagnosticPoint.ICON_EVENT))
+        val summary = cfg.summary().joinToString()
+        listOf("rawPrivateUnit","privateCarrierName",style.encode()).forEach { assertFalse(summary.contains(it)) }
+    }
+    @Test fun interfaceExportIncludesNewStatusBarHosts() {
+        val ui = DiagnosticInterfaces.TARGETS.first { it.name() == "com.android.systemui" }
+        listOf("com.oplus.keyguard.VFXController","com.oplus.systemui.statusbar.phone.dynamic.DynamicIconAnimationController",
+            "com.oplus.systemui.statusbar.phone.dynamic.pipeline.data.dynamicevent.DynamicEventRepository",
+            "com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView",
+            "com.android.systemui.statusbar.phone.StatusIconContainer").forEach { assertTrue(it,ui.matches(it)) }
+    }
+}
