@@ -79,8 +79,8 @@ final class NativeShadeInteraction {
         key=CapsulePluginContract.key(containerType,legacy);
         contentState=CapsulePluginContract.state(containerType,legacy);
         if (contentState.getType() != content) throw new NoSuchFieldException("Native capsule content state");
-        blank=flattened||alternate?ColorOs16Plugin.state(content,"HIDE"):
-                Reflect.get(Reflect.field(content,legacy?"HIDE":"d",content),null);
+        blank=flattened||legacy?ColorOs16Plugin.state(content,"HIDE"):
+                Reflect.get(Reflect.field(content,"d",content),null);
         count=Reflect.method(containerType,"getCapsuleViewNum",int.class);
         mini=Reflect.method(containerType,flattened||legacy?"k":"j",boolean.class);
     }

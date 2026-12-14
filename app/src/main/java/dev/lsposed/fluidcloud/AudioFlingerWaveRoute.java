@@ -6,17 +6,26 @@ import java.util.regex.Pattern;
 
 /** Positive allow-list of a live ordinary mixer track, never a capability guess. */
 final class AudioFlingerWaveRoute {
-    record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output,int matchedSession) {
+    record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output,int matchedSession,
+                      MediaWaveOutput mixerDevice) {
         Assessment(MediaWaveCapture.Route route,String reason){this(route,reason,0);}
         Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz){this(route,reason,samplingRateHz,"");}
         Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output) {
-            this(route,reason,samplingRateHz,output,-1);
+            this(route,reason,samplingRateHz,output,-1,MediaWaveOutput.UNKNOWN);
         }
         Assessment result(MediaWaveCapture.Route next,String reason){
-            return new Assessment(next,reason,samplingRateHz,output,matchedSession);
+            return new Assessment(next,reason,samplingRateHz,output,matchedSession,mixerDevice);
+        }
+        MediaWaveCapture.Request resolve(MediaWaveCapture.Request request) {
+            if (!route.canOpen() || request.output() != MediaWaveOutput.UNKNOWN || mixerDevice == MediaWaveOutput.UNKNOWN)
+                return request;
+            return new MediaWaveCapture.Request(request.uid(), request.session(), request.route(), request.player(),
+                    request.allowOutputMix(), request.legacyPrivate(), mixerDevice, mixerDevice == MediaWaveOutput.BLUETOOTH,
+                    request.allowPlaybackCopy(), request.revision());
         }
     }
     private static final Pattern RATE=Pattern.compile("^Sample rate: (\\d+) Hz$");
+    private static final Pattern DEVICE=Pattern.compile("^Output devices:\\s+0x[0-9a-fA-F]+\\s+\\(AUDIO_DEVICE_OUT_([A-Z0-9_]+)\\)$");
     private static final Pattern OUTPUT=Pattern.compile("^Output thread .*type \\d+ \\(([A-Z_]+)\\):\\s*$");
     private static final Pattern STREAM=Pattern.compile("^AudioStreamOut:\\s+(\\S+)\\s+flags\\s+(0[xX][\\da-fA-F]+|0)\\s*(?:\\([^\\r\\n]*\\))?\\s*$");
     private static final Pattern TRACK=Pattern.compile("^\\s*(?:(F\\d+)\\s+)?(?:([A-Za-z?]+)\\s+)?\\d+\\s+(yes|no)\\s+(\\d+)\\s*/\\s*(\\d+)\\s+(\\d+)(?:\\s+(.*))?$");
@@ -31,6 +40,19 @@ final class AudioFlingerWaveRoute {
     private static final long HARMLESS_CBLK_FLAGS=0x1|0x2|0x20; // UNDERRUN, FORCEREADY, LOOP_CYCLE
     private static final class Output {
         final String type;long flags;int streams,rate,rateFields;boolean invalid;
+        int deviceFields;
+        MediaWaveOutput device=MediaWaveOutput.UNKNOWN;
+        void device(String line) {
+            // AudioPlaybackConfiguration can omit every port. Only a single named sink
+            // on this playback thread can supplement it. BLE/SCO do not imply A2DP.
+            var match=DEVICE.matcher(line);
+            device=++deviceFields==1 && match.matches() ? switch(match.group(1)) {
+                case "SPEAKER","SPEAKER_SAFE" -> MediaWaveOutput.SPEAKER;
+                case "WIRED_HEADSET","WIRED_HEADPHONE","USB_HEADSET","USB_DEVICE","USB_ACCESSORY","LINE" -> MediaWaveOutput.WIRED;
+                case "BLUETOOTH_A2DP","BLUETOOTH_A2DP_HEADPHONES","BLUETOOTH_A2DP_SPEAKER" -> MediaWaveOutput.BLUETOOTH;
+                default -> MediaWaveOutput.UNKNOWN;
+            } : MediaWaveOutput.UNKNOWN;
+        }
         int effectsStart=-1,effectsEnd;
         Output(String type,int end){this.type=type;effectsEnd=end;}
         void stream(String line){
@@ -60,13 +82,17 @@ final class AudioFlingerWaveRoute {
     static Assessment assess(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
                              boolean routedToA2dp){
         if (session <= 0) return new Assessment(MediaWaveCapture.Route.WAIT, "private session not ready");
-        return assessOutput(dump, uid, session, allowOutputMix, legacyPrivate, routedToA2dp);
+        return assessOutput(dump, uid, session, allowOutputMix, legacyPrivate, routedToA2dp, false);
     }
     static Assessment assessForScopedCopy(String dump, int uid, boolean routedToA2dp) {
-        return assessOutput(dump, uid, 0, false, false, routedToA2dp);
+        return assessOutput(dump, uid, 0, false, false, routedToA2dp, false);
+    }
+    static Assessment assess(String dump, MediaWaveCapture.Request request) {
+        return assessOutput(dump, request.uid(), request.session(), request.allowOutputMix(), request.legacyPrivate(),
+                request.routedToA2dp(), request.output()==MediaWaveOutput.UNKNOWN);
     }
     private static Assessment assessOutput(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
-                                           boolean routedToA2dp) {
+                                           boolean routedToA2dp, boolean inferDevice) {
         if(dump==null || uid<0 || session<0 || dump.length()>262144)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
         Output current=null;boolean tracks=false;var candidates=new ArrayList<Candidate>();
         String[] lines=dump.split("\n");
@@ -94,6 +120,10 @@ final class AudioFlingerWaveRoute {
                 continue;
             }
             if(current==null)continue;
+            if(trimmed.startsWith("Output devices:") && !tracks && current.effectsStart==-1 && current.effectsEnd==lines.length){
+                current.device(trimmed);
+                continue;
+            }
             Matcher rate=RATE.matcher(trimmed);
             if(rate.matches() && !tracks){
                 current.rateFields++;
@@ -127,12 +157,13 @@ final class AudioFlingerWaveRoute {
         // across outputs, and a later contradictory field must still fail closed.
         Assessment waiting=null,safe=null;
         for(Candidate candidate:candidates){
-            Assessment result=assess(candidate,routedToA2dp,session==0);
             Output thread=candidate.output();
+            boolean a2dp=routedToA2dp || (inferDevice && thread.device==MediaWaveOutput.BLUETOOTH);
+            Assessment result=assess(candidate,a2dp,session==0);
             String output=" playback-thread="+thread.type+" flags="+(thread.streams==1 && !thread.invalid
                     ? "0x"+Long.toHexString(thread.flags) : "unknown")
                     +" mixer-rate="+(thread.rateFields==1 ? thread.rate : 0);
-            result=new Assessment(result.route(),result.reason(),result.samplingRateHz(),output,candidate.session());
+            result=new Assessment(result.route(),result.reason(),result.samplingRateHz(),output,candidate.session(),thread.device);
             if(result.route()==MediaWaveCapture.Route.UNSAFE)return result;
             if(result.route()==MediaWaveCapture.Route.WAIT){if(waiting==null)waiting=result;}
             else safe=result;
@@ -152,7 +183,8 @@ final class AudioFlingerWaveRoute {
                     : outputMixStatus(lines,outputs,orphanStart,orphanEnd);
             if(mix==AudioFlingerWaveEffects.Result.CLEAR)
                 return safe.result(MediaWaveCapture.Route.SAFE_OUTPUT_MIX,"audio effect compatibility: output mix ("+effects.name()+")");
-            safe=new Assessment(safe.route(),safe.reason(),safe.samplingRateHz(),safe.output()+" mix-check="+mix);
+            safe=new Assessment(safe.route(),safe.reason(),safe.samplingRateHz(),safe.output()+" mix-check="+mix,
+                    safe.matchedSession(),safe.mixerDevice());
         }
         return switch(effects){
             case CLEAR -> safe;

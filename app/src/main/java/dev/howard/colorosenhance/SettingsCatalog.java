@@ -31,7 +31,7 @@ import java.util.StringJoiner;
 public final class SettingsCatalog {
     public static final String RESET_NUMBER_LABEL = "恢复此项默认值";
     public static final String WAVE_BANDS_TITLE = "逐柱频段设置";
-    public static final String WAVE_BANDS_HELP = "拖动分界点或输入 20–24000 Hz。相邻两柱共用分界，每种柱数分别保存。频段超出实际采样范围或过窄时，可能没有可用频点。";
+    public static final String WAVE_BANDS_HELP = "默认频段按 48 kHz、2048 点预览，播放时适配实际采样。拖动分界点或输入 20–24000 Hz 可固定频段，每种柱数分别保存。频段过窄或超出采样范围时可能没有可用频点。";
     public static final String WAVE_BANDS_ERROR = "请输入 20–24000 Hz 内严格递增的整数。";
     public static final String WAVE_RESET_TITLE = "恢复实时律动默认配置";
     public static final String WAVE_RESET_HELP = "恢复律动外观、频段、采样和延迟参数。";
@@ -195,6 +195,8 @@ public final class SettingsCatalog {
                 defaults.speakerDelayMs(), 0, MediaWaveOptions.DELAY_MAX_MS, MediaWaveOptions.DELAY_STEP_MS, "ms"));
         items.add(waveNumber("wave_sensitivity","灵敏度","调整所有频段的整体柱高。",
                 defaults.sensitivityPercent(), MediaWaveOptions.SENSITIVITY_MIN_PERCENT, MediaWaveOptions.SENSITIVITY_MAX_PERCENT, MediaWaveOptions.SENSITIVITY_STEP_PERCENT, "%"));
+        items.add(waveNumber(MediaWaveOptions.REACTIVITY_KEY,"节奏增强强度","突出鼓点等突然增强的声音。默认 100%，设为 0% 时关闭增强，保留基础律动。",
+                defaults.reactivityPercent(), 0, MediaWaveOptions.REACTIVITY_MAX_PERCENT, MediaWaveOptions.REACTIVITY_STEP_PERCENT, "%"));
         items.add(waveNumber("wave_attack_ms","上升平滑时间","弹簧动效开启时，柱高由弹簧参数控制。关闭弹簧后，此设置恢复生效，值越小上升越快。",
                 defaults.attackMs(), MediaWaveOptions.ATTACK_MIN_MS, MediaWaveOptions.ATTACK_MAX_MS, MediaWaveOptions.ATTACK_STEP_MS, "ms"));
         items.add(waveNumber("wave_release_ms","回落平滑时间","弹簧动效开启时，柱高由弹簧参数控制。关闭弹簧后，此设置恢复生效，值越大回落越慢。",
@@ -206,7 +208,7 @@ public final class SettingsCatalog {
                 "采样中断或不可用时，柱子平滑回落，胶囊保持当前宽度。采样恢复后继续律动。关闭后，采样失败时使用原厂动画。",
                 defaults.restOnFailure(),null,0,0,0,1,1,"",new Visibility("realtime_media_wave",true),null));
         var look = MediaWaveOptions.Appearance.DEFAULTS;
-        items.add(waveNumber("wave_bar_count", "柱子数量", "更多柱子会细分自定义频段。胶囊宽度会随柱数调整。",
+        items.add(waveNumber("wave_bar_count", "柱子数量", "默认按柱数调整低频下限并细分频段。已保存的频段优先，胶囊宽度随柱数调整。",
                 look.count(), 6, MediaWaveOptions.Appearance.MAX_COUNT, 1, "根"));
         var waveVisible = new Visibility("realtime_media_wave", true);
         items.add(new Item("媒体实时律动参数", "wave_bar_width", "柱子粗细", "受胶囊可用宽度限制。", false,
@@ -217,7 +219,7 @@ public final class SettingsCatalog {
                 "用虚化后的封面呈现柱子渐变。没有封面时使用系统配色。", false, null, 0, 0, 0, 1, 1, "", waveVisible, null));
         items.add(new Item("媒体实时律动参数", "wave_spring", "弹簧动效",
                 "柱高带回弹，柱宽随音量轻微变化。", false, null, 0, 0, 0, 1, 1, "", waveVisible, null));
-        items.add(waveNumber("wave_spring_ms", "弹簧周期", "值越小，柱子的弹簧响应越快。",
+        items.add(waveNumber("wave_spring_ms", "弹簧响应时长", "播放时值越小响应越快，默认 325 ms。暂停时单独平滑收拢。",
                 look.springMs(), 150, 600, 5, "ms"));
         items.add(waveNumber("wave_spring_damping", "弹簧阻尼", "值越大，回弹越轻。",
                 look.dampingPercent(), 50, 100, 1, "%"));

@@ -24,7 +24,7 @@ final class NativeCapsuleCardHandoff {
     private static final String CAPSULE_VIEWS = SEEDLING + "capsule.ui.view.";
     private final Class<?> capsuleType, containerType, contextType;
     private final boolean flattened;
-    private final Method buildScene, playScene, boundsAnimator, cameraEdges, setFrame;
+    private final Method buildScene, playScene, legacyEntry, boundsAnimator, cameraEdges, setFrame;
     private final Field sceneName, capsule, cameraTop, cameraBottom;
     private final Field alpha, scale, translationX, translationY, left, top, right, bottom;
     private final Constructor<?> stateConstructor;
@@ -58,27 +58,40 @@ final class NativeCapsuleCardHandoff {
         String r8 = CapsulePluginContract.FLATTENED;
         capsuleType = Reflect.type(loader, CAPSULE_VIEWS + "CapsuleView");
         containerType = Reflect.type(loader, CAPSULE_VIEWS + "CapsuleContainer");
-        Class<?> scene = Reflect.type(loader, flattened ? r8 + "z4" : ENGINE + "h");
-        contextType = Reflect.type(loader, flattened ? r8 + "t11" : ENGINE + "o");
-        // The flattened engine shares r() between both native animator entry points.
-        buildScene = flattened ? Reflect.method(scene, "r", Animator.class, contextType)
+        boolean original = ColorOs16Plugin.originalCapsule(containerType);
+        boolean legacy = original || ColorOs16Plugin.capsule(containerType);
+        String engine = original ? "r5." : "d5.";
+        String animation = original ? "u4." : "g4.";
+        Class<?> scene = Reflect.type(loader, legacy ? engine + "j" : flattened ? r8 + "z4" : ENGINE + "h");
+        contextType = Reflect.type(loader, legacy ? engine + "t" : flattened ? r8 + "t11" : ENGINE + "o");
+        // In both 16 layouts r(Object) enters through g/b, then v builds all fragments.
+        legacyEntry = legacy ? Reflect.method(scene, original ? "g" : "b", Animator.class, contextType) : null;
+        buildScene = legacy ? Reflect.method(scene, "v", Animator.class, contextType)
+                : flattened ? Reflect.method(scene, "r", Animator.class, contextType)
                 : Reflect.signature(scene, Animator.class, contextType);
-        playScene = Reflect.method(scene, flattened ? "q" : "s", void.class, Object.class);
-        sceneName = flattened ? Reflect.field(scene, "j", String.class)
+        playScene = Reflect.method(scene, legacy ? "r" : flattened ? "q" : "s", void.class, Object.class);
+        sceneName = legacy ? Reflect.field(scene, original ? "t" : "s", String.class)
+                : flattened ? Reflect.field(scene, "j", String.class)
                 : Reflect.uniqueField(scene, field -> Reflect.instance(field) && field.getType() == String.class);
 
-        Class<?> pair = Reflect.type(loader, "kotlin.Pair");
-        cameraEdges = Reflect.method(containerType, "g", pair, int.class);
-        cameraTop = Reflect.field(pair, "first", Object.class);
-        cameraBottom = Reflect.field(pair, "second", Object.class);
+        Class<?> pair = Reflect.type(loader, original ? "v8.h" : legacy ? "e7.h" : "kotlin.Pair");
+        cameraEdges = Reflect.method(containerType, legacy ? "h" : "g", pair, int.class);
+        cameraTop = Reflect.field(pair, original ? "m" : legacy ? "l" : "first", Object.class);
+        cameraBottom = Reflect.field(pair, original ? "n" : legacy ? "m" : "second", Object.class);
         setFrame = Reflect.method(View.class, "setLeftTopRightBottom", void.class,
                 int.class, int.class, int.class, int.class);
 
-        Class<?> builder = Reflect.type(loader, flattened ? r8 + "dw0" : "com.heytap.log.collect.auto.d");
-        Class<?> stateType = Reflect.type(loader, flattened ? r8 + "om" : ANIMATION + "q");
-        Class<?> properties = Reflect.type(loader, flattened ? r8 + "w4" : ANIMATION + "b");
+        Class<?> builder = Reflect.type(loader, legacy ? animation + "q" : flattened ? r8 + "dw0" : "com.heytap.log.collect.auto.d");
+        Class<?> stateType = Reflect.type(loader, legacy ? animation + "s" : flattened ? r8 + "om" : ANIMATION + "q");
+        Class<?> properties = Reflect.type(loader, legacy ? animation + "b" : flattened ? r8 + "w4" : ANIMATION + "b");
         boundsAnimator = Reflect.signature(builder, ValueAnimator.class, stateType, stateType, properties);
-        capsule = Reflect.field(builder, flattened ? "e" : "d", Object.class);
+        capsule = legacy ? Reflect.field(builder, "b", capsuleType) : Reflect.field(builder, flattened ? "e" : "d", Object.class);
+        if (legacy) {
+            Reflect.field(builder, "a", containerType);
+            Reflect.method(stateType, "a", void.class, capsuleType);
+            if (!Reflect.instance(sceneName) || !Reflect.instance(capsule))
+                throw new NoSuchFieldException("Native scene owner");
+        }
         stateConstructor = stateType.getDeclaredConstructor(float.class, float.class, float.class, float.class,
                 int.class, int.class, int.class, int.class);
         stateConstructor.setAccessible(true);
@@ -94,7 +107,8 @@ final class NativeCapsuleCardHandoff {
 
     void install(HookEntry module, NativeCameraCard cards, View capsuleRoot, BooleanSupplier enabled,
                  ArrayList<XposedInterface.HookHandle> hooks) throws ReflectiveOperationException {
-        if (!module.deoptimize(playScene) || !module.deoptimize(buildScene))
+        if (!module.deoptimize(playScene) || !module.deoptimize(buildScene)
+                || legacyEntry != null && !module.deoptimize(legacyEntry))
             throw new IllegalStateException("Native capsule handoff scene could not be deoptimized");
         if (flattened) {
             Class<?> scene = buildScene.getDeclaringClass();
@@ -104,7 +118,7 @@ final class NativeCapsuleCardHandoff {
                 throw new IllegalStateException("Native capsule scene entry could not be deoptimized");
         }
 
-        NativeLongCapsuleClose longClose = installLongClose(module, cards, hooks);
+        NativeLongCapsuleClose longClose = legacyEntry == null ? installLongClose(module, cards, hooks) : null;
         hooks.add(module.hook(buildScene).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             if (failed || Looper.myLooper() != Looper.getMainLooper() || !enabled.getAsBoolean())
                 return chain.proceed();
@@ -147,7 +161,7 @@ final class NativeCapsuleCardHandoff {
                 protectRenderedFrames(animator, band, scene, interruptedOpen, enabled);
             return result;
         }));
-        try {
+        if (legacyEntry == null) try {
             installInterruptedOpen(module, hooks);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             module.error("Native interrupted capsule disappearance unavailable", unavailable);

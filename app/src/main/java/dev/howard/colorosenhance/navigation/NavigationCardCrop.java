@@ -139,6 +139,7 @@ final class NavigationCardCrop {
         boolean openingFromOverview;
         long frameTime;
         NavigationTransitionMotion.Frame frame, continuation;
+        CardSize reversingFrom;
         AppFrames appFrames;
         volatile int redirectSource = -1;
 
@@ -680,6 +681,8 @@ final class NavigationCardCrop {
                     if (!gesture && retainsMotion(kind, old.kind, old.frame, SystemClock.uptimeMillis() - old.frameTime)) {
                         size.continuation = old.frame;
                         if (previous.width() == width && previous.height() == height && old.edge == edge) {
+                            if (kind == Kind.OPEN_HOME && old.kind == Kind.CLOSE_HOME && !old.gesture)
+                                size.reversingFrom = old;
                             size.scale = old.scale;
                             size.left = old.left;
                             size.top = old.top;
@@ -706,6 +709,11 @@ final class NavigationCardCrop {
         if (incoming == Kind.QUICK_SWITCH) return false;
         boolean opening = incoming == Kind.OPEN_HOME || incoming == Kind.OPEN_RECENTS;
         return !opening || !outgoingGesture && outgoing != Kind.CLOSE_HOME;
+    }
+
+    static boolean reversedClose(NavigationTransitionMotion.Frame atOpen, NavigationTransitionMotion.Frame last) {
+        // Ignore a final crop reset to full screen and sub-pixel jitter at the icon.
+        return atOpen != null && last != null && last.width() < .99f && last.width() > atOpen.width() + .01f;
     }
 
     private void installGestureTarget(NavigationFollowModule module, ClassLoader loader, ArrayList<HookHandle> hooks) {
@@ -967,6 +975,7 @@ final class NavigationCardCrop {
 
     private void bindAnimationLeash(AnimationTargets targets, SurfaceControl leash, Anchor anchor)
             throws ReflectiveOperationException {
+        if (anchor.cardSize() != null) anchor.cardSize().reversingFrom = null;
         alias(leash, anchor);
         if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, "Launcher "
@@ -1116,6 +1125,23 @@ final class NavigationCardCrop {
         // close must not reposition the handle or apply the close opacity to the new leash.
         CardSize previous = known.cardSize();
         CardSize replacement = current == null ? null : current.cardSize();
+        // A side-back animation can reverse on the very same Launcher leash.
+        // There is then no new wrapper constructor to bind the opening surface.
+        // Only transfer the immediately preceding close once it actually grows.
+        if (previous != null && replacement != null && replacement.reversingFrom == previous
+                && replacement.frame == null && openingTargets.anchors.get(known.taskId()) == current
+                && current.layer().isValid() && reversedClose(replacement.continuation, previous.frame)) {
+            replacement.reversingFrom = null;
+            replacement.scale = previous.scale;
+            replacement.left = previous.left;
+            replacement.right = previous.right;
+            replacement.top = previous.top;
+            replacement.bottom = previous.bottom;
+            alias(source, current);
+            if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
+                Log.d(NativeNavigationLaunch.TRACE, "Reused reversing close leash for home opening");
+            return current;
+        }
         Anchor actual = current != null && current.layer().isValid()
                 && (replacement == null || followsReplacementCrop(replacement.initialKind, replacement.gesture,
                         previous == null ? null : previous.initialKind, previous != null && previous.gesture))

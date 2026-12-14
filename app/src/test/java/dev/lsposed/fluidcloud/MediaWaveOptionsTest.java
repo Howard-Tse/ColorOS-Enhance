@@ -4,6 +4,18 @@ import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class MediaWaveOptionsTest {
+    @Test public void rhythmIsIndependentOfSpringAndGainWithZeroForOff() {
+        assertEquals(100, MediaWaveOptions.DEFAULTS.reactivityPercent());
+        assertEquals(100, MediaWaveOptions.from(Map.of("wave_reactivity", false)).reactivityPercent());
+        assertEquals(0, MediaWaveOptions.from(Map.of("wave_reactivity", -3)).reactivityPercent());
+        assertEquals(200, MediaWaveOptions.from(Map.of("wave_reactivity", 900)).reactivityPercent());
+        var options = MediaWaveOptions.from(Map.of("wave_reactivity", 147, "wave_sensitivity", 25,
+                "wave_spring", true, "wave_spring_ms", 230, "wave_spring_damping", 75));
+        assertEquals(145, options.reactivityPercent());
+        assertEquals(25, options.sensitivityPercent());
+        assertEquals(230, options.appearance().springMs());
+        assertEquals(75, options.appearance().dampingPercent());
+    }
     @Test public void upgradesAndMalformedValuesUseSafeDefaults(){
         assertEquals(MediaWaveOptions.DEFAULTS,MediaWaveOptions.from(Map.of()));
         assertEquals(MediaWaveOptions.DEFAULTS,MediaWaveOptions.from(Map.of("wave_interval_ms","40","wave_sensitivity",true,"wave_hold_paused","true")));
@@ -55,8 +67,10 @@ public class MediaWaveOptionsTest {
         assertEquals(config.extras().waveOptions(),config.forOrientation(true).extras().waveOptions());assertFalse(config.scenesEnabled());
     }
 
-    @Test public void missingOrMalformedBandsKeepTheOriginalBoundaries() {
-        assertEquals("40,125,315,800,2000,5000,16000", MediaWaveOptions.DEFAULTS.bands().encode());
+    @Test public void missingOrMalformedBandsUseTheCalibratedDefaultsButSavedPresetsSurvive() {
+        assertEquals("20,81,170,527,1500,4500,10000", MediaWaveOptions.DEFAULTS.bands().encode());
+        String previous = "40,125,315,800,2000,5000,16000";
+        assertEquals(previous, MediaWaveOptions.from(Map.of(MediaWaveBands.KEY, previous)).bands().encode());
         for (String invalid : List.of("", "40,125,315,800,2000,5000", "40,125,315,800,2000,5000,16000,",
                 "40,125,125,800,2000,5000,16000", "40,315,125,800,2000,5000,16000",
                 "19,125,315,800,2000,5000,16000", "40,125,315,800,2000,5000,24001",

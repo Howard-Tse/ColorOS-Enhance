@@ -18,6 +18,7 @@ final class StatusStyleHooks {
     private final Handler main;
     private final BiConsumer<String, Throwable> warn;
     private final BiConsumer<View, Boolean> radioChanged;
+    private final java.util.function.Consumer<View> badgeParent;
     private final Method measured;
     private final Set<Method> installed = new HashSet<>();
     private final WeakHashMap<View, Rect> omitted = new WeakHashMap<>();
@@ -33,12 +34,13 @@ final class StatusStyleHooks {
     private final Set<View> inDraw = Collections.newSetFromMap(new WeakHashMap<>());
 
     StatusStyleHooks(XposedModule module, Handler main, ClassLoader loader, Method inAreas, BiConsumer<String, Throwable> warn,
-                     BiConsumer<View, Boolean> radioChanged)
+                     java.util.function.Consumer<View> badgeParent, BiConsumer<View, Boolean> radioChanged)
             throws NoSuchMethodException {
         this.module = module;
         this.main = main;
         this.warn = warn;
         this.radioChanged = radioChanged;
+        this.badgeParent = badgeParent;
         measured = IconReflection.method(View.class, "setMeasuredDimension", int.class, int.class);
         signals = new StatusSignals(main, changed, this::refreshPower, this::refreshRinger);
         painter = new StatusIconPainter(new IconArtwork(module.getModuleApplicationInfo().sourceDir), signals, stacked);
@@ -417,6 +419,7 @@ final class StatusStyleHooks {
                 // A cached parent display list can bypass drawChild on the next frame.
                 // Clip only the badge RenderNode without touching the OEM visibility state.
                 if (!omitted.containsKey(child)) omitted.put(child, child.getClipBounds());
+                badgeParent.accept(group);
                 child.setClipBounds(new Rect());
                 child.invalidate();
             } else markBadges(child,hideType);

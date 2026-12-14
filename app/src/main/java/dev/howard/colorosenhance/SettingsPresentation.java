@@ -93,7 +93,7 @@ public final class SettingsPresentation {
         };
         if (!"cloud_media".equals(route) || "媒体".equals(item.section())) return 0;
         return switch (item.key()) {
-            case "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+            case "wave_sensitivity", MediaWaveOptions.REACTIVITY_KEY, "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
                     MediaWaveOptions.REST_ON_FAILURE_KEY,
                     "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint",
                     "wave_spring", "wave_spring_ms", "wave_spring_damping" -> 1;

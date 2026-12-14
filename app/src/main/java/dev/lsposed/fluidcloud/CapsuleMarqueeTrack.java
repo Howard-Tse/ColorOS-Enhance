@@ -11,12 +11,14 @@ record CapsuleMarqueeTrack(float left, float right, float seam, float shift, flo
     static float inset(float density) { return 5 * density; }
     static float iconExtent(int width, float density) { return width > 0 ? width + 4 * density : 0; }
 
-    static int fittedWidth(int nativeWidth, int height, float density, int iconWidth, float textWidth,
+    static int fittedWidth(int height, float density, int iconWidth, float textWidth,
                            float holeWidth, float slack) {
         float content = iconExtent(iconWidth, density) + textWidth;
         // Leave enough space on the leading side to show the complete icon at rest.
         if (holeWidth > 0) content = Math.max(content + slack, 2f * iconWidth) + holeWidth;
-        return Math.min(nativeWidth, Math.max(height, (int) Math.ceil(content + 2 * inset(density))));
+        // The native two-column template may already have truncated the label.
+        // NativeCapsuleSize applies the user and parent bounds to the final strip.
+        return Math.max(height, (int) Math.ceil(content + 2 * inset(density)));
     }
 
     /** Logical graphemes in visual order. Never re-shape substrings while scrolling. */
@@ -86,8 +88,14 @@ record CapsuleMarqueeTrack(float left, float right, float seam, float shift, flo
 
         // At rest the cut can sit between two graphemes. Reserve only the
         // difference between the two sides, not a whole extra moving character.
-        float stationarySlack(float fixedIconExtent) {
-            return 2 * clearance((width() - fixedIconExtent) / 2);
+        int stationaryWidth(int height, float density, int fixedIconWidth, RectF hole, int displayWidth) {
+            float offset = hole.centerX() - displayWidth / 2f;
+            float fixed = iconExtent(fixedIconWidth, density);
+            float slack = 2 * clearance((width() - fixed) / 2 + offset);
+            int fitted = fittedWidth(height, density, fixedIconWidth, width(), hole.width(), slack);
+            // The centred view is laid out on whole pixels. A half-pixel shift
+            // can put the last glyph across the cut and trigger the moving track.
+            return fitted + ((displayWidth ^ fitted) & 1);
         }
     }
 

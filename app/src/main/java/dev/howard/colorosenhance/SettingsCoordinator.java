@@ -15,7 +15,7 @@ import java.util.function.Supplier;
 /** Application-owned configuration boundary shared by both frontends. */
 public final class SettingsCoordinator {
     private static final Set<String> WAVE_PARAMETERS = Set.of(MediaWaveBands.KEY, "wave_interval_ms",
-            "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+            "wave_sensitivity", MediaWaveOptions.REACTIVITY_KEY, "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
             "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint",
             "wave_spring", "wave_spring_ms", "wave_spring_damping",
             MediaWaveOptions.MIX_COMPATIBILITY_KEY, MediaWaveOptions.LEGACY_PRIVATE_KEY, MediaWaveOptions.REST_ON_FAILURE_KEY,

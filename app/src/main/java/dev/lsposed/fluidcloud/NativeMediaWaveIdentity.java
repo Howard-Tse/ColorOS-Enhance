@@ -28,6 +28,24 @@ final class NativeMediaWaveIdentity {
         this.lottieModel = lottieModel;
         String data = "com.oplus.systemui.plugins.shared.data.";
         String media = data + "media.model.";
+        if (lottieModel.getName().equals("y6.c0")) {
+            Class<?> result = Reflect.type(loader, "o6.b");
+            Class<?> player = Reflect.type(loader, "m6.t");
+            Class<?> art = Reflect.type(loader, "m6.v");
+            Class<?> image = Reflect.type(loader, "m6.z");
+            parse = Reflect.method(Reflect.type(loader, "n6.f"), "g", result, StatusBarNotification.class, Map.class);
+            items = Reflect.method(result, "b", List.class);
+            sections = Reflect.field(Reflect.type(loader, "o6.a"), "f", Map.class);
+            modules = Reflect.method(Reflect.type(loader, "o6.c"), "b", Map.class);
+            // The selected player is carried directly, without a second wrapper.
+            selection = Reflect.field(Reflect.type(loader, "m6.l"), "e", player);
+            info = null;
+            id = Reflect.field(player, "a", String.class);
+            album = Reflect.field(player, "d", art);
+            icon = Reflect.field(art, "a", image);
+            bitmap = Reflect.field(image, "c", Bitmap.class);
+            return;
+        }
         if (lottieModel.getName().startsWith(CapsulePluginContract.FLATTENED)) {
             String r8 = CapsulePluginContract.FLATTENED;
             Class<?> parser = Reflect.type(loader, data + "media.parse.a");
@@ -84,7 +102,7 @@ final class NativeMediaWaveIdentity {
         Object repository = data.get("oplus.mediaData");
         if (!selection.getDeclaringClass().isInstance(repository) || result == null) return;
         Object selected = Reflect.get(selection, repository);
-        Object player = selected == null ? null : Reflect.get(info, selected);
+        Object player = selected == null || info == null ? selected : Reflect.get(info, selected);
         if (player == null || !(Reflect.get(id, player) instanceof String key)) return;
         Object albumArt = Reflect.get(album, player);
         Object image = albumArt == null ? null : Reflect.get(icon, albumArt);

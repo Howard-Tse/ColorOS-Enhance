@@ -17,6 +17,10 @@ final class AndroidMediaWavePcm {
 
     static MediaWaveCapture.Source open(int session, int rate, Supplier<MediaWaveOptions> options,
                                         Consumer<String> diagnostic, boolean retained) throws Exception {
+        return open(session, rate, options, diagnostic, retained, false);
+    }
+    static MediaWaveCapture.Source open(int session, int rate, Supplier<MediaWaveOptions> options,
+                                        Consumer<String> diagnostic, boolean retained, boolean preferShort) throws Exception {
         if (session <= 0) throw new IllegalArgumentException("Private session required");
         if (rate < 32000 || rate > 192000) throw new IllegalArgumentException("Verified mixer rate required");
         Method set = Reflect.method(AudioEffect.class, "setParameter", int.class, int.class, int.class);
@@ -52,11 +56,15 @@ final class AndroidMediaWavePcm {
             if (!effect.hasControl()) throw new MediaWaveCapture.NotReady("Visualizer control changed");
             configured = true;
             if (retained && effect.getEnabled()) require(effect.setEnabled(false));
-            require((int) Reflect.call(set, effect, 0, MediaWaveSpectrum.SIZE));
+            int size = AndroidMediaWaveBackend.configureSize(preferShort, candidate -> {
+                if (!effect.hasControl()) return AudioEffect.ERROR_INVALID_OPERATION;
+                return (int) Reflect.call(set, effect, 0, candidate);
+            });
             require((int) Reflect.call(set, effect, 1, 0)); // NORMALIZED, same as Visualizer.
             require(effect.setEnabled(true));
             var engine = new MediaWavePcmSource.Engine() {
                 private final byte[] empty = new byte[0];
+                public int captureSize() { return size; }
                 public int samplingRateHz() { return rate; }
                 public int latencyMs() throws MediaWaveCapture.NotReady {
                     if (!effect.hasControl() || !effect.getEnabled()) throw new MediaWaveCapture.NotReady("Capture stopped");

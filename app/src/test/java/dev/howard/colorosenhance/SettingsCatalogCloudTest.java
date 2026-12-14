@@ -129,7 +129,7 @@ public class SettingsCatalogCloudTest {
         assertNotNull(cloud);
         assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds",
                 dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND,
-                "notification_capsule_min_dp", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+                "notification_capsule_min_dp", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", MediaWaveOptions.REACTIVITY_KEY, "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
                 MediaWaveOptions.REST_ON_FAILURE_KEY, "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
                 "capsule_size_enabled", "capsule_width_percent", "capsule_height_percent",
                 "capsule_fixed_size_enabled", "capsule_fixed_width_dp", "capsule_fixed_height_dp",
@@ -323,7 +323,7 @@ public class SettingsCatalogCloudTest {
     }
     @Test public void spectrumParametersAreNumericControlsGatedOnlyByTheMediaSwitch(){
         var on=Map.<String,Object>of("enabled",true,"realtime_media_wave",true);
-        for(String key:List.of("wave_interval_ms","wave_sensitivity","wave_attack_ms","wave_release_ms",
+        for(String key:List.of("wave_interval_ms","wave_sensitivity",MediaWaveOptions.REACTIVITY_KEY,"wave_attack_ms","wave_release_ms",
                 "wave_bluetooth_delay_ms","wave_wired_delay_ms","wave_speaker_delay_ms")){
             var value=item(key);assertTrue(value.valueOnly());assertTrue(value.valueEnabled(on));assertTrue(value.visible(on));
             assertFalse(value.visible(Map.of()));assertTrue(SettingsCatalog.controlEnabled("cloud",key,on));

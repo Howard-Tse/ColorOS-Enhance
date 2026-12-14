@@ -1,11 +1,13 @@
 package dev.lsposed.fluidcloud;
 
+import android.app.Notification;
 import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.UserHandle;
+import android.service.notification.StatusBarNotification;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -45,16 +47,53 @@ final class NativePersistentCapsule implements ComponentCallbacks {
     private volatile boolean published;
     private boolean failed;
 
-    private record Contract(boolean legacy, boolean flattened, Class<?> model, Class<?> wrapper, Class<?> lifecycle,
-                            Class<?> actionProvider, Object entry, Object source, Object type, Object size,
-                            Field repository, Constructor<?> listener, Method publish) {
-        static Contract resolve(ClassLoader loader, boolean legacy, boolean flattened) throws ReflectiveOperationException {
-            Class<?> entryType = Reflect.type(loader, legacy ? "x3.a" : LIB + "EntryType");
+    // Both 16 plugins cast l() to a concrete callback on show, hide and size changes.
+    // The callback in turn casts its owner, so both must come from the native common model.
+    record CommonLifecycle(Constructor<?> model, Method source, Method callback, Class<?> implementation,
+                           boolean withTemplateData) {
+        static CommonLifecycle resolve(Class<?> model, Class<?> data, Class<?> implementation,
+                                       Class<?> raw, Class<?> lifecycle, Class<?> entry, Class<?> source)
+                throws ReflectiveOperationException {
+            if (!raw.isAssignableFrom(model) || !lifecycle.isAssignableFrom(implementation)
+                    || implementation.isInterface())
+                throw new NoSuchMethodException("Native capsule lifecycle");
+            boolean withData = data != null;
+            Reflect.method(implementation, withData ? "g" : "c", void.class);
+            Reflect.method(implementation, withData ? "h" : "d", void.class);
+            var constructor = withData ? model.getDeclaredConstructor(StatusBarNotification.class, data, entry)
+                    : model.getDeclaredConstructor(StatusBarNotification.class, entry);
+            return new CommonLifecycle(constructor,
+                    Reflect.method(model, "getSourceType", source), Reflect.method(model, "l", lifecycle),
+                    implementation, withData);
+        }
+
+        Object create(String pkg, Object entry, Object common) throws ReflectiveOperationException {
+            // Only supplies the constructor's local metadata. No notification is posted, parsed or bound.
+            var empty = new StatusBarNotification(pkg, pkg, 0, KEY, android.os.Process.myUid(), 0, 0,
+                    new Notification(), android.os.Process.myUserHandle(), 0L);
+            Object owner = withTemplateData ? model.newInstance(empty, null, entry) : model.newInstance(empty, entry);
+            if (Reflect.call(source, owner) != common)
+                throw new IllegalStateException("Unexpected capsule lifecycle source");
+            Object result = Reflect.call(callback, owner);
+            if (!implementation.isInstance(result))
+                throw new IllegalStateException("Unexpected capsule lifecycle callback");
+            return result;
+        }
+    }
+
+    record Contract(boolean legacy, boolean flattened, Class<?> model, Class<?> wrapper, Class<?> lifecycle,
+                    CommonLifecycle commonLifecycle, Class<?> actionProvider, Object entry, Object source,
+                    Object type, Object size, Field repository, Constructor<?> listener, Method publish) {
+        static Contract resolve(ClassLoader loader, boolean legacy, boolean flattened, boolean original)
+                throws ReflectiveOperationException {
+            String api = original ? "p4." : "x3.";
+            Class<?> entryType = original ? ColorOs16Plugin.originalEntry(loader)
+                    : Reflect.type(loader, legacy ? "x3.a" : LIB + "EntryType");
             String r8 = CapsulePluginContract.FLATTENED;
-            Class<?> raw = Reflect.type(loader, flattened ? r8 + "rl0" : legacy ? "x3.o" : LIB + "m");
-            Class<?> view = Reflect.type(loader, flattened ? r8 + "rb0" : legacy ? "x3.i" : LIB + "h");
-            Class<?> lifecycle = Reflect.type(loader, flattened ? r8 + "yc0" : legacy ? "x3.l" : LIB + "j");
-            Class<?> sourceType = Reflect.type(loader, legacy ? "x3.q" : LIB + "SourceType");
+            Class<?> raw = Reflect.type(loader, flattened ? r8 + "rl0" : legacy ? api + "o" : LIB + "m");
+            Class<?> view = Reflect.type(loader, flattened ? r8 + "rb0" : legacy ? api + "i" : LIB + "h");
+            Class<?> lifecycle = Reflect.type(loader, flattened ? r8 + "yc0" : legacy ? api + "l" : LIB + "j");
+            Class<?> sourceType = Reflect.type(loader, legacy ? api + "q" : LIB + "SourceType");
             if (flattened) {
                 Reflect.signature(raw, sourceType);
                 Reflect.signature(view, View.class, boolean.class);
@@ -62,19 +101,44 @@ final class NativePersistentCapsule implements ComponentCallbacks {
                 Reflect.method(raw, "getSourceType", sourceType);
             }
             Reflect.method(raw, "getKey", String.class);
-            Object size = ColorOs16Plugin.state(Reflect.type(loader, legacy ? "x3.r" : LIB + "ViewSize"), "VIEW_SIZE_SM");
-            Object type = ColorOs16Plugin.state(Reflect.type(loader, legacy ? "x3.p" : LIB + "LiveAlertType"), "LIVE");
+            Object size = ColorOs16Plugin.state(Reflect.type(loader, legacy ? api + "r" : LIB + "ViewSize"), "VIEW_SIZE_SM");
+            Object type = ColorOs16Plugin.state(Reflect.type(loader, legacy ? api + "p" : LIB + "LiveAlertType"), "LIVE");
             Object entry = ColorOs16Plugin.state(entryType, "ENTRY_STATUS_BAR");
             Object source = ColorOs16Plugin.state(sourceType, "SOURCE_COMMON");
+            if (original) {
+                Class<?> action = Reflect.type(loader, "p4.k");
+                if (!view.isInterface() || !lifecycle.isInterface() || !action.isInterface())
+                    throw new NoSuchMethodException("Native capsule interfaces");
+                Reflect.method(view, "l", size.getClass());
+                Reflect.method(view, "n", View.class, boolean.class);
+                Reflect.method(raw, "j", List.class);
+                Reflect.method(raw, "l", lifecycle);
+                Reflect.method(raw, "t", action);
+                Reflect.method(raw, "m", boolean.class);
+                Reflect.method(raw, "r", boolean.class);
+                var binding = NotificationPluginRepository.resolve(loader, entryType);
+                var common = CommonLifecycle.resolve(Reflect.type(loader, "t3.d"), Reflect.type(loader, "l6.e"),
+                        Reflect.type(loader, "t3.a"), raw, lifecycle, entryType, sourceType);
+                return new Contract(true, false, raw, view, lifecycle, common, action, entry, source, type, size,
+                        binding.singleton(), binding.listener(), binding.publish());
+            }
             if (legacy) {
                 Class<?> repository = Reflect.type(loader, "a5.h");
                 Class<?> listenerType = Reflect.type(loader, "a5.c");
                 var factory = listenerType.getDeclaredConstructor(repository, entryType);
-                return new Contract(true, false, raw, view, lifecycle, Reflect.type(loader, "x3.k"), entry, source, type, size,
+                Class<?> action = Reflect.type(loader, "x3.k");
+                Class<?> callback = Reflect.type(loader, "h3.a");
+                if (!action.isAssignableFrom(callback)) throw new NoSuchMethodException("Native capsule actions");
+                Reflect.method(raw, "l", lifecycle);
+                Reflect.method(raw, "t", action);
+                Reflect.method(callback, "e", ArrayList.class);
+                var common = CommonLifecycle.resolve(Reflect.type(loader, "h3.c"), null, callback,
+                        raw, lifecycle, entryType, sourceType);
+                return new Contract(true, false, raw, view, lifecycle, common, action, entry, source, type, size,
                         Reflect.field(repository, "n", repository), factory, Reflect.method(listenerType, "b", void.class, List.class));
             }
             var binding = NotificationPluginRepository.resolve(loader, entryType);
-            return new Contract(false, flattened, raw, view, lifecycle, null, entry, source, type, size,
+            return new Contract(false, flattened, raw, view, lifecycle, null, null, entry, source, type, size,
                     binding.singleton(), binding.listener(), binding.publish());
         }
     }
@@ -85,20 +149,22 @@ final class NativePersistentCapsule implements ComponentCallbacks {
         this.main = main;
         ClassLoader loader = rootType.getClassLoader();
         containerType = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
-        boolean legacy = ColorOs16Plugin.capsule(containerType);
+        boolean original = ColorOs16Plugin.originalCapsule(containerType);
+        boolean legacy = original || ColorOs16Plugin.capsule(containerType);
         boolean flattened = CapsulePluginContract.flattened(containerType);
-        contract = Contract.resolve(loader, legacy, flattened);
+        contract = Contract.resolve(loader, legacy, flattened, original);
         userId = (int) Reflect.call(Reflect.method(UserHandle.class, "getIdentifier", int.class),
                 android.os.Process.myUserHandle());
         desiredHeight = Reflect.method(containerType, "getDesiredCapsuleViewHeight", int.class);
         blankWidth = Reflect.method(containerType, "getBlankWidth", int.class);
 
-        String actions = legacy ? "k4." : "com.oplus.systemui.plugins.seedling.capsule.ui.model.";
+        String actions = original ? "y4." : legacy ? "k4." : "com.oplus.systemui.plugins.seedling.capsule.ui.model.";
         Class<?> tap = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "wj" : actions + "a");
         Class<?> hold = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "xj" : actions + "b");
         Class<?> actionType = tap.getSuperclass();
         if (hold.getSuperclass() != actionType) throw new NoSuchMethodException("Capsule touch actions");
-        Method dispatch = legacy ? Reflect.signature(Reflect.type(loader, ColorOs16Plugin.CAPSULE_MODEL),
+        Method dispatch = original ? Reflect.method(containerType.getDeclaredField("y").getType(), "j", void.class, actionType)
+                : legacy ? Reflect.signature(Reflect.type(loader, ColorOs16Plugin.CAPSULE_MODEL),
                 void.class, actionType) : CapsulePluginContract.dispatch(tap, containerType);
         Field tapKey = actionKey(tap);
         Field holdKey = actionKey(hold);
@@ -177,9 +243,9 @@ final class NativePersistentCapsule implements ComponentCallbacks {
             if (listener == null) {
                 Object repository = Reflect.get(contract.repository(), null);
                 if (repository == null) throw new IllegalStateException("Native capsule repository unavailable");
-                listener = contract.listener().newInstance(repository, contract.entry());
                 content = new Content(context);
-                model = createModel();
+                model = createModel(contract, content, userId);
+                listener = contract.listener().newInstance(repository, contract.entry());
             }
             Reflect.call(contract.publish(), listener, show ? List.of(model) : List.of());
             published = show;
@@ -215,9 +281,15 @@ final class NativePersistentCapsule implements ComponentCallbacks {
         container = null;
     }
 
-    private Object createModel() {
-        Object lifecycle = proxy(contract.lifecycle(), method -> null);
-        Object action = contract.actionProvider() == null ? null : proxy(contract.actionProvider(), method -> null);
+    static Object createModel(Contract contract, View content, int userId) throws ReflectiveOperationException {
+        Object lifecycle = contract.commonLifecycle() == null ? proxy(contract.lifecycle(), method -> null)
+                : contract.commonLifecycle().create(content.getContext().getPackageName(), contract.entry(), contract.source());
+        // x3.k is a marker cast back to the same h3.a implementation. The p4.k API
+        // instead queries supported sizes directly, and we only provide the small view.
+        Object action = contract.actionProvider() == null ? null
+                : !contract.commonLifecycle().withTemplateData() ? lifecycle
+                : proxy(contract.actionProvider(), method -> method.getReturnType() == ArrayList.class
+                        ? new ArrayList<>(List.of(contract.size())) : null);
         Class<?> sizeType = ((Enum<?>) contract.size()).getDeclaringClass();
         Object wrapper = proxy(contract.wrapper(), method -> {
             if (method.getReturnType() == sizeType) return contract.size();

@@ -94,7 +94,10 @@ final class HomeIconOrder {
     HomeIconOrder(Supplier<StatusIconConfig> config,Method updateStates,Consumer<Throwable> failure,java.util.function.BiFunction<View,String,View> finder){
         this.config=config;this.updateStates=updateStates;this.failure=failure;this.finder=finder;
     }
+    private Consumer<View> drawTarget = view -> {};
+    void drawTargets(Consumer<View> register) { drawTarget = register; }
     void root(ViewGroup root){
+        drawTarget.accept(root);
         if(roots.containsKey(root))return;State state=new State(root);roots.put(root,state);
         root.addOnAttachStateChangeListener(state);
         if(root.isAttachedToWindow())state.attach();
@@ -661,18 +664,23 @@ final class HomeIconOrder {
                 View previousNotification=notifications.get();
                 if(previousNotification!=notification && positionNotification(previousNotification,0))pixels.run();
                 notifications=new WeakReference<>(notification);
+                if (notification != null && notification.getParent() instanceof View parent) drawTarget.accept(parent);
                 ViewGroup previousIcons = notificationIcons.get();
                 ViewGroup icons = findType(notification, "NotificationIconContainer") instanceof ViewGroup group ? group : null;
                 if (previousIcons != icons) {
                     homeNotificationRows.remove(previousIcons);
                     if (positionNotificationEdge(previousIcons, Float.POSITIVE_INFINITY)) pixels.run();
                 }
-                if (icons != null) homeNotificationRows.add(icons);
+                if (icons != null) {
+                    drawTarget.accept(icons);
+                    homeNotificationRows.add(icons);
+                }
                 notificationIcons = new WeakReference<>(icons);
                 View badge = findType(notification, "NotificationBadgeView");
                 View previousBadge = notificationBadge.get();
                 if (previousBadge != badge && positionBadge(previousBadge, Float.POSITIVE_INFINITY)) pixels.run();
                 notificationBadge = new WeakReference<>(badge);
+                if (badge != null && badge.getParent() instanceof View parent) drawTarget.accept(parent);
                 View nativeClock = find(view, "clock");
                 View clockView = find(view, "clock_for_fake");
                 if (clockView == null) clockView = nativeClock;

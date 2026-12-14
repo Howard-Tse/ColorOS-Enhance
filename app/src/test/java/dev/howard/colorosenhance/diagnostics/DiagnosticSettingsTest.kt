@@ -115,11 +115,35 @@ class DiagnosticSettingsTest {
         val summary = cfg.summary().joinToString()
         listOf("rawPrivateUnit","privateCarrierName",style.encode()).forEach { assertFalse(summary.contains(it)) }
     }
+    @Test fun unavailablePanelNameDoesNotChangeLayoutOrLockScreenStatus() {
+        val panel = DiagnosticPoint.ICON_PANEL_NAME
+        val layout = DiagnosticPoint.ICONS
+        val lock = DiagnosticPoint.ICON_LOCK_NAME
+        val settings = mapOf<String, Any>("enabled" to true)
+        val off = DiagnosticSettings(mapOf("icons" to settings))
+        val on = DiagnosticSettings(mapOf("icons" to settings + (MobileDisplay.PANEL to "test")))
+        DiagnosticReporter.report(layout, DiagnosticPoint.State.INSTALLED)
+        DiagnosticReporter.report(lock, DiagnosticPoint.State.INSTALLED)
+        DiagnosticReporter.unavailable(panel, NoSuchMethodException())
+        layout.observed()
+        assertEquals(DiagnosticPoint.State.ACTIVE, layout.reported)
+        assertEquals(DiagnosticPoint.State.INSTALLED, lock.reported)
+        assertEquals(DiagnosticPoint.State.UNSUPPORTED, panel.reported)
+        assertEquals(StatusLamp.OFF, StatusLamp.resolve(off.configured(panel), panel.reported))
+        assertEquals(StatusLamp.FAIL, StatusLamp.resolve(on.configured(panel), panel.reported))
+        DiagnosticReporter.report(layout, DiagnosticPoint.State.PARTIAL)
+        DiagnosticReporter.unavailable(panel, IllegalStateException())
+        layout.observed()
+        assertEquals(DiagnosticPoint.State.FAILED, panel.reported)
+        assertEquals(DiagnosticPoint.State.PARTIAL, layout.reported)
+    }
     @Test fun interfaceExportIncludesNewStatusBarHosts() {
         val ui = DiagnosticInterfaces.TARGETS.first { it.name() == "com.android.systemui" }
         listOf("com.oplus.keyguard.VFXController","com.oplus.systemui.statusbar.phone.dynamic.DynamicIconAnimationController",
             "com.oplus.systemui.statusbar.phone.dynamic.pipeline.data.dynamicevent.DynamicEventRepository",
             "com.oplus.systemui.statusbar.pipeline.battery.ui.view.StatBatteryMeterView",
+            "com.oplus.systemui.qs.widget.OplusSecondCarrierText\$1",
+            "com.oplus.systemui.qs.widget.OplusSecondCarrierText\$2",
             "com.android.systemui.statusbar.phone.StatusIconContainer").forEach { assertTrue(it,ui.matches(it)) }
     }
 }

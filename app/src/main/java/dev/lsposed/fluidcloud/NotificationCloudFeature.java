@@ -46,6 +46,7 @@ final class NotificationCloudFeature {
     private NotificationCloudPresentation presentation;
     private NotificationCapsuleResume capsuleResume;
     private NotificationLockscreenPolicy lockPolicy;
+    private NotificationAodLayout aodLayout;
     private boolean scheduled, active, updatingNative;
     private volatile boolean configured;
     private boolean screenBlocked;
@@ -55,6 +56,8 @@ final class NotificationCloudFeature {
     private boolean historySeedPending;
     private Object observedCollection, collectionObserver;
     private final Set<String> newNotificationKeys = new HashSet<>();
+    private final Set<StatusBarNotification> incoming =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private NotificationCloudActions actions;
     private NotificationCloneBadge cloneBadge;
     private NotificationCollectionPage collectionPage;
@@ -83,16 +86,31 @@ final class NotificationCloudFeature {
         catch (ReflectiveOperationException | RuntimeException | LinkageError missing) {
             failure("Lockscreen notification privacy adapter unavailable; originals retained on lock", missing);
         }
+        if (lockPolicy != null) try {
+            aodLayout = NotificationAodLayout.install(module, loader,
+                    error -> failure("AOD notification layout refresh disabled", error));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            failure("AOD notification layout refresh unavailable", unavailable);
+        }
         openCleanup = new NotificationOpenCleanup(this, loader, type, entry);
         Class<?> pipeline = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.NotifPipeline");
         Class<?> observerType = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.notifcollection.NotifCollectionListener");
         collectionObserver = Reflect.listener(observerType, (event, args) -> {
             if (!configured && !active) return;
             String name = event.getName();
-            if (name.equals("onEntryAdded") && enabled() && active && unlocked() && allowsAutoExpansionInOrientation())
-                newNotificationKeys.add(notification(args[0]).getKey());
+            if ((name.equals("onEntryAdded") || name.equals("onEntryUpdated")) && enabled() && active && unlocked()) {
+                StatusBarNotification posted = notification(args[0]);
+                if (!posted.isOngoing()) incoming.add(posted);
+                if (name.equals("onEntryAdded") && allowsAutoExpansionInOrientation())
+                    newNotificationKeys.add(posted.getKey());
+            }
             if (historyEnabled() && (name.equals("onEntryAdded") || name.equals("onEntryUpdated")))
                 observeHistory(args[0]);
+            if (presentation != null && (name.equals("onEntryAdded") || name.equals("onEntryUpdated"))) try {
+                presentation.beforeRender(args[0], notification(args[0]));
+            } catch (RuntimeException | LinkageError failure) {
+                failure("Notification first-pass deferral unavailable", failure);
+            }
             if (name.equals("onEntryRemoved")) {
                 StatusBarNotification item = notification(args[0]);
                 String key = item.getKey();
@@ -293,6 +311,7 @@ final class NotificationCloudFeature {
         }
         ClassLoader loader = root.getClass().getClassLoader();
         if (nativeCloud == null || nativeCloud.loader() != loader) try {
+            if (aodLayout != null) aodLayout.clear();
             if (capsuleResume != null) { capsuleResume.close(); capsuleResume = null; }
             if (nativeCloud != null) nativeCloud.close();
             shadePages.clear();
@@ -316,6 +335,7 @@ final class NotificationCloudFeature {
             capsuleResume.host(root);
     }
     private void enterKeyguard() {
+        incoming.clear();
         nativeKeyguardExit = false;
         if (capsuleResume != null) capsuleResume.cancelNativeExit();
         if (!screenBlocked && unlocked() && capsuleResume != null) capsuleResume.remember();
@@ -338,12 +358,14 @@ final class NotificationCloudFeature {
     }
     boolean nativeKeyguardExit() { return nativeKeyguardExit; }
     private void prepareUnlock() {
+        if (aodLayout != null) aodLayout.clear();
         if (preparingUnlock || !enabled() || nativeCloud == null || collection == null) return;
         preparingUnlock = true;
         if (presentation != null) presentation.startUnlock();
         if (capsuleResume != null) capsuleResume.startUnlock();
     }
     private void leaveKeyguard() {
+        if (aodLayout != null) aodLayout.clear();
         screenBlocked = false;
         preparingUnlock = false;
         if (capsuleResume != null) capsuleResume.confirmUnlock();
@@ -357,6 +379,9 @@ final class NotificationCloudFeature {
         main.removeCallbacks(refreshTask);
         scheduled = true;
         main.postAtFrontOfQueue(refreshTask);
+    }
+    void lockCardsPublished(Set<String> keys, boolean rebound) {
+        if (aodLayout != null) aodLayout.publish(keys, rebound);
     }
     void changed() {
         if (!configured && !active) return;
@@ -437,13 +462,14 @@ final class NotificationCloudFeature {
         boolean nextActive = enabled() && (awake || rules.retainOnLock() && lockPolicy != null) && nativeCloud != null;
         publishAlertStatus(nextActive && collection != null && nativeCloud.available() && rules.muteAlerts(!awake), !awake);
         if (!nextActive || collection == null) {
+            if (aodLayout != null) aodLayout.clear();
             if (presentation != null) presentation.clear();
             if (collectionPage != null) collectionPage.close();
             if (active && nativeCloud != null) nativeCloud.update(java.util.List.of(), rules);
             // A successful open stays cleared until the source notification is removed, including across lock/unlock.
             if (!enabled()) { store.clear(); listenerRemovals.clear(); } else store.forgetViews();
             if (actions != null) actions.retainFloatingButtons(java.util.Set.of());
-            entries.clear(); newNotificationKeys.clear(); active = false; return;
+            entries.clear(); newNotificationKeys.clear(); incoming.clear(); active = false; return;
         }
         try {
             var next = new LinkedHashMap<String, Object>();
@@ -487,11 +513,6 @@ final class NotificationCloudFeature {
             try {
                 var shown = store.entries().stream().filter(e -> !store.suppressed(e.key())).toList();
                 nativeCloud.update(shown, rules, autoExpand);
-                if (!shown.isEmpty()) {
-                    DiagnosticPoint.NOTIFICATION_CLOUD.observed();
-                    DiagnosticPoint.NOTIFICATION_RENDERER.observed();
-                    DiagnosticPoint.CLOUD_EXTRAS.observed();
-                }
             }
             finally { updatingNative = false; }
             if (presentation != null) presentation.refresh(live);
@@ -499,10 +520,32 @@ final class NotificationCloudFeature {
             active = true;
         } catch (RuntimeException | LinkageError failure) {
             newNotificationKeys.clear();
-            store.clear(); if (nativeCloud != null) nativeCloud.update(java.util.List.of(), rules);
+            // A late callback from the failed projection must not hide originals again.
+            for (var item : store.entries()) store.expire(item.key(), item.revision());
+            if (presentation != null) presentation.clear();
+            try {
+                if (nativeCloud != null) nativeCloud.update(java.util.List.of(), rules);
+            } catch (RuntimeException | LinkageError cleanup) {
+                failure("Failed notification projection cleanup unavailable", cleanup);
+            }
             readinessChanged();
             failure("Notification conversion failed; originals retained", failure);
+        } finally {
+            incoming.clear();
         }
+    }
+    boolean incomingMessage(StatusBarNotification item) {
+        if (!incoming.contains(item) || !unlocked() || capsuleResume == null) return false;
+        Object entry = entries.get(item.getKey());
+        if (entry == null) return false;
+        var rank = (NotificationListenerService.Ranking) Reflect.call(ranking, entry);
+        return NotificationCloudPolicy.kind(item, rank.getImportance(),
+                rank.getChannel() == null ? NotificationManager.IMPORTANCE_UNSPECIFIED : rank.getChannel().getImportance())
+                == NotificationCloudRules.Kind.ORDINARY && permitsAutoExpansion();
+    }
+
+    void showIncoming(Object owner, String key) {
+        if (capsuleResume != null) capsuleResume.showIncoming(owner, key);
     }
     private boolean permitsAutoExpansion() {
         if (!allowsAutoExpansionInOrientation()) return false;
@@ -557,20 +600,34 @@ final class NotificationCloudFeature {
     boolean mayReplaceBanner(Object entry, StatusBarNotification notification) {
         if (!enabled() || !unlocked() || nativeCloud == null || !nativeCloud.available() || notification == null
                 || !rules.replaceHeadsUp()) return false;
-        return !store.suppressed(notification.getKey()) && eligible(entry, notification);
+        return !store.suppressed(notification.getKey(), notification) && eligible(entry, notification);
+    }
+    boolean mayHoldOriginal(Object entry, StatusBarNotification notification) {
+        return canConvertForIcon(entry, notification) && (unlocked() || rules.retainOnLock()
+                && lockPolicy != null && lockPolicy.allows(entry, notification, rules.lockCards()));
     }
     boolean canConvertForIcon(Object entry, StatusBarNotification notification) {
         return enabled() && nativeCloud != null && nativeCloud.available() && rules.hideOriginal()
                 && (rules.original() != NotificationCloudRules.Original.COLLECT || collectionSupported())
-                && !listenerRemoved(notification) && !store.suppressed(notification.getKey()) && eligible(entry, notification);
+                && !listenerRemoved(notification) && !store.suppressed(notification.getKey(), notification) && eligible(entry, notification);
     }
     boolean convertibleAfterUnlock(Object entry) {
         StatusBarNotification source = notification(entry);
         return enabled() && !store.suppressed(source.getKey()) && eligible(entry, source);
     }
+    void conversionFailed(String key, long generation) {
+        if (store.expire(key, generation)) {
+            if (presentation != null) presentation.failed(key);
+            changed();
+        }
+    }
     boolean ready(String key, long generation) {
         var item = store.get(key);
-        return item != null && store.ready(key, generation) && !item.ready();
+        if (item == null || !store.ready(key, generation) || item.ready()) return false;
+        DiagnosticPoint.NOTIFICATION_CLOUD.observed();
+        DiagnosticPoint.NOTIFICATION_RENDERER.observed();
+        DiagnosticPoint.CLOUD_EXTRAS.observed();
+        return true;
     }
     void readinessChanged() {
         // Synchronous readiness is picked up by refresh() with its collection snapshot.
@@ -678,7 +735,7 @@ final class NotificationCloudFeature {
         if (page == null) page = shadePages.current(key);
         if (page != null) return page.historical() ? page.rowKey() : page.member().key();
         var group = group(key);
-        return group.isEmpty() ? key : group.getLast().key();
+        return group.isEmpty() ? key : NotificationCloudGrouping.latest(group).key();
     }
     boolean historicalMenu(String key) {
         var page = expandedPage(key);
@@ -723,7 +780,7 @@ final class NotificationCloudFeature {
         }
         var group = group(key);
         if (group.isEmpty()) return;
-        var item = group.get(group.size() - 1);
+        var item = NotificationCloudGrouping.latest(group);
         armOpen(item.key(), item.value().getNotification().contentIntent);
     }
     void armGroupOpen(String key, PendingIntent target) {
@@ -734,7 +791,7 @@ final class NotificationCloudFeature {
         }
         var group = group(key);
         if (group.isEmpty()) return;
-        var item = group.get(group.size() - 1);
+        var item = NotificationCloudGrouping.latest(group);
         if (target.equals(item.value().getNotification().contentIntent)) armOpen(item.key(), target);
     }
     Object liveEntry(String key) { return collection == null ? null : Reflect.call(findEntry, collection, key); }

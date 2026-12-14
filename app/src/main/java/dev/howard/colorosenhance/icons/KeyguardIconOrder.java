@@ -34,12 +34,14 @@ final class KeyguardIconOrder {
 
     void register(ViewGroup root) {
         register(root, find(root, "keyguard_status_bar_contents"), find(root, "keyguard_carrier_text"),
-                find(root, "keyguard_status_bar_clock"), find(root, "system_prompt_view"));
+                find(root, "keyguard_status_bar_clock"), find(root, "system_prompt_view"),
+                find(root, "status_icon_area"));
     }
 
-    void register(ViewGroup root, View start, View carrier, View clock, View prompt) {
+    void register(ViewGroup root, View start, View carrier, View clock, View prompt, View iconArea) {
         if (roots.containsKey(root)) return;
-        var row = new Row(root, start, carrier, clock, prompt);
+        var row = new Row(root, start, carrier, clock, prompt, iconArea);
+        visibility.trackDrawing(root);
         roots.put(root, new WeakReference<>(row));
         root.addOnAttachStateChangeListener(row);
         if (root.isAttachedToWindow()) row.onViewAttachedToWindow(root);
@@ -47,7 +49,10 @@ final class KeyguardIconOrder {
 
     void mirror(View fake, View source) {
         if (source == null) carrierMirrors.remove(fake);
-        else carrierMirrors.put(fake, new WeakReference<>(source));
+        else {
+            visibility.trackDrawing(fake);
+            carrierMirrors.put(fake, new WeakReference<>(source));
+        }
     }
 
     void invalidate() {
@@ -106,7 +111,7 @@ final class KeyguardIconOrder {
 
     private final class Row implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
         final ViewGroup root;
-        final View start, carrier, clock, prompt;
+        final View start, carrier, clock, prompt, iconArea;
         final Matrix matrix = new Matrix();
         final float[] point = new float[2];
         final int[] screen = new int[2];
@@ -116,12 +121,13 @@ final class KeyguardIconOrder {
         long previous;
         boolean dirty = true;
 
-        Row(ViewGroup root, View start, View carrier, View clock, View prompt) {
+        Row(ViewGroup root, View start, View carrier, View clock, View prompt, View iconArea) {
             this.root = root;
             this.start = start;
             this.carrier = carrier;
             this.clock = clock;
             this.prompt = prompt;
+            this.iconArea = iconArea;
         }
         @Override public void onViewAttachedToWindow(View v) {
             root.getViewTreeObserver().addOnPreDrawListener(this);
@@ -207,6 +213,9 @@ final class KeyguardIconOrder {
                 hash = hash*31 + Float.floatToIntBits(leftEnd);
                 hash = hash*31 + Float.floatToIntBits(rightStart);
                 hash = hash*31 + Float.floatToIntBits(scale);
+                // ColorOS toggles the content RenderNode without relaying out the icons.
+                // Re-record the root copy on both sides of that handoff.
+                hash = hash*31 + Float.floatToIntBits(HomeIconOrder.nativeDrawAlpha(group,root,null));
                 for (int i=0;i<group.getChildCount();i++) {
                     View child=group.getChildAt(i);
                     hash=hash*31 + System.identityHashCode(child);
@@ -214,6 +223,7 @@ final class KeyguardIconOrder {
                     hash=hash*31 + child.getWidth();
                     hash=hash*31 + Float.floatToIntBits(child.getX());
                     hash=hash*31 + Float.floatToIntBits(child.getAlpha());
+                    hash=hash*31 + Float.floatToIntBits(child.getTransitionAlpha());
                 }
                 if (!dirty && previous==hash) return true;
                 previous=hash;
@@ -248,10 +258,16 @@ final class KeyguardIconOrder {
         }
 
         void draw(Canvas canvas, View anchor) {
+            if (left.isEmpty()) return;
+            // The lock window hides status_bar_content_container while QS draws
+            // status_icon_area directly. A left glyph rides the carrier mirror
+            // but must keep the same alpha chain as its peers in the icon mirror.
+            ViewGroup alphaRoot = anchor != root && iconArea instanceof ViewGroup area && inside(group,area)
+                    ? area : root;
             for (var entry : left.entrySet()) {
                 View child = entry.getKey();
                 if (child.getParent()!=group) continue;
-                float alpha = HomeIconOrder.nativeDrawAlpha(child,root,null) * visibility.overlayAlpha(child);
+                float alpha = HomeIconOrder.nativeDrawAlpha(child,alphaRoot,null) * visibility.overlayAlpha(child);
                 if (alpha <= 0) continue;
                 matrix.reset();
                 child.transformMatrixToGlobal(matrix);

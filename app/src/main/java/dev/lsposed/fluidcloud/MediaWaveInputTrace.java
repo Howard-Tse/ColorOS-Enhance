@@ -37,8 +37,8 @@ final class MediaWaveInputTrace {
                 +" levelsChanged="+levelChanges+" rawHold="+rawHold+" levelsHold="+levelsHold
                 +" readGap="+gap+" readTime="+readTime+" empty="+empty+" clippedBands="+clipped
                 +" waveChanged="+waveChanges+" waveHold="+waveHold+" waveErrors="+waveErrors
-                +" interval="+options.intervalMs()+" sensitivity="+options.sensitivityPercent()
-                +" attack="+options.attackMs()+" release="+options.releaseMs());
+                +" fft="+bytes.length+" bands="+next.size()+" interval="+options.intervalMs()+" sensitivity="+options.sensitivityPercent()
+                +" rhythm="+options.reactivityPercent()+" attack="+options.attackMs()+" release="+options.releaseMs());
         began=now;reads=rawChanges=levelChanges=empty=clipped=waveChanges=waveErrors=0;gap=rawHold=levelsHold=readTime=waveHold=0;
     }
 }

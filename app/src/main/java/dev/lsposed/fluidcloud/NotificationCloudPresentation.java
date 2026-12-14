@@ -10,11 +10,13 @@ import static dev.howard.colorosenhance.notifications.NotificationMetadataProvid
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Set;
 
 /** Coordinates shade rows, status icons and banners with native card and collection readiness. */
 final class NotificationCloudPresentation {
     private final NotificationCloudFeature feature;
     private final NotificationIconDeferral icons;
+    private final NotificationConversionHold hold;
     private Object builder;
     private final Method rebuild;
     private boolean rebuildQueued;
@@ -25,8 +27,25 @@ final class NotificationCloudPresentation {
         return collectionEntry == null ? null : collectionEntry.listFor(renderRoot);
     }
     private boolean grouping;
-    private java.util.Set<String> lastKeys = java.util.Set.of();
-    private NotificationCloudRules.Original lastOriginal;
+    private final ReadyRows rows = new ReadyRows();
+
+    // A removal can reach NodeSpecBuilder between two coalesced projections.
+    // A repost then has exactly the old key set, but no collection row to own it.
+    static final class ReadyRows {
+        private Set<String> keys = Set.of();
+        private NotificationCloudRules.Original original;
+        private boolean removed;
+
+        void removed(String key) { removed |= keys.contains(key); }
+
+        boolean publish(Set<String> next, NotificationCloudRules.Original mode) {
+            if (!removed && mode == original && keys.equals(next)) return false;
+            removed = false;
+            keys = Set.copyOf(next);
+            original = mode;
+            return true;
+        }
+    }
     private boolean lastReplaceHeadsUp;
     private Object headsUp;
     private Method removeHeadsUp;
@@ -35,10 +54,11 @@ final class NotificationCloudPresentation {
 
     NotificationCloudPresentation(NotificationCloudFeature feature, ClassLoader loader, Class<?> entry) throws ReflectiveOperationException {
         this.feature = feature;
+        hold = new NotificationConversionHold(feature.main, this::expired);
         Class<?> list = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.ShadeListBuilder");
         rebuild = Reflect.method(list, "rebuildListIfBefore", void.class, int.class);
         NotificationIconDeferral iconDeferral;
-        try { iconDeferral = new NotificationIconDeferral(feature, loader, this::replaced); }
+        try { iconDeferral = new NotificationIconDeferral(feature, loader, this::hidden); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Status-bar notification icon deferral unavailable", unavailable);
             iconDeferral = null;
@@ -49,17 +69,26 @@ final class NotificationCloudPresentation {
                     Object result = chain.proceed(); builder = chain.getThisObject(); return result;
                 });
         Method filters = Reflect.method(list, "applyFilters", boolean.class, entry, long.class, List.class);
+        boolean staticFilters = java.lang.reflect.Modifier.isStatic(filters.getModifiers());
         feature.module.hook(filters).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            // Static applyFilters has no receiver. Keep the ShadeListBuilder
+            // captured by the constructor so opening the collection can rebuild.
+            if (!staticFilters) builder = chain.getThisObject();
             Object result = chain.proceed();
             if (Boolean.TRUE.equals(result)) return result;
             Object entryRow = chain.getArg(0);
             StatusBarNotification notification = feature.notification(entryRow);
             if (notification != null && feature.listenerRemoved(notification)) return true;
-            if (icons != null && notification != null) icons.beforeShadeRender(notification, entryRow);
-            if (notification != null && summary(notification)) return true;
+            if (notification != null && summary(notification)) {
+                if (icons != null) icons.reconcile();
+                return true;
+            }
             if (feature.collectionPageShowing())
                 return notification == null || !feature.collectionContains(notification);
-            if (notification != null && replaced(notification.getKey())) return true;
+            if (notification != null) {
+                beforeRender(entryRow, notification);
+                if (hidden(notification.getKey())) return true;
+            }
             return result;
         });
         try { installCollectionRendering(loader); }
@@ -115,7 +144,7 @@ final class NotificationCloudPresentation {
                 if (grouping != ready) {
                     grouping = ready;
                     feature.main.post(() -> {
-                        if (grouping) removeReplacedBanners(lastKeys);
+                        if (grouping) removeReplacedBanners(rows.keys);
                         invalidate();
                     });
                 }
@@ -153,7 +182,7 @@ final class NotificationCloudPresentation {
                 try { Reflect.call(bind, owner, posted); }
                 catch (RuntimeException | LinkageError failure) { feature.failure("Deferred notification banner unavailable", failure); }
                 finally { replaying = false; }
-            }, 1200);
+            }, NotificationConversionHold.TIMEOUT_MS + 50);
             return null;
         });
     }
@@ -193,6 +222,46 @@ final class NotificationCloudPresentation {
     boolean collected(String key) {
         return grouping && shouldCollect() && ready(key);
     }
+    // Reserve the row and its icon together, before the first shade pass. The
+    // heads-up binder is deferred separately so a failed conversion can replay it.
+    void beforeRender(Object entry, StatusBarNotification notification) {
+        if (notification == null || summary(notification)) return;
+        String key = notification.getKey();
+        if (replaced(key)) {
+            hold.finish(key);
+            return;
+        }
+        if (!feature.mayHoldOriginal(entry, notification)
+                || feature.unlocked() && feature.rules().original() == NotificationCloudRules.Original.COLLECT
+                        && !shouldCollect()) {
+            if (hold.finish(key) && icons != null) icons.reconcile();
+            return;
+        }
+        if (hold.start(key)) {
+            feature.changed();
+            if (icons != null) icons.reconcile();
+        }
+    }
+    private boolean hidden(String key) {
+        return replaced(key) || hold.pending(key) && feature.enabled() && feature.rules().hideOriginal();
+    }
+    private void expired(String key) {
+        try {
+            if (replaced(key)) return;
+            var item = feature.store.get(key);
+            if (item != null) {
+                android.util.Log.w("COSNotificationCloud", "Conversion timed out, ready=" + item.ready()
+                        + " collect=" + shouldCollect() + " row=" + grouping);
+                feature.conversionFailed(key, item.revision());
+            }
+            invalidate();
+        } catch (RuntimeException | LinkageError failure) {
+            feature.failure("Notification conversion fallback unavailable", failure);
+        }
+    }
+    void failed(String key) {
+        if (hold.finish(key)) queueRebuild();
+    }
     private boolean replaced(String key) {
         if (!feature.unlocked()) return feature.enabled() && feature.rules().retainOnLock()
                 && feature.rules().original() != NotificationCloudRules.Original.KEEP && feature.store.ready(key);
@@ -210,6 +279,8 @@ final class NotificationCloudPresentation {
         refresh(null);
     }
     void refresh(List<StatusBarNotification> live) {
+        if (hold.finishIf(key -> replaced(key) || !feature.enabled() || !feature.rules().hideOriginal()
+                || feature.store.suppressed(key) || feature.liveEntry(key) == null)) queueRebuild();
         if (icons != null) {
             if (live == null) icons.reconcile(); else icons.reconcile(live);
         }
@@ -217,11 +288,10 @@ final class NotificationCloudPresentation {
                         || !feature.unlocked() && replaced(entry.key()))
                 .map(dev.howard.colorosenhance.notifications.NotificationCloudStore.Entry::key).collect(java.util.stream.Collectors.toSet());
         var rules = feature.rules();
-        boolean shadeChanged = !lastKeys.equals(keys) || lastOriginal != rules.original();
+        boolean shadeChanged = rows.publish(keys, rules.original());
         if (!shadeChanged && lastReplaceHeadsUp == rules.replaceHeadsUp()) return;
         lastReplaceHeadsUp = rules.replaceHeadsUp();
         if (shadeChanged) {
-            lastKeys = java.util.Set.copyOf(keys); lastOriginal = rules.original();
             if (keys.isEmpty() || !shouldCollect()) grouping = false;
             queueRebuild();
         }
@@ -241,7 +311,12 @@ final class NotificationCloudPresentation {
     }
     void startUnlock() { if (icons != null) icons.startUnlock(); }
     void finishUnlock() { if (icons != null) icons.finishUnlock(); }
-    void removed(String key) { if (icons != null) icons.removed(key); }
+    void removed(String key) {
+        rows.removed(key);
+        hold.finish(key);
+        deferredBinds.remove(key);
+        if (icons != null) icons.removed(key);
+    }
     private void queueRebuild() {
         if (builder != null && !rebuildQueued) rebuildQueued = feature.main.post(rebuildShade);
     }
@@ -250,10 +325,11 @@ final class NotificationCloudPresentation {
         Reflect.call(rebuild, builder, 9);
     }
     void clear() {
+        if (hold.finishIf(key -> true)) queueRebuild();
         if (icons != null) icons.reconcile();
-        if (grouping || !lastKeys.isEmpty()) {
+        if (grouping || !rows.keys.isEmpty()) {
             grouping = false;
-            lastKeys = java.util.Set.of(); lastOriginal = null;
+            rows.publish(Set.of(), null);
             queueRebuild();
         }
     }

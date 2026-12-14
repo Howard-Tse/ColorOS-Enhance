@@ -6,6 +6,7 @@ import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.lsposed.fluidcloud.CapsuleSize;
+import dev.lsposed.fluidcloud.MediaWaveBands;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,6 +23,21 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void savedWaveBoundariesRoundTripAndMissingLayoutsRemainAutomatic() {
+        String old = "40,125,315,800,2000,5000,16000";
+        String eight = "30,94,220,450,730,1400,2400,5200,15500";
+        var custom = Map.of("wave_bar_count", 8, MediaWaveBands.KEY, old, MediaWaveBands.keyFor(8), eight,
+                "wave_reactivity", 155);
+        var snapshot = SettingsBackup.encode(Map.of("cloud", custom), Set.of("cloud"), List.of());
+        var restored = SettingsBackup.decode(snapshot).groups().get("cloud");
+        assertEquals(old, restored.get(MediaWaveBands.KEY));
+        assertEquals(155, restored.get("wave_reactivity"));
+        assertEquals(eight, MediaWaveBands.from(restored).encode());
+        var auto = SettingsBackup.encode(Map.of("cloud", Map.of("wave_bar_count", 35)), Set.of("cloud"), List.of());
+        var defaults = SettingsBackup.decode(auto).groups().get("cloud");
+        assertEquals(MediaWaveBands.DEFAULTS.expandedTo(35), MediaWaveBands.from(defaults));
+    }
+
     @Test public void capsuleAvoidanceRoundTripsWithoutIconSettings() {
         var cloud = new LinkedHashMap<String, Object>();
         cloud.put("capsule_avoid_mode", 1);

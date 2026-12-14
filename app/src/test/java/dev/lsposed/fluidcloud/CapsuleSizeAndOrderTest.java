@@ -125,7 +125,7 @@ public class CapsuleSizeAndOrderTest {
     @Test @Config(qualifiers="mdpi") public void convertedMinimumFollowsCompactionAndRespectsParentMaxAndFixedSize() throws Exception {
         int[] min = {120};
         var api = new NativeCapsuleSize(name -> name.endsWith("CapsuleView") ? Capsule.class : SplitTemplate.class,
-                (view, width, height) -> 70, view -> min[0]);
+                (view, width, height, probe) -> 70, view -> min[0]);
         var context = RuntimeEnvironment.getApplication();
         var template = new SplitTemplate(context);
         var capsule = new Capsule(context, template, new FrameLayout.LayoutParams(-2, -2));
@@ -150,8 +150,8 @@ public class CapsuleSizeAndOrderTest {
     @Test @Config(qualifiers="mdpi") public void compactWidthUpdatesNativeBoundsAndProbesButRespectsUserSizing() throws Exception {
         int[] caption = {56};
         var api = new NativeCapsuleSize(name -> name.endsWith("CapsuleView") ? Capsule.class : SplitTemplate.class,
-                (view, width, height) -> caption[0] <= 0 ? 0
-                        : CapsuleMarqueeTrack.fittedWidth(width, height, 1, 20, caption[0], 0, 0));
+                (view, width, height, probing) -> caption[0] <= 0 ? 0
+                        : CapsuleMarqueeTrack.fittedWidth(height, 1, 20, caption[0], 0, 0));
         var context = RuntimeEnvironment.getApplication();
         var template = new SplitTemplate(context);
         var capsule = new Capsule(context, template, new FrameLayout.LayoutParams(-2, -2));
@@ -165,6 +165,15 @@ public class CapsuleSizeAndOrderTest {
         assertTrue(api.isTemplateWidthProbe(template, probe, 0));
         caption[0] = 70;
         assertEquals(104, View.MeasureSpec.getSize(api.templateProbeSpecs(template)[0]));
+        caption[0] = 217;
+        assertEquals(251, View.MeasureSpec.getSize(api.templateProbeSpecs(template)[0]));
+        measure(api, capsule, CapsuleSize.OEM, 300, 280);
+        assertEquals(251, capsule.getMeasuredWidth());
+        measure(api, capsule, CapsuleSize.OEM, 300, 232);
+        assertEquals(232, capsule.getMeasuredWidth());
+        measure(api, capsule, CapsuleSize.OEM, 215, 280);
+        assertEquals(215, capsule.getMeasuredWidth());
+        caption[0] = 70;
         measure(api, capsule, new CapsuleSize(true, 150, 100), 1000);
         assertEquals(156, capsule.getMeasuredWidth());
         measure(api, capsule, new CapsuleSize(true, 150, 100), 1000, 130);

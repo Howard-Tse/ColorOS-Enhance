@@ -1,47 +1,54 @@
 package dev.lsposed.fluidcloud;
 
-/** Maps each configured column to the available FFT bins. */
+/** Compatibility for platform effects which only expose a packed FFT. */
 final class MediaWaveSpectrum {
-    static final int SIZE=1024;
+    static final int SIZE = 2048;
+    static final int COMPAT_SIZE = 1024;
+    private final int size;
     private final int[] boundaries;
+    private final double[] amplitudeScale;
+    private final MediaWaveDynamics dynamics;
+    private final double[] energy;
 
     MediaWaveSpectrum(int samplingRateMilliHz) {
         this(samplingRateMilliHz, MediaWaveBands.DEFAULTS);
     }
 
     MediaWaveSpectrum(int samplingRateMilliHz, MediaWaveBands bands) {
-        if (samplingRateMilliHz <= 0 || samplingRateMilliHz > 192_000_000)
-            throw new IllegalArgumentException("Unknown sampling rate");
-        double binWidthHz = samplingRateMilliHz / (1000d * SIZE);
-        int[] defaultBins = bins(MediaWaveBands.DEFAULTS, binWidthHz);
-        // At 176.4 or 192 kHz the first non-DC bin sits above the lowest default
-        // band. Leave that band silent, just like empty custom bands.
-        for (int band = 1; band < MediaWaveLevels.COUNT; band++) {
-            if (defaultBins[band] == defaultBins[band + 1]) {
-                throw new IllegalArgumentException("Insufficient spectral resolution");
-            }
-        }
-        boundaries = MediaWaveBands.DEFAULTS.equals(bands) ? defaultBins : bins(bands, binWidthHz);
+        this(samplingRateMilliHz, bands, SIZE);
     }
 
-    private static int[] bins(MediaWaveBands bands, double binWidthHz) {
-        int[] result = new int[bands.count() + 1];
-        for (int i = 0; i < result.length; i++) {
-            result[i] = Math.max(1, Math.min(SIZE / 2, (int) Math.ceil(bands.edgeHz(i) / binWidthHz)));
-        }
-        return result;
+    MediaWaveSpectrum(int samplingRateMilliHz, MediaWaveBands bands, int size) {
+        if (samplingRateMilliHz <= 0 || samplingRateMilliHz > 192_000_000)
+            throw new IllegalArgumentException("Unknown sampling rate");
+        if (size != SIZE && size != COMPAT_SIZE) throw new IllegalArgumentException("Unknown FFT size");
+        double lastBinHz = samplingRateMilliHz / (1000d * size) * (size / 2 - 1);
+        if (lastBinHz < MediaWaveBands.DEFAULTS.edgeHz(MediaWaveBands.MIN_COLUMNS - 1))
+            throw new IllegalArgumentException("Insufficient spectral resolution");
+        this.size = size;
+        var layout = MediaWaveBandLayout.forCapture(bands, samplingRateMilliHz, size);
+        boundaries = layout.bins;
+        amplitudeScale = layout.amplitudeScale;
+        dynamics = new MediaWaveDynamics(layout);
+        energy = new double[bands.count()];
     }
 
     String binSummary() {
         return java.util.Arrays.toString(boundaries);
     }
     MediaWaveLevels read(byte[] fft,int sensitivity){
-        if(fft.length!=SIZE)throw new IllegalArgumentException("FFT size changed");
+        if(fft.length!=size)throw new IllegalArgumentException("FFT size changed");
         float[] values = new float[boundaries.length - 1];
-        for (int band = 0; band < values.length; band++) values[band] = band(fft, band, sensitivity);
+        for (int band = 0; band < values.length; band++)
+            values[band] = MediaWaveLevels.display(amplitude(fft, band), sensitivity);
         return new MediaWaveLevels(values);
     }
-    private float band(byte[] fft,int band,int sensitivity){
+    MediaWaveLevels read(byte[] fft, MediaWaveOptions options, double seconds) {
+        if (fft.length != size) throw new IllegalArgumentException("FFT size changed");
+        for (int band = 0; band < energy.length; band++) energy[band] = amplitude(fft, band);
+        return dynamics.step(energy, seconds, options);
+    }
+    private double amplitude(byte[] fft,int band){
         double power=0;
         // FFT bytes are signed complex values, unlike unsigned waveform PCM. Index 0
         // is DC and index 1 is Nyquist; neither is an ordinary spectral bin.
@@ -49,6 +56,6 @@ final class MediaWaveSpectrum {
             int real=fft[2*k],imaginary=fft[2*k+1];int binPower=real*real+imaginary*imaginary;
             if(binPower>2)power+=binPower; // Ignore one-bit quantization in empty bins.
         }
-        return MediaWaveLevels.display(Math.sqrt(power)/128d,sensitivity);
+        return Math.sqrt(power) * amplitudeScale[band] / 128d;
     }
 }

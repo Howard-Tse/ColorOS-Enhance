@@ -26,20 +26,22 @@ final class NativeNotificationReminders {
 
     NativeNotificationReminders(Class<?> model, Field metadata) throws ReflectiveOperationException {
         this.metadata = metadata;
-        revision = Reflect.field(model, "g", long.class);
+        boolean original = model.getName().equals("t3.d");
+        revision = Reflect.field(model, original ? "f" : "g", long.class);
         boolean flat = model.getName().startsWith(CapsulePluginContract.FLATTENED);
-        remindType = Reflect.method(model, flat ? "l" : "d", int.class);
-        modelRevision = Reflect.method(model, flat ? "j" : "u", long.class);
+        remindType = Reflect.method(model, original ? "e" : flat ? "l" : "d", int.class);
+        modelRevision = Reflect.method(model, original ? "v" : flat ? "j" : "u", long.class);
     }
 
     void installDuration(NotificationCloudFeature feature, ClassLoader loader, Class<?> wrapped) throws ReflectiveOperationException {
         String plugin = "com.oplus.systemui.plugins.";
         String r8 = CapsulePluginContract.FLATTENED;
         boolean flat = wrapped.getName().startsWith(r8);
-        Class<?> card = Reflect.type(loader, flat ? r8 + "wp" : plugin + "seedling.card.data.model.a");
-        Class<?> action = Reflect.type(loader, flat ? r8 + "bn" : plugin + "seedling.capsule.data.repo.c");
+        boolean original = wrapped.getName().equals("o5.j");
+        Class<?> card = Reflect.type(loader, original ? "c5.a" : flat ? r8 + "wp" : plugin + "seedling.card.data.model.a");
+        Class<?> action = Reflect.type(loader, original ? "d5.b" : flat ? r8 + "bn" : plugin + "seedling.capsule.data.repo.c");
         Field actionModel = Reflect.field(action, "a", wrapped);
-        Field sourceModel = Reflect.field(wrapped, "a", Reflect.type(loader, flat ? r8 + "rl0" : plugin + "livealert.lib.m"));
+        Field sourceModel = Reflect.field(wrapped, "a", Reflect.type(loader, original ? "p4.o" : flat ? r8 + "rl0" : plugin + "livealert.lib.m"));
         Constructor<?> constructor = null;
         for (Constructor<?> candidate : card.getDeclaredConstructors()) {
             Class<?>[] parameters = candidate.getParameterTypes();

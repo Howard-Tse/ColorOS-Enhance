@@ -9,6 +9,15 @@ import java.util.List;
 /** Resolve the native entry listener together with the repository that owns its wrapped models. */
 record NotificationPluginRepository(Field singleton, Class<?> wrapped, Constructor<?> listener, Method publish) {
     static NotificationPluginRepository resolve(ClassLoader loader, Class<?> entry) throws ReflectiveOperationException {
+        if (entry.getName().equals("p4.a")) {
+            Class<?> wrapped = Reflect.type(loader, "o5.j");
+            Reflect.field(wrapped, "a", Reflect.type(loader, "p4.o"));
+            Reflect.method(wrapped, "k", entry);
+            var binding = bind(entry, wrapped, List.of(Reflect.type(loader, "o5.d")));
+            if (binding.singleton().getType() != Reflect.type(loader, "o5.i"))
+                throw new NoSuchFieldException("Native entry repository");
+            return binding;
+        }
         String base = "com.oplus.systemui.plugins.seedling.";
         Class<?> controller;
         try {

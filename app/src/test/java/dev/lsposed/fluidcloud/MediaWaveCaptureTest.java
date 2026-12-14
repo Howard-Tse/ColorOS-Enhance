@@ -19,6 +19,7 @@ public class MediaWaveCaptureTest {
     private static final class Backend implements MediaWaveCapture.Backend {
         boolean safe=true,readable=true,unsafe,effectConflict,effectBusy,outputMix;int checks,opens,closes,reads,notReady,transientReads,warmupReads;Runnable duringCheck=()->{},duringOpen=()->{};
         final List<String> events=new ArrayList<>();
+        boolean failCopy;
         public boolean safe(MediaWaveCapture.Request request){checks++;duringCheck.run();return safe;}
         public MediaWaveCapture.Route route(MediaWaveCapture.Request request)throws Exception{
             if(effectConflict){checks++;return MediaWaveCapture.Route.EFFECT_CONFLICT;}
@@ -32,7 +33,14 @@ public class MediaWaveCaptureTest {
             opens++;events.add("open"+request.session());duringOpen.run();
             return new MediaWaveCapture.Source(){
                 private boolean filling;
-                public MediaWaveLevels read()throws Exception{reads++;filling=warmupReads-->0;if(transientReads-->0)throw new MediaWaveCapture.NotReady("temporary");if(!readable)throw new IllegalStateException();return MediaWaveLevels.SILENT;}
+                public MediaWaveLevels read()throws Exception{
+                    reads++;
+                    if(failCopy){failCopy=false;throw new MediaWaveCapture.CopyFailed("PCM read status=-3");}
+                    filling=warmupReads-->0;
+                    if(transientReads-->0)throw new MediaWaveCapture.NotReady("temporary");
+                    if(!readable)throw new IllegalStateException();
+                    return MediaWaveLevels.SILENT;
+                }
                 public boolean buffering(){return filling;}
                 public void close(){closes++;events.add("close");}
             };
@@ -41,6 +49,41 @@ public class MediaWaveCaptureTest {
     private static final class Fixture {
         final Clock clock=new Clock();final Backend backend=new Backend();int outputs,fallbacks;
         final MediaWaveCapture capture=new MediaWaveCapture(clock,backend,(ticket,levels)->outputs++,(ticket,reason)->fallbacks++);
+    }
+    @Test public void failedCopyClosesThenRechecksEvenAfterTheStartupBudgetWasUsed(){
+        var f=new Fixture();
+        f.backend.notReady=5;
+        f.capture.request(A);
+        for(int i=0;i<6;i++)f.clock.next();
+        assertEquals(1,f.outputs);
+        f.backend.failCopy=true;
+        f.clock.next();
+        assertEquals(List.of("open77","close"),f.backend.events);
+        assertEquals(List.of(0L),f.clock.delays);
+        f.backend.duringCheck=()->assertEquals(1,f.backend.closes);
+        f.clock.next();
+        assertEquals(7,f.backend.checks);
+        assertEquals(List.of("open77","close","open77"),f.backend.events);
+        assertEquals(2,f.outputs);
+        assertEquals(0,f.fallbacks);
+    }
+    @Test public void copyFailureCannotBypassEffectProtectionOrEnableOutputMix(){
+        var f=new Fixture();
+        f.backend.failCopy=true;
+        f.capture.request(A);f.clock.next();
+        f.backend.outputMix=true;
+        f.clock.next();
+        assertEquals(1,f.fallbacks);
+        assertEquals(List.of("open77","close"),f.backend.events);
+        assertTrue(f.clock.tasks.isEmpty());
+    }
+    @Test public void switchingSessionCancelsTheQueuedCopyFallback(){
+        var f=new Fixture();
+        f.backend.failCopy=true;
+        f.capture.request(A);f.clock.next();
+        f.capture.request(B);f.clock.next();f.clock.next();
+        assertEquals(List.of("open77","close","open88"),f.backend.events);
+        assertEquals(1,f.outputs);
     }
     @Test public void audibleTimelineWarmupKeepsOneEffectAndDoesNotPublishAnArtificialPause(){
         var f=new Fixture();f.backend.warmupReads=3;f.capture.request(A);f.clock.next();f.clock.next();f.clock.next();

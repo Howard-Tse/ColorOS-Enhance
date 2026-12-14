@@ -58,22 +58,56 @@ public class CapsuleMarqueeTrackTest {
         assertNull(mapper.local(view, window, body, 20));
     }
 
-    @Test public void compactMeasurementUsesOneIconGapAndTwoPaddingsAndNeverGrowsTheBody() {
-        assertEquals(83, CapsuleMarqueeTrack.fittedWidth(150, 28, 1, 20, 48.3f, 0, 0));
-        assertEquals(32, CapsuleMarqueeTrack.fittedWidth(150, 32, 1, 0, 5, 0, 0));
-        assertEquals(150, CapsuleMarqueeTrack.fittedWidth(150, 28, 1, 20, 200, 0, 0));
-        assertEquals(121, CapsuleMarqueeTrack.fittedWidth(150, 28, 1, 20, 48.3f, 22, 16));
+    @Test public void contentUsesTheFullLabelOneIconGapAndTwoPaddings() {
+        assertEquals(83, CapsuleMarqueeTrack.fittedWidth(28, 1, 20, 48.3f, 0, 0));
+        assertEquals(32, CapsuleMarqueeTrack.fittedWidth(32, 1, 0, 5, 0, 0));
+        assertEquals(234, CapsuleMarqueeTrack.fittedWidth(28, 1, 20, 200, 0, 0));
+        assertEquals(121, CapsuleMarqueeTrack.fittedWidth(28, 1, 20, 48.3f, 22, 16));
+    }
+
+    @Test public void reboundKeepsTheMeasuredGraphemeSplitWhileTheOuterShellOvershoots() {
+        class Surface extends View implements CapsuleMarqueeCutout.Projection {
+            float extra;
+            Surface() { super(RuntimeEnvironment.getApplication()); }
+            @Override public void capsuleToWindow(View capsule, Matrix matrix) {
+                matrix.setScale(.9993f, .9993f);
+                matrix.postTranslate(getResources().getDisplayMetrics().widthPixels / 2f - 243 + extra, 0);
+            }
+        }
+        var surface = new Surface();
+        var capsule = new View(surface.getContext());
+        capsule.layout(0, 0, 485, 105);
+        var body = new RectF(17.5f, 0, 412.5f, 105);
+        var mapper = new CapsuleMarqueeCutout();
+        RectF hole = mapper.local(capsule, surface, body, 78, true);
+        assertNotNull(hole);
+        assertEquals(176f, hole.left, .01f);
+        assertEquals(254f, hole.right, .01f);
+        var units = new CapsuleMarqueeTrack.Units(new float[]{0, 42, 84, 126, 168, 180, 200}, 42, 0, null);
+        assertEquals(200f, CapsuleMarqueeTrack.create(101.5f, body.right, hole, units, 3.5f).width(), .01f);
+        surface.extra = 24;
+        RectF displaced = mapper.local(capsule, surface, body, 78, true);
+        assertNotNull(displaced);
+        assertEquals(191f, displaced.centerX(), 1f);
     }
 
     @Test public void aShortLineFitsAroundTheCameraWithoutAnExtraCharacterOfPaddingOrMotion() {
         var units = new CapsuleMarqueeTrack.Units(new float[]{0, 10, 20, 30, 40, 50}, 10, 0, null);
-        float slack = units.stationarySlack(24);
-        assertEquals(6, slack, 0);
-        int width = CapsuleMarqueeTrack.fittedWidth(150, 28, 1, 20, 50, 20, slack);
+        int width = units.stationaryWidth(28, 1, 20, new RectF(140, 0, 160, 28), 300);
         assertEquals(110, width);
         var track = CapsuleMarqueeTrack.create(29, width - 5, new RectF(45, 0, 65, 28), units, 1);
         assertEquals(50, track.width(), 0);
         assertEquals(-1, CapsuleMarqueeOptions.DEFAULTS.frame(50 - track.width(), 66, 1, 0).delay());
+    }
+
+    @Test public void pixelAlignedCameraSplitDoesNotTurnAShortCaptionIntoAMarquee() {
+        var units = new CapsuleMarqueeTrack.Units(new float[]{0, 42, 84, 126, 168, 180, 200}, 42, 0, null);
+        RectF hole = new RectF(597, 0, 675, 105);
+        int width = units.stationaryWidth(105, 3.5f, 70, hole, 1272);
+        assertEquals(430, width);
+        hole.offset(-((1272 - width) / 2), 0);
+        var track = CapsuleMarqueeTrack.create(101.5f, width - 17.5f, hole, units, 3.5f);
+        assertTrue(track.width() >= units.width());
     }
 
     @Test public void keepsTheIconCombiningMarksAndEmojiSequencesIntactInVisualOrder() {

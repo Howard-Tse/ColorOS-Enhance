@@ -474,12 +474,13 @@ final class MediaWaveFeature {
         if(id<=0 && options.legacyPrivate())return blockedTrack("private audio session unavailable in legacy mode");
         if(id<=0 && !allowCopy)return blockedTrack("no private session and playback copy not allowed");
         int[] ports=(int[])Reflect.get(devices,found);
-        int route=31*(31*routeEpoch+continuity.epoch())+Arrays.hashCode(ports);
+        // Recheck safety on resume or policy updates without changing the physical port identity.
+        int revision=31*routeEpoch+continuity.epoch();
         int player=playerInterface==null?0:(int)Reflect.call(playerInterface,found);
-        return new MediaWaveCapture.Request(uid,Math.max(0,id),route,player,allowOutputMix,options.legacyPrivate(),
+        return new MediaWaveCapture.Request(uid,Math.max(0,id),Arrays.hashCode(ports),player,allowOutputMix,options.legacyPrivate(),
                 MediaWaveOutput.resolve(ports,outputTypes::get),
                 MediaWaveOutput.isSingleA2dp(ports,outputTypes::get),
-                allowCopy);
+                allowCopy,revision);
     }
     private MediaWaveCapture.Request blockedTrack(String reason) { playbackBlocker=reason;return null; }
     private void ensureRun()throws ReflectiveOperationException{
@@ -492,7 +493,8 @@ final class MediaWaveFeature {
         final MediaWaveBluetooth bluetooth;
         Run()throws ReflectiveOperationException{
             bluetooth=new MediaWaveBluetooth(context,()->main.post(()->{
-                if(run==this && request!=null && request.output()==MediaWaveOutput.BLUETOOTH)routeChanged();
+                if(run==this && request!=null && (request.output()==MediaWaveOutput.BLUETOOTH
+                        || request.output()==MediaWaveOutput.UNKNOWN))routeChanged();
             }));
             AudioManager manager=audio;
             var backend=new AndroidMediaWaveBackend(()->module.config.extras().waveOptions(),message->{
@@ -511,6 +513,9 @@ final class MediaWaveFeature {
             bluetooth.start();
         }
         void detail(DiagnosticPoint.State state,String value) {
+            if ((value.startsWith("capture") || value.startsWith("long-window fallback="))
+                    && android.util.Log.isLoggable("COSMediaWave", android.util.Log.DEBUG))
+                android.util.Log.d("COSMediaWave", value);
             DiagnosticReporter.detail(DiagnosticPoint.MEDIA_WAVE_CAPTURE,state,
                     value+" active-a2dp="+bluetooth.current());
         }

@@ -228,6 +228,16 @@ public class NavigationHandleVisibilityTest {
         assertTrue(NavigationCardCrop.followsReplacementCrop(closing, false, opening, false));
     }
 
+    @Test public void onlyGrowingPartialFramesConfirmThatTheCloseLeashWasReused() {
+        var icon = new NavigationTransitionMotion.Frame(.154f, 0);
+        assertFalse(NavigationCardCrop.reversedClose(icon, icon));
+        assertFalse(NavigationCardCrop.reversedClose(icon, new NavigationTransitionMotion.Frame(.14f, 0)));
+        assertFalse(NavigationCardCrop.reversedClose(icon, new NavigationTransitionMotion.Frame(.156f, 0)));
+        assertFalse(NavigationCardCrop.reversedClose(icon, new NavigationTransitionMotion.Frame(1f, 1)));
+        assertFalse(NavigationCardCrop.reversedClose(null, icon));
+        assertTrue(NavigationCardCrop.reversedClose(icon, new NavigationTransitionMotion.Frame(.167f, 0)));
+    }
+
     @Test
     public void widthCurvesResumeWithoutAnOpacityJumpAndExcludeParentScaleFromLocalLength() {
         var motion = NavigationTransitionMotion.DEFAULT;

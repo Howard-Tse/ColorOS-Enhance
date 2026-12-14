@@ -227,6 +227,18 @@ public class NativeSettingsPageTest {
         Bundle external=config(9,true);external.getBundle("values").putBoolean("weight_enabled",true);external.getBundle("values").putInt("weight",400);f.backend.reply("snapshot",external);
         bar.stop();assertTrue(f.backend.pending.isEmpty());assertEquals("400",((android.widget.TextView)line.getChildAt(1)).getText().toString());
     }
+    @Test public void rhythmControlAllowsDisablingTheBoostWithoutDisablingPlayback() throws Exception {
+        Fixture f=new Fixture("cloud_media");f.page.start();f.backend.connected();
+        Bundle state=config(7,true);state.getBundle("values").putBoolean("realtime_media_wave",true);f.backend.reply("snapshot",state);
+        Preference preference=f.host.screen.findPreference("wave_reactivity");
+        assertTrue(preference.isEnabled());
+        android.view.ViewGroup root=(android.view.ViewGroup)preference.getView(null,new android.widget.LinearLayout(f.host.context));
+        f.page.bindNumber(preference,root);var line=NativeNumberRowTest.numericLine(root);
+        var bar=(com.coui.appcompat.seekbar.COUISeekBar)line.getChildAt(0);
+        bar.start();bar.move(0);bar.stop();
+        Bundle request=f.backend.find("put").request;
+        assertEquals("wave_reactivity",request.getString("key"));assertEquals(0,request.getInt("value"));
+    }
     @Test public void spectrumNumericRowHasNoExtraSwitchAndSavesItsIntervalAsAnInteger()throws Exception{
         Fixture f=new Fixture("cloud_media");f.page.start();f.backend.connected();
         Bundle state=config(7,true);state.getBundle("values").putBoolean("realtime_media_wave",true);f.backend.reply("snapshot",state);
@@ -267,25 +279,25 @@ public class NativeSettingsPageTest {
         var container = (ViewGroup) fields.getFirst().getParent().getParent();
         var axis = (WaveBandAxisView) container.getChildAt(1);
         assertTrue(axis.isEnabled());
-        fields.get(1).setText("40");
+        fields.get(1).setText("20");
         assertFalse(axis.isEnabled());
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
         assertTrue(dialog.isShowing());
         assertTrue(f.backend.pending.isEmpty());
 
-        fields.get(1).setText("180");
+        fields.get(1).setText("130");
         assertTrue(axis.isEnabled());
         assertTrue(axis.onKeyDown(KeyEvent.KEYCODE_DPAD_UP,
                 new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)));
-        assertEquals("41", fields.getFirst().getText().toString());
-        assertEquals("180", fields.get(1).getText().toString());
+        assertEquals("21", fields.getFirst().getText().toString());
+        assertEquals("130", fields.get(1).getText().toString());
         assertTrue(f.backend.pending.isEmpty());
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
         assertFalse(dialog.isShowing());
         Bundle request = f.backend.find("put").request;
         assertEquals("cloud", request.getString("group"));
         assertEquals(MediaWaveBands.KEY, request.getString("key"));
-        assertEquals("41,180,315,800,2000,5000,16000", request.getString("value"));
+        assertEquals("21,130,170,527,1500,4500,10000", request.getString("value"));
         assertEquals(7, request.getLong("revision"));
         assertEquals(SettingsCatalog.waveBandsSummary(MediaWaveBands.DEFAULTS), row.getSummary().toString());
 

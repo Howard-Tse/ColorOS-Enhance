@@ -4,6 +4,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class MediaWaveEnvelopeTest {
+    @Test public void springUsesSettlingDurationAndPauseUsesIndependentCriticalDamping() {
+        var envelope = new MediaWaveEnvelope();
+        envelope.configure(MediaWaveOptions.from(java.util.Map.of("wave_spring", true)));
+        envelope.sample(new MediaWaveLevels(.8f,0,0,0,0,0));
+        envelope.step(50);
+        double omega = 8.95 / .325, decay = .83 * omega, w = Math.sqrt(omega * omega - decay * decay);
+        double expected = .8 * (1 - Math.exp(-decay*.05)*(Math.cos(w*.05) + decay/w*Math.sin(w*.05)));
+        assertEquals(expected, envelope.at(0), 1e-6);
+        for (int i=0; i<80; i++) envelope.step(16);
+        envelope.pause();
+        envelope.step(50);
+        double x = 8.95 / .6 * .05;
+        assertEquals(.8 * (1+x) * Math.exp(-x), envelope.at(0), 1e-6);
+        for (int i=0; i<80; i++) {
+            float before = envelope.at(0);
+            envelope.step(16);
+            assertTrue(envelope.at(0) <= before);
+        }
+        assertFalse(envelope.moving());
+    }
     @Test public void aVisibleCaptureHandoffFallsAndTheNextTrackRisesFromTheCurrentHeight() {
         for (boolean spring : new boolean[]{false, true}) {
             var envelope = new MediaWaveEnvelope();

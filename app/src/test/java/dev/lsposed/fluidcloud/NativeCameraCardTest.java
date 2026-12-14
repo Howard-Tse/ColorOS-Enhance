@@ -1156,6 +1156,35 @@ public class NativeCameraCardTest {
         }
     }
     public static class InstantModel { }
+    public static class InheritedDrawInstant extends FrameLayout {
+        InheritedDrawInstant(Context context) { super(context); }
+        public void k(InstantModel state, boolean keep, boolean hide) { }
+        public void q() { }
+        public boolean l() { return false; }
+        public View getInstantView() { return null; }
+        public static void o(View view, Rect bounds, float radius, int x, int y) { }
+        public static android.graphics.Region region(InheritedDrawInstant container) { return null; }
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); }
+        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); }
+    }
+    @Test public void inheritedDrawUsesOneInstanceListenerUntilDetach() throws Exception {
+        NativeCameraCard.Lookup types = name -> name.equals(NativeCameraCard.VIEWS + "InstantContainer")
+                ? InheritedDrawInstant.class : lookup(true).load(name);
+        var instant = new NativeInstantCameraCard(types, contract(true));
+        assertNull(instant.draw);
+        assertEquals(InheritedDrawInstant.class, instant.attach.getDeclaringClass());
+        var activity = Robolectric.buildActivity(Activity.class).setup().get();
+        var container = new InheritedDrawInstant(activity);
+        activity.setContentView(container);
+        int[] frames = {0};
+        instant.observeFrames(container, ignored -> frames[0]++);
+        instant.observeFrames(container, ignored -> frames[0]++);
+        container.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(1, frames[0]);
+        instant.detached(container);
+        container.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(1, frames[0]);
+    }
     public static class Instant extends FrameLayout {
         View current;boolean expanded;int positionWrites;
         public Instant(Context c){super(c);}

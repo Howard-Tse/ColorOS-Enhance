@@ -11,6 +11,8 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.Looper;
@@ -63,13 +65,17 @@ final class NativeCapsuleMarquee {
     private final HookEntry module;
     private final Handler handler;
     private final CapsuleMarqueeCutout cutout = new CapsuleMarqueeCutout();
+    private final CapsuleMarqueeTransition transition = new CapsuleMarqueeTransition();
+    private ViewGroup outgoing;
+    private RenderNode outgoingStrip;
     private final WeakHashMap<TextView, Line> lines = new WeakHashMap<>();
     private final WeakHashMap<ViewGroup, Line> fullWidthLines = new WeakHashMap<>();
+    private final WeakHashMap<ViewGroup, Line> measuredLines = new WeakHashMap<>();
     private final WeakHashMap<ViewGroup, Strip> ongoingStrips = new WeakHashMap<>();
     private final Set<ViewGroup> fullWidthCandidates = Collections.newSetFromMap(new WeakHashMap<>());
     private final WeakHashMap<ViewGroup, String> lastDecisions = new WeakHashMap<>();
     private CapsuleMarqueeOptions options = CapsuleMarqueeOptions.DEFAULTS;
-    private XposedInterface.HookHandle drawing, invalidation;
+    private XposedInterface.HookHandle drawing, invalidation, effects;
 
     private record Strip(String key, WeakReference<View> payload, WeakReference<TextView> label,
                          CapsuleMarqueeIcon.Saved icon, Line line) { }
@@ -89,7 +95,38 @@ final class NativeCapsuleMarquee {
         }
         installHooks();
         clear();
+        if (drawing != null && options.fullWidth()) installEffects();
+        else stopEffects();
         return true;
+    }
+
+    private void installEffects() {
+        if (effects != null) return;
+        try {
+            var setter = Reflect.method(View.class, "setRenderEffect", void.class, RenderEffect.class);
+            effects = module.hook(setter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        View payload = (View) chain.getThisObject();
+                        if (Looper.myLooper() == handler.getLooper() && payload.getParent() instanceof ViewGroup capsule
+                                && CAPSULE.equals(capsule.getClass().getName())) {
+                            transition.effect(payload, (RenderEffect) chain.getArg(0));
+                            if (fullWidthCandidates.contains(capsule)) {
+                                capsule.invalidate();
+                                invalidateOutput(fullWidthLines.get(capsule));
+                            }
+                        }
+                        return result;
+                    });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            module.error("Capsule content effect unavailable", unavailable);
+        }
+    }
+
+    private void stopEffects() {
+        if (effects != null) { effects.unhook(); effects = null; }
+        transition.clear();
+        releaseStrip(outgoing);
     }
 
     private void installHooks() {
@@ -129,7 +166,7 @@ final class NativeCapsuleMarquee {
                                 return chain.proceed();
                             }
                             if (payload != child) return chain.proceed();
-                            var content = fullWidthContent(parent, payload);
+                            var content = fullWidthContent(parent, payload, true);
                             if (content == null) return chain.proceed();
                             content.accept((Canvas) chain.getArg(0));
                             return false;
@@ -147,13 +184,14 @@ final class NativeCapsuleMarquee {
     }
 
     private void stopHooks() {
+        stopEffects();
         if (drawing != null) { drawing.unhook(); drawing = null; }
         if (invalidation != null) { invalidation.unhook(); invalidation = null; }
     }
 
     void refresh(View root) {
         if (CAPSULE.equals(root.getClass().getName())) {
-            if (canCompact(root)) root.requestLayout();
+            if (canFit(root)) root.requestLayout();
             root.invalidate();
             invalidateOutput(fullWidthLines.get(root));
         }
@@ -210,6 +248,11 @@ final class NativeCapsuleMarquee {
         Line line = lines.computeIfAbsent(view, key -> new Line(key));
         line.update(text, view);
         if (!line.prepare(viewport.width(), false)) return false;
+        if (!options.fullWidth() && !line.measured && canFit(capsule)
+                && module.config.capsuleSize().mode() != CapsuleSize.Mode.FIXED) {
+            line.measured = true;
+            capsule.post(capsule::requestLayout);
+        }
         // Paint in the parent's coordinates so the native text scroll and its
         // original foreground cannot move the clipping or fade to the wrong edge.
         viewport.offset(view.getLeft(), view.getTop());
@@ -221,42 +264,76 @@ final class NativeCapsuleMarquee {
         return true;
     }
 
-    boolean canCompact(View capsule) {
-        return drawing != null && options.fullWidth() && module.notificationCloud != null
+    boolean canFit(View capsule) {
+        return drawing != null && module.notificationCloud != null
                 && module.notificationCloud.isConvertedCapsule(capsule);
     }
 
-    int compactWidth(View view, int nativeWidth, int height) {
-        if (!(view instanceof ViewGroup capsule) || !canCompact(view) || view.getBackground() == null) return 0;
-        return measureStrip(capsule, nativeWidth, height, module.notificationCloud.ongoingCapsuleKey(capsule));
+    @android.annotation.SuppressLint("DiscouragedApi")
+    int contentWidth(View view, int nativeWidth, int height, boolean probe) {
+        if (!(view instanceof ViewGroup capsule) || !canFit(view) || view.getBackground() == null) return 0;
+        int fitted = measureStrip(capsule, nativeWidth, height, module.notificationCloud.ongoingCapsuleKey(capsule), probe);
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, "measure native=" + nativeWidth + " fitted=" + fitted + " height=" + height
+                    + " visible=" + (capsule.getVisibility() == View.VISIBLE)
+                    + " payload=" + (CapsuleMarqueeContent.visiblePayload(capsule) != null));
+        }
+        if (fitted > nativeWidth && module.notificationCloud.capsuleMaxDp() == 0) {
+            // Zero selects the plugin ceiling. Its onMeasure applies this internally,
+            // so the parent's incoming spec alone does not reflect that bound.
+            var resources = view.getResources();
+            int id = resources.getIdentifier("capsule_view_max_width", "dimen", "com.oplus.systemui.plugins");
+            int limit = id == 0 ? nativeWidth : resources.getDimensionPixelOffset(id);
+            return Math.min(fitted, Math.max(nativeWidth, limit));
+        }
+        return fitted;
     }
 
     int measureStrip(ViewGroup capsule, int nativeWidth, int height, String ongoingKey) {
+        return measureStrip(capsule, nativeWidth, height, ongoingKey, false);
+    }
+
+    int measureStrip(ViewGroup capsule, int nativeWidth, int height, String ongoingKey, boolean probe) {
+        // The detached template probe only computes a possible animation end.
+        // It does not commit the new width to the capsule or its parent.
+        if (!probe) measuredLines.remove(capsule);
         var saved = previous(capsule, ongoingKey);
-        View payload = CapsuleMarqueeContent.visiblePayload(capsule);
+        View payload = CapsuleMarqueeContent.measuredPayload(capsule);
         if (payload == null) return 0;
-        var content = CapsuleMarqueeContent.findNotification(payload, null);
-        if (content == null) content = CapsuleMarqueeContent.find(capsule);
+        var content = CapsuleMarqueeContent.findNotification(payload, null, () -> {},
+                options.fullWidth() && ongoingKey == null);
+        if (content == null && options.fullWidth()) content = CapsuleMarqueeContent.find(capsule);
         if (content == null || content.label.length() > MAX_TEXT_LENGTH) return 0;
         TextView label = content.label;
         var icon = resolveIcon(capsule, saved, content.icon, true);
         int iconWidth = icon == null ? 0 : icon.width();
         if ((icon != null && (iconWidth <= 0 || icon.height() <= 0 || icon.height() > height))
                 || label.getLayout() == null || label.getLayout().getLineCount() != 1
-                || CapsuleMarqueeContent.captionSwitching(label, capsule)) return 0;
+                || CapsuleMarqueeContent.captionSwitching(label, capsule, payload)) return 0;
         int original = CapsuleMarqueeContent.measuredTextWidth(label, capsule);
         if (original <= 0) return 0;
         Line line = lines.computeIfAbsent(label, Line::new);
         line.update(label.getText(), label);
-        line.measured = true;
-        if (!line.prepare(original, icon != null && options.followIcon()) || line.layout.getHeight() > height) return 0;
+        if (!probe) {
+            line.measured = true;
+            line.measuredIcon = iconWidth;
+            measuredLines.put(capsule, line);
+        }
+        if (!line.prepare(original, options.fullWidth() && icon != null && options.followIcon())
+                || line.layout.getHeight() > height) return 0;
+        if (!options.fullWidth()) {
+            // The stock notification template divides extra space equally around
+            // its fixed centre spacer. Only the right half grows the text slot.
+            return nativeWidth + 2 * (int) Math.ceil(line.textWidth - original);
+        }
         float density = capsule.getResources().getDisplayMetrics().density;
-        float gap = options.avoidCutout() ? cutout.measuredGap(capsule, options.cutoutWidthDp(), nativeWidth, height,
-                overflowY(capsule)) : 0;
-        float fixed = options.mode() == CapsuleMarqueeOptions.Mode.FIXED_ICON
-                ? CapsuleMarqueeTrack.iconExtent(iconWidth, density) : 0;
-        float slack = gap <= 0 ? 0 : line.units(iconWidth, density).stationarySlack(fixed);
-        return CapsuleMarqueeTrack.fittedWidth(nativeWidth, height, density, iconWidth, line.textWidth, gap, slack);
+        int stripWidth = CapsuleMarqueeTrack.fittedWidth(height, density, iconWidth, line.textWidth, 0, 0);
+        RectF hole = options.avoidCutout() ? cutout.measuredHole(capsule, options.cutoutWidthDp(), stripWidth,
+                height, overflowY(capsule)) : null;
+        if (hole == null) return stripWidth;
+        int fixed = options.mode() == CapsuleMarqueeOptions.Mode.FIXED_ICON ? iconWidth : 0;
+        return line.units(iconWidth, density).stationaryWidth(height, density, fixed, hole,
+                capsule.getResources().getDisplayMetrics().widthPixels);
     }
 
     private int overflowY(View capsule) {
@@ -268,10 +345,33 @@ final class NativeCapsuleMarquee {
     }
 
     Consumer<Canvas> fullWidthContent(ViewGroup capsule) {
-        return fullWidthContent(capsule, CapsuleMarqueeContent.visiblePayload(capsule));
+        // NativeCapsuleSource.drawMorphContent owns the projected transition.
+        return fullWidthContent(capsule, CapsuleMarqueeContent.visiblePayload(capsule), false);
     }
 
-    private Consumer<Canvas> fullWidthContent(ViewGroup capsule, View payload) {
+    // A same-item update reuses its TextView. Record only the outgoing strip,
+    // without the shell or the plugin's animated scale, alpha and blur.
+    void holdStrip(ViewGroup capsule) {
+        if (!capsule.isHardwareAccelerated() || !fullWidthLines.containsKey(capsule)) return;
+        var pixels = fullWidthContent(capsule);
+        if (pixels == null) return;
+        var node = new RenderNode("ColorOSEnhance-OutgoingStrip");
+        node.setPosition(0, 0, capsule.getWidth(), capsule.getHeight());
+        Canvas canvas = node.beginRecording();
+        try { pixels.accept(canvas); }
+        finally { node.endRecording(); }
+        outgoingStrip = node;
+        outgoing = capsule;
+    }
+
+    void releaseStrip(View capsule) {
+        if (outgoing == null || outgoing != capsule) return;
+        outgoingStrip = null;
+        outgoing = null;
+        capsule.invalidate();
+    }
+
+    private Consumer<Canvas> fullWidthContent(ViewGroup capsule, View payload, boolean nativeMotion) {
         if (drawing == null || !options.fullWidth() || !CAPSULE.equals(capsule.getClass().getName())
                 || capsule.getVisibility() != View.VISIBLE || capsule.getAlpha() <= 0
                 || !visible(capsule, presentation.get())) return null;
@@ -280,19 +380,32 @@ final class NativeCapsuleMarquee {
             return leaveFullWidth(capsule, "no single visible payload");
         }
         boolean converted = module.notificationCloud != null && module.notificationCloud.isConvertedCapsule(capsule);
+        if (nativeMotion && converted && outgoing == capsule) {
+            RenderNode node = outgoingStrip;
+            var bounds = new RectF(0, 0, node.getWidth(), node.getHeight());
+            return canvas -> {
+                if (canvas.isHardwareAccelerated())
+                    transition.draw(canvas, payload, bounds, target -> target.drawRenderNode(node));
+            };
+        }
         String ongoingKey = converted ? module.notificationCloud.ongoingCapsuleKey(capsule) : null;
-        return layoutStrip(capsule, payload, converted, ongoingKey);
+        return layoutStrip(capsule, payload, converted, ongoingKey, nativeMotion);
     }
 
     Consumer<Canvas> layoutStrip(ViewGroup capsule, View payload, boolean converted, String ongoingKey) {
+        return layoutStrip(capsule, payload, converted, ongoingKey, true);
+    }
+
+    Consumer<Canvas> layoutStrip(ViewGroup capsule, View payload, boolean converted, String ongoingKey,
+                                 boolean nativeMotion) {
         Strip saved = previous(capsule, ongoingKey);
         boolean[] switching = {false};
         var content = converted
                 ? CapsuleMarqueeContent.findNotification(payload, reason -> decision(capsule, "notification: " + reason),
-                        () -> switching[0] = true)
+                        () -> switching[0] = true, ongoingKey == null)
                 : null;
         if (content == null && switching[0]) {
-            var retained = retainedStrip(capsule, payload, saved);
+            var retained = retainedStrip(capsule, payload, saved, nativeMotion);
             if (retained != null) return retained;
         }
         if (content == null) content = CapsuleMarqueeContent.find(capsule);
@@ -305,11 +418,12 @@ final class NativeCapsuleMarquee {
         if (label.length() > MAX_TEXT_LENGTH) return leaveFullWidth(capsule, "caption exceeds the drawing limit");
         if (nativeLayout == null || nativeLayout.getLineCount() != 1
                 || CapsuleMarqueeContent.captionSwitching(label, capsule)) {
-            var retained = retainedStrip(capsule, payload, saved);
+            var retained = retainedStrip(capsule, payload, saved, nativeMotion);
             if (retained != null) return retained;
             return leaveFullWidth(capsule, "caption is not a ready single line");
         }
         var bounds = bodyBounds(capsule);
+        CapsuleMarqueeTransition.layout(capsule, nativeMotion ? payload : null, bounds);
         if (bounds.isEmpty()) return leaveFullWidth(capsule, "body has no bounds");
         var original = CapsuleMarqueeContent.visibleTextBounds(label, capsule, bounds);
         var icon = resolveIcon(capsule, saved, content.icon, false);
@@ -318,27 +432,21 @@ final class NativeCapsuleMarquee {
                 : original.width();
         if (slot <= 0 || icon != null && (icon.width() <= 0 || icon.height() <= 0
                 || icon.height() > bounds.height())) {
-            var retained = retainedStrip(capsule, payload, saved);
+            var retained = retainedStrip(capsule, payload, saved, nativeMotion);
             if (retained != null) return retained;
             return leaveFullWidth(capsule, "caption or icon has no usable bounds");
         }
         Line line = lines.computeIfAbsent(label, key -> new Line(key));
         line.update(label.getText(), label);
-        if (converted && !line.measured && module.config.capsuleSize().mode() != CapsuleSize.Mode.FIXED) {
-            // A title switch may finish after the last measurement, without another layout pass.
-            line.measured = true;
-            capsule.post(capsule::requestLayout);
-        }
+        int iconWidth = icon == null ? 0 : icon.width();
+        if (converted && module.config.capsuleSize().mode() != CapsuleSize.Mode.FIXED)
+            line.checkMeasurement(capsule, iconWidth);
         if (!line.prepare(slot, converted && icon != null && options.followIcon()) || line.layout.getHeight() > bounds.height())
             return leaveFullWidth(capsule, "caption does not need scrolling or does not fit the body height");
 
-        var strip = strip(capsule, bounds, label, icon, line, converted);
+        var strip = strip(capsule, bounds, label, icon, line, converted, nativeMotion ? payload : null);
         if (strip == null) return leaveFullWidth(capsule, "body is too narrow");
         if (ongoingKey != null) remember(capsule, ongoingKey, payload, label, icon, line, saved);
-        if (Log.isLoggable(TAG, Log.DEBUG)) {
-            decision(capsule, (converted ? "notification strip" : "native strip")
-                    + (line.rtl ? ", RTL" : ", LTR"));
-        }
         return strip;
     }
 
@@ -383,7 +491,7 @@ final class NativeCapsuleMarquee {
         return now < snapshot.expiresAt ? snapshot.fallback : null;
     }
 
-    private Consumer<Canvas> retainedStrip(ViewGroup capsule, View payload, Strip saved) {
+    private Consumer<Canvas> retainedStrip(ViewGroup capsule, View payload, Strip saved, boolean nativeMotion) {
         if (saved == null || saved.payload().get() != payload) return null;
         TextView label = saved.label().get();
         if (label == null) return null;
@@ -393,21 +501,23 @@ final class NativeCapsuleMarquee {
         var icon = resolveIcon(capsule, saved, image, false);
         if (saved.icon() != null && (icon == null || icon.width() <= 0 || icon.height() <= 0)) return null;
         RectF bounds = bodyBounds(capsule);
+        CapsuleMarqueeTransition.layout(capsule, nativeMotion ? payload : null, bounds);
         if (bounds.isEmpty() || saved.line().layout == null || saved.line().layout.getHeight() > bounds.height()
                 || icon != null && icon.height() > bounds.height()) return null;
         // Title switchers temporarily draw two captions. Keep the same strip and icon
         // until the replacement is laid out instead of flashing back to the native icon slot.
-        return strip(capsule, bounds, label, icon, saved.line(), true);
+        return strip(capsule, bounds, label, icon, saved.line(), true, nativeMotion ? payload : null);
     }
 
     private Consumer<Canvas> strip(ViewGroup capsule, RectF bounds, TextView label, CapsuleMarqueeIcon icon, Line line,
-                                   boolean converted) {
+                                   boolean converted, View motion) {
         bounds.offset(capsule.getScrollX(), capsule.getScrollY());
         var viewport = new RectF(bounds);
         float density = capsule.getResources().getDisplayMetrics().density;
         viewport.inset(Math.min(CapsuleMarqueeTrack.inset(density), bounds.width() / 6f), 0);
         RectF hole = converted && options.avoidCutout()
-                ? cutout.local(capsule, presentation.get(), viewport, options.cutoutWidthDp()) : null;
+                ? cutout.local(capsule, presentation.get(), viewport, options.cutoutWidthDp(),
+                        CapsuleMarqueeTransition.scaling(motion)) : null;
         int iconWidth = icon == null ? 0 : icon.width();
         boolean fixed = options.mode() == CapsuleMarqueeOptions.Mode.FIXED_ICON && icon != null;
         if (fixed && hole != null && hole.left < viewport.left + iconWidth) viewport.left = hole.right;
@@ -415,10 +525,20 @@ final class NativeCapsuleMarquee {
         var track = CapsuleMarqueeTrack.create(left, viewport.right, hole,
                 hole == null ? null : line.units(iconWidth, density), density);
         if (track.width() <= 0) return null;
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            float run = line.textWidth + (fixed ? 0 : CapsuleMarqueeTrack.iconExtent(iconWidth, density));
+            decision(capsule, (converted ? "notification strip" : "native strip") + (line.rtl ? ", RTL" : ", LTR")
+                    + " body=" + bounds.width() + " icon=" + iconWidth + " text=" + line.textWidth
+                    + " viewport=" + left + ".." + viewport.right + " hole=" + hole
+                    + " track=" + track.width() + " travel=" + Math.max(0, run - track.width())
+                    + (motion == null ? " projected" : " effect=" + transition.hasEffect(motion)
+                            + " alpha=" + motion.getAlpha() + " scale=" + motion.getScaleX()));
+        }
         float baseline = bounds.centerY() - line.layout.getHeight() / 2f + line.layout.getLineBaseline(0);
         Line previous = fullWidthLines.put(capsule, line);
         if (previous != null && previous != line) previous.stop();
-        return canvas -> paint(canvas, line, label, icon, capsule, viewport, baseline, bounds, track, converted);
+        Consumer<Canvas> pixels = canvas -> paint(canvas, line, label, icon, capsule, viewport, baseline, bounds, track, converted);
+        return motion == null ? pixels : canvas -> transition.draw(canvas, motion, bounds, pixels);
     }
 
     private Consumer<Canvas> leaveFullWidth(ViewGroup capsule, String reason) {
@@ -607,7 +727,10 @@ final class NativeCapsuleMarquee {
     }
 
     void hidden(View capsule) {
+        releaseStrip(capsule);
         if (capsule instanceof ViewGroup group) {
+            measuredLines.remove(group);
+            for (int i = 0; i < group.getChildCount(); i++) transition.effect(group.getChildAt(i), null);
             invalidateOutput(fullWidthLines.get(group));
             fullWidthCandidates.remove(group);
             leaveFullWidth(group);
@@ -632,6 +755,7 @@ final class NativeCapsuleMarquee {
     private void clear() {
         for (ViewGroup capsule : fullWidthLines.keySet()) capsule.invalidate();
         fullWidthLines.clear();
+        measuredLines.clear();
         ongoingStrips.clear();
         fullWidthCandidates.clear();
         lastDecisions.clear();
@@ -657,11 +781,31 @@ final class NativeCapsuleMarquee {
         float desiredWidth, layoutLeft, textWidth;
         StaticLayout layout;
         boolean rtl, includePad, loggedTextArea, measured;
+        int measuredIcon = -1, requestedIcon = -1;
         CapsuleMarqueeTrack.Units units;
         long started = -1, scheduled = -1;
         final Runnable redraw = this::redraw;
 
         Line(TextView view) { this.view = new WeakReference<>(view); }
+
+        private boolean measuredFor(ViewGroup capsule, int width) {
+            return measured && measuredIcon == width && measuredLines.get(capsule) == this;
+        }
+
+        void checkMeasurement(ViewGroup capsule, int width) {
+            if (measuredFor(capsule, width)) {
+                requestedIcon = -1;
+                return;
+            }
+            if (requestedIcon == width) return;
+            // A title or image can finish binding with only an invalidate. Coalesce
+            // redraws, and don't let a late callback re-layout a recycled capsule.
+            requestedIcon = width;
+            capsule.post(() -> {
+                if (requestedIcon == width && lines.get(view.get()) == this && !measuredFor(capsule, width))
+                    capsule.requestLayout();
+            });
+        }
 
         void fade(Canvas canvas, TextView label, float left, float right, float density,
                   float leftOverflow, float rightOverflow) {
@@ -703,6 +847,7 @@ final class NativeCapsuleMarquee {
             desiredWidth = Layout.getDesiredWidth(fullLine, paint);
             layout = null;
             measured = false;
+            requestedIcon = -1;
             units = null;
         }
 

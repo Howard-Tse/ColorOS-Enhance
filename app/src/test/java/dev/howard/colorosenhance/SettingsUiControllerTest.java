@@ -204,6 +204,7 @@ public class SettingsUiControllerTest {
                 "wave_wired_delay_ms", 35, "wave_speaker_delay_ms", 15));
         store.values.put(MediaWaveBands.keyFor(36), MediaWaveBands.DEFAULTS.expandedTo(36).encode());
         store.values.put(MediaWaveOptions.REST_ON_FAILURE_KEY, false);
+        store.values.put(MediaWaveOptions.REACTIVITY_KEY, 180);
         long stale = f.ui.state("cloud").revision();
         assertEquals("ok", f.ui.toggle("cloud", "hide_capsule_arrows", false));
         assertEquals("conflict", f.ui.resetWave(stale));

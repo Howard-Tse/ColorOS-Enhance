@@ -25,8 +25,9 @@ final class NativeShadeNotificationDismissal {
         this.feature = feature;
         String r8 = CapsulePluginContract.FLATTENED;
         boolean flat = model.getName().startsWith(r8);
-        Class<?> entry = Reflect.type(plugin, flat ? r8 + "dy0" : "com.oplus.systemui.plugins.seedling.notification.data.model.c");
-        Class<?> core = Reflect.type(plugin, flat ? r8 + "rl0" : "com.oplus.systemui.plugins.livealert.lib.m");
+        boolean original = model.getName().equals("o5.j");
+        Class<?> entry = Reflect.type(plugin, original ? "x5.d" : flat ? r8 + "dy0" : "com.oplus.systemui.plugins.seedling.notification.data.model.c");
+        Class<?> core = Reflect.type(plugin, original ? "p4.o" : flat ? r8 + "rl0" : "com.oplus.systemui.plugins.livealert.lib.m");
         var wrapped = Reflect.field(model, "a", core);
         var entryModel = Reflect.uniqueField(entry, field -> Reflect.instance(field) && field.getType() == model);
         nativeKey = flat ? Reflect.method(core, "getKey", String.class) : null;

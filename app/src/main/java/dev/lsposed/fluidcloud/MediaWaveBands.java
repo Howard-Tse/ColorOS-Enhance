@@ -14,7 +14,7 @@ public record MediaWaveBands(List<Integer> edges) {
     public static final int EDGE_COUNT = MIN_COLUMNS + 1;
     public static final int MIN_HZ = 20;
     public static final int MAX_HZ = 24000;
-    public static final MediaWaveBands DEFAULTS = new MediaWaveBands(List.of(40, 125, 315, 800, 2000, 5000, 16000));
+    public static final MediaWaveBands DEFAULTS = new MediaWaveBands(List.of(20, 81, 170, 527, 1500, 4500, 10000));
 
     public MediaWaveBands {
         edges = List.copyOf(edges);
@@ -90,9 +90,10 @@ public record MediaWaveBands(List<Integer> edges) {
         if (count < MIN_COLUMNS || count > MAX_COLUMNS) throw new IllegalArgumentException("Invalid column count");
         if (count == count()) return this;
         if (count < count() || edgeHz(count()) - edgeHz(0) < count) return DEFAULTS.expandedTo(count);
-        // Seed unedited layouts at a common 48 kHz. Save the boundaries in Hz so
-        // the editor and all capture routes use the same ranges.
-        double binWidth = MediaWavePcmWindow.RATE / (double) MediaWaveSpectrum.SIZE;
+        if (equals(DEFAULTS)) return MediaWaveBandLayout.preview(count);
+        // A saved six-column preset owns all its anchors, including the bass floor.
+        // Preserve the original subdivision for users who tuned those ranges.
+        double binWidth = MediaWavePcmWindow.RATE / (double) MediaWaveSpectrum.COMPAT_SIZE;
         int[] parts = new int[count()];
         java.util.Arrays.fill(parts, 1);
         for (int allocated = parts.length; allocated < count; allocated++) {

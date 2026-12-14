@@ -14,6 +14,11 @@ final class IconVisibility {
     private final Map<ViewGroup, NativeIconPolicy> policies = new WeakHashMap<>();
     private final Map<View, Icon> icons = new WeakHashMap<>();
     private final Map<ViewGroup, Boolean> drawGroups = new WeakHashMap<>();
+    // Both ViewGroup hooks also see every unrelated subtree in SystemUI. Index the
+    // possible parents once at bind time, keeping the live policy in the maps below.
+    private final Set<View> drawTargets = Collections.newSetFromMap(new WeakHashMap<>());
+    void trackDrawing(View parent) { drawTargets.add(parent); }
+    boolean needsDrawing(View parent) { return drawTargets.contains(parent); }
     private final Set<ViewGroup> keyguardDrawGroups=Collections.newSetFromMap(new WeakHashMap<>());
     private NativeIconPolicy keyguardPolicy=new NativeIconPolicy(List.of(),false);
     private final Set<View> mirrors = Collections.newSetFromMap(new WeakHashMap<>());
@@ -79,7 +84,11 @@ final class IconVisibility {
                 || policies.get(group).userHidden(icon.slot))) return null;
         return icon.slot;
     }
-    void ordering(HomeIconOrder ordering){this.ordering=ordering;ordering.pixels(this::invalidatePresentation);}
+    void ordering(HomeIconOrder ordering){
+        this.ordering=ordering;
+        ordering.pixels(this::invalidatePresentation);
+        ordering.drawTargets(this::trackDrawing);
+    }
     void shadeOrdering(ShadeIconOrder ordering){shadeOrdering=ordering;}
     private void invalidatePresentation(){
         for(ViewGroup group:new ArrayList<>(drawGroups.keySet()))group.invalidate();
@@ -90,7 +99,10 @@ final class IconVisibility {
     }
     void group(ViewGroup group, String location, NativeIconPolicy policy) {
         groups.put(group, location);policies.put(group,policy);
-        if (Set.of("HOME","QS","SHADE_CARRIER_GROUP","KEYGUARD").contains(location)) drawGroups.put(group, true);
+        if (Set.of("HOME","QS","SHADE_CARRIER_GROUP","KEYGUARD").contains(location)) {
+            trackDrawing(group);
+            drawGroups.put(group, true);
+        }
         if("KEYGUARD".equals(location)){keyguardDrawGroups.add(group);keyguardPolicy=policy;}
     }
     void icon(View view, String slot, Method visible, Method blocked) {
@@ -121,8 +133,9 @@ final class IconVisibility {
                 invalidatePresentation();
                 if (ordering != null) ordering.invalidateLeftPresentation();
             }
-            for (View clock : new ArrayList<>(panelClocks)) clock.invalidate();
-            for (ViewGroup parent : new ArrayList<>(panelClockParents)) parent.invalidate();
+            if (cfg.shadeOnly().contains("clock")) {
+                for (ViewGroup parent : panelClockParents) parent.invalidate();
+            }
         }
     }
     void keyguardFraction(float value) {
@@ -180,6 +193,7 @@ final class IconVisibility {
             if(target.getParent()==parent && target!=branch) {
                 specialDraws.put(target,new SpecialDraw("battery",new WeakReference<>(battery),location));
                 if("KEYGUARD".equals(location))keyguardDrawGroups.add(parent);
+                trackDrawing(parent);
                 drawGroups.put(parent,true);return;
             }
             branch=parent;
@@ -187,7 +201,10 @@ final class IconVisibility {
     }
     void panelCarrier(View carrier) {
         panelCarriers.add(carrier);
-        if (carrier.getParent() instanceof ViewGroup parent) panelClockParents.add(parent);
+        if (carrier.getParent() instanceof ViewGroup parent) {
+            trackDrawing(parent);
+            panelClockParents.add(parent);
+        }
     }
     void panelClock(View clock) {
         if(clock==null)return;
@@ -196,7 +213,10 @@ final class IconVisibility {
         applySpecial(clock, specials.get(clock));
         // The additional layer alpha is recorded by the parent's drawChild, not the TextView.
         // Invalidating only the child's render node leaves the parent's first alpha cached.
-        if(clock.getParent() instanceof ViewGroup parent)panelClockParents.add(parent);
+        if(clock.getParent() instanceof ViewGroup parent) {
+            trackDrawing(parent);
+            panelClockParents.add(parent);
+        }
     }
     boolean reveal(View child) {
         if (child.getParent() instanceof ViewGroup parent && keyguardDrawGroups.contains(parent)
@@ -213,6 +233,7 @@ final class IconVisibility {
         while (target.getParent() instanceof ViewGroup parent) {
             if (parent instanceof LinearLayout layout && layout.getOrientation()==LinearLayout.HORIZONTAL) {
                 specialDraws.put(target,new SpecialDraw(slot,new WeakReference<>(view),location));
+                trackDrawing(parent);
                 drawGroups.put(parent,!"clock".equals(slot));
                 if("KEYGUARD".equals(location))keyguardDrawGroups.add(parent);
                 break;

@@ -20,7 +20,8 @@ public class NotificationCloudGroupingTest {
     }
 
     private NotificationCloudStore.Entry<StatusBarNotification> item(String pkg, int id, String conversation, int uid) {
-        var n = new Notification.Builder(RuntimeEnvironment.getApplication(), "test").setSmallIcon(android.R.drawable.stat_notify_more)
+        var n = new Notification.Builder(RuntimeEnvironment.getApplication(), "test")
+                .setSmallIcon(id == 1 ? android.R.drawable.stat_notify_chat : android.R.drawable.stat_notify_more)
                 .setContentTitle("Test").setShortcutId(conversation).build();
         var sbn = new StatusBarNotification(pkg, pkg, id, null, uid, 0, 0, n, UserHandle.getUserHandleForUid(uid), id);
         return new NotificationCloudStore.Entry<>(sbn.getKey(), pkg, "test", sbn, id + 1, false);
@@ -37,7 +38,8 @@ public class NotificationCloudGroupingTest {
         latest.value().getNotification().flags |= Notification.FLAG_ONGOING_EVENT;
         assertNull(NotificationCloudGrouping.ongoingSourceKey(null));
         assertEquals(latest.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(first, latest)));
-        assertNull(NotificationCloudGrouping.ongoingSourceKey(List.of(latest, first)));
+        assertEquals(latest.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(latest, first)));
+        assertNull(NotificationCloudGrouping.ongoingSourceKey(List.of(latest, repost(first, 3))));
         first.value().getNotification().flags |= Notification.FLAG_ONGOING_EVENT;
         assertEquals(latest.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(first, latest)));
         assertEquals(first.key(), NotificationCloudGrouping.ongoingSourceKey(List.of(first)));
@@ -82,12 +84,51 @@ public class NotificationCloudGroupingTest {
         assertEquals(1, grouped.size()); assertEquals(200, grouped.get(0).size());
     }
 
+    private static NotificationCloudStore.Entry<StatusBarNotification> repost(
+            NotificationCloudStore.Entry<StatusBarNotification> prior, long time) {
+        var value = prior.value();
+        var next = new StatusBarNotification(prior.app(), prior.app(), value.getId(), null, value.getUid(),
+                0, 0, value.getNotification().clone(), value.getUser(), time);
+        return new NotificationCloudStore.Entry<>(prior.key(), prior.app(), prior.channel(), next,
+                prior.revision() + 10, prior.ready());
+    }
+
+    @Test public void updatingTheFirstConversationKeepsTheRowButReplacesIconTextAndOpenTargetTogether() {
+        var first = item("app", 1, "thread");
+        var second = item("app", 2, "thread");
+        var update = repost(first, 3);
+        var group = List.of(update, second);
+        for (var entry : group) {
+            var notification = entry.value().getNotification();
+            notification.extras.putString(Notification.EXTRA_TEXT, entry.key());
+            notification.contentIntent = android.app.PendingIntent.getActivity(RuntimeEnvironment.getApplication(),
+                    entry.value().getId(), new android.content.Intent("open"), android.app.PendingIntent.FLAG_IMMUTABLE);
+        }
+        assertSame(update, NotificationCloudGrouping.latest(group));
+        assertEquals(update.revision(), NotificationCloudGrouping.renderVersion(group).latest());
+        var page = new NotificationShadePages().resolve(group, false);
+        assertEquals(first.key(), page.rowKey());
+        assertSame(update, page.member());
+        assertSame(second, page.step(1).member());
+        for (var current : List.of(page, page.step(1))) {
+            var copy = NotificationCloudActions.copyMember(current.members(), current);
+            assertEquals(first.key(), copy.getKey());
+            assertEquals(current.member().key(), copy.getNotification().extras.getString(Notification.EXTRA_TEXT));
+            assertEquals(current.member().value().getNotification().contentIntent, copy.getNotification().contentIntent);
+            assertEquals(current.member().value().getNotification().getSmallIcon().getResId(),
+                    copy.getNotification().getSmallIcon().getResId());
+        }
+        assertEquals(first.key(), NotificationCloudActions.copyMember(group, null).getNotification()
+                .extras.getString(Notification.EXTRA_TEXT));
+    }
+
     @Test public void onlyTheRenderedMembersAndTotalCountInvalidateTheGroupedTemplate() {
         var first = item("test.app", 1, "group");
         var middle = item("test.app", 2, "group");
         var latest = item("test.app", 3, "group");
         var initial = NotificationCloudGrouping.renderVersion(List.of(first, middle, latest));
         assertEquals(initial, NotificationCloudGrouping.renderVersion(List.of(first, updated(middle), latest)));
+        assertNotEquals(initial, NotificationCloudGrouping.renderVersion(List.of(first, repost(middle, 4), latest)));
         assertNotEquals(initial, NotificationCloudGrouping.renderVersion(List.of(updated(first), middle, latest)));
         assertNotEquals(initial, NotificationCloudGrouping.renderVersion(List.of(first, middle, updated(latest))));
         assertNotEquals(initial, NotificationCloudGrouping.renderVersion(List.of(first, latest)));
@@ -216,6 +257,49 @@ public class NotificationCloudGroupingTest {
         assertEquals(n.contentIntent, n.actions[0].actionIntent);
         assertEquals("Test", middle.value().getNotification().extras.getCharSequence(Notification.EXTRA_TITLE));
         assertEquals(last.key(), NotificationCloudActions.copyMember(group, null).getNotification().extras.getCharSequence(Notification.EXTRA_TEXT));
+    }
+
+    @Test public void onlyFreshGroupContentCanRequestSelectionOfAnExistingCapsule() {
+        var before = new NotificationCloudGrouping.RenderVersion(1, 3, 2);
+        assertFalse(NotificationCloudGrouping.newerContent(null, before));
+        assertFalse(NotificationCloudGrouping.newerContent(before, before));
+        assertFalse(NotificationCloudGrouping.newerContent(before, new NotificationCloudGrouping.RenderVersion(1, 1, 1)));
+        assertFalse(NotificationCloudGrouping.newerContent(before, new NotificationCloudGrouping.RenderVersion(2, 3, 1)));
+        assertTrue(NotificationCloudGrouping.newerContent(before, new NotificationCloudGrouping.RenderVersion(1, 4, 2)));
+    }
+
+    @Test public void repeatedSleepOnlyKeepsPagesFromTheLockscreenProjection() {
+        var pages = new NotificationShadePages();
+        var a = item("app", 1, "thread");
+        var b = item("app", 2, "thread");
+        var group = List.of(a, b);
+        pages.turned(pages.resolve(group, false).at(1));
+        pages.clearUnlocked();
+        assertTrue(pages.isEmpty());
+        assertSame(b, pages.resolve(group, true).member());
+        var locked = pages.resolve(group, true).at(1);
+        pages.turned(locked);
+        pages.clearUnlocked();
+        assertSame(locked, pages.current(a.key()));
+        assertSame(a, pages.resolve(group, true).member());
+        pages.retain(java.util.Set.of());
+        assertTrue(pages.isEmpty());
+    }
+
+    @Test public void actionlessMemberNeverInheritsTheRowAnchorsButtons() {
+        var first = item("app", 1, "thread");
+        var latest = item("app", 2, "thread");
+        var group = List.of(first, latest);
+        var action = new Notification.Action.Builder(null, "更新", null).build();
+        first.value().getNotification().actions = new Notification.Action[]{action};
+        for (boolean locked : new boolean[]{false, true}) {
+            var page = new NotificationShadePages().resolve(group, locked);
+            assertSame(latest, page.member());
+            assertNull(NotificationCloudActions.copyMember(group, page).getNotification().actions);
+            assertEquals(1, NotificationCloudActions.copyMember(group, page.at(1)).getNotification().actions.length);
+        }
+        assertNull(NotificationCloudActions.copyMember(group, null).getNotification().actions);
+        assertSame(action, first.value().getNotification().actions[0]);
     }
 
     @Test public void mapsNativeZeroBasedPagesToTheirNotificationWithoutChangingTheTitle() {

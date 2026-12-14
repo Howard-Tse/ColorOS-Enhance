@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.view.View;
 import android.widget.FrameLayout;
 import java.util.ArrayList;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
@@ -55,6 +57,161 @@ public class NotificationPagerMountTest {
         assertFalse(NotificationPagerMount.settled(.96f, 1, 0));
         assertFalse(NotificationPagerMount.settled(1, 0, 0));
         assertTrue(NotificationPagerMount.settled(1, 1, 0));
+    }
+
+    @Test public void expandedPageDragDrivesEachHeightOnceIncludingReversalAndSnapBack() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var body = new FrameLayout(ctx);
+        var pages = new FrameLayout(ctx);
+        row.addView(body, -1, 120);
+        var mount = new NotificationPagerMount(row, body, pages, new ArrayList<>(), true);
+        var expanded = new NotificationPagerMount.Expanded(row, body);
+        expanded.mount(pages);
+        mount.showWithinNativeBody();
+        int width = View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY);
+        for (float fraction : new float[]{.25f, .5f, .125f, 0, .75f, 1}) {
+            int height = NotificationPagerMount.between(120, 280, fraction);
+            expanded.pageResize(height, true);
+            mount.present(height, true);
+            row.measure(width, 0);
+            assertTrue(expanded.followsPage());
+            row.layout(0, 0, 500, row.getMeasuredHeight());
+            assertEquals(height, row.getHeight());
+            assertEquals(height, pages.getHeight());
+            assertTrue(expanded.consumePageResize());
+            assertFalse(expanded.consumePageResize());
+        }
+        expanded.pageResize(310, false);
+        mount.present(310, true);
+        row.measure(width, 0);
+        assertFalse(expanded.followsPage());
+        expanded.close();
+        mount.remove();
+    }
+
+    public static class LockRow extends FrameLayout {
+        int visibleHeight = 120, notified;
+        LockRow() { super(RuntimeEnvironment.getApplication()); }
+        public int getActualHeight() { return visibleHeight; }
+        public void setActualHeight(int height, boolean notify) {
+            visibleHeight = height;
+            if (notify) notified++;
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void lockDragDoesNotRequestStackLayoutOrOverwriteNativeOffsets() throws Exception {
+        var ctx = RuntimeEnvironment.getApplication();
+        var stack = new FrameLayout(ctx);
+        var row = new LockRow();
+        var follower = new LockRow();
+        var clock = new View(ctx);
+        var body = new FrameLayout(ctx);
+        var pages = new FrameLayout(ctx);
+        stack.addView(clock, 500, 80);
+        stack.addView(row, 500, 120);
+        stack.addView(follower, 500, 120);
+        row.setTranslationY(80);
+        follower.setTranslationY(215);
+        row.addView(body, -1, 120);
+        var mount = new NotificationPagerMount(row, body, pages, new ArrayList<>());
+        mount.present(120);
+        stack.measure(View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY), 0);
+        stack.layout(0, 0, 500, 500);
+        var bounds = new NotificationPagerPreview.Bounds(LockRow.class, LockRow.class.getMethod("getActualHeight"),
+                LockRow.class.getMethod("setActualHeight", int.class, boolean.class));
+        var preview = new NotificationPagerPreview(bounds, row, pages, null);
+        for (int height : new int[]{132, 176, 240, 180, 120, 90}) {
+            preview.move(height, height > 120 ? 240 : 90);
+            assertEquals(height, row.getActualHeight());
+            assertEquals(height, pages.getHeight());
+            assertEquals(120, pages.getLayoutParams().height);
+            assertEquals(120, body.getHeight());
+            assertEquals(120, row.getHeight());
+            assertEquals(0, row.notified);
+            assertFalse(stack.isLayoutRequested());
+            assertNull(clock.getAnimationMatrix());
+            assertEquals(215, follower.getTranslationY(), 0f);
+            float[] point = {0, 0};
+            if (follower.getAnimationMatrix() != null) follower.getAnimationMatrix().mapPoints(point);
+            assertEquals(height - 120, point[1], 0f);
+        }
+        preview.finish();
+        assertEquals(120, row.getActualHeight());
+        assertEquals(120, pages.getHeight());
+        assertNull(follower.getAnimationMatrix());
+        assertFalse(stack.isLayoutRequested());
+        preview.move(145, 160);
+        row.setActualHeight(120, false);
+        pages.layout(0, 0, 500, 120);
+        row.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(145, row.getActualHeight());
+        assertEquals(145, pages.getHeight());
+        assertFalse(stack.isLayoutRequested());
+        // The stack can run its own pre-draw callback after the pager's.
+        row.setActualHeight(120, false);
+        row.getViewTreeObserver().dispatchOnDraw();
+        assertEquals(145, row.getActualHeight());
+        assertFalse(stack.isLayoutRequested());
+        preview.finish(160);
+        assertEquals(160, row.getActualHeight());
+        assertEquals(160, pages.getHeight());
+        assertNull(follower.getAnimationMatrix());
+        assertEquals(0, row.notified);
+        assertFalse(stack.isLayoutRequested());
+        preview.move(175, 180);
+        var foreign = new android.graphics.Matrix();
+        foreign.setTranslate(8, 16);
+        follower.setAnimationMatrix(foreign);
+        row.setActualHeight(180, false);
+        row.getViewTreeObserver().dispatchOnDraw();
+        assertEquals(180, row.getActualHeight());
+        preview.finish();
+        assertEquals(180, row.getActualHeight());
+        assertEquals(foreign, follower.getAnimationMatrix());
+        mount.remove();
+    }
+
+    @Test public void lastMovableCardDoesNotInheritEndDampingFromTheNativeList() {
+        var card = new LockRow();
+        var notification = new android.widget.TextView(RuntimeEnvironment.getApplication());
+        var tail = NotificationStackProjection.notificationTail(List.of(card, notification), notification.getClass());
+        var layout = new NotificationStackProjection.Layout(600, 8, 160, null, tail);
+        assertTrue(layout.restart(card, 120));
+        assertFalse(layout.restart(notification, 120));
+        assertTrue(layout.restart(notification, 161));
+        assertNull(NotificationStackProjection.notificationTail(List.of(card), notification.getClass()));
+        assertNull(NotificationStackProjection.notificationTail(List.of(), View.class));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void enteringAndLeavingStackInterpolatesVisibleBoundsWithoutChangingSystemProperties() {
+        var view = new LockRow();
+        view.layout(0, 0, 500, 120);
+        view.setTranslationY(200);
+        var follower = new NotificationPagerPreview.Follower(view, 120);
+        follower.target = new NotificationStackProjection.Placement(224, .9f);
+        assertTrue(follower.move(60, 120));
+        float[] center = {250, 260, 500, 260};
+        view.getAnimationMatrix().mapPoints(center);
+        assertArrayEquals(new float[]{250, 272, 487.5f, 272}, center, .001f);
+        assertEquals(1f, view.getScaleX(), 0f);
+        assertEquals(200f, view.getTranslationY(), 0f);
+        assertTrue(follower.move(0, 120));
+        assertNull(view.getAnimationMatrix());
+        view.setTranslationY(224);
+        view.setScaleX(.9f);
+        view.setScaleY(.9f);
+        var returning = new NotificationPagerPreview.Follower(view, 120);
+        returning.target = new NotificationStackProjection.Placement(200, 1f);
+        assertTrue(returning.move(-120, -120));
+        float[] point = {250, 284};
+        view.getAnimationMatrix().mapPoints(point);
+        assertEquals(260f, point[1], .001f);
+        returning.restore();
+        assertNull(view.getAnimationMatrix());
+        assertEquals(.9f, view.getScaleX(), 0f);
     }
 
     @Test public void expandedPagerReplacesTheNativeCardOnlyAfterBothHeightsHaveLanded() {
@@ -119,6 +276,43 @@ public class NotificationPagerMountTest {
         mount.remove();
         assertEquals(-2, original.getLayoutParams().height);
         assertEquals(View.VISIBLE, original.getVisibility());
+    }
+
+    @Test public void expandedPagerDoesNotCarryTheCameraInsetToTheSecondRowAfterSettling() {
+        var ctx = RuntimeEnvironment.getApplication();
+        var row = new FrameLayout(ctx);
+        var original = new FrameLayout(ctx);
+        var pages = new FrameLayout(ctx);
+        var params = new FrameLayout.LayoutParams(-1, 412);
+        params.topMargin = 138;
+        row.addView(original, params);
+        var mount = new NotificationPagerMount(row, original, pages, new ArrayList<>(), true);
+        var expanded = new NotificationPagerMount.Expanded(row, original);
+        expanded.mount(pages);
+        int width = View.MeasureSpec.makeMeasureSpec(1158, View.MeasureSpec.EXACTLY);
+        row.measure(width, 0);
+        row.layout(0, 0, 1158, row.getMeasuredHeight());
+        assertEquals(550, row.getHeight());
+        assertTrue(mount.layoutWithinNativeBody());
+        mount.showWithinNativeBody();
+        params.topMargin = 0;
+        original.setLayoutParams(params);
+        mount.present(412, true);
+        row.measure(width, 0);
+        row.layout(0, 0, 1158, row.getMeasuredHeight());
+        expanded.matchBody();
+        assertEquals(412, row.getHeight());
+        assertEquals(original.getY(), pages.getY(), 0f);
+        params.topMargin = 138;
+        original.setLayoutParams(params);
+        mount.present(280, true);
+        row.measure(width, 0);
+        row.layout(0, 0, 1158, row.getMeasuredHeight());
+        expanded.matchBody();
+        assertEquals(418, row.getHeight());
+        assertEquals(original.getY(), pages.getY(), 0f);
+        expanded.close();
+        mount.remove();
     }
 
     @Test public void detachingAPagerRetainsTheHeightChosenByTheNativeLayoutAfterRotation() {

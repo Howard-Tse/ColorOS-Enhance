@@ -41,9 +41,9 @@ public class WaveBandAxisViewTest {
         var changed = new AtomicReference<MediaWaveBands>();
         axis.setOnBandsChanged(changed::set);
 
-        drag(axis, xAt(axis, 125), xAt(axis, 1000));
+        drag(axis, xAt(axis, 81), xAt(axis, 1000));
 
-        assertEquals(List.of(40, 314, 315, 800, 2000, 5000, 16000), changed.get().edges());
+        assertEquals(List.of(20, 169, 170, 527, 1500, 4500, 10000), changed.get().edges());
     }
 
     @Test public void repeatedTapsSelectOverlappingHandlesForTheNextDrag() {
@@ -66,7 +66,7 @@ public class WaveBandAxisViewTest {
         var changed = new AtomicReference<MediaWaveBands>();
         axis.setOnBandsChanged(changed::set);
         long start = SystemClock.uptimeMillis();
-        float x = xAt(axis, 125);
+        float x = xAt(axis, 81);
         float y = axisY(axis);
         assertTrue(touch(axis, start, 0, MotionEvent.ACTION_DOWN, x, y));
         assertFalse(touch(axis, start, 30, MotionEvent.ACTION_MOVE, x, y + 60));

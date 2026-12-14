@@ -5,7 +5,6 @@ import android.app.Notification;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.drawable.Icon;
-import android.os.Build;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 import android.text.TextPaint;
@@ -32,6 +31,7 @@ final class NativeNotificationCapsule {
     private final ArrayList<XposedInterface.HookHandle> hooks = new ArrayList<>();
     private final Context plugin;
     private final NotificationCloudFeature feature;
+    private final NotificationCapsuleUpdate update;
     private final Method viewItem;
     private final Field key;
     private final TextPaint captionPaint = new TextPaint();
@@ -45,16 +45,19 @@ final class NativeNotificationCapsule {
         this.feature = feature;
         Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
         boolean flattened = CapsulePluginContract.flattened(container);
+        boolean original = ColorOs16Plugin.originalCapsule(container);
         String r8 = CapsulePluginContract.FLATTENED;
-        Class<?> parser = Reflect.type(loader, flattened ? r8 + "ay0" : "com.oplus.systemui.plugins.shared.data.parse.s");
-        Class<?> label = Reflect.type(loader, flattened ? r8 + "zw" : "com.oplus.systemui.plugins.shared.template.component.model.r");
+        Class<?> parser = Reflect.type(loader, original ? "p6.r" : flattened ? r8 + "ay0" : "com.oplus.systemui.plugins.shared.data.parse.s");
         var captions = new ArrayList<Method>();
-        captions.add(Reflect.method(parser, "i", label, Notification.class));
-        if (flattened) {
-            Class<?> specialized = Reflect.type(loader, r8 + "pu0");
-            if (parser.isAssignableFrom(specialized)) {
-                Method override = Reflect.method(specialized, "i", label, Notification.class);
-                if (override.getDeclaringClass() == specialized) captions.add(override);
+        if (!original) {
+            Class<?> label = Reflect.type(loader, flattened ? r8 + "zw" : "com.oplus.systemui.plugins.shared.template.component.model.r");
+            captions.add(Reflect.method(parser, "i", label, Notification.class));
+            if (flattened) {
+                Class<?> specialized = Reflect.type(loader, r8 + "pu0");
+                if (parser.isAssignableFrom(specialized)) {
+                    Method override = Reflect.method(specialized, "i", label, Notification.class);
+                    if (override.getDeclaringClass() == specialized) captions.add(override);
+                }
             }
         }
         Class<?> capsule = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleView");
@@ -63,12 +66,13 @@ final class NativeNotificationCapsule {
         Class<?> item = viewItem.getReturnType();
         key = Reflect.field(item, "a", String.class);
         var measure = Reflect.method(capsule, "onMeasure", void.class, int.class, int.class);
+        update = NotificationCapsuleUpdate.resolve(loader, container, capsule, feature.module);
         try {
             for (Method caption : captions) hooks.add(feature.module.hook(caption)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Render render = parsing.get();
                 if (render == null || render.notification() != chain.getArg(0)
-                        || TextUtils.isEmpty(render.caption()) || Build.VERSION.SDK_INT < 36) return chain.proceed();
+                        || TextUtils.isEmpty(render.caption())) return chain.proceed();
                 return readWithCaption(plugin, render.notification(), render.caption(), input ->
                         input == render.notification() ? chain.proceed() : chain.proceed(new Object[]{input}));
             }));
@@ -76,6 +80,7 @@ final class NativeNotificationCapsule {
                 View view = (View) chain.getThisObject();
                 String key = convertedKey(view);
                 var entry = key == null ? null : feature.store.get(key);
+                if (update != null) update.track(view, entry != null);
                 icons.update(view, entry != null, entry != null && feature.cloneSerial(entry.value()) >= 0);
                 int limit = widthLimit(view);
                 if (limit == Integer.MAX_VALUE) return chain.proceed();
@@ -86,19 +91,27 @@ final class NativeNotificationCapsule {
             }));
         } catch (RuntimeException | LinkageError unavailable) { close(); throw unavailable; }
         try {
-            Class<?> template = Reflect.type(loader, flattened ? r8 + "yb0"
+            Class<?> template = Reflect.type(loader, original ? "o6.b" : flattened ? r8 + "yb0"
                     : "com.oplus.systemui.plugins.shared.data.model.c");
             var iconParser = capsuleIconParser(parser, template);
             hooks.add(feature.module.hook(iconParser).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                 Render render = parsing.get();
-                if (render == null || render.icon() == null || !(chain.getArg(0) instanceof StatusBarNotification sbn)
+                if (render == null || !(chain.getArg(0) instanceof StatusBarNotification sbn)
                         || sbn.getNotification() != render.notification() || !(chain.getArg(1) instanceof Map<?, ?> data))
                     return chain.proceed();
+                // p6.r.g reads shortCriticalText directly while composing the small template.
+                boolean caption = original && !TextUtils.isEmpty(render.caption());
+                if (render.icon() == null && !caption) return chain.proceed();
                 // The card reads the original icon from this map after parsing the capsule.
                 Object stock = chain.proceed();
                 try {
-                    var copy = copyWithIcon(sbn, render.icon());
+                    var copy = render.icon() != null ? copyWithIcon(sbn, render.icon()) : sbn.clone();
+                    if (caption) {
+                        Notification notification = copy.getNotification();
+                        notification.extras = notification.extras == null ? new Bundle() : new Bundle(notification.extras);
+                        notification.extras.putString(SHORT_CRITICAL_TEXT, render.caption());
+                    }
                     parsing.set(new Render(copy.getNotification(), render.caption(), null));
                     Object custom = chain.proceed(new Object[]{copy, new LinkedHashMap<>(data)});
                     return custom == null ? stock : custom;
@@ -118,7 +131,7 @@ final class NativeNotificationCapsule {
                 int bounded = feature.drawableWidth(view, requested, widthLimit(view));
                 return requested == bounded ? chain.proceed() : chain.proceed(new Object[]{bounded});
             }));
-            installWidthAnimation(loader, capsule, flattened);
+            installWidthAnimation(loader, capsule, flattened, original);
         }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Notification capsule width-animation adapter unavailable", unavailable);
@@ -161,24 +174,35 @@ final class NativeNotificationCapsule {
         return reader.read(input);
     }
 
-    private void installWidthAnimation(ClassLoader loader, Class<?> capsule, boolean flattened) throws ReflectiveOperationException {
+    private void installWidthAnimation(ClassLoader loader, Class<?> capsule, boolean flattened, boolean original) throws ReflectiveOperationException {
         String base = "com.oplus.systemui.plugins.seedling.capsule.";
-        Class<?> callback = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "f8" : base + "data.repo.d");
-        var owner = flattened ? Reflect.field(callback, "f", Object.class)
+        Class<?> callback = Reflect.type(loader, original ? "w4.d" : flattened ? CapsulePluginContract.FLATTENED + "f8" : base + "data.repo.d");
+        var owner = original ? Reflect.field(callback, "b", Reflect.type(loader, "v4.f"))
+                : flattened ? Reflect.field(callback, "f", Object.class)
                 : Reflect.field(callback, "c", Reflect.type(loader, base + "data.model.e"));
-        Field templateView = flattened ? Reflect.field(callback, "e", Object.class) : templateViewField(callback);
-        var start = Reflect.method(callback, flattened ? "A" : "x", void.class, Bundle.class);
+        Field templateView = original ? Reflect.field(callback, "a", View.class)
+                : flattened ? Reflect.field(callback, "e", Object.class) : templateViewField(callback);
+        var start = Reflect.method(callback, original ? "e" : flattened ? "A" : "x", void.class, Bundle.class);
         hooks.add(feature.module.hook(start).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object bound = Reflect.get(owner, chain.getThisObject());
             if (!capsule.isInstance(bound)) return chain.proceed();
             int limit = widthLimit((View) bound);
             int minimum = feature.capsuleMinimum((View) bound);
-            if (limit == Integer.MAX_VALUE && minimum == 0) return chain.proceed();
+            View body = (View) bound;
+            var marquee = feature.module.config.capsuleMarquee();
+            // The plugin takes its start value from the uncompressed two-column
+            // template. The visible capsule may already have reached the target.
+            int current = marquee.enabled() && marquee.fullWidth() && isConverted(body)
+                    && feature.module.config.capsuleSize().mode() != CapsuleSize.Mode.FIXED
+                    && body.isShown() && body.getWidth() == body.getMeasuredWidth()
+                    ? body.getWidth() : 0;
+            if (limit == Integer.MAX_VALUE && minimum == 0 && current == 0) return chain.proceed();
             // Limit the floor to the parent, without capping growth at the previous compact width.
             if (minimum > 0) minimum = Math.min(minimum, feature.module.capsuleDrawableLimit((View) bound, limit));
             Bundle params = (Bundle) chain.getArg(0);
             Object template = templateView == null ? null : Reflect.get(templateView, chain.getThisObject());
-            Bundle capped = constrainWidthAnimation(params, minimum, limit, template instanceof View view ? view : null);
+            Bundle capped = constrainWidthAnimation(params, minimum, limit, template instanceof View view ? view : null,
+                    current);
             if (capped == null) return null;
             return capped == params ? chain.proceed() : chain.proceed(new Object[]{capped});
         }));
@@ -194,10 +218,14 @@ final class NativeNotificationCapsule {
     }
 
     static Bundle constrainWidthAnimation(Bundle params, int minimum, int limit, View template) {
+        return constrainWidthAnimation(params, minimum, limit, template, 0);
+    }
+
+    static Bundle constrainWidthAnimation(Bundle params, int minimum, int limit, View template, int current) {
         String steps = params.getString("animValue");
         if (steps == null || params.getInt("type", -1) != 0) return params;
         WidthAnimation result;
-        try { result = boundedAnimation(steps, minimum, limit); }
+        try { result = boundedAnimation(steps, minimum, limit, current); }
         catch (JSONException invalid) { return params; }
         if (result == null) return params;
         if (result.stationary() && applyStationaryTemplateUpdate(params, template)) return null;
@@ -225,13 +253,18 @@ final class NativeNotificationCapsule {
     }
 
     static WidthAnimation boundedAnimation(String steps, int minimum, int limit) throws JSONException {
+        return boundedAnimation(steps, minimum, limit, 0);
+    }
+
+    static WidthAnimation boundedAnimation(String steps, int minimum, int limit, int current) throws JSONException {
         JSONArray segments = new JSONArray(steps);
         boolean changed = false, stationary = true;
         Integer position = null;
         for (int i = 0; i < segments.length(); i++) {
             var segment = segments.getJSONObject(i);
             int from = segment.getInt("startValue"), to = segment.getInt("endValue");
-            int cappedStart = CapsuleSize.boundedWidth(from, minimum, limit);
+            int start = i == 0 && current > 0 && from > 0 && to > 0 ? current : from;
+            int cappedStart = CapsuleSize.boundedWidth(start, minimum, limit);
             int cappedEnd = CapsuleSize.boundedWidth(to, minimum, limit);
             if (from != cappedStart || to != cappedEnd) {
                 segment.put("startValue", cappedStart);
@@ -262,6 +295,21 @@ final class NativeNotificationCapsule {
     }
 
     boolean supportsIconOverride() { return iconOverride; }
+
+    void showIncoming(String key, String caption, java.util.function.BooleanSupplier current) {
+        if (update != null && !TextUtils.isEmpty(caption))
+            update.selectWhenBound(key, caption, this, current, feature);
+    }
+
+    boolean deferUpdate(String key) {
+        return update != null && update.defer(key, this, feature::changed);
+    }
+
+    void contentChanged(String key, String caption) {
+        if (update != null) update.prepare(key, caption, this);
+        else if (android.util.Log.isLoggable("COSCapsuleMarquee", android.util.Log.DEBUG))
+            android.util.Log.d("COSCapsuleMarquee", "update scene unavailable");
+    }
 
     String caption(StatusBarNotification sbn, Context host, NotificationCloudRules.CapsuleText choice,
                    int maxDp, boolean marquee) {
@@ -311,5 +359,10 @@ final class NativeNotificationCapsule {
         int id = resources.getIdentifier(name, "dimen", plugin.getPackageName());
         return id == 0 ? fallback * resources.getDisplayMetrics().density : resources.getDimensionPixelSize(id);
     }
-    void close() { hooks.forEach(XposedInterface.HookHandle::unhook); hooks.clear(); icons.clear(); }
+    void close() {
+        if (update != null) update.close();
+        hooks.forEach(XposedInterface.HookHandle::unhook);
+        hooks.clear();
+        icons.clear();
+    }
 }

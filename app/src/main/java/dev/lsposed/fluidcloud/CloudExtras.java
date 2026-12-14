@@ -214,7 +214,7 @@ final class CloudExtras {
             }
             start=hooks.size();
             try{
-                size=new NativeCapsuleSize(lookup, marquee::compactWidth, view ->
+                size=new NativeCapsuleSize(lookup, marquee::contentWidth, view ->
                         closing || module.notificationCloud == null ? 0 : module.notificationCloud.capsuleMinimum(view));
                 hooks.add(module.hook(size.measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     View capsule = (View) chain.getThisObject();
@@ -222,7 +222,7 @@ final class CloudExtras {
                     CapsuleSize configured = closing ? CapsuleSize.OEM : module.config.capsuleSize();
                     if (configured.original() && !size.tracks(capsule)
                             && (closing || module.notificationCloud == null || module.notificationCloud.capsuleMinimum(capsule) == 0)
-                            && (closing || !marquee.canCompact(capsule))) return chain.proceed();
+                            && (closing || !marquee.canFit(capsule))) return chain.proceed();
                     View previous = size.beginNativeMeasure(capsule);
                     Object result;
                     try { result = chain.proceed(); }

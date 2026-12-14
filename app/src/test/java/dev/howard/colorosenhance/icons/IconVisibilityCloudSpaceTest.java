@@ -34,6 +34,21 @@ public class IconVisibilityCloudSpaceTest {
     private IconDrawPlan.Transform draw(View view){
         var frame=adapter.begin(row);try{return adapter.transform(row,view);}finally{adapter.end(frame);}
     }
+    @Test public void drawingIncludesLateBoundMirrorsAndClocksButSkipsUnrelatedContainers() throws Exception {
+        setup("HOME", false);
+        assertTrue(adapter.needsDrawing(row));
+        var panel = new LinearLayout(context);
+        var other = new LinearLayout(context);
+        var clock = new View(context);
+        panel.addView(clock);
+        assertFalse(adapter.needsDrawing(panel));
+        adapter.panelClock(clock);
+        assertTrue(adapter.needsDrawing(panel));
+        var mirror = new LinearLayout(context);
+        adapter.lockOrder.mirror(mirror, row);
+        assertTrue(adapter.needsDrawing(mirror));
+        assertFalse(adapter.needsDrawing(other));
+    }
     @Test public void capsuleOcclusionCannotReintroduceTheReservedCellWhileContentRemainsMasked()throws Exception{
         setup("HOME",false);
         // Native updateStates allocates all eligible cells first. Capsule occlusion only

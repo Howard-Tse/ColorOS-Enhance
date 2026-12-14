@@ -64,6 +64,11 @@ final class CapsuleMarqueeContent {
     }
 
     static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected, Runnable switching) {
+        return findNotification(capsule, rejected, switching, false);
+    }
+
+    static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected, Runnable switching,
+                                                   boolean reserveIcon) {
         View pictureArea = slot(capsule, "left_section");
         View captionArea = slot(capsule, "right_section");
         if (captionArea == null || !visible(captionArea)) return reject(rejected, "no visible right section");
@@ -78,6 +83,15 @@ final class CapsuleMarqueeContent {
         if (badge instanceof ImageView image && visible(image) && image.getDrawable() != null)
             return reject(rejected, "visible secondary icon");
         View picture = primaryPicture(pictureArea);
+        // An ordinary message fades the existing ImageView out, rebinds it and
+        // fades it back in. The slot still belongs to the final single-line layout.
+        if (reserveIcon && pictureArea != null && pictureArea.getVisibility() == View.VISIBLE
+                && picture instanceof ImageView image && !(image.getDrawable() instanceof Animatable)
+                && (image.getDrawable() != null || image.getBackground() == null && image.getForeground() == null)) {
+            var content = notificationContent(caption, secondaryCaption, null, rejected, switching);
+            if (content != null) content.icon = image;
+            return content;
+        }
         if (pictureArea == null || !visible(pictureArea)) picture = null;
         else if (picture == null) return reject(rejected, "no primary icon slot");
         return notificationContent(caption, secondaryCaption, picture, rejected, switching);
@@ -215,6 +229,17 @@ final class CapsuleMarqueeContent {
         return payload;
     }
 
+    static View measuredPayload(ViewGroup capsule) {
+        // A slide fades the entire template to alpha 0 while the hidden capsule
+        // stays measured. Its width is the next slide's destination. Only relax
+        // visibility for that single outer wrapper, never for a switching title.
+        if (capsule.getChildCount() == 1) {
+            View child = capsule.getChildAt(0);
+            return child.getVisibility() == View.GONE ? null : child;
+        }
+        return visiblePayload(capsule);
+    }
+
     /** Read the original caption slot before the parent is compacted or laid out. */
     static int measuredTextWidth(TextView label, ViewGroup capsule) {
         int width = label.getMeasuredWidth() - label.getCompoundPaddingLeft() - label.getCompoundPaddingRight();
@@ -245,8 +270,12 @@ final class CapsuleMarqueeContent {
     }
 
     static boolean captionSwitching(TextView label, ViewGroup capsule) {
+        return captionSwitching(label, capsule, visiblePayload(capsule));
+    }
+
+    static boolean captionSwitching(TextView label, ViewGroup capsule, View payload) {
         for (View child = label; child.getParent() instanceof ViewGroup parent; child = parent) {
-            if (parent == capsule) return visiblePayload(capsule) != child;
+            if (parent == capsule) return payload != child;
             if (parent.getClass().getName().equals(TEMPLATE + "ContentSwitchView")
                     && visiblePayload(parent) != child) return true;
         }

@@ -31,20 +31,23 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
     private final MediaWavePcmWindow window = new MediaWavePcmWindow();
     private final short[] samples = new short[MediaWaveSpectrum.SIZE * 2];
     private final Runnable drain = this::drain;
-    private long lastData = SystemClock.uptimeMillis();
+    private final long openedAt = SystemClock.uptimeMillis();
+    private long lastData = openedAt;
     private boolean closed;
-    private boolean reportedBass;
+    private long traceStart;
+    private int traceFrames, traceNonzero, traceEnhanced, traceClipped;
     private String failure;
 
-    static boolean eligible(MediaWaveCapture.Request request, int mixerRate) {
-        return request.allowPlaybackCopy() && !request.legacyPrivate()
-                && (request.session() == 0 || request.routedToA2dp()
-                && mixerRate >= MediaWaveBands.DEFAULTS.edgeHz(1) * MediaWaveSpectrum.SIZE);
+    static boolean eligible(MediaWaveCapture.Request request) {
+        if (!request.allowPlaybackCopy() || request.legacyPrivate()) return false;
+        // A sessionless player already requires a scoped copy of the uniquely matched track.
+        return request.session() == 0 || request.routedToA2dp()
+                || request.output() == MediaWaveOutput.SPEAKER || request.output() == MediaWaveOutput.WIRED;
     }
 
     static AndroidMediaWaveLoopback open(Context host, MediaWaveCapture.Request request, int session,
             Supplier<MediaWaveOptions> options, Consumer<String> onFailure) throws ReflectiveOperationException {
-        if (session < 0 || !request.allowPlaybackCopy()) return null;
+        if (session < 0 || !eligible(request)) return null;
         if (host.checkSelfPermission(ROUTING_PERMISSION) != PackageManager.PERMISSION_GRANTED
                 || host.checkSelfPermission(RECORD_PERMISSION) != PackageManager.PERMISSION_GRANTED) return null;
         Looper looper = Looper.myLooper();
@@ -96,7 +99,7 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
             if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IllegalStateException("Session PCM did not start");
             var result = new AndroidMediaWaveLoopback(recorder, unregister, new Handler(looper), options, onFailure);
-            result.worker.post(result.drain);
+            if (!result.worker.post(result.drain)) throw new IllegalStateException("PCM worker stopped");
             transferred = true;
             return result;
         } finally {
@@ -130,25 +133,54 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
                 window.append(samples, count);
                 lastData = SystemClock.uptimeMillis();
             }
-            worker.postDelayed(drain, READ_INTERVAL_MS);
+            if (!worker.postDelayed(drain, READ_INTERVAL_MS)) failure = "PCM worker stopped";
         } catch (RuntimeException | LinkageError error) {
             failure = error.getClass().getSimpleName();
         }
     }
 
-    @Override public MediaWaveLevels read() throws MediaWaveCapture.NotReady {
-        if (failure == null && SystemClock.uptimeMillis() - lastData >= DATA_TIMEOUT_MS)
+    static boolean timedOut(long now, long openedAt, long lastData, boolean ready) {
+        // Bound first-window warmup as well as subsequent stalls. Silent frames still count.
+        return now - (ready ? lastData : openedAt) >= DATA_TIMEOUT_MS;
+    }
+
+    @Override public MediaWaveLevels read() throws MediaWaveCapture.CopyFailed {
+        if (failure == null && timedOut(SystemClock.uptimeMillis(), openedAt, lastData, window.ready()))
             failure = "no session PCM";
         if (failure != null) {
             onFailure.accept(failure);
-            throw new MediaWaveCapture.NotReady(failure);
+            throw new MediaWaveCapture.CopyFailed(failure);
         }
-        MediaWaveLevels levels = window.levels(options.get());
-        if (!reportedBass && levels.a() > 0 && Log.isLoggable(TAG, Log.DEBUG)) {
-            reportedBass = true;
-            Log.d(TAG, "session-pcm-copy sample-rate=48000 bass-percent=" + Math.round(levels.a() * 100));
+        MediaWaveLevels levels;
+        MediaWaveOptions selected;
+        try {
+            selected = options.get();
+            levels = window.levels(selected);
+        } catch (RuntimeException | LinkageError error) {
+            failure = "PCM analysis " + error.getClass().getSimpleName();
+            onFailure.accept(failure);
+            throw new MediaWaveCapture.CopyFailed(failure);
         }
+        if (window.ready() && Log.isLoggable(TAG, Log.DEBUG)) trace(levels, selected);
         return levels;
+    }
+
+    private void trace(MediaWaveLevels levels, MediaWaveOptions selected) {
+        long now = SystemClock.uptimeMillis();
+        if (traceStart == 0) traceStart = now;
+        traceFrames++;
+        if (!levels.isSilent()) traceNonzero++;
+        traceEnhanced += window.enhancedBands();
+        for (int i = 0; i < levels.size(); i++) if (levels.at(i) >= .999f) traceClipped++;
+        if (now - traceStart < 2000) return;
+        var look = selected.appearance();
+        Log.d(TAG, "session-pcm-copy hann-float sample-rate=48000 fft=" + fftSize() + " bars=" + levels.size()
+                + " rhythm=" + selected.reactivityPercent() + " sensitivity=" + selected.sensitivityPercent()
+                + " spring=" + look.spring() + " duration=" + look.springMs() + " damping=" + look.dampingPercent()
+                + " reads=" + traceFrames + " nonzero=" + traceNonzero + " enhancedBands=" + traceEnhanced
+                + " clippedBands=" + traceClipped);
+        traceFrames = traceNonzero = traceEnhanced = traceClipped = 0;
+        traceStart = now;
     }
 
     @Override public boolean buffering() { return !window.ready(); }

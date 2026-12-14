@@ -30,6 +30,24 @@ public class MobileDisplayTest {
         assertEquals(new MobileDisplay(4, "", "锁屏", true), options);
     }
     record Info(String dataUsage, CharSequence carrierText, boolean anySimReady, boolean airplaneMode) {}
+
+    static class First$1 { public void updateCarrierInfo(Info info) { } }
+    static class Second$2 { public void updateCarrierInfo(Info info) { } }
+    static class Moved$2 { public static void updateCarrierInfo(Info info) { } }
+    static class Moved$1 { public void updateCarrierInfo(Info info) { } }
+    static class Wrong$2 { public void updateCarrierInfo(Object info) { } }
+    static class Wrong$1 { public boolean updateCarrierInfo(Info info) { return true; } }
+
+    @Test public void panelCallbackRequiresTheConcreteInstanceMethodOnEitherLayout() throws Exception {
+        var loader = getClass().getClassLoader();
+        String prefix = getClass().getName() + "$";
+        assertSame(First$1.class, CarrierNames.panelCallback(loader, prefix + "First", Info.class).getDeclaringClass());
+        assertSame(Second$2.class, CarrierNames.panelCallback(loader, prefix + "Second", Info.class).getDeclaringClass());
+        assertSame(Moved$1.class, CarrierNames.panelCallback(loader, prefix + "Moved", Info.class).getDeclaringClass());
+        assertThrows(NoSuchMethodException.class, () -> CarrierNames.panelCallback(loader, prefix + "Wrong", Info.class));
+        assertThrows(NoSuchMethodException.class, () -> CarrierNames.panelCallback(loader, prefix + "Missing", Info.class));
+    }
+
     @Test public void nativeCallbackCopyKeepsMetadataAndRestoresOriginalWhenCleared() throws Exception {
         var copy = Info.class.getDeclaredConstructors()[0];
         var raw = new Info("1 GB", "A | B", true, false);

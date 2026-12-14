@@ -4,22 +4,22 @@ package dev.lsposed.fluidcloud;
 final class MediaWavePcmWindow {
     static final int RATE = 48000;
     private static final int SIZE = MediaWaveSpectrum.SIZE;
-    private final short[] mono = new short[SIZE];
-    private final byte[] pcm = new byte[SIZE];
-    private final byte[] fft = new byte[SIZE];
-    private final MediaWavePcmFft transform = new MediaWavePcmFft();
-    private int next, frames;
+    private final float[] mono = new float[SIZE];
+    private int next, frames, added;
     private MediaWaveBands bands;
-    private MediaWaveSpectrum spectrum;
+    private MediaWavePcmAnalyzer analyzer;
+    private MediaWaveLevels last;
+    private MediaWaveOptions previous;
 
     void append(short[] interleaved, int samples) {
         if (samples < 0 || samples > interleaved.length || samples % 2 != 0)
             throw new IllegalArgumentException("Incomplete stereo PCM");
         for (int i = 0; i < samples; i += 2) {
-            mono[next] = (short) ((interleaved[i] + interleaved[i + 1]) / 2);
+            mono[next] = (interleaved[i] + interleaved[i + 1]) / 65536f;
             next = (next + 1) % SIZE;
         }
         frames = Math.min(SIZE, frames + samples / 2);
+        added = Math.min(RATE, added + samples / 2);
     }
 
     boolean ready() { return frames == SIZE; }
@@ -27,17 +27,17 @@ final class MediaWavePcmWindow {
     MediaWaveLevels levels(MediaWaveOptions options) {
         int count = options.appearance().count();
         if (!ready()) return MediaWaveLevels.silent(count);
-        int peak = 0;
-        for (short sample : mono) peak = Math.max(peak, Math.abs((int) sample));
-        if (peak < 32) return MediaWaveLevels.silent(count);
-
-        for (int i = 0; i < SIZE; i++)
-            pcm[i] = (byte) (128 + 127 * mono[(next + i) % SIZE] / peak);
-        if (spectrum == null || !options.bands().equals(bands)) {
+        if (added == 0 && options.equals(previous)) return last;
+        if (analyzer == null || !options.bands().equals(bands)) {
             bands = options.bands();
-            spectrum = new MediaWaveSpectrum(RATE * 1000, bands);
+            analyzer = new MediaWavePcmAnalyzer(RATE * 1000, SIZE, bands);
         }
-        transform.transform(pcm, fft);
-        return spectrum.read(fft, options.sensitivityPercent());
+        // Elapsed audio time follows the actual read cadence, including partial drains.
+        last = analyzer.analyze(mono, next, added / (double) RATE, options, false);
+        added = 0;
+        previous = options;
+        return last;
     }
+
+    int enhancedBands() { return analyzer == null ? 0 : analyzer.enhancedBands(); }
 }

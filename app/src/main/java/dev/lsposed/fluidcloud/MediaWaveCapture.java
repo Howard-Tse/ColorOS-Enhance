@@ -8,7 +8,11 @@ import java.util.function.ToIntFunction;
 /** One serialized worker and effect, bounded user capture interval; no UI-thread audio calls. */
 final class MediaWaveCapture {
     record Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
-                   MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy) {
+                   MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision) {
+        Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
+                MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy) {
+            this(uid,session,route,player,allowOutputMix,legacyPrivate,output,routedToA2dp,allowPlaybackCopy,0);
+        }
         Request(int uid,int session,int route){this(uid,session,route,0);}
         Request(int uid,int session,int route,int player){this(uid,session,route,player,false);}
         Request(int uid,int session,int route,int player,boolean allowOutputMix){
@@ -26,6 +30,7 @@ final class MediaWaveCapture {
     }
     interface Source extends AutoCloseable {
         MediaWaveLevels read() throws Exception;
+        default int fftSize() { return MediaWaveSpectrum.SIZE; }
         /** No new audible-time frame yet; keep the last presentation, not a zero sample. */
         default boolean buffering(){return false;}
         default Timing takeTiming() { return Timing.IMMEDIATE; }
@@ -44,10 +49,14 @@ final class MediaWaveCapture {
         Source open(Request request) throws Exception;
     }
     /** A bounded retry is permitted only for transient native initialization/readiness. */
-    static final class NotReady extends Exception {
+    static class NotReady extends Exception {
         NotReady(Throwable cause){this(cause.getClass().getSimpleName(),cause);}
         NotReady(String reason,Throwable cause){super(reason,cause);}
         NotReady(String reason){super(reason);}
+    }
+    /** The backend has retired this session copy. Recheck the route before opening an effect. */
+    static final class CopyFailed extends NotReady {
+        CopyFailed(String reason) { super(reason); }
     }
     private static final int[] RETRY_MS={180,360,720,1440,2000};
     static final int MAX_ALIGNMENT_MS = 3000;
@@ -176,7 +185,12 @@ final class MediaWaveCapture {
                 presenting=false;
                 interrupted.accept(ticket);
             }
-            stop();retry(ticket,requested,"audio data not ready: "+error.getMessage());
+            stop();
+            if (ticket == generation && error instanceof CopyFailed && requested.session() > 0) {
+                // A change of source is independent of the bounded startup retries.
+                pending = () -> acquire(ticket, requested);
+                worker.post(pending, 0);
+            } else retry(ticket,requested,"audio data not ready: "+error.getMessage());
         }catch(Exception|LinkageError error){failure.accept(error);fail(ticket,"audio data unavailable");}
     }
     private void queuePresentation(long ticket,long now,MediaWaveLevels levels,int delay){

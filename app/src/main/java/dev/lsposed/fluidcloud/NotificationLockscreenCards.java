@@ -10,14 +10,33 @@ import org.json.JSONObject;
 final class NotificationLockscreenCards {
     private static final int NOTIFICATION_LIST = 16;
 
+    private static boolean simpleButton(Notification.Action button) {
+        return button != null && button.actionIntent != null && !button.isAuthenticationRequired()
+                && button.getRemoteInputs() == null && button.getDataOnlyRemoteInputs() == null
+                && !button.isContextual() && !android.text.TextUtils.isEmpty(button.title);
+    }
+
+    // Only an unchanged, single live template can cross the lock boundary in place.
+    // The caller has already checked the system's lockscreen policy for this revision.
+    static boolean canReusePreview(NotificationCloudGrouping.RenderVersion previous,
+                                   NotificationCloudGrouping.RenderVersion current,
+                                   Notification rendered, boolean floating) {
+        if (floating || current.count() != 1 || !current.equals(previous)
+                || rendered.deleteIntent != null || rendered.fullScreenIntent != null
+                || rendered.contentView != null || rendered.bigContentView != null
+                || rendered.headsUpContentView != null) return false;
+        if (rendered.actions == null) return true;
+        if (rendered.actions.length > 2) return false;
+        for (var button : rendered.actions) if (!simpleButton(button)) return false;
+        return true;
+    }
+
     static void preparePreview(Notification preview) {
         // The native template receives the original simple actions. It cannot host
         // Android's inline reply or authenticate an action on the source app's behalf.
         var buttons = new ArrayList<Notification.Action>(2);
         if (preview.actions != null) for (var button : preview.actions) {
-            if (button == null || button.actionIntent == null || button.isAuthenticationRequired()
-                    || button.getRemoteInputs() != null || button.getDataOnlyRemoteInputs() != null
-                    || button.isContextual() || android.text.TextUtils.isEmpty(button.title)) continue;
+            if (!simpleButton(button)) continue;
             buttons.add(button);
             if (buttons.size() == 2) break;
         }

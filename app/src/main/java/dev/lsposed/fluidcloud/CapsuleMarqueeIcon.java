@@ -5,6 +5,7 @@ import android.graphics.Path;
 import android.graphics.Picture;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.view.View;
 import android.widget.ImageView;
 import java.lang.ref.WeakReference;
 
@@ -18,7 +19,19 @@ record CapsuleMarqueeIcon(int width, int height, ImageView image, Picture snapsh
 
     void draw(Canvas canvas, float x, float y, Path circle) {
         if (image != null) {
-            NativeCapsuleMarquee.drawIcon(canvas, image, x, y, circle);
+            if (image.getVisibility() != View.VISIBLE || image.getDrawable() == null || image.getAlpha() <= 0f) return;
+            if (image.getAlpha() == 1f && image.getMatrix().isIdentity()) {
+                NativeCapsuleMarquee.drawIcon(canvas, image, x, y, circle);
+                return;
+            }
+            int save = canvas.save();
+            try {
+                canvas.translate(x, y);
+                canvas.concat(image.getMatrix());
+                if (image.getAlpha() < 1f)
+                    canvas.saveLayerAlpha(0, 0, width, height, Math.round(255 * image.getAlpha()));
+                NativeCapsuleMarquee.drawIcon(canvas, image, 0, 0, circle);
+            } finally { canvas.restoreToCount(save); }
             return;
         }
         int save = canvas.save();

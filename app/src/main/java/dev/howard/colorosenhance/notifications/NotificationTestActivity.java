@@ -24,6 +24,11 @@ public final class NotificationTestActivity extends AppCompatActivity {
         button(body, "清除本轮测试通知", () -> NotificationTestReceiver.clear(this));
         button(body, "发送 30 条通知（容量测试）", () -> { for (int i = 4; i < 34; i++) NotificationTestReceiver.post(this, NotificationTestReceiver.ID + i, 0, false, false); });
         button(body, "发送高优先级测试通知", () -> NotificationTestReceiver.post(this, NotificationTestReceiver.ID + 3, 0, false, false, true));
+        button(body, "退出自测页并交替更新两条长短通知", () -> {
+            NotificationTestReceiver.testWidths(getApplicationContext());
+            finish();
+        });
+        button(body, "发送两条不同高度的分组通知", () -> NotificationTestReceiver.testPages(this));
         var scroll = new android.widget.ScrollView(this);
         scroll.addView(body);
         SettingsPageHost.install(this, "通知转流体云自测", scroll, this::finish);

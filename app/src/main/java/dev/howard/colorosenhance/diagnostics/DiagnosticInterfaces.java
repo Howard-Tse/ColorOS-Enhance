@@ -71,6 +71,7 @@ final class DiagnosticInterfaces {
                 "com.oplus.systemui.statusbar.OplusKeyguardStatusBarColorController",
                 "com.oplus.systemui.qs.OplusQSCarrierTextController$OplusCarrierTextCallbackInfo",
                 "com.oplus.systemui.statusbar.widget.OplusStatCarrierTextController",
+                "com.oplus.systemui.qs.widget.OplusSecondCarrierText$1",
                 "com.oplus.systemui.qs.widget.OplusSecondCarrierText$2",
                 "com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModelImpl",
                 "com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModelKairos",

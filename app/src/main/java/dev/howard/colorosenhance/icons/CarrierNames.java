@@ -4,6 +4,7 @@ import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.WeakHashMap;
@@ -17,11 +18,17 @@ final class CarrierNames {
     void install(XposedModule module, ClassLoader loader, boolean lock) throws ReflectiveOperationException {
         String pkg = "com.oplus.systemui.";
         Class<?> info = Class.forName(pkg + "qs.OplusQSCarrierTextController$OplusCarrierTextCallbackInfo", false, loader);
-        Class<?> target = Class.forName(pkg + (lock ? "statusbar.widget.OplusStatCarrierTextController"
-                : "qs.widget.OplusSecondCarrierText$2"), false, loader);
+        Class<?> target;
+        Method update;
+        if (lock) {
+            target = Class.forName(pkg + "statusbar.widget.OplusStatCarrierTextController", false, loader);
+            update = IconReflection.method(target, "updateCarrierInfo", info);
+        } else {
+            update = panelCallback(loader, pkg + "qs.widget.OplusSecondCarrierText", info);
+            target = update.getDeclaringClass();
+        }
         Constructor<?> copy = info.getDeclaredConstructor(String.class, CharSequence.class, boolean.class, boolean.class);
         copy.setAccessible(true);
-        Method update = IconReflection.method(target, "updateCarrierInfo", info);
         module.hook(update).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object raw = chain.getArg(0);
             if (raw == null) return chain.proceed();
@@ -37,6 +44,22 @@ final class CarrierNames {
             if (Boolean.FALSE.equals(chain.getArg(0))) callbacks.remove(chain.getThisObject());
             return chain.proceed();
         });
+    }
+
+    static Method panelCallback(ClassLoader loader, String panel, Class<?> info) throws NoSuchMethodException {
+        for (String suffix : new String[]{"$2", "$1"}) {
+            try {
+                Class<?> callback = Class.forName(panel + suffix, false, loader);
+                Method update = callback.getDeclaredMethod("updateCarrierInfo", info);
+                if (update.getReturnType() != void.class || Modifier.isStatic(update.getModifiers())
+                        || Modifier.isAbstract(update.getModifiers())) continue;
+                update.setAccessible(true);
+                return update;
+            } catch (ClassNotFoundException | NoSuchMethodException missing) {
+                // Anonymous callback numbering differs between SystemUI builds.
+            }
+        }
+        throw new NoSuchMethodException(panel + ".updateCarrierInfo");
     }
 
     static Object substitute(Constructor<?> copy, Object raw, String label, boolean keep) throws ReflectiveOperationException {

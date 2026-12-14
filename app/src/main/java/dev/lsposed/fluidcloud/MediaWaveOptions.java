@@ -5,7 +5,7 @@ import java.util.Map;
 public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attackMs, int releaseMs,
                                boolean holdPaused, MediaWaveBands bands, boolean mixCompatibility, boolean legacyPrivate,
                                int bluetoothDelayMs, int wiredDelayMs, int speakerDelayMs, Appearance appearance,
-                               boolean restOnFailure) {
+                               boolean restOnFailure, int reactivityPercent) {
     public record Appearance(int count, int widthTenths, int gapTenths, boolean albumTint,
                              boolean spring, int springMs, int dampingPercent) {
         public static final int MAX_COUNT = MediaWaveBands.MAX_COLUMNS;
@@ -44,6 +44,9 @@ public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attac
     public static final int SENSITIVITY_MIN_PERCENT = 5;
     public static final int SENSITIVITY_MAX_PERCENT = 500;
     public static final int SENSITIVITY_STEP_PERCENT = 5;
+    public static final String REACTIVITY_KEY = "wave_reactivity";
+    public static final int REACTIVITY_MAX_PERCENT = 200;
+    public static final int REACTIVITY_STEP_PERCENT = 5;
     public static final int ATTACK_MIN_MS = 5;
     public static final int ATTACK_MAX_MS = 1000;
     public static final int ATTACK_STEP_MS = 5;
@@ -59,13 +62,14 @@ public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attac
     public MediaWaveOptions(int intervalMs, int sensitivityPercent, int attackMs, int releaseMs,
                             boolean holdPaused, MediaWaveBands bands) {
         this(intervalMs, sensitivityPercent, attackMs, releaseMs, holdPaused, bands, false, false,
-                DEFAULT_BLUETOOTH_DELAY_MS, 0, 0, Appearance.DEFAULTS, true);
+                DEFAULT_BLUETOOTH_DELAY_MS, 0, 0, Appearance.DEFAULTS, true, 100);
     }
 
     public MediaWaveOptions {
         intervalMs = bound(intervalMs, INTERVAL_MIN_MS, INTERVAL_MAX_MS, INTERVAL_STEP_MS);
         sensitivityPercent = bound(sensitivityPercent, SENSITIVITY_MIN_PERCENT, SENSITIVITY_MAX_PERCENT,
                 SENSITIVITY_STEP_PERCENT);
+        reactivityPercent = bound(reactivityPercent, 0, REACTIVITY_MAX_PERCENT, REACTIVITY_STEP_PERCENT);
         attackMs = bound(attackMs, ATTACK_MIN_MS, ATTACK_MAX_MS, ATTACK_STEP_MS);
         releaseMs = bound(releaseMs, RELEASE_MIN_MS, RELEASE_MAX_MS, RELEASE_STEP_MS);
         bands = bands == null ? MediaWaveBands.DEFAULTS : bands;
@@ -88,7 +92,8 @@ public record MediaWaveOptions(int intervalMs, int sensitivityPercent, int attac
                 number(values, BLUETOOTH_DELAY_KEY, DEFAULTS.bluetoothDelayMs()),
                 number(values, WIRED_DELAY_KEY, DEFAULTS.wiredDelayMs()),
                 number(values, SPEAKER_DELAY_KEY, DEFAULTS.speakerDelayMs()), appearance,
-                !Boolean.FALSE.equals(values.get(REST_ON_FAILURE_KEY)));
+                !Boolean.FALSE.equals(values.get(REST_ON_FAILURE_KEY)),
+                number(values, REACTIVITY_KEY, DEFAULTS.reactivityPercent()));
     }
 
     int displayDelayMs(MediaWaveOutput output) {

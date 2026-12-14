@@ -12,16 +12,17 @@ final class NativeCapsuleAutoReturn {
 
     NativeCapsuleAutoReturn(Class<?> container) throws ReflectiveOperationException {
         boolean legacy = ColorOs16Plugin.capsule(container);
+        boolean original = ColorOs16Plugin.originalCapsule(container);
         boolean flattened = CapsulePluginContract.flattened(container);
         ClassLoader loader = container.getClassLoader();
         Class<?> vm = flattened ? CapsulePluginContract.resolve(container, false, name -> Reflect.type(loader, name))
-                .owner().getType() : Reflect.field(container, legacy ? "w" : "n", Object.class).getType();
+                .owner().getType() : Reflect.field(container, original ? "y" : legacy ? "w" : "n", Object.class).getType();
         boolean u = !legacy && vm.getSimpleName().equals("u");
         Class<?> candidate = Reflect.type(container.getClassLoader(),
                 flattened ? CapsulePluginContract.FLATTENED + "el"
-                        : legacy ? "h4.a" : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
+                        : original ? "v4.a" : legacy ? "h4.a" : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
         timers = Reflect.field(vm, u ? "s" : "r", Object.class);
-        cancel = Reflect.method(timers.getType(), legacy ? "a" : u ? "i" : "f", void.class, String.class);
+        cancel = Reflect.method(timers.getType(), legacy || original ? "a" : u ? "i" : "f", void.class, String.class);
         select = flattened ? Reflect.signature(vm, void.class, String.class, String.class, boolean.class, boolean.class)
                 : Reflect.method(vm, "G", void.class, String.class, String.class, boolean.class, boolean.class);
         selected = Reflect.field(vm, u ? "n" : "m", String.class);

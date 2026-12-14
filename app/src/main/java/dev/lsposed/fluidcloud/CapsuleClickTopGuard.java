@@ -9,6 +9,14 @@ import java.util.function.Predicate;
 
 /** Excludes a native capsule's gesture only from the synchronous OEM click-top helper. */
 final class CapsuleClickTopGuard {
+    static boolean hasClickCallbacks(Class<?> bar, Class<?> extension) {
+        for (var method : bar.getDeclaredMethods())
+            if (method.getName().equals("dispatchTouchEvent")) return true;
+        for (var method : extension.getDeclaredMethods())
+            if (method.getName().equals("handleClick")) return true;
+        return false;
+    }
+
     private final WeakHashMap<View, Gesture> gestures = new WeakHashMap<>();
     private final ThreadLocal<Gesture> current = new ThreadLocal<>();
     private final Predicate<View> capsule;

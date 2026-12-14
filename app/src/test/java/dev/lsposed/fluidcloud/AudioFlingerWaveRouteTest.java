@@ -8,7 +8,7 @@ public class AudioFlingerWaveRouteTest {
         var request = new MediaWaveCapture.Request(10352, 0, 1, 0, true, false,
                 MediaWaveOutput.SPEAKER, false, true);
         assertFalse(request.allowOutputMix());
-        assertTrue(AndroidMediaWaveLoopback.eligible(request, 48_000));
+        assertTrue(AndroidMediaWaveLoopback.eligible(request));
         assertThrows(IllegalArgumentException.class, () -> new MediaWaveCapture.Request(10352, 0, 1));
         String zero = ROW.replace("3673", "0");
         assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assessForScopedCopy(HEADER + zero, 10352, false).route());
@@ -58,6 +58,59 @@ public class AudioFlingerWaveRouteTest {
     private static final String DYNAMICS = "7261676f-6d75-7369-6364-28e2fd3ac39e";
     private static final String VOLUME = "09e8ede0-ddde-11db-b4f6-0002a5d5c51b";
     private static final String OPLUS_AUDIO_X = "41f6c0f4-5d8f-11ec-bf63-0242ac130002";
+
+    private static String mixer(String devices) {
+        return HEADER.replace(STREAM,devices+"  Sample rate: 48000 Hz\n"+STREAM)+ROW+"  0 Effect Chains\n";
+    }
+    @Test public void emptyPlaybackPortsUseOnlyTheMatchingTracksSingleMixerSink(){
+        var request=new MediaWaveCapture.Request(10352,3673,1,22,false,false,MediaWaveOutput.UNKNOWN,false,true,7);
+        String speaker=mixer("  Output devices: 0x2 (AUDIO_DEVICE_OUT_SPEAKER)\n");
+        String usb=mixer("  Output devices: 0x4000 (AUDIO_DEVICE_OUT_USB_DEVICE)\n");
+        var match=AudioFlingerWaveRoute.assess(speaker+usb.replace("3673","3674"),request);
+        assertEquals(MediaWaveCapture.Route.SAFE,match.route());
+        var selected=match.resolve(request);
+        assertEquals(MediaWaveOutput.SPEAKER,selected.output());
+        assertTrue(AndroidMediaWaveLoopback.eligible(selected));
+        assertEquals(request.session(),selected.session());
+        assertEquals(request.revision(),selected.revision());
+        assertEquals(request.player(),selected.player());
+        assertFalse(selected.allowOutputMix());
+        assertEquals(MediaWaveOutput.WIRED,AudioFlingerWaveRoute.assess(usb,request).resolve(request).output());
+        for(String dev:new String[]{"USB_HEADSET","WIRED_HEADSET","WIRED_HEADPHONE"}){
+            var wired=AudioFlingerWaveRoute.assess(usb.replace("USB_DEVICE",dev),request).resolve(request);
+            assertEquals(MediaWaveOutput.WIRED,wired.output());
+            assertTrue(AndroidMediaWaveLoopback.eligible(wired));
+        }
+        var blocked=new MediaWaveCapture.Request(10352,3673,1,22,false,false,MediaWaveOutput.UNKNOWN,false,false);
+        assertFalse(AndroidMediaWaveLoopback.eligible(AudioFlingerWaveRoute.assess(speaker,blocked).resolve(blocked)));
+        var legacy=new MediaWaveCapture.Request(10352,3673,1,22,false,true,MediaWaveOutput.UNKNOWN,false,true);
+        assertFalse(AndroidMediaWaveLoopback.eligible(AudioFlingerWaveRoute.assess(speaker,legacy).resolve(legacy)));
+    }
+    @Test public void onlyAnExplicitSingleA2dpSinkCanSupplyMissingBluetoothPorts(){
+        var request=new MediaWaveCapture.Request(10352,3673,1,0,false,false,MediaWaveOutput.UNKNOWN,false,true);
+        String a2dp=mixer("  Output devices: 0x80 (AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)\n").replace("flags 0x8 ","flags 0x80000 ");
+        for(int rate:new int[]{44100,48000,96000,192000}){
+            var route=AudioFlingerWaveRoute.assess(a2dp.replace("48000",Integer.toString(rate)),request);
+            assertEquals(MediaWaveCapture.Route.SAFE,route.route());
+            assertTrue(route.resolve(request).routedToA2dp());
+            assertTrue(AndroidMediaWaveLoopback.eligible(route.resolve(request)));
+        }
+        var other=new MediaWaveCapture.Request(10352,3673,1,0,false,false,MediaWaveOutput.BLUETOOTH,false,true);
+        assertEquals(MediaWaveCapture.Route.UNSAFE,AudioFlingerWaveRoute.assess(a2dp,other).route());
+        assertEquals(MediaWaveCapture.Route.UNSAFE,AudioFlingerWaveRoute.assess(a2dp.replace("BLUETOOTH_A2DP","BLE_HEADSET"),request).route());
+    }
+    @Test public void missingAmbiguousAndSpecialOutputsCannotSupplyACopyRoute(){
+        var request=new MediaWaveCapture.Request(10352,3673,1,0,false,false,MediaWaveOutput.UNKNOWN,false,true);
+        String line="  Output devices: 0x2 (AUDIO_DEVICE_OUT_SPEAKER)\n";
+        for(String dump:new String[]{mixer(""), mixer(line+line), mixer(line.replace("SPEAKER","BLE_HEADSET")),
+                mixer(line.replace("SPEAKER","SPEAKER|AUDIO_DEVICE_OUT_USB_HEADSET")),
+                mixer(line)+mixer(line),mixer(line).replace("MIXER","DIRECT"),mixer(line).replace("MIXER","OFFLOAD"),
+                mixer(line).replace("false false 10","true false 10"),mixer(line).replace("3673","3674")+mixer("")}){
+            var route=AudioFlingerWaveRoute.assess(dump,request);
+            assertSame(request,route.resolve(request));
+            assertFalse(AndroidMediaWaveLoopback.eligible(route.resolve(request)));
+        }
+    }
 
     // Earlier route fixtures omit the effect table. Supply the native empty table.
     private static AudioFlingerWaveRoute.Assessment assess(String dump, int uid, int session) {
@@ -281,6 +334,9 @@ public class AudioFlingerWaveRouteTest {
                 var assessment = AudioFlingerWaveRoute.assess(route,10352,3673,false,false,true);
                 assertEquals(MediaWaveCapture.Route.SAFE,assessment.route());
                 assertEquals(rate,assessment.samplingRateHz());
+                var request = new MediaWaveCapture.Request(10352, 3673, 1, 0, false, false,
+                        MediaWaveOutput.BLUETOOTH, true, true);
+                assertTrue(new AndroidMediaWaveBackend.CopyAttempts().select(request, assessment.matchedSession()));
             }
         }
         assertEquals(MediaWaveCapture.Route.UNSAFE,inspect(snapshot,10352,3673));

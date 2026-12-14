@@ -37,10 +37,11 @@ final class NotificationShadePages {
     }
     Page resolve(List<Entry<StatusBarNotification>> group, List<Entry<StatusBarNotification>> archive, boolean locked) {
         if (group.isEmpty()) return null;
-        var ordered = group;
+        var ordered = NotificationCloudGrouping.chronological(group);
         if (!locked && !archive.isEmpty()) {
-            ordered = new java.util.ArrayList<>(archive);
-            ordered.addAll(group);
+            var combined = new java.util.ArrayList<>(archive);
+            combined.addAll(ordered);
+            ordered = combined;
         }
         if (ordered.size() < 2) return null;
         var anchor = group.getFirst();
@@ -61,6 +62,9 @@ final class NotificationShadePages {
     }
     void retain(Set<String> rendered) {
         visible.keySet().retainAll(rendered);
+        retainSelection();
+    }
+    private void retainSelection() {
         if (selected.isEmpty()) return;
         var live = new java.util.HashSet<String>();
         for (Page page : visible.values()) live.add(page.member().key());
@@ -69,6 +73,13 @@ final class NotificationShadePages {
     void resetSelection() {
         selected.clear();
         visible.replaceAll((key, page) -> page.firstPage());
+    }
+
+    void clearUnlocked() {
+        // A repeated screen-off while already locked must not dismantle live
+        // lockscreen pagers. Only locked projections exclude every archive item.
+        visible.values().removeIf(page -> !page.locked());
+        retainSelection();
     }
 
     void clear() { visible.clear(); selected.clear(); }

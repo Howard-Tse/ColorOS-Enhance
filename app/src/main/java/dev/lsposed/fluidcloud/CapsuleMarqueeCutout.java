@@ -43,22 +43,27 @@ final class CapsuleMarqueeCutout {
                 resources.getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT);
     }
 
-    float measuredGap(View capsule, int widthDp, int width, int height, int overflowY) {
+    RectF measuredHole(View capsule, int widthDp, int width, int height, int overflowY) {
         RectF hole = screen(capsule, widthDp);
-        if (hole == null) return 0;
+        if (hole == null) return null;
         // Before the first layout assume the normal centred status-bar position.
         if (capsule.isLaidOut()) {
             capsule.getLocationOnScreen(location);
             float center = location[0] + capsule.getWidth() / 2f;
             float top = location[1] + overflowY;
-            if (!hole.intersects(center - width / 2f, top, center + width / 2f, top + height)) return 0;
+            if (!hole.intersects(center - width / 2f, top, center + width / 2f, top + height)) return null;
         }
-        return hole.width();
+        return hole;
     }
 
     RectF local(View capsule, View output, RectF body, int widthDp) {
+        return local(capsule, output, body, widthDp, false);
+    }
+
+    RectF local(View capsule, View output, RectF body, int widthDp, boolean scaling) {
         RectF hole = screen(capsule, widthDp);
         if (hole == null) return null;
+        float screenLeft = hole.left, screenRight = hole.right;
         matrix.reset();
         if (output instanceof Projection projection) {
             projection.capsuleToWindow(capsule, matrix);
@@ -74,6 +79,18 @@ final class CapsuleMarqueeCutout {
         if (!matrix.invert(inverse)) return null;
         inverse.mapRect(hole);
         hole.offset(capsule.getScrollX(), capsule.getScrollY());
+        if (scaling) {
+            // Layout uses the settled strip while the native shell rebounds.
+            // Preserve the measured split through small rounding and zoom changes,
+            // but keep following the display cutout for off-centre capsules.
+            hole.offset(body.centerX() - capsule.getWidth() / 2f - capsule.getScrollX(), 0);
+            var metrics = capsule.getResources().getDisplayMetrics();
+            float origin = body.centerX() - metrics.widthPixels / 2f;
+            if (Math.abs(hole.centerX() - origin - (screenLeft + screenRight) / 2f) <= metrics.density) {
+                hole.left = screenLeft + origin;
+                hole.right = screenRight + origin;
+            }
+        }
         return RectF.intersects(hole, body) ? hole : null;
     }
 }

@@ -89,8 +89,20 @@ public final class DiagnosticReporter {
     }
 
     public static void failure(DiagnosticPoint point, Throwable error) {
+        exceptionDetail(point, DiagnosticPoint.State.FAILED, error);
+    }
+
+    /** Keep an optional hook's installation failure and its detail on the same probe. */
+    public static void unavailable(DiagnosticPoint point, Throwable error) {
+        var state = error instanceof ReflectiveOperationException
+                ? DiagnosticPoint.State.UNSUPPORTED : DiagnosticPoint.State.FAILED;
+        report(point, state);
+        exceptionDetail(point, state, error);
+    }
+
+    private static void exceptionDetail(DiagnosticPoint point, DiagnosticPoint.State state, Throwable error) {
         if (error == null) return;
-        try { detail(point, DiagnosticPoint.State.FAILED, DiagnosticFailure.describe(error)); }
+        try { detail(point, state, DiagnosticFailure.describe(error)); }
         catch (RuntimeException | LinkageError ignored) { /* Never interrupt error recovery. */ }
     }
 

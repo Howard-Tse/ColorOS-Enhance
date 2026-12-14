@@ -12,7 +12,7 @@ import java.util.WeakHashMap;
 /** Geometry adapter for expandable instant capsules, independent of ordinary CardView. */
 final class NativeInstantCameraCard {
     final Class<?> type;
-    final Method state, position, draw, detach, blur, touchRegion;
+    final Method state, position, draw, attach, detach, blur, touchRegion;
     private final Method expanded, current;
     private final NativeCameraCard cards;
     private final WeakHashMap<FrameLayout, Owned> owned = new WeakHashMap<>();
@@ -21,6 +21,7 @@ final class NativeInstantCameraCard {
     private final TouchWriter touchWriter;
     private final WeakHashMap<ViewGroup, Region> writtenRegions = new WeakHashMap<>();
     private final WeakHashMap<ViewGroup, android.view.ViewTreeObserver.OnPreDrawListener> touchChecks = new WeakHashMap<>();
+    private final WeakHashMap<ViewGroup, android.view.ViewTreeObserver.OnPreDrawListener> frameChecks = new WeakHashMap<>();
     private boolean preparingScene;
     private record Owned(java.lang.ref.WeakReference<ViewGroup> container, int nativeTop, int appliedTop,
                          int nativePadding, int appliedPadding, int inset, Rect camera) { }
@@ -44,7 +45,9 @@ final class NativeInstantCameraCard {
         state = cards.flattened ? Reflect.signature(type, void.class, model, boolean.class, boolean.class)
                 : Reflect.method(type, "k", void.class, model, boolean.class, boolean.class);
         position = Reflect.method(type, cards.flattened ? "t" : cards.legacy ? "q" : "s", void.class);
-        draw = Reflect.method(type, "dispatchDraw", void.class, android.graphics.Canvas.class);
+        Method dispatch = Reflect.method(type, "dispatchDraw", void.class, android.graphics.Canvas.class);
+        draw = dispatch.getDeclaringClass() == type ? dispatch : null;
+        attach = draw == null && cards.legacy ? type.getDeclaredMethod("onAttachedToWindow") : null;
         detach = Reflect.method(type, "onDetachedFromWindow", void.class);
         expanded = Reflect.method(type, cards.flattened ? "m" : "l", boolean.class);
         current = Reflect.method(type, "getInstantView", View.class);
@@ -63,8 +66,27 @@ final class NativeInstantCameraCard {
         if (region == null) throw new NoSuchMethodException("Instant input region contract");
         touchRegion = region;
         // Never hook an inherited framework dispatchDraw when a firmware changes.
-        if (draw.getDeclaringClass() != type || detach.getDeclaringClass() != type)
+        if ((draw == null && attach == null) || detach.getDeclaringClass() != type)
             throw new NoSuchMethodException("Instant lifecycle overrides");
+    }
+    // Some plugins inherit FrameLayout.dispatchDraw. Watch only the attached instance,
+    // including one that was already attached when the first state update arrived.
+    void observeFrames(ViewGroup container, java.util.function.Consumer<ViewGroup> frame) {
+        if (draw != null || !container.isAttachedToWindow() || frameChecks.containsKey(container)) return;
+        var weak = new java.lang.ref.WeakReference<>(container);
+        android.view.ViewTreeObserver.OnPreDrawListener check = () -> {
+            ViewGroup view = weak.get();
+            if (view != null && view.isAttachedToWindow()) frame.accept(view);
+            return true;
+        };
+        frameChecks.put(container, check);
+        container.getViewTreeObserver().addOnPreDrawListener(check);
+    }
+    private void stopFrames(ViewGroup container) {
+        var check = frameChecks.remove(container);
+        if (check != null) StatusBarCapsuleBounds.instant(container, null);
+        if (check != null && container.getViewTreeObserver().isAlive())
+            container.getViewTreeObserver().removeOnPreDrawListener(check);
     }
     void afterStateChange(ViewGroup container, boolean enabled) {
         nativeChanged(container);
@@ -223,6 +245,7 @@ final class NativeInstantCameraCard {
             view.setPadding(view.getPaddingLeft(), old.nativePadding(), view.getPaddingRight(), view.getPaddingBottom());
     }
     void detached(ViewGroup container) {
+        stopFrames(container);
         for (var entry : new ArrayList<>(owned.entrySet()))
             if (entry.getKey() != null && entry.getValue().container().get() == container) release(entry.getKey());
         containers.remove(container);
@@ -235,6 +258,7 @@ final class NativeInstantCameraCard {
         }
     }
     void restore() {
+        for (ViewGroup container : new ArrayList<>(frameChecks.keySet())) if (container != null) stopFrames(container);
         for (FrameLayout view : new ArrayList<>(owned.keySet())) if (view != null) release(view);
         for (ViewGroup container : new ArrayList<>(touchChecks.keySet())) if (container != null) restoreTouch(container);
         containers.clear();

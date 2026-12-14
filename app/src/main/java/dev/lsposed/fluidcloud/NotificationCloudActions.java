@@ -109,7 +109,7 @@ final class NotificationCloudActions {
         StatusBarNotification sbn = (page == null ? group.getFirst() : page.anchor()).value();
         StatusBarNotification rendered = sbn.clone();
         Notification n = rendered.getNotification();
-        var member = page == null ? group.getLast() : page.member();
+        var member = page == null ? NotificationCloudGrouping.latest(group) : page.member();
         if (page != null && page.historical()) {
             Notification snapshot = member.value().getNotification();
             n.extras = new Bundle(snapshot.extras);
@@ -121,7 +121,10 @@ final class NotificationCloudActions {
             n.contentView = n.bigContentView = n.headsUpContentView = null;
             return rendered;
         }
-        if (member != group.getFirst()) {
+        if (member.value() != sbn) {
+            // cloneInto skips absent actions. An actionless page must not inherit
+            // the representative's buttons, targets or the space reserved for them.
+            n.actions = null;
             try { Reflect.call(Reflect.method(Notification.class, "cloneInto", void.class, Notification.class, boolean.class),
                     member.value().getNotification(), n, true); }
             catch (ReflectiveOperationException unavailable) { throw new IllegalStateException("Cannot project group member", unavailable); }
@@ -139,7 +142,7 @@ final class NotificationCloudActions {
         StatusBarNotification rendered = copyMember(group, page);
         Notification n = rendered.getNotification();
         if (page != null && page.historical()) return rendered;
-        var member = page == null ? group.getLast() : page.member();
+        var member = page == null ? NotificationCloudGrouping.latest(group) : page.member();
         var actions = new ArrayList<Notification.Action>();
         if (n.actions != null) for (Notification.Action item : n.actions) if (item != null && item.getRemoteInputs() == null && !item.isAuthenticationRequired()) {
             if (actions.size() < 2) actions.add(item);

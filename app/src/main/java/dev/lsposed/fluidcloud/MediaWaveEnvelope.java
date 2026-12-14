@@ -116,8 +116,10 @@ final class MediaWaveEnvelope {
     }
 
     private void spring(double seconds) {
-        double frequency = 2 * Math.PI * 1000 / appearance.springMs();
-        double decay = frequency * appearance.dampingPercent() / 100;
+        // apple-like-waves uses settling duration. Pause has its own critically damped spring.
+        boolean collapse = motion == Motion.PAUSED && !held;
+        double frequency = 8.95 * 1000 / (collapse ? 600 : appearance.springMs());
+        double decay = frequency * (collapse ? 1.0 : appearance.dampingPercent() / 100d);
         double oscillation = Math.sqrt(Math.max(0, frequency * frequency - decay * decay));
         double exponent = Math.exp(-decay * seconds);
         double cosine = Math.cos(oscillation * seconds);

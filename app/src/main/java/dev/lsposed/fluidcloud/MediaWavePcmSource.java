@@ -8,6 +8,7 @@ import java.util.function.BooleanSupplier;
 /** Avoids the AIDL Visualizer's latency-window wrap defect without altering audio output. */
 final class MediaWavePcmSource implements MediaWaveCapture.Source {
     interface Engine extends AutoCloseable {
+        int captureSize();
         int samplingRateHz() throws Exception;
         int latencyMs() throws Exception;
         void latencyMs(int value) throws Exception;
@@ -17,9 +18,8 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
     private final Engine engine;
     private final Supplier<MediaWaveOptions> options;
     private final LongSupplier clock;
-    private final MediaWavePcmFft transform = new MediaWavePcmFft();
-    private final byte[] pcm = new byte[MediaWaveSpectrum.SIZE], fft = new byte[MediaWaveSpectrum.SIZE];
-    private MediaWaveSpectrum spectrum;
+    private final byte[] pcm;
+    private MediaWavePcmAnalyzer analyzer;
     private MediaWaveBands bands;
     private MediaWaveLevels alignedSeed;
     private int rate, delayMs;
@@ -35,6 +35,8 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
                        Consumer<String> diagnostic, BooleanSupplier traceEnabled) throws Exception {
         this.engine = engine; this.options = options; this.clock = clock;
         this.diagnostic = diagnostic; this.traceEnabled = traceEnabled;
+        int size = engine.captureSize();
+        pcm = new byte[size];
         int latency = engine.latencyMs();
         if (latency < 0 || latency > MediaWaveCapture.MAX_ALIGNMENT_MS)
             throw new IllegalArgumentException("Unknown visualizer latency");
@@ -46,6 +48,8 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
         engine.latencyMs(0);
         if (engine.latencyMs() != 0) throw new IllegalStateException("Capture latency did not settle");
     }
+
+    @Override public int fftSize() { return pcm.length; }
 
     @Override public MediaWaveLevels read() throws Exception {
         if (diagnostic != null && traceEnabled.getAsBoolean()) {
@@ -61,13 +65,14 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
             engine.latencyMs(0);
             alignedSeed = null;
             resetAlignment = true;
+            analyzer = null;
         }
         engine.capture(pcm);
         MediaWaveOptions selected = options.get();
         MediaWaveLevels next = levels(selected);
         if (trace != null) {
             long now = clock.getAsLong();
-            trace.read(now, now - began, fft, pcm, next, selected);
+            trace.read(now, now - began, pcm, pcm, next, selected);
         }
         return next;
     }
@@ -82,17 +87,16 @@ final class MediaWavePcmSource implements MediaWaveCapture.Source {
     private MediaWaveLevels levels(MediaWaveOptions selected) throws Exception {
         int actual = engine.samplingRateHz();
         if (actual <= 0 || actual > 192000) throw new IllegalStateException("Unknown capture sampling rate");
-        if (spectrum == null || rate != actual || !selected.bands().equals(bands)) {
-            if (spectrum != null) {
+        if (analyzer == null || rate != actual || !selected.bands().equals(bands)) {
+            if (analyzer != null) {
                 alignedSeed = null;
                 resetAlignment = true;
             }
-            spectrum = new MediaWaveSpectrum(Math.multiplyExact(actual, 1000), selected.bands());
+            analyzer = new MediaWavePcmAnalyzer(Math.multiplyExact(actual, 1000), pcm.length, selected.bands());
             rate = actual;
             bands = selected.bands();
         }
-        transform.transform(pcm, fft);
-        return spectrum.read(fft, selected.sensitivityPercent());
+        return analyzer.read(pcm, clock.getAsLong(), selected);
     }
 
     @Override public void close() {

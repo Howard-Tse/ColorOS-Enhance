@@ -52,9 +52,33 @@ final class NativeMediaShadeText {
             adapter.install(handles);
             return adapter;
         }
+        if (nativeCollectors(loader)) {
+            // This player updates its title from the metadata flow and calls A()
+            // on position changes directly, without the newer keyguard-only gate.
+            module.report(DiagnosticPoint.MEDIA_SHADE_TEXT, DiagnosticPoint.State.NATIVE);
+            return null;
+        }
         var unavailable = new NoSuchMethodException("Native media shade text");
         unavailable.initCause(failure);
         throw unavailable;
+    }
+
+    static boolean nativeCollectors(ClassLoader loader) {
+        try {
+            Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+            if (!ColorOs16Plugin.originalCapsule(container)) return false;
+            Class<?> section = Reflect.type(loader, "f7.p5");
+            Reflect.field(section, "i", Reflect.type(loader, "f7.d2"));
+            Reflect.method(section, "l", boolean.class);
+            Reflect.method(section, "A", void.class);
+            Class<?> metadata = Reflect.type(loader, "f7.l5");
+            Reflect.field(metadata, "m", section);
+            Reflect.method(metadata, "invokeSuspend", Object.class, Object.class);
+            Class<?> position = Reflect.type(loader, "f7.k4");
+            Reflect.field(position, "n", section);
+            Reflect.method(position, "c", Object.class, Long.class);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError unavailable) { return false; }
     }
 
     private NativeMediaShadeText(HookEntry module, ClassLoader loader, Firmware firmware) throws ReflectiveOperationException {

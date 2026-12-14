@@ -36,7 +36,8 @@ public class MediaWavePcmSourceTest {
         }
     }
     static final class Engine implements MediaWavePcmSource.Engine {
-        int latency = 400, bin = 4, captures, zeroed; boolean closed,initialEmpty;
+        int latency = 400, bin = 6, captures, zeroed; boolean closed,initialEmpty;
+        public int captureSize() { return MediaWaveSpectrum.SIZE; }
         public int samplingRateHz() { return 48000; }
         public int latencyMs() { return latency; }
         public void latencyMs(int value) { latency = value; zeroed++; }

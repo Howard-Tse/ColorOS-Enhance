@@ -20,7 +20,7 @@ import java.util.function.ToIntFunction;
 
 /** Finishes the native list offsets after CardView's height animator clears itself. */
 final class NativeCardHeightReflow {
-    private static final String STOCK_HEIGHT_ANIMATION = "cardViewLayoutAnimatorSupport";
+    static final String STOCK_HEIGHT_ANIMATION = "cardViewLayoutAnimatorSupport";
 
     static void install(HookEntry module, NativeCameraCard cards, ArrayList<XposedInterface.HookHandle> hooks)
             throws ReflectiveOperationException {
@@ -163,12 +163,14 @@ final class NativeCardHeightReflow {
                 if (!row.isInstance(card)) continue;
                 View content = (View) Reflect.call(body, card);
                 if (content == null || card.getHeight() <= 0) continue;
+                var pager = NotificationPagerMount.Expanded.find(card, content);
+                boolean following = pager != null && pager.consumePageResize();
                 Size previous = sizes.get(card);
                 if (previous != null && previous.body().get() == content && previous.width() == card.getWidth()
                         && previous.height() == card.getHeight()) continue;
                 sizes.put(card, new Size(new WeakReference<>(content), card.getWidth(), card.getHeight()));
                 if (previous == null) continue;
-                if (previous.body().get() != content || previous.width() != card.getWidth()) {
+                if (following || previous.body().get() != content || previous.width() != card.getWidth()) {
                     ValueAnimator running = animations.get(card);
                     if (running != null) running.cancel();
                     continue;

@@ -60,18 +60,11 @@ final class NativeMediaWave implements AutoCloseable {
         Class<?> view=Reflect.type(loader,"com.oplus.systemui.plugins.shared.template.component.view.CustomLottieView");
         if(!ImageView.class.isAssignableFrom(view))throw new NoSuchMethodException("Unknown voice-print view");
         lottieViewType = view;
-        Class<?> base=view.getSuperclass();Method found=null;Field field=null;
-        for(Method method:base.getDeclaredMethods()){
-            if(!method.isBridge() && !method.isSynthetic() && method.getReturnType()==void.class
-                    && java.util.Arrays.equals(method.getParameterTypes(),new Class<?>[]{String.class,String.class})){
-                if(found!=null)throw new NoSuchMethodException("Ambiguous Lottie JSON loader");
-                found=method;
-            }
-        }
+        Class<?> base=view.getSuperclass();Method found=jsonLoader(base);Field field=null;
         for(Field candidate:base.getDeclaredFields())if(Drawable.class.isAssignableFrom(candidate.getType()) && Animatable.class.isAssignableFrom(candidate.getType())){
             if(field!=null)throw new NoSuchFieldException("Ambiguous Lottie drawable");field=candidate;
         }
-        if(found==null || field==null)throw new NoSuchMethodException("Unsupported Lottie contract");
+        if(field==null)throw new NoSuchMethodException("Unsupported Lottie contract");
         json=found;json.setAccessible(true);lottie=field;lottie.setAccessible(true);
         image=Reflect.method(view,"setImageDrawable",void.class,Drawable.class);
         draw=Reflect.method(lottie.getType(),"draw",void.class,Canvas.class);
@@ -101,10 +94,19 @@ final class NativeMediaWave implements AutoCloseable {
         }catch(ReflectiveOperationException missing){/* Future model loads remain observable without the cache. */}
         cache=foundCache;cacheGet=foundGet;
     }
+    static Method jsonLoader(Class<?> base) throws NoSuchMethodException {
+        // Named SystemUI Lottie also has setAnimationFromUrl(String, String).
+        // On the obfuscated plugin builds only one instance method has this descriptor.
+        boolean obfuscated = base.getName().equals("com.airbnb.lottie.a");
+        return Reflect.uniqueMethod(base, method -> !java.lang.reflect.Modifier.isStatic(method.getModifiers())
+                && (obfuscated || method.getName().equals("setAnimationFromJson"))
+                && method.getReturnType() == void.class
+                && java.util.Arrays.equals(method.getParameterTypes(), new Class<?>[]{String.class, String.class}));
+    }
     void install(){
         try{
             hooks.add(module.hook(json).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                if (!(chain.getThisObject() instanceof ImageView view)) return chain.proceed();
+                if (!(chain.getThisObject() instanceof ImageView view) || !lottieViewType.isInstance(view)) return chain.proceed();
                 boolean previous = models.containsKey(view);
                 String value = (String) chain.getArg(0);
                 boolean wave = value != null && value.length() <= 262144 && assetStyle(view, value) != null;
@@ -122,7 +124,7 @@ final class NativeMediaWave implements AutoCloseable {
             }));
             hooks.add(module.hook(image).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();
-                if (chain.getThisObject() instanceof ImageView view) {
+                if (chain.getThisObject() instanceof ImageView view && lottieViewType.isInstance(view)) {
                     Drawable current = view.getDrawable();
                     // The native binder temporarily clears the image while loading the next wave.
                     if (current != null && current != Reflect.get(lottie, view)) {
@@ -136,7 +138,7 @@ final class NativeMediaWave implements AutoCloseable {
             }));
             if(completed!=null)hooks.add(module.hook(completed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();
-                if(chain.getThisObject() instanceof ImageView view)loaded(view);
+                if(chain.getThisObject() instanceof ImageView view && lottieViewType.isInstance(view))loaded(view);
                 return result;
             }));
             installWidthRebind();
@@ -152,10 +154,11 @@ final class NativeMediaWave implements AutoCloseable {
             boolean flat = CapsulePluginContract.flattened(capsule);
             String r8 = CapsulePluginContract.FLATTENED;
             Class<?> binder = Reflect.type(loader, flat ? r8 + "m11" : template + "module.p");
-            Class<?> model = Reflect.type(loader, flat ? r8 + "f11" : template + "model.L");
+            boolean original = ColorOs16Plugin.originalCapsule(capsule);
+            Class<?> model = Reflect.type(loader, original ? "y6.c0" : flat ? r8 + "f11" : template + "model.L");
             Field target = Reflect.uniqueField(binder, field -> field.getType() == lottieViewType
                     && !java.lang.reflect.Modifier.isStatic(field.getModifiers()));
-            Method rebind = Reflect.method(binder, "p", void.class, model);
+            Method rebind = Reflect.method(binder, original ? "m" : "p", void.class, model);
             NativeMediaWaveIdentity identity = installIdentity(loader, model);
             // This binder rewrites the image's stock width before the template measures
             // the capsule again. Reapply the owned width in the same binding pass.

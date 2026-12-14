@@ -99,7 +99,7 @@ public class IconVisibilityKeyguardTest {
             row.layout(350,0,500,40);speed.layout(0,0,28,20);wifi.layout(30,0,50,20);
             prefs.putAll(Map.of("order_enabled",true,"order_layout","v1|network_speed|wifi","shade_animation",1));
             speed.setBackgroundColor(android.graphics.Color.RED);
-            adapter.lockOrder.register(root,start,carrier,null,null);
+            adapter.lockOrder.register(root,start,carrier,null,null,null);
             adapter.fraction(1);
             var image=android.graphics.Bitmap.createBitmap(600,40,android.graphics.Bitmap.Config.ARGB_8888);
             var canvas=new android.graphics.Canvas(image);
@@ -126,6 +126,67 @@ public class IconVisibilityKeyguardTest {
             root.getViewTreeObserver().dispatchOnPreDraw();
             assertEquals(IconDrawPlan.Transform.NONE,draw(wifi));
             assertEquals(IconDrawPlan.Transform.NONE,draw(speed));
+            image.recycle();
+        }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void controlCenterMirrorKeepsLeftIconWhileLockContentIsTransparentInBothDirections() throws Exception {
+        try (var screen = Robolectric.buildActivity(android.app.Activity.class).setup().visible()) {
+            var root = new FrameLayout(screen.get());
+            var content = new FrameLayout(screen.get());
+            var start = new FrameLayout(screen.get());
+            var carrier = new View(screen.get());
+            var area = new FrameLayout(screen.get());
+            var fake = new FrameLayout(screen.get());
+            screen.get().setContentView(root);
+            root.addView(content);
+            content.addView(start);
+            start.addView(carrier);
+            content.addView(area);
+            area.addView(row);
+            setup(new NativeIconPolicy(List.of(), true));
+            root.layout(0,0,600,40);
+            content.layout(0,0,600,40);
+            start.layout(10,0,250,40);
+            carrier.layout(4,0,74,30);
+            area.layout(350,0,500,40);
+            row.layout(0,0,150,40);
+            speed.layout(0,0,28,20);
+            wifi.layout(30,0,50,20);
+            prefs.putAll(Map.of("order_enabled",true,"order_layout","v1|wifi|network_speed"));
+            wifi.setBackgroundColor(android.graphics.Color.RED);
+            adapter.lockOrder.register(root,start,carrier,null,null,area);
+            adapter.lockOrder.mirror(fake,carrier);
+            var image=android.graphics.Bitmap.createBitmap(600,40,android.graphics.Bitmap.Config.ARGB_8888);
+            var canvas=new android.graphics.Canvas(image);
+            int x=Math.round(84+4*context.getResources().getDisplayMetrics().density)+5;
+            for(float progress : new float[]{0,.05f,.35f,1,.35f,.05f,0}) {
+                boolean handoff = progress > 0 && progress < 1;
+                content.setAlpha(progress == 0 ? 1 : 0);
+                adapter.keyguardFraction(progress);
+                root.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(0,draw(wifi).alpha(),0);
+                image.eraseColor(0);
+                adapter.drawOrderedLeft(root,canvas);
+                assertEquals(progress == 0 ? 255 : 0, android.graphics.Color.alpha(image.getPixel(x,10)));
+                if (!handoff) continue;
+                // The carrier copy starts at the original text origin, outside the faded container.
+                image.eraseColor(0);
+                adapter.drawOrderedLeft(fake,canvas);
+                assertEquals(255,android.graphics.Color.alpha(image.getPixel(x-14,10)));
+                row.setAlpha(.5f);
+                wifi.setTransitionAlpha(.5f);
+                image.eraseColor(0);
+                adapter.drawOrderedLeft(fake,canvas);
+                assertEquals(64,android.graphics.Color.alpha(image.getPixel(x-14,10)),1);
+                row.setAlpha(1);
+                wifi.setTransitionAlpha(1);
+            }
+            adapter.lockOrder.mirror(fake,null);
+            image.eraseColor(0);
+            adapter.drawOrderedLeft(fake,canvas);
+            assertEquals(0,android.graphics.Color.alpha(image.getPixel(x-14,10)));
             image.recycle();
         }
     }

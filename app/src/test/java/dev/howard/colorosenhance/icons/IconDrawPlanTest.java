@@ -14,6 +14,21 @@ public class IconDrawPlanTest {
     }
     private final List<IconDrawPlan.Cell> cells=List.of(new IconDrawPlan.Cell(0,20,false),
             new IconDrawPlan.Cell(20,30,true),new IconDrawPlan.Cell(50,20,false));
+    @Test public void orderedAndCrossingRowsUseTheSameStrictCoordinateRule() {
+        var first = new IconDrawPlan.Cell(0, 12, true, true);
+        var middle = new IconDrawPlan.Cell(1, 10, true);
+        var last = new IconDrawPlan.Cell(2, 20, false);
+        for (boolean right : new boolean[]{false, true}) {
+            var forward = IconDrawPlan.at(List.of(first, middle, last), right, .4f);
+            var backward = IconDrawPlan.at(List.of(last, middle, first), right, .4f);
+            assertEquals(List.of(forward.get(2), forward.get(1), forward.get(0)), backward);
+            var crossing = IconDrawPlan.at(List.of(middle, last, first), right, .4f);
+            assertEquals(List.of(forward.get(1), forward.get(2), forward.get(0)), crossing);
+            var equal = IconDrawPlan.at(List.of(first, first), right, .4f);
+            assertEquals(0, equal.get(0).dx(), 0);
+            assertEquals(0, equal.get(1).dx(), 0);
+        }
+    }
     @Test public void hiddenIconAndItsLeftNeighborFollowTheSameGestureProgress() {
         var collapsed=IconDrawPlan.at(cells,true,0);assertEquals(30,collapsed.get(0).dx(),0);assertEquals(0,collapsed.get(1).alpha(),0);
         var partial=IconDrawPlan.at(cells,true,.4f);assertEquals(18,partial.get(0).dx(),.001);assertEquals(.4f,partial.get(1).alpha(),0);

@@ -206,10 +206,11 @@ final class CameraCardExpansion {
                         safe(() -> nativeCard.align(card, true));
                     return result;
                 }));
-                // This legacy CardView inherits FrameLayout dispatchDraw. Its camera surfaces
-                // are already reconciled by the container pre-draw callback.
+                // Both legacy card views can inherit dispatchDraw. Their surfaces are
+                // already reconciled by the container pre-draw callback.
                 NativeCardGlass cardGlass = glass;
-                if (!nativeCard.alternateLegacy) hooks.add(module.hook(nativeCard.foreground).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (nativeCard.foreground.getDeclaringClass() == nativeCard.cardType)
+                    hooks.add(module.hook(nativeCard.foreground).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     View owner = (View) chain.getThisObject();
                     if (failed || !nativeCard.cardType.isInstance(owner)) return chain.proceed();
                     boolean fromCamera = enabled();
@@ -292,18 +293,35 @@ final class CameraCardExpansion {
                 Method updater = Reflect.method(instant.type, cards.flattened ? "v" : "u", void.class);
                 if (!module.deoptimize(updater)) throw new IllegalStateException("Instant input-region updater could not be deoptimized");
             }
+            java.util.function.Consumer<ViewGroup> frame = container -> {
+                if (failed || !container.isShown()) {
+                    StatusBarCapsuleBounds.instant(container, null);
+                    return;
+                }
+                safe(() -> {
+                    instant.update(container, enabled());
+                    StatusBarCapsuleBounds.instant(container, instant.collapsedView(container));
+                });
+            };
+            if (instant.attach != null)
+                pending.add(module.hook(instant.attach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    Object result = chain.proceed();
+                    instant.observeFrames((ViewGroup) chain.getThisObject(), frame);
+                    return result;
+                }));
             for (Method method : new Method[]{instant.state, instant.position})
                 pending.add(module.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     Object result = chain.proceed();
                     if (!failed && Looper.myLooper() == Looper.getMainLooper())
                         safe(() -> { ViewGroup container = (ViewGroup) chain.getThisObject();
                             instant.applySpacing(container);
+                            instant.observeFrames(container, frame);
                             if (method.equals(instant.state)) instant.afterStateChange(container, enabled());
                             else { instant.nativeChanged(container); instant.update(container, enabled()); }
                             trace(cards, "instantState", chain.getThisObject()); });
                     return result;
                 }));
-            pending.add(module.hook(instant.draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            if (instant.draw != null) pending.add(module.hook(instant.draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 ViewGroup container = (ViewGroup) chain.getThisObject();
                 boolean onMain = Looper.myLooper() == Looper.getMainLooper();
                 if (!failed && onMain) safe(() -> {

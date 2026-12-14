@@ -50,6 +50,20 @@ public class NotificationRenderStyleTest {
         assertNull(NativeNotificationCapsule.boundedAnimation("[{\"startValue\":110,\"endValue\":130}]", 140));
     }
 
+    @Test public void lateWidthChangeStartsFromTheCurrentCapsuleInsteadOfTheOldTemplate() throws Exception {
+        String steps = "[{\"startValue\":630,\"endValue\":534,\"duration\":300}]";
+        var arrived = NativeNotificationCapsule.boundedAnimation(steps, 420, 630, 534);
+        assertTrue(arrived.stationary());
+        var inFlight = NativeNotificationCapsule.boundedAnimation(steps, 420, 630, 450);
+        assertFalse(inFlight.stationary());
+        var segment = new org.json.JSONArray(inFlight.segments()).getJSONObject(0);
+        assertEquals(450, segment.getInt("startValue"));
+        assertEquals(534, segment.getInt("endValue"));
+        assertEquals(300, segment.getInt("duration"));
+        assertNull(NativeNotificationCapsule.boundedAnimation(steps, 420, 630, 0));
+        assertNull(NativeNotificationCapsule.boundedAnimation("[{\"startValue\":0,\"endValue\":534}]", 420, 630, 450));
+    }
+
     @Test public void sameCappedWidthStillCommitsEachNewCaptionWithoutAWidthTransition() {
         var caption = new TextView(RuntimeEnvironment.getApplication());
         caption.setText("↓ 1 KB/s");

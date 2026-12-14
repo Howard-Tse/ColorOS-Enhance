@@ -107,7 +107,10 @@ public final class HookEntry extends XposedModule {
             report(DiagnosticPoint.MEDIA_HOLD, DiagnosticPoint.State.UNSUPPORTED);
             error("Media sender unavailable; native media behavior retained", error);
         }
-        try { installCapsuleClickTop(param.getClassLoader()); report(DiagnosticPoint.CLICK_TOP, DiagnosticPoint.State.INSTALLED); }
+        try {
+            boolean installed = installCapsuleClickTop(param.getClassLoader());
+            report(DiagnosticPoint.CLICK_TOP, installed ? DiagnosticPoint.State.INSTALLED : DiagnosticPoint.State.NATIVE);
+        }
         catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             report(DiagnosticPoint.CLICK_TOP, DiagnosticPoint.State.UNSUPPORTED);
             error("Capsule click-top fix unavailable; native click behavior retained", error);
@@ -125,11 +128,21 @@ public final class HookEntry extends XposedModule {
         catch(ReflectiveOperationException|RuntimeException|LinkageError error){extras=null;report(DiagnosticPoint.CLOUD_EXTRAS, DiagnosticPoint.State.UNSUPPORTED);error("Optional capsule controls unavailable; native behavior retained",error);}
     }
 
-    private void installCapsuleClickTop(ClassLoader loader) throws ReflectiveOperationException {
+    private boolean installCapsuleClickTop(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> bar = Reflect.type(loader, "com.android.systemui.statusbar.phone.PhoneStatusBarView");
-        Class<?> helper = Reflect.type(loader, "com.oplus.systemui.statusbar.util.StatusbarClickHelper");
         Class<?> extension = Reflect.type(loader, "com.oplus.systemui.statusbar.phone.PhoneStatusBarViewExImpl");
-        Method dispatch = Reflect.method(bar, "dispatchTouchEvent", boolean.class, android.view.MotionEvent.class);
+        Class<?> helper;
+        try { helper = Reflect.type(loader, "com.oplus.systemui.statusbar.util.StatusbarClickHelper"); }
+        catch (ClassNotFoundException absent) {
+            if (!CapsuleClickTopGuard.hasClickCallbacks(bar, extension)) {
+                info("No dedicated status-bar click-top path found; leaving touch handling to SystemUI");
+                return false;
+            }
+            throw absent;
+        }
+        Method dispatch = bar.getDeclaredMethod("dispatchTouchEvent", android.view.MotionEvent.class);
+        if (dispatch.getReturnType() != boolean.class) throw new NoSuchMethodException("Status bar touch dispatch");
+        dispatch.setAccessible(true);
         Method click = Reflect.method(helper, "scrollToTop", void.class, android.view.MotionEvent.class);
         Method caller = Reflect.method(extension, "handleClick", void.class, android.view.MotionEvent.class);
         if (!deoptimize(caller)) throw new IllegalStateException("Click-top caller could not be deoptimized");
@@ -144,6 +157,7 @@ public final class HookEntry extends XposedModule {
                             config.preventCapsuleClickTop(), chain::proceed));
         } catch (RuntimeException | LinkageError error) { clickHook.unhook(); throw error; }
         info("Native capsule click-top exclusion installed");
+        return true;
     }
 
     private void installMediaSender(ClassLoader loader) throws ReflectiveOperationException {
@@ -235,6 +249,10 @@ public final class HookEntry extends XposedModule {
 
     Consumer<Canvas> fullWidthCapsuleContent(ViewGroup capsule) {
         return extras == null ? null : extras.marquee.fullWidthContent(capsule);
+    }
+
+    NativeCapsuleMarquee capsuleMarquee() {
+        return extras == null ? null : extras.marquee;
     }
 
     int capsuleDrawableLimit(View capsule, int limit) {

@@ -6,6 +6,10 @@ import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
+import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -32,7 +36,11 @@ import static org.robolectric.Shadows.shadowOf;
 public class CapsuleMarqueeIconTest {
     private static final int WIDTH = 260, HEIGHT = 44, ICON = 24;
     private final Context context = templateContext();
-    private final FrameLayout capsule = new FrameLayout(context), payload = new FrameLayout(context);
+    private final java.util.ArrayList<Runnable> layouts = new java.util.ArrayList<>();
+    private final FrameLayout capsule = new FrameLayout(context) {
+        @Override public boolean post(Runnable callback) { layouts.add(callback); return true; }
+    };
+    private final FrameLayout payload = new FrameLayout(context);
     private final FrameLayout left = new FrameLayout(context), right = new FrameLayout(context);
     private final ImageView image = new ImageView(context);
     private final TextView label = new TextView(context);
@@ -85,6 +93,213 @@ public class CapsuleMarqueeIconTest {
         Bitmap result = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
         strip.accept(new Canvas(result));
         return result;
+    }
+
+    @Test public void selectingAHiddenCandidateWaitsForItsNewCaptionAndLayout() {
+        payload.setAlpha(0f);
+        assertFalse(NotificationCapsuleUpdate.bound(capsule, "new message"));
+        label.setText("new message");
+        capsule.requestLayout();
+        assertFalse(NotificationCapsuleUpdate.bound(capsule, "new message"));
+        layout();
+        assertTrue(NotificationCapsuleUpdate.bound(capsule, "new message"));
+        assertFalse(NotificationCapsuleUpdate.bound(capsule, "90 B/s"));
+    }
+
+    @Test public void nativeMotionFadesAndScalesTheWholeStripOnlyOnce() {
+        for (var mode : List.of(CapsuleMarqueeOptions.Mode.FIXED_ICON, CapsuleMarqueeOptions.Mode.SCROLL_ICON)) {
+            mode(mode);
+            Bitmap original = draw("slide");
+            payload.setAlpha(.5f);
+            payload.setScaleX(.5f);
+            payload.setScaleY(.5f);
+            payload.setTranslationX(-40);
+            Bitmap frame = draw("slide");
+            assertEquals(0, frame.getPixel(15, HEIGHT / 2));
+            assertEquals(128, Color.alpha(frame.getPixel(33, HEIGHT / 2)), 1);
+            int ink = 0;
+            for (int x = 45; x < WIDTH; x++) for (int y = 0; y < HEIGHT; y++)
+                ink = Math.max(ink, Color.alpha(frame.getPixel(x, y)));
+            assertTrue(ink > 0 && ink <= 128);
+            Bitmap projected = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+            marquee.layoutStrip(capsule, payload, true, "slide", false).accept(new Canvas(projected));
+            assertTrue(original.sameAs(projected));
+            payload.setAlpha(1);
+            payload.setScaleX(1);
+            payload.setScaleY(1);
+            payload.setTranslationX(0);
+            assertTrue(original.sameAs(draw("slide")));
+            marquee.hidden(capsule);
+        }
+    }
+
+    @Test public void changingShellWidthDoesNotCompressTheAnimatedContentTwice() {
+        RectF shell = new RectF(0, 0, WIDTH / 2f, HEIGHT);
+        CapsuleMarqueeTransition.layout(capsule, payload, shell);
+        assertEquals(WIDTH / 2f, shell.width(), 0);
+        payload.setScaleX(.5f);
+        CapsuleMarqueeTransition.layout(capsule, payload, shell);
+        assertEquals(WIDTH, shell.width(), 0);
+    }
+
+    @Test public void onlyTheAnimatedPayloadUsesTheEffectNodeAndItIsReleasedAtRest() {
+        class Output extends Canvas {
+            RenderNode layer;
+            boolean hardware;
+            Output() {
+                super(Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888));
+                hardware = true;
+            }
+            @Override public boolean isHardwareAccelerated() { return hardware; }
+            @Override public void drawRenderNode(RenderNode node) { layer = node; }
+        }
+        var output = new Output();
+        var motion = new CapsuleMarqueeTransition();
+        var bounds = new RectF(0, 0, WIDTH, HEIGHT);
+        var blur = RenderEffect.createBlurEffect(8f, 8f, Shader.TileMode.CLAMP);
+        motion.effect(payload, blur);
+        motion.draw(output, right, bounds, canvas -> assertSame(output, canvas));
+        assertNull(output.layer);
+        payload.setAlpha(.6f);
+        motion.draw(output, payload, bounds, canvas -> {
+            assertNotSame(output, canvas);
+            canvas.drawColor(Color.RED);
+        });
+        RenderNode first = output.layer;
+        assertNotNull(first);
+        assertTrue(first.hasDisplayList());
+        assertEquals(.6f, first.getAlpha(), .001f);
+        motion.effect(payload, RenderEffect.createBlurEffect(2f, 2f, Shader.TileMode.CLAMP));
+        motion.draw(output, payload, bounds, canvas -> canvas.drawColor(Color.BLUE));
+        assertSame(first, output.layer);
+        motion.effect(payload, null);
+        assertFalse(first.hasDisplayList());
+        payload.setAlpha(1);
+        output.layer = null;
+        motion.draw(output, payload, bounds, canvas -> assertSame(output, canvas));
+        assertNull(output.layer);
+    }
+
+    @Test public void fullCaptionCanGrowBeyondTheNativeMeasureAndThenStayStill() {
+        label.setText("Notification content with room to grow");
+        layout();
+        for (var mode : List.of(CapsuleMarqueeOptions.Mode.FIXED_ICON, CapsuleMarqueeOptions.Mode.SCROLL_ICON)) {
+            ReflectionHelpers.setField(marquee, "options", new CapsuleMarqueeOptions(true, 35, 800, 2,
+                    false, false, mode, true, false, 0));
+            int width = marquee.measureStrip(capsule, 120, HEIGHT, "same");
+            assertTrue(width > 120);
+            assertEquals(width, marquee.measureStrip(capsule, 500, HEIGHT, "same"));
+            capsule.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+            capsule.layout(0, 0, width, HEIGHT);
+            capsule.getBackground().setBounds(0, 0, width, HEIGHT);
+            draw("same");
+            java.util.Map<?, ?> lines = ReflectionHelpers.getField(marquee, "fullWidthLines");
+            assertEquals(-1L, (long) ReflectionHelpers.getField(lines.get(capsule), "scheduled"));
+            marquee.hidden(capsule);
+        }
+    }
+
+    @Test public void slideUsesFinalCaptionWidthEvenWhileTheIncomingTemplateIsTransparent() {
+        int width = marquee.measureStrip(capsule, WIDTH, HEIGHT, null);
+        assertTrue(width > 0 && width < WIDTH);
+        capsule.setVisibility(View.INVISIBLE);
+        payload.setAlpha(0);
+        payload.setScaleX(.5f);
+        marquee.hidden(capsule);
+        layout();
+        assertNull(CapsuleMarqueeContent.visiblePayload(capsule));
+        assertTrue(CapsuleMarqueeContent.captionSwitching(label, capsule));
+        assertEquals(width, marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+        label.setText("Updated while off screen");
+        layout();
+        int target = marquee.measureStrip(capsule, WIDTH, HEIGHT, null);
+        assertTrue(target > width);
+        capsule.setVisibility(View.VISIBLE);
+        payload.setAlpha(1);
+        payload.setScaleX(1);
+        assertEquals(target, marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+        payload.setVisibility(View.GONE);
+        assertEquals(0, marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+    }
+
+    @Test public void originalCaptionAreaGrowsOnBothSidesOfTheFixedSpacer() {
+        mode(CapsuleMarqueeOptions.Mode.TEXT_AREA);
+        label.setText("A caption that will overflow");
+        layout();
+        var line = NativeCapsuleMarquee.completeSingleLine(label.getText(), label.getPaint(), false,
+                label.getIncludeFontPadding());
+        int needed = (int) Math.ceil(NativeCapsuleMarquee.visibleLineWidth(line));
+        assertTrue(needed > 64);
+        assertEquals(WIDTH + 2 * (needed - 64), marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+    }
+
+    @Test public void ordinaryNotificationKeepsItsSlotDuringAFadeAndMeasuresTheNewText() {
+        for (var mode : List.of(CapsuleMarqueeOptions.Mode.FIXED_ICON, CapsuleMarqueeOptions.Mode.SCROLL_ICON)) {
+            mode(mode);
+            label.setText("Notification body which scrolls across the camera");
+            layout();
+            int longWidth = marquee.measureStrip(capsule, WIDTH, HEIGHT, null);
+            draw(null);
+            label.setText("Updated text");
+            layout();
+            int target = marquee.measureStrip(capsule, WIDTH, HEIGHT, null);
+            assertTrue(target > 0 && target < longWidth);
+            for (float alpha : new float[]{.6f, 0f, .25f, 1f}) {
+                image.setAlpha(alpha);
+                assertEquals(target, marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+                assertEquals(target, marquee.measureStrip(capsule, WIDTH + 50, HEIGHT, null, true));
+                int pixel = draw(null).getPixel(17, HEIGHT / 2);
+                assertEquals(Math.round(255 * alpha), Color.alpha(pixel), 1);
+            }
+            image.setImageDrawable(null);
+            layout();
+            assertEquals(target, marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+            assertEquals(Color.TRANSPARENT, draw(null).getPixel(17, HEIGHT / 2));
+            image.setImageDrawable(new ColorDrawable(Color.RED));
+            layout();
+            assertEquals(target, marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
+            assertEquals(Color.RED, draw(null).getPixel(17, HEIGHT / 2));
+            marquee.hidden(capsule);
+        }
+    }
+
+    @Test public void refreshingTheFixedIconDoesNotMoveOrFlashTheScrollingMessage() {
+        label.setText("A notification that is still scrolling while its icon is being replaced");
+        layout();
+        Bitmap first = draw(null);
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(1100));
+        Bitmap moving = draw(null);
+        assertFalse(first.sameAs(moving));
+        int start = ICON + 10;
+        Bitmap text = Bitmap.createBitmap(moving, start, 0, WIDTH - start, HEIGHT);
+        for (float alpha : new float[]{.4f, 0f, 1f}) {
+            image.setAlpha(alpha);
+            assertTrue(text.sameAs(Bitmap.createBitmap(draw(null), start, 0, WIDTH - start, HEIGHT)));
+        }
+        image.setImageDrawable(null);
+        layout();
+        assertTrue(text.sameAs(Bitmap.createBitmap(draw(null), start, 0, WIDTH - start, HEIGHT)));
+    }
+
+    @Test public void aProbeDoesNotCommitAnIconChangeAndOnlyOneLayoutIsRequested() {
+        int before = marquee.measureStrip(capsule, WIDTH, HEIGHT, null);
+        var params = image.getLayoutParams();
+        params.width = params.height = ICON + 8;
+        image.setLayoutParams(params);
+        layout();
+        assertTrue(marquee.measureStrip(capsule, WIDTH, HEIGHT, null, true) > before);
+        assertFalse(capsule.isLayoutRequested());
+        draw(null);
+        draw(null);
+        assertEquals(1, layouts.size());
+        layouts.remove(0).run();
+        assertTrue(capsule.isLayoutRequested());
+        layout();
+        assertTrue(marquee.measureStrip(capsule, WIDTH, HEIGHT, null) > before);
+        draw(null);
+        assertTrue(layouts.isEmpty());
+        assertFalse(capsule.isLayoutRequested());
     }
 
     @Test public void speedUpdateKeepsTheIconAndTextPositionUntilTheReplacementIsReady() {
@@ -143,7 +358,8 @@ public class CapsuleMarqueeIconTest {
             draw("speed");
             image.setImageDrawable(null);
             if ("speed".equals(key)) marquee.hidden(capsule);
-            assertNull(marquee.layoutStrip(capsule, payload, true, key));
+            if (key == null) assertEquals(Color.TRANSPARENT, draw(null).getPixel(17, HEIGHT / 2));
+            else assertNull(marquee.layoutStrip(capsule, payload, true, key));
             assertNull(marquee.layoutStrip(capsule, payload, true, "speed"));
         }
     }

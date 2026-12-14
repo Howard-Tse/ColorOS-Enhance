@@ -36,7 +36,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private final Constructor<?> model;
     private final Field source;
     private final Method changed, prepare, destroy, wrappers, ready, view, closeCard;
-    private final List<XposedInterface.HookHandle> hooks = new ArrayList<>();
+    private final ArrayList<XposedInterface.HookHandle> hooks = new ArrayList<>();
     private final Map<Notification, Icon> capsuleIcons = Collections.synchronizedMap(new WeakHashMap<>());
     private final NotificationCapsuleIcon icons = new NotificationCapsuleIcon();
     private volatile Map<String, Projection> projections = Map.of();
@@ -157,6 +157,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             hooks.forEach(XposedInterface.HookHandle::unhook);
             throw failure;
         }
+        ColorOs16NotificationCapacity.install(feature, loader, capsule, card, hooks);
         try {
             var converter = Reflect.method(Reflect.type(loader, "z5.a"), "a", Object.class, Object.class);
             var template = Reflect.type(loader, "a6.j");
@@ -239,11 +240,13 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         boolean lockCards = !feature.unlocked() && rules.retainOnLock() && rules.lockCards();
         boolean showShade = feature.unlocked() ? rules.shadeCards() : lockCards;
         boolean listChanged = lockCards != lockedPlacement, shadeChanged = listChanged;
+        boolean lockRebound = false;
         for (var group : NotificationCloudGrouping.groups(notifications, rules.groupApps())) {
             String key = group.getFirst().key();
             Projection previous = projections.get(key);
             var version = NotificationCloudGrouping.renderVersion(group);
-            boolean popup = autoExpand.contains(group.getLast().key());
+            var newest = NotificationCloudGrouping.latest(group);
+            boolean popup = autoExpand.contains(newest.key());
             if (previous != null && lockedPlacement == lockCards && showShade == (previous.shade() != null)
                     && cardTouch != null && cardTouch.holds(key) && !popup) {
                 next.put(key, previous);
@@ -261,7 +264,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
                 listChanged |= capsule == null || popup;
                 shadeChanged |= showShade != (shade != null);
                 boolean clearable = group.stream().allMatch(item -> item.value().isClearable());
-                var latest = group.getLast().value();
+                var latest = newest.value();
                 capsule = updateModel(capsule, render, statusEntry, popup, clearable, rules, lockCards, latest);
                 if (showShade) shade = updateModel(shade, render, shadeEntry, false, clearable, rules, lockCards, latest);
                 else if (shade != null) { retired.add(shade); shade = null; }
@@ -270,8 +273,9 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
                 if (showShade && (previous == null || previous.shade() == null))
                     for (var original : group) feature.store.failed(original.key());
                 next.put(key, new Projection(capsule, shade, version, group));
+                lockRebound |= lockCards;
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                for (var original : group) feature.store.failed(original.key());
+                for (var original : group) feature.conversionFailed(original.key(), original.revision());
                 feature.failure("Legacy notification template unavailable; original retained", failure);
             }
         }
@@ -285,6 +289,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         projections = next;
         previousRules = rules;
         lockedPlacement = lockCards;
+        feature.lockCardsPublished(lockCards ? next.keySet() : Set.of(), lockRebound);
         if (listChanged) Reflect.call(changed, statusListener, next.values().stream().map(Projection::capsule).toList());
         if (shadeChanged || listChanged && showShade)
             Reflect.call(changed, shadeListener, next.values().stream().map(Projection::shade).filter(v -> v != null).toList());

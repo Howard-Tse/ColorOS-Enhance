@@ -20,26 +20,28 @@ final class NativeCapsuleForeground {
         String prefix = "com.oplus.systemui.plugins.";
         Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
         boolean alternate = ColorOs16Plugin.capsule(container);
+        boolean original = ColorOs16Plugin.originalCapsule(container);
         boolean flattened = CapsulePluginContract.flattened(container);
-        Class<?> entryType = Reflect.type(loader, alternate ? "x3.a" : prefix + "livealert.lib.EntryType");
+        Class<?> entryType = original ? ColorOs16Plugin.originalEntry(loader)
+                : Reflect.type(loader, alternate ? "x3.a" : prefix + "livealert.lib.EntryType");
         var binding = alternate ? null : NotificationPluginRepository.resolve(loader, entryType);
         Class<?> model = alternate ? Reflect.type(loader, "a5.i") : binding.wrapped();
         String filters = prefix + "seedling.data.interceptor.";
         Class<?> multiplex = flattened ? Reflect.type(loader, CapsulePluginContract.FLATTENED + "y7") : null;
         FrontFilter front = flattened ? new FrontFilter(multiplex, Reflect.field(multiplex, "a", byte.class))
-                : alternate ? new FrontFilter(Reflect.type(loader, "b5.a"), null)
+                : original || alternate ? new FrontFilter(Reflect.type(loader, original ? "p5.a" : "b5.a"), null)
                 : FrontFilter.resolve(Reflect.type(loader, filters + "a"), Reflect.type(loader, filters + "b"),
                         Reflect.type(loader, filters + "c"));
         Method filter = Reflect.uniqueMethod(front.owner(), method -> method.getName().equals("a")
                 && method.getReturnType() == boolean.class && method.getParameterCount() == 2
                 && method.getParameterTypes()[0] == model);
         // R8 renames the enum field; its serialized enum name stays stable.
-        statusBar = java.util.Arrays.stream(entryType.getEnumConstants())
-                .filter(value -> value instanceof Enum<?> item && item.name().equals("ENTRY_STATUS_BAR"))
-                .findFirst().orElseThrow(() -> new NoSuchFieldException("Status-bar entry"));
+        statusBar = ColorOs16Plugin.state(entryType, "ENTRY_STATUS_BAR");
         Method entry = flattened ? Reflect.signature(model, entryType) : Reflect.method(model, "k", entryType);
         Field suppressed = Reflect.field(model, "e", boolean.class);
-        Method proceed = Reflect.method(filter.getParameterTypes()[1], flattened ? "f" : alternate ? "c" : "g", boolean.class, model);
+        if (original && filter.getParameterTypes()[1] != Reflect.type(loader, "p5.d"))
+            throw new NoSuchMethodException("Native app-front chain");
+        Method proceed = Reflect.method(filter.getParameterTypes()[1], flattened ? "f" : alternate || original ? "c" : "g", boolean.class, model);
         Class<?> repositoryType = alternate ? Reflect.type(loader, "a5.h") : binding.singleton().getType();
         repository = alternate ? Reflect.uniqueField(repositoryType,
                 field -> !Reflect.instance(field) && field.getType() == repositoryType) : binding.singleton();

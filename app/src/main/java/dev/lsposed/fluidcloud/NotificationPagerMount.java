@@ -37,6 +37,10 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(source);
         // An opening card is measured solely by the original view, even on a recycled row.
         params.height = useNativeBodySize ? 0 : original.getHeight();
+        // Only the original contributes the camera inset to FrameLayout. The pager
+        // follows its actual position via Expanded.matchBody(), even after a reorder.
+        // A copied first-row margin would otherwise survive the height commit in slot 2.
+        if (useNativeBodySize) params.topMargin = params.bottomMargin = 0;
         pages.setVisibility(View.INVISIBLE);
         pages.setTranslationX(original.getTranslationX());
         row.addView(pages, row.indexOfChild(original) + 1, params);
@@ -146,6 +150,7 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
         private static final WeakHashMap<View, WeakReference<Expanded>> rows = new WeakHashMap<>();
         private final View row, original;
         private ViewGroup shell;
+        private int pageHeight;
         private float bodyOffset, appliedBodyY;
         private final WeakHashMap<View, Float> backgrounds = new WeakHashMap<>();
         private final WeakHashMap<GradientDrawable, Integer> strokes = new WeakHashMap<>();
@@ -167,6 +172,19 @@ final class NotificationPagerMount implements View.OnAttachStateChangeListener {
         }
         boolean owns(View view) { return shell == view; }
         boolean showing() { return shell != null && shell.getVisibility() == View.VISIBLE; }
+        void pageResize(int height, boolean scrolling) {
+            if (height > 0 && original.getLayoutParams().height != height)
+                pageHeight = scrolling ? height : 0;
+        }
+        boolean followsPage() {
+            return pageHeight > 0 && showing() && original.getParent() == row && shell.getParent() == row
+                    && original.getMeasuredHeight() == pageHeight && shell.getLayoutParams().height == pageHeight;
+        }
+        boolean consumePageResize() {
+            boolean direct = followsPage();
+            pageHeight = 0;
+            return direct;
+        }
         void matchBody() {
             if (shell == null) return;
             shell.setTranslationX(original.getTranslationX() + original.getLeft() - shell.getLeft());

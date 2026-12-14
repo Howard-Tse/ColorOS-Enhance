@@ -61,7 +61,7 @@ public final class StatusIconsModule extends XposedModule {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             warn("图标取色区域", unavailable);
         }
-        try { styles = new StatusStyleHooks(this, main, loader, inAreas, this::warn, (view, resized) -> {
+        try { styles = new StatusStyleHooks(this, main, loader, inAreas, this::warn, visibility::trackDrawing, (view, resized) -> {
             if (resized && shadeOrdering != null) shadeOrdering.nativeChanged(view);
             if (resized && view.getParent() instanceof View parent) parent.invalidate();
             orderedTintChanged(view);
@@ -122,8 +122,14 @@ public final class StatusIconsModule extends XposedModule {
                 DiagnosticReporter.report(point, DiagnosticPoint.State.INSTALLED);
             }
             catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-                DiagnosticReporter.report(point, DiagnosticPoint.State.UNSUPPORTED);
-                warn(lock ? "锁屏运营商名称" : "下拉面板运营商名称", unavailable);
+                if (lock) {
+                    DiagnosticReporter.report(point, DiagnosticPoint.State.UNSUPPORTED);
+                    warn("锁屏运营商名称", unavailable);
+                } else {
+                    // Panel replacement has its own setting and probe. A missing callback
+                    // must not pin the general layout probe to PARTIAL.
+                    DiagnosticReporter.unavailable(point, unavailable);
+                }
             }
         }
         synchronized (warned) { DiagnosticReporter.report(DiagnosticPoint.ICONS, warned.isEmpty() ? DiagnosticPoint.State.INSTALLED : DiagnosticPoint.State.PARTIAL); }
@@ -527,8 +533,9 @@ public final class StatusIconsModule extends XposedModule {
                 updateFraction("controls",value,progress.controls(value));return result;
             }));
             installed.add(hook(dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                if(Looper.myLooper()!=main.getLooper())return chain.proceed();
+                if(!config.enabled() || Looper.myLooper()!=main.getLooper())return chain.proceed();
                 ViewGroup parent = (ViewGroup) chain.getThisObject();
+                if (!visibility.needsDrawing(parent)) return chain.proceed();
                 IconVisibility.Frame frame = visibility.begin(parent);
                 try {
                     Object result = chain.proceed();
@@ -537,10 +544,13 @@ public final class StatusIconsModule extends XposedModule {
                 } finally { visibility.end(frame); }
             }));
             installed.add(hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                ViewGroup parent=(ViewGroup)chain.getThisObject();View child=(View)chain.getArg(1);
+                if (!config.enabled() || Looper.myLooper()!=main.getLooper()) return chain.proceed();
+                ViewGroup parent=(ViewGroup)chain.getThisObject();
+                if (!visibility.needsDrawing(parent)) return chain.proceed();
+                View child=(View)chain.getArg(1);
                 if (styles != null && styles.skip(child)) return false;
-                if (!config.enabled() || (!visibility.tracks(parent)
-                        && (ordering == null || !ordering.tracksNotification(parent,child)))) return chain.proceed();
+                if (!visibility.tracks(parent)
+                        && (ordering == null || !ordering.tracksNotification(parent,child))) return chain.proceed();
                 var transform=visibility.transform(parent,child);
                 // Even at zero alpha, let Android record the child. OEM mirrors reuse that
                 // display list after the source status-bar window stops drawing.

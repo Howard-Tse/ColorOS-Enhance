@@ -43,9 +43,13 @@ public final class NotificationCloudPolicy {
             for (String key : n.extras.keySet()) if (key.startsWith("oplus.livealert") || key.startsWith("oplus.aod")) return NotificationCloudRules.Mode.NATIVE;
             if (n.extras.getString(Notification.EXTRA_TEMPLATE, "").contains("MediaStyle")) return NotificationCloudRules.Mode.NATIVE;
         }
+        return rules.mode(pkg, serial, n.getChannelId(), kind(sbn, importance, channelImportance));
+    }
+    public static NotificationCloudRules.Kind kind(StatusBarNotification sbn, int importance, int channelImportance) {
+        Notification n = sbn.getNotification();
         boolean progress = n.extras != null && (n.extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0
                 || n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE));
-        return rules.mode(pkg, serial, n.getChannelId(), kind(Notification.CATEGORY_CALL.equals(n.category), importance, channelImportance, sbn.isOngoing(), progress));
+        return kind(Notification.CATEGORY_CALL.equals(n.category), importance, channelImportance, sbn.isOngoing(), progress);
     }
     public static NotificationCloudRules.Kind kind(boolean call, int importance, int channelImportance, boolean ongoing, boolean progress) {
         if (importance <= NotificationManager.IMPORTANCE_LOW || channelImportance != NotificationManager.IMPORTANCE_UNSPECIFIED

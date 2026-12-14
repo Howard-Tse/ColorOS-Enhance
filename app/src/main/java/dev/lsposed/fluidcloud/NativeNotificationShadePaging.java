@@ -38,9 +38,15 @@ final class NativeNotificationShadePaging {
     private final Method count, selected, offset, replace, location, closeAdapter;
     private final Constructor<?> adapter, spacing;
     private final boolean flattened;
+    private final NotificationPagerPreview.Bounds previewBounds;
+    private final NotificationStackProjection stackProjection;
     private final NativePluginRecord nativeSpacing;
     private final Field spacingGap;
     private final Map<ViewGroup, Host> hosts = new IdentityHashMap<>();
+    // SystemUI can keep a measured custom row across sleep, even when the
+    // unlocked pager was removed before the privacy-filtered pages arrived.
+    private final java.util.Set<ViewGroup> shadeRows =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private ExpandedRow expandedRow;
     private ExpandedActions expandedActions;
     private View expandedWindow;
@@ -108,6 +114,8 @@ final class NativeNotificationShadePaging {
         closeAdapter = bridge.getMethod("close");
         ClassLoader systemLoader = system.getClassLoader();
         Class<?> row = Reflect.type(systemLoader, "com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow");
+        previewBounds = NotificationPagerPreview.Bounds.resolve(systemLoader, row);
+        stackProjection = previewBounds == null ? null : NotificationStackProjection.resolve(system);
         Class<?> model = Reflect.type(systemLoader, "com.android.systemui.plugins.custom.CustomRowEntry");
         entry = Reflect.method(row, "getEntry", model);
         key = Reflect.method(model, "getKey", String.class);
@@ -134,10 +142,18 @@ final class NativeNotificationShadePaging {
                 }));
             }
             hooks.add(feature.module.hook(rowLayout).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object result = chain.proceed();
+                Object result = layoutCard(chain);
                 observe((ViewGroup) chain.getThisObject());
                 return result;
             }));
+            try {
+                var attached = row.getDeclaredMethod("onAttachedToWindow");
+                hooks.add(feature.module.hook(attached).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    Object result = chain.proceed();
+                    observe((ViewGroup) chain.getThisObject());
+                    return result;
+                }));
+            } catch (NoSuchMethodException older) { /* Observe the first layout instead. */ }
             hooks.add(feature.module.hook(intercept).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 ViewGroup view = (ViewGroup) chain.getThisObject();
                 Host host = hosts.get(view);
@@ -152,7 +168,7 @@ final class NativeNotificationShadePaging {
         try {
             expandedRow = ExpandedRow.resolve(loader, flattened);
             hooks.add(feature.module.hook(expandedRow.layout()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object result = chain.proceed();
+                Object result = layoutCard(chain);
                 observeExpanded((FrameLayout) chain.getThisObject(), false);
                 return result;
             }));
@@ -177,6 +193,22 @@ final class NativeNotificationShadePaging {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Expanded notification group native actions unavailable", unavailable);
         }
+    }
+
+    private Object layoutCard(XposedInterface.Chain chain) throws Throwable {
+        Host host = hosts.get(chain.getThisObject());
+        if (host == null || host.mount == null || !host.mount.bound()) return chain.proceed();
+        boolean direct = host.expanded ? host.expandedGeometry.followsPage() : host.lockCommit;
+        host.lockCommit = false;
+        if (!direct) return chain.proceed();
+        // The pager already provided the animation frames. CardView and
+        // OplusCustomRow opt into a second height animator via this tag.
+        Object tag = host.body.getTag();
+        if (tag != null && !NativeCardHeightReflow.STOCK_HEIGHT_ANIMATION.equals(tag)) return chain.proceed();
+        var marker = host.mount;
+        host.body.setTag(marker);
+        try { return chain.proceed(); }
+        finally { if (host.body.getTag() == marker) host.body.setTag(tag); }
     }
 
     private interface CardEvent {
@@ -302,6 +334,7 @@ final class NativeNotificationShadePaging {
         throw new NoSuchMethodException("Media page spacing transformer");
     }
     private void observe(ViewGroup row) {
+        if (row.isAttachedToWindow()) shadeRows.add(row);
         Host host = hosts.get(row);
         if (host == null && feature.shadePages.isEmpty()) return;
         Object model = Reflect.call(entry, row);
@@ -338,10 +371,14 @@ final class NativeNotificationShadePaging {
         for (Host host : List.copyOf(hosts.values())) {
             if (host.expanded) observeExpanded((FrameLayout) host.row, false); else observe(host.row);
         }
+        if (!feature.shadePages.isEmpty()) for (ViewGroup row : List.copyOf(shadeRows)) {
+            if (!hosts.containsKey(row) && row.isAttachedToWindow()) observe(row);
+        }
     }
     void close() {
         hooks.forEach(XposedInterface.HookHandle::unhook);
         for (Host host : List.copyOf(hosts.values())) host.close();
+        shadeRows.clear();
         releaseExpandedWindow();
         expandedRow = null;
         templates.close();
@@ -361,6 +398,8 @@ final class NativeNotificationShadePaging {
             if (r-l != or-ol || b-t != ob-ot) queueResize();
         };
         NotificationPagerMount mount;
+        NotificationPagerPreview preview;
+        boolean scrolling, lockCommit;
         NotificationShadePages.Page page, pendingPage;
         ViewGroup shell, pager;
         View dots;
@@ -416,6 +455,8 @@ final class NativeNotificationShadePaging {
                     if ((!expanded && body.getHeight() <= 0) || body.getVisibility() != View.VISIBLE) return;
                     mount = new NotificationPagerMount((FrameLayout) row, body, shell,
                             expanded ? new ArrayList<>() : (List<View>) Reflect.get(translatedViews, row), expanded);
+                    if (page.locked() && previewBounds != null)
+                        preview = new NotificationPagerPreview(previewBounds, row, shell, stackProjection);
                     if (expandedGeometry != null) {
                         expandedGeometry.mount(shell);
                         row.getViewTreeObserver().addOnPreDrawListener(mirror);
@@ -430,6 +471,8 @@ final class NativeNotificationShadePaging {
                 }
                 int next = page.number() - 1;
                 if (orderChanged || expanded && (int) Reflect.call(current, pager) != next) {
+                    finishPreview();
+                    scrolling = false;
                     body.removeCallbacks(commitTask);
                     position = next;
                     Reflect.call(jump, pager, next, false);
@@ -486,14 +529,32 @@ final class NativeNotificationShadePaging {
                 waitingForCard = true;
                 return;
             }
-            // The keyguard positions its clock and widgets relative to the measured row.
-            // Even a template measurement arriving mid-swipe must wait for the settled page.
-            if ((page.locked() || expanded) && !NotificationPagerMount.settled(position,
-                    (int) Reflect.call(current, pager), (int) Reflect.call(scrollState, pager))) return;
             int index = (int) position;
             float fraction = position - index;
-            mount.present(NotificationPagerMount.between(pageHeight(index),
-                    fraction == 0f ? 0 : pageHeight(index + 1), fraction), expanded);
+            int height = NotificationPagerMount.between(pageHeight(index),
+                    fraction == 0f ? 0 : pageHeight(index + 1), fraction);
+            if (page.locked()) {
+                if (!NotificationPagerMount.settled(position, (int) Reflect.call(current, pager),
+                        (int) Reflect.call(scrollState, pager))) {
+                    if (preview != null && active() && !feature.unlocked()) try {
+                        int target = position > page.number() - 1 ? (int) Math.ceil(position) : index;
+                        preview.move(height, pageHeight(target));
+                    } catch (RuntimeException | LinkageError unavailable) {
+                        finishPreview();
+                        preview = null;
+                    }
+                    return;
+                }
+                finishPreview(height);
+                if (scrolling && height > 0 && height != body.getHeight()) lockCommit = true;
+            }
+            if (expanded) expandedGeometry.pageResize(height, scrolling);
+            mount.present(height, expanded);
+        }
+        void finishPreview() { finishPreview(0); }
+        void finishPreview(int height) {
+            if (preview != null) try { preview.finish(height); }
+            catch (RuntimeException | LinkageError unavailable) { preview = null; }
         }
         void bind(FrameLayout holder, String member) {
             if (disposed || failed) return;
@@ -575,15 +636,15 @@ final class NativeNotificationShadePaging {
             return false;
         }
         void moved() {
-            if (disposed || failed || changing || keys.isEmpty() || bridge == null) return;
+            if (disposed || failed || changing || keys.isEmpty() || bridge == null
+                    || preview != null && preview.updating()) return;
             float at = (float) Reflect.call(location, bridge);
             if (at >= 0) {
                 at = Math.min(keys.size() - 1, at);
+                if (at != position || (int) Reflect.call(scrollState, pager) != 0) scrolling = true;
                 position = at;
-                if (!page.locked() && !expanded) {
-                    if (row.isInLayout()) queueResize();
-                    else resize();
-                }
+                if (page.locked() || row.isInLayout()) queueResize();
+                else resize();
                 float fraction = at - (int) at;
                 if (flattened) Reflect.call(offset, dots, (int) at, fraction);
                 else Reflect.call(offset, dots, fraction, (int) at);
@@ -606,6 +667,7 @@ final class NativeNotificationShadePaging {
             if (index < 0 || index >= keys.size()) return;
             position = index;
             resize();
+            scrolling = false;
             Reflect.call(selected, dots, index);
             if (expanded) {
                 selectExpanded(keys.get(index));
@@ -631,6 +693,9 @@ final class NativeNotificationShadePaging {
             body.post(this::unmount); // RecyclerView may be computing a layout.
         }
         void unmount() {
+            finishPreview();
+            preview = null;
+            scrolling = lockCommit = false;
             row.removeCallbacks(resizeTask);
             body.removeCallbacks(commitTask);
             resizeQueued = false;
