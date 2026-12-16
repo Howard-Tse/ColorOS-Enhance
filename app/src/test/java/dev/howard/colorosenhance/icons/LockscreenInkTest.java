@@ -302,7 +302,7 @@ public class LockscreenInkTest {
 
     @Test public void batteryCurvesStayBelowTheRadioPeakAndSettleWithoutOvershoot() {
         for (String state : new String[]{"normal", "charging", "lowpower", "low"}) {
-            var colors = BatteryColors.resolve(state, Color.WHITE, 0);
+            var colors = BatteryColors.resolve(BatteryState.sample(state, 65, false), true, Color.WHITE, 0);
             int peak = state.equals("normal") ? 199 : 166;
             assertEquals(peak, Color.alpha(LockscreenInk.track(colors, 0)));
             assertEquals(peak, Color.alpha(LockscreenInk.track(colors, LockscreenInk.detail(166, 179))));
@@ -331,17 +331,17 @@ public class LockscreenInkTest {
         var expected = Bitmap.createBitmap(320,180,Bitmap.Config.ARGB_8888);
         var ref = new Canvas(expected);
         var motion = new BatteryColors.Motion();
-        motion.update("normal", Color.WHITE, 0, 0, 1);
-        motion.update("charging", Color.WHITE, 0, 10, 1);
+        motion.update(BatteryState.of(65,false,false), true, Color.WHITE, 0, 0, 1);
+        motion.update(BatteryState.of(65,true,false), true, Color.WHITE, 0, 10, 1);
         for (int time : new int[]{10, 60, 110, 160, 210}) {
-            motion.update("charging", Color.WHITE, 0, time, 1);
+            motion.update(BatteryState.of(65,true,false), true, Color.WHITE, 0, time, 1);
             var colors = motion.colors();
             for (boolean number : new boolean[]{false, true}) for (int detail : new int[]{28, 107, 255}) {
                 var style = ios.flag(IconStyles.Flag.NUMBER, number);
                 frame.eraseColor(0xff335590);
                 expected.eraseColor(0xff335590);
                 var plain = new BatteryColors(colors.fill(), LockscreenInk.track(colors, detail),
-                        colors.digits(), colors.bolt());
+                        colors.digits(), colors.boltInk(), colors.bolt());
                 assertTrue(art.battery(app, canvas, style, rect, 0xccffffff, 65, true, false,
                         TypographySettings.defaults(), colors, detail));
                 assertTrue(art.battery(app, ref, style, rect, 0xccffffff, 65, true, false,

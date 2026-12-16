@@ -17,7 +17,10 @@ public final class IconParts {
     }
 
     public static List<String> parts(String slot, String state) {
-        if ("battery".equals(slot)) return "charging".equals(state) ? CHARGING : BODY;
+        if ("battery".equals(slot)) return switch (state) {
+            case "charging", "full", "paused" -> CHARGING;
+            default -> BODY;
+        };
         if (!"bluetooth".equals(slot)) return List.of();
         return switch (state) {
             case "idle" -> MAIN;
@@ -58,6 +61,10 @@ public final class IconParts {
         if (!part.equals("bolt")) {
             var exact = styles.image(slot, state + "." + part);
             if (exact != null) return exact;
+            if ("battery".equals(slot) && "full".equals(state)) {
+                var charging = styles.image(slot, "charging." + part);
+                if (charging != null) return charging;
+            }
         }
         return styles.image(slot, sharedKey(styles, slot, state, part));
     }

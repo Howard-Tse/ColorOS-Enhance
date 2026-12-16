@@ -69,6 +69,7 @@ final class PresentationWindow {
     private boolean suppressShade, added, disposed, pending, dirty = true;
     private int busy;
     private long transferEpoch;
+    private long lastWaveFrame;
     private CloudPresentationCoordinator.Owner rendered = CloudPresentationCoordinator.Owner.NATIVE;
     private CloudPresentationCoordinator.Owner desired = CloudPresentationCoordinator.Owner.NATIVE;
     private CloudPresentationCoordinator.Ticket requestTicket;
@@ -217,6 +218,14 @@ final class PresentationWindow {
             && (target==source.host || suppressShade && (target==shade || target instanceof View child
                 && child.getParent()==shade && child.getClass().getSimpleName().equals("FakePluginFrame")));}
     void sourceChanged(boolean layout){dirty|=layout;if(layout)source.structureChanged();if(!disposed)pixels.run();}
+    void repaintWave(long vsync) {
+        // Rebinds and artwork updates may arrive during traversal. Only a wave
+        // animation callback is guaranteed to precede this frame's traversal.
+        if (vsync == 0) { repaintPixels(); return; }
+        if (vsync == lastWaveFrame || !contentVisible()) return;
+        lastWaveFrame = vsync;
+        view.invalidate();
+    }
     void repaintPixels(){
         if(!contentVisible())return;
         // A waveform update changes only the bars. Real source layout and pose

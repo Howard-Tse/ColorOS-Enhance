@@ -12,10 +12,11 @@ final class ControlCenterTranslation {
         stage(delta);sync();
     }
     void stage(float delta){this.delta=delta;}
-    void sync(){
+    void sync(){sync(1);}
+    void sync(float scale){
         if(!owned && delta==0)return;
         float current=view.getTranslationY();if(!owned || Float.compare(current,last)!=0)baseline=current;
-        last=baseline+delta;owned=true;if(Float.compare(current,last)!=0)view.setTranslationY(last);
+        last=baseline+delta*scale;owned=true;if(Float.compare(current,last)!=0)view.setTranslationY(last);
     }
     void restore(){if(owned && Float.compare(view.getTranslationY(),last)==0)view.setTranslationY(baseline);owned=false;delta=0;}
 }

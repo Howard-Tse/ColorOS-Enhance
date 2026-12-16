@@ -126,11 +126,23 @@ public class FlattenedNotificationCardsTest {
     }
 
     private static NativeNotificationCards cards() throws ReflectiveOperationException {
+        return cards(false);
+    }
+
+    @Test public void shiftedPluginTakesTheCallbackFromItsOwnerAndSkipsAnUnrelatedRow() throws Exception {
+        var cards = cards(true);
+        var owner = new Owner();
+        var item = card("shifted");
+        assertEquals(4, cards.present(owner, List.of(item)));
+        assertSame(item.i.view(), owner.m.value.a.getFirst().c);
+    }
+
+    private static NativeNotificationCards cards(boolean shifted) throws ReflectiveOperationException {
         return new NativeNotificationCards(name -> switch (name.substring(name.lastIndexOf('.') + 1)) {
             case "wp" -> Model.class;
-            case "os1" -> Row.class;
+            case "os1" -> shifted ? State.class : Row.class;
+            case "ps1" -> shifted ? Row.class : State.class;
             case "kw" -> State.class;
-            case "wk1" -> Receiver.class;
             case "b1" -> Refresh.class;
             default -> throw new ClassNotFoundException(name);
         }, Owner.class, true);

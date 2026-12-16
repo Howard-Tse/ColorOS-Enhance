@@ -112,6 +112,31 @@ final class NativeCapsuleCycle {
         if(size<1||current<0||current>=size||(gesture!=0&&gesture!=1))return -1;
         return gesture==0?(current+1)%size:Math.floorMod(current-1,size);
     }
+    List<?> candidates(Object model) { return (List<?>) Reflect.get(items, model); }
+    Object candidate(Object helper, int index) {
+        var list = candidates(Reflect.get(owner, helper));
+        return index < 0 || index >= list.size() ? null : list.get(index);
+    }
+    Field selectionField(Class<?> model) throws NoSuchFieldException {
+        // The adjacent key moved with the list. Check the actual field types,
+        // including builds where the model class itself was renamed.
+        return switch (items.getName()) {
+            case "l" -> Reflect.field(model,"m",String.class);
+            case "m" -> Reflect.field(model,"n",String.class);
+            default -> throw new NoSuchFieldException("Unknown native task list");
+        };
+    }
+    Object helper(Object model) {
+        // Some builds keep two callbacks of the same class. Both must point
+        // back to the exact view model whose list supplied the indices.
+        for (Field field : owner.getType().getDeclaredFields()) {
+            if (!Reflect.instance(field) || field.getType() != slide.getDeclaringClass()) continue;
+            field.setAccessible(true);
+            Object callback = Reflect.get(field, model);
+            if (callback != null && Reflect.get(owner, callback) == model) return callback;
+        }
+        return null;
+    }
     boolean skip(Object helper,int current,int next,int direction,int gesture,boolean enabled){
         if(!enabled)return false;
         Object model=Reflect.get(owner,helper);List<?> data=(List<?>)Reflect.get(items,model);

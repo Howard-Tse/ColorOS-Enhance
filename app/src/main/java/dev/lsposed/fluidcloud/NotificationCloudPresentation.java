@@ -264,6 +264,7 @@ final class NotificationCloudPresentation {
     }
     private boolean replaced(String key) {
         if (!feature.unlocked()) return feature.enabled() && feature.rules().retainOnLock()
+                && (!feature.autoHide.hidden(key) || feature.rules().lockCards())
                 && feature.rules().original() != NotificationCloudRules.Original.KEEP && feature.store.ready(key);
         return feature.rules().original() == NotificationCloudRules.Original.HIDE && ready(key) || collected(key);
     }
@@ -280,7 +281,7 @@ final class NotificationCloudPresentation {
     }
     void refresh(List<StatusBarNotification> live) {
         if (hold.finishIf(key -> replaced(key) || !feature.enabled() || !feature.rules().hideOriginal()
-                || feature.store.suppressed(key) || feature.liveEntry(key) == null)) queueRebuild();
+                || feature.store.suppressed(key) || feature.autoHide.restored(key) || feature.liveEntry(key) == null)) queueRebuild();
         if (icons != null) {
             if (live == null) icons.reconcile(); else icons.reconcile(live);
         }

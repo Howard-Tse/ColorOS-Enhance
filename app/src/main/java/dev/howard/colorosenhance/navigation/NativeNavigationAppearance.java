@@ -36,11 +36,12 @@ final class NativeNavigationAppearance {
     private Field handleHeight, handleBottom, handleRadius;
     private boolean observed, failed, opacityEvents, footerToneSupported;
     private final Runnable reload = this::reload;
-    private static final class Snapshot {
+    static final class Snapshot {
         final View view;
         final float tone;
         final boolean restingShape;
         Integer color;
+        float renderedTone = Float.NaN;
 
         Snapshot(View view, float tone, boolean restingShape) {
             this.view = view;
@@ -147,13 +148,13 @@ final class NativeNavigationAppearance {
 
     boolean canApplyFooterTone() { return !failed && footerToneSupported; }
 
-    static Integer drawTransitionSnapshot(View view, Canvas canvas, float tone, boolean restingShape) {
+    static Snapshot drawTransitionSnapshot(View view, Canvas canvas, float tone, boolean restingShape) {
         Snapshot previous = snapshot.get();
         var capture = new Snapshot(view, tone, restingShape);
         snapshot.set(capture);
         try {
             view.draw(canvas);
-            return capture.color;
+            return capture;
         } finally {
             if (previous == null) snapshot.remove();
             else snapshot.set(previous);
@@ -291,7 +292,10 @@ final class NativeNavigationAppearance {
                             }
                             ((Canvas) chain.getArg(0)).drawRoundRect(0, shape.top(), view.getWidth(), shape.bottom(),
                                     shape.radius(), shape.radius(), paint);
-                            if (snapshotDraw) capture.color = paint.getColor();
+                            if (snapshotDraw) {
+                                capture.color = paint.getColor();
+                                capture.renderedTone = renderedIntensity;
+                            }
                             if (observePaint && paint.getAlpha() > 0)
                                 module.observeRenderedHandleTone(view, renderedIntensity);
                             if (style.changesDrawing()) observe();

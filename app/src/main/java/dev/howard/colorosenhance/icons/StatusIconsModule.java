@@ -46,7 +46,7 @@ public final class StatusIconsModule extends XposedModule {
     private ShadeIconOrder shadeOrdering;
     private final Map<Object, java.lang.ref.WeakReference<View>> controlMirrors=new WeakHashMap<>();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         allowed = !param.isSystemServer() && "com.android.systemui".equals(param.getProcessName());
     }
     @Override public void onPackageReady(PackageReadyParam param) {
@@ -92,6 +92,11 @@ public final class StatusIconsModule extends XposedModule {
         if (ordering != null) NativeStatusClockBounds.install(this, loader, ordering,
                 () -> ordering.smartAvoidance() || config.placesSystemIcons() || config.homeAppearance().adjustsLeftBoundaries());
         installSeamless(loader);
+        try {
+            ShadeBackdropHandoff.install(this, loader, () -> config.enabled() && visibility.seamless());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError missing) {
+            log(Log.DEBUG, "StatusIcons", "Native panel backdrop handoff unavailable", missing);
+        }
         if(shadeOrdering!=null)installShadeOrdering(loader);
         DiagnosticReporter.report(DiagnosticPoint.ICON_LOCK_ORDER, shadeOrdering == null
                 ? DiagnosticPoint.State.UNSUPPORTED : DiagnosticPoint.State.INSTALLED);
@@ -446,8 +451,8 @@ public final class StatusIconsModule extends XposedModule {
                 Object result = chain.proceed();
                 View icon = (View) chain.getThisObject();
                 Object applied = IconReflection.read(icon, "lastAppliedTint");
-                if (styles != null) styles.tint(icon, applied instanceof Integer tint ? tint : (int) chain.getArg(1), true);
-                orderedTintChanged(icon);
+                if (styles == null || styles.tint(icon, applied instanceof Integer tint ? tint : (int) chain.getArg(1), true))
+                    orderedTintChanged(icon);
                 return result;
             });
         }
@@ -456,8 +461,7 @@ public final class StatusIconsModule extends XposedModule {
             hook(colors).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 View icon = (View) chain.getThisObject();
-                if (styles != null) styles.tint(icon, (int) chain.getArg(0), true);
-                orderedTintChanged(icon);
+                if (styles == null || styles.tint(icon, (int) chain.getArg(0), true)) orderedTintChanged(icon);
                 return result;
             });
         }
@@ -465,8 +469,8 @@ public final class StatusIconsModule extends XposedModule {
         if (dark != null && hooked.add(dark)) {
             hook(dark).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
-                if (styles != null) styles.tint((View) chain.getThisObject(), (int) chain.getArg(2));
-                orderedTintChanged((View) chain.getThisObject());
+                View icon = (View) chain.getThisObject();
+                if (styles == null || styles.tint(icon, (int) chain.getArg(2), false)) orderedTintChanged(icon);
                 return result;
             });
         }
@@ -474,8 +478,8 @@ public final class StatusIconsModule extends XposedModule {
         if (color != null && hooked.add(color)) {
             hook(color).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
-                if (styles != null) styles.tint((View) chain.getThisObject(), (int) chain.getArg(0));
-                orderedTintChanged((View) chain.getThisObject());
+                View icon = (View) chain.getThisObject();
+                if (styles == null || styles.tint(icon, (int) chain.getArg(0), false)) orderedTintChanged(icon);
                 return result;
             });
         }
@@ -536,6 +540,7 @@ public final class StatusIconsModule extends XposedModule {
                 if(!config.enabled() || Looper.myLooper()!=main.getLooper())return chain.proceed();
                 ViewGroup parent = (ViewGroup) chain.getThisObject();
                 if (!visibility.needsDrawing(parent)) return chain.proceed();
+                if (styles != null && styles.drawsInGroup(parent)) return styles.draw(chain);
                 IconVisibility.Frame frame = visibility.begin(parent);
                 try {
                     Object result = chain.proceed();
@@ -612,8 +617,7 @@ public final class StatusIconsModule extends XposedModule {
                 Object result=chain.proceed();String type=String.valueOf(chain.getArg(1));
                 visibility.lockOrder.mirror((View)chain.getThisObject(),
                         "KEYGUARD_FAKE_CARRIER".equals(type) ? (View)chain.getArg(0) : null);
-                visibility.mirror((View)chain.getThisObject(),chain.getArg(0)!=null &&
-                        Set.of("FAKE_CLOCK","FAKE_NOTIFICATION","FAKE_SYSTEM_ICON","KEYGUARD_FAKE_SYSTEM_ICON").contains(type));
+                visibility.mirror((View)chain.getThisObject(),chain.getArg(0) == null ? null : type);
                 return result;
             }));
             deoptimize(dispatch);
@@ -623,6 +627,7 @@ public final class StatusIconsModule extends XposedModule {
                 visibility.shadeOrdering(shadeOrdering);
             }
             log(Log.INFO,"StatusIcons","保留原生布局的下拉绘制接口已加载");
+            if (styles != null) styles.shareDispatch(dispatch);
         }catch(ReflectiveOperationException | RuntimeException unavailable) {
             for(var handle:installed)handle.unhook();
             visibility.seamless(false);warn("下拉无缝绘制",unavailable);

@@ -14,6 +14,7 @@ public final class ControlCenterIconMotion implements AutoCloseable {
     private final ViewTreeObserver.OnScrollChangedListener scrolled=this::schedule;
     private final ViewTreeObserver.OnPreDrawListener draw=()->{queued=false;removeDraw();sync();return true;};
     private float fraction=1;
+    private int sampledScroll;
     private boolean departing,offscreen,queued,closed;
 
     ControlCenterIconMotion(View root,View header,View mirror,float fraction){
@@ -22,6 +23,17 @@ public final class ControlCenterIconMotion implements AutoCloseable {
         root.getViewTreeObserver().addOnScrollChangedListener(scrolled);schedule();
     }
     void fraction(float value){if(!Float.isFinite(value))return;fraction=clamp(value);schedule();}
+    void onDown(){
+        if(closed || departing)return;
+        // The first native collapse frame can already have moved the last
+        // visible pixel offscreen. DOWN freezes the rebound at the user's pose.
+        sampledScroll=root.getScrollY();
+        if(sampledScroll!=0)offscreen=outsideHeader();
+    }
+    private boolean outsideHeader(){return !header.getGlobalVisibleRect(visible) || visible.isEmpty();}
+    float reboundScale(View view){
+        return !closed && !offscreen && sampledScroll!=0 && (view==header || view==mirror.view)?fraction:1;
+    }
     void schedule(){
         if(closed)return;
         // A hidden panel may not get another pre-draw until it opens again.
@@ -42,9 +54,8 @@ public final class ControlCenterIconMotion implements AutoCloseable {
         if(fraction>=1){reset();return;}
         if(scroll==0 && !departing){reset();return;}
         if(!departing){
-            // Sample once at departure, before adding any displacement. Keep
-            // this choice through quick reversals so the path cannot jump.
-            offscreen=!header.getGlobalVisibleRect(visible) || visible.isEmpty();
+            // A content drag or a non-touch close may have no matching DOWN.
+            if(scroll!=sampledScroll)offscreen=outsideHeader();
             departing=true;
         }
         if(offscreen){
@@ -54,11 +65,14 @@ public final class ControlCenterIconMotion implements AutoCloseable {
             real.restore();mirror.restore();mirrorVisibility.hide();
         }else{
             mirrorVisibility.restore();
-            real.apply(realOffset(scroll,fraction,false));
-            mirror.apply(realOffset(scroll,fraction,false));
+            float offset=realOffset(scroll,fraction,false);
+            real.apply(offset);mirror.apply(offset);
         }
     }
-    private void reset(){departing=false;real.restore();mirror.restore();mirrorVisibility.restore();}
+    private void reset(){
+        sampledScroll=0;departing=false;
+        real.restore();mirror.restore();mirrorVisibility.restore();
+    }
     /** The relocated icons draw outside the real/mirror animation matrices and need the same displacement. */
     public static float realOffset(int scroll,float fraction,boolean offscreen){return offscreen?0:scroll*(1-clamp(fraction));}
     private static float clamp(float value){return Float.isFinite(value)?Math.max(0,Math.min(1,value)):1;}

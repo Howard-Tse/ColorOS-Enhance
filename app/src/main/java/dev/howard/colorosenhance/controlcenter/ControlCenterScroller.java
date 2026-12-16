@@ -38,20 +38,30 @@ final class ControlCenterScroller {
             if(!root.performHapticFeedback(307))root.performHapticFeedback(20); // Android SCROLL_LIMIT fallback.
         },slop);
     }
-    void resize(int range){int next=Math.max(0,range);if(this.range!=next){this.range=next;cancelMotion();stretch.clear();boundaryFeedback.clear();position=Math.max(0,Math.min(next,root.getScrollY()));render(position);}}
-    void begin(MotionEvent event){
+    void resize(int range){
+        int next=Math.max(0,range);
+        if(this.range==next)return;
+        this.range=next;
+        if(next==0){reset();return;}
+        cancelMotion();stretch.clear();boundaryFeedback.clear();
+        position=Math.max(0,Math.min(next,root.getScrollY()));render(position);
+    }
+    void begin(MotionEvent event,ControlCenterIconMotion icons){
+        if(range==0)return;
         boolean moving=rebound!=null || !fling.finished() || outside() || stretch.hasOffsets();
         cancelMotion();recycleVelocity();dragging=false;captured=false;
-        downX=event.getX();downY=lastY=event.getY();bottomOnDown=range<=0 || root.getScrollY()>=range-1;
+        if(icons!=null)icons.onDown();
+        downX=event.getX();downY=lastY=event.getY();bottomOnDown=root.getScrollY()>=Math.max(1,range-1);
         stretch.prepare();position=stretch.available()?stretch.position(range):ControlCenterPhysics.unmapEdge(root.getScrollY(),range,fling.edgeFactor);
         catchingMotion=moving || outside();
         boundaryFeedback.begin(position,range);
-        stretch.begin(Math.max(0,Math.min(range,position)),range);lastMovement=event.getEventTimeNanos();
+        stretch.begin(Math.max(0,Math.min(range,position)),range,icons);lastMovement=event.getEventTimeNanos();
         var insets=root.getRootWindowInsets();int bottom=insets==null?0:insets.getInsets(android.view.WindowInsets.Type.systemGestures()).bottom;
         bottomEdge=downY>=root.getHeight()-Math.max(bottom,22*root.getResources().getDisplayMetrics().density);
         slider=protectedControl(root,downX,downY);velocity=VelocityTracker.obtain();velocity.addMovement(event);
     }
     boolean intercept(MotionEvent event){
+        if(range==0)return false;
         if(dragging)return true;
         // At the bottom, wait for direction even during a return: a fresh
         // upward gesture closes the panel, a downward one resumes scrolling.
@@ -128,7 +138,7 @@ final class ControlCenterScroller {
         frameRate.release();
     }
     private void recycleVelocity(){if(velocity!=null){velocity.recycle();velocity=null;}}
-    void reset(){cancelMotion();stretch.clear();recycleVelocity();boundaryFeedback.clear();dragging=false;position=0;root.scrollTo(0,0);}
+    void reset(){cancelMotion();stretch.clear();recycleVelocity();boundaryFeedback.clear();dragging=captured=false;position=0;root.scrollTo(0,0);}
     void close(){reset();stretch.dispose();}
     private static boolean protectedControl(View view,float x,float y){
         if(view.getVisibility()!=View.VISIBLE)return false;

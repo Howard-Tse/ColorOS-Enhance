@@ -36,7 +36,8 @@ final class NativeNotificationCards {
         showing = Reflect.method(owner, legacy ? "o" : flat ? "y" : "m", boolean.class);
         refresh = Reflect.method(owner, legacy ? "q" : flat ? "A" : "o", void.class, boolean.class);
         Class<?> uiType = lookup.load(legacy ? uiPackage + "k" : flat ? r8 + "kw" : prefix + "ui.model.k");
-        Class<?> callback = lookup.load(legacy ? (original ? "i5.c" : "u4.c") : flat ? r8 + "wk1" : prefix + "ui.view.c");
+        Class<?> callback = flat ? owner.getDeclaredField("m").getType()
+                : lookup.load(legacy ? (original ? "i5.c" : "u4.c") : prefix + "ui.view.c");
         var fields = legacy ? new CardFields(Reflect.field(owner, "e", List.class), Reflect.field(owner, "f", uiType),
                 Reflect.field(owner, "l", callback), Reflect.field(owner, "h", boolean.class))
                 : flat ? CardFields.flattened(owner, uiType, callback) : CardFields.resolve(owner, uiType, callback);
@@ -48,7 +49,7 @@ final class NativeNotificationCards {
         lifecycle = Reflect.field(model, "l", flat ? actions.getType() : Object.class);
         reminder = Reflect.field(model, "d", boolean.class);
         view = Reflect.method(creator.getType(), flat ? "b" : "e", View.class);
-        Class<?> itemType = lookup.load(legacy ? uiPackage + "o" : flat ? r8 + "os1" : prefix + "ui.model.o");
+        Class<?> itemType = flat ? FlattenedPlugin.row(lookup) : lookup.load(legacy ? uiPackage + "o" : prefix + "ui.model.o");
         stateRows = Reflect.field(uiType, "a", flat ? List.class : Object.class);
         rowKey = Reflect.field(itemType, "a", String.class);
         rowView = Reflect.field(itemType, "c", View.class);

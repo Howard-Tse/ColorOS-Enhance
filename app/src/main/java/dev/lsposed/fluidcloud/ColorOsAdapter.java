@@ -197,8 +197,8 @@ final class ColorOsAdapter {
         if(session.coordinator.ownsContent())return session.window!=null && session.window.contentVisible();
         return null;
     }
-    void mediaWavePixels(View view){
-        if(session!=null && session.window!=null && under(view,session.host))session.window.repaintPixels();
+    void mediaWavePixels(View view, long vsync){
+        if(session!=null && session.window!=null && under(view,session.host))session.window.repaintWave(vsync);
     }
     private static boolean under(View view,View root){
         for(View node=view;node!=null;node=node.getParent() instanceof View parent?parent:null)if(node==root)return true;
@@ -397,6 +397,7 @@ final class ColorOsAdapter {
                     return events.skippedResult();
                 if (!events.panelEvent(owner, original)) return chain.proceed();
                 try{adjusted=retention.filter(owner,original,retainShade());}catch(RuntimeException|LinkageError error){windowFailure(error);}
+                if (original != null && adjusted == null) return events.skippedResult();
                 return adjusted==original?chain.proceed():chain.proceed(new Object[]{adjusted});
             }));
             if (events.dispatcherOwner() == null)

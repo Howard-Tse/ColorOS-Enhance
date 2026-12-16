@@ -23,6 +23,7 @@ final class ControlCenterStretch {
     private Field current;
     private List<List<View>> views=List.of();
     private List<List<ControlCenterTranslation>> leases=List.of();
+    private ControlCenterIconMotion interruptedIcons;
     private record Clip(ViewGroup view,boolean children){}
     private final List<Clip> clips=new ArrayList<>();
     private float[] offsets={},topCoefficients={},bottomCoefficients={},carry={};
@@ -109,7 +110,8 @@ final class ControlCenterStretch {
         // A carried visual stretch is not extra scroll distance to pay back.
         return Math.max(0,Math.min(range,root.getScrollY()));
     }
-    void begin(float base,int range){
+    void begin(float base,int range,ControlCenterIconMotion icons){
+        interruptedIcons=hasOffsets()?icons:null;
         if(!available())return;anchorBase=base;carryDirection=direction;float largest=0;
         for(int i=0;i<offsets.length;i++){carry[i]=offsets[i];largest=Math.max(largest,Math.abs(offsets[i]));}
         carryDistance=Math.max(64*root.getResources().getDisplayMetrics().density,largest*1.5f);
@@ -145,7 +147,10 @@ final class ControlCenterStretch {
         // QS opening springs can write the same translations after our spring
         // callback. Commit their latest base plus our displacement once before
         // drawing, so callback order cannot alternate the visible position.
-        try{if(observing)for(var row:leases)for(var lease:row)lease.sync();}
+        // A second swipe can freeze different offsets on the header and its
+        // mirror. Unwind those with the panel, keeping raw offsets for reversals.
+        try{if(observing)for(var row:leases)for(var lease:row)
+            lease.sync(interruptedIcons==null?1:interruptedIcons.reboundScale(lease.view));}
         catch(RuntimeException|LinkageError failed){fail();}
         return true;
     }
@@ -160,6 +165,7 @@ final class ControlCenterStretch {
         for(ViewGroup group:parents){clips.add(new Clip(group,group.getClipChildren()));group.setClipChildren(false);}
     }
     private void restoreClipping(){
+        interruptedIcons=null;
         if(observing){observing=false;if(root.getViewTreeObserver().isAlive())root.getViewTreeObserver().removeOnPreDrawListener(beforeDraw);}
         for(Clip clip:clips){if(!clip.view().getClipChildren())clip.view().setClipChildren(clip.children());}clips.clear();
     }

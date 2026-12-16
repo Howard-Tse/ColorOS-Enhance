@@ -29,6 +29,7 @@ import dev.howard.colorosenhance.EnhanceApplication
 import dev.howard.colorosenhance.LocalFloatingSettingsBar
 import dev.howard.colorosenhance.SectionHeading
 import dev.howard.colorosenhance.SettingsCatalog
+import dev.howard.colorosenhance.migration.PackageActivation
 import dev.howard.colorosenhance.SettingsChoice
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsCoordinator
@@ -177,7 +178,16 @@ internal fun status(app: EnhanceApplication, settings: SettingsCoordinator = app
             StatusLamp.summarize(integration.firstOrNull()?.configured, integration.map { it.lamp }), integration))
     }
 
-    val connection = if (app.frameworkService() == null) "LSPosed 服务未连接" else "LSPosed 服务已连接"
+    val service = app.frameworkService()
+    val activation = when (service?.let { PackageActivation.state(it::getRemotePreferences) }) {
+        PackageActivation.State.READY -> "激活标记已就绪"
+        PackageActivation.State.LEGACY_READY -> "旧版激活标记待迁移"
+        PackageActivation.State.BLOCKED, PackageActivation.State.LEGACY_BLOCKED -> "激活标记已关闭"
+        PackageActivation.State.MISSING -> "激活标记缺失"
+        PackageActivation.State.UNREADABLE -> "激活标记不可读"
+        null -> null
+    }
+    val connection = if (activation == null) "LSPosed 服务未连接" else "LSPosed 服务已连接 · $activation"
     return ModuleStatus(DiagnosticEnvironment.summary(), connection, rows, features,
         reports.filterKeys { it.isCrashGuard }, config.summary())
 }

@@ -125,7 +125,7 @@ final class StatusIconPainter {
         items.forEach((view, item) -> {
             if (!item.keyguard || !view.isAttachedToWindow()) return;
             boolean changes = "battery".equals(item.slot) ? (styles.style("battery").ios() || item.batteryMotion != null)
-                    && (!detailOnly || item.batteryMotion != null && signals.battery < 100)
+                    && (!detailOnly || item.batteryMotion != null && item.batteryMotion.level() < 100)
                     : isRadio(item.slot) && (item.cached == null || item.cached.levels());
             if (changes && active(item.slot)) view.invalidate();
         });
@@ -460,8 +460,7 @@ final class StatusIconPainter {
             return plain(host, item, height);
         }
         if (slot.equals("battery")) {
-            if (signals.battery < 0 || !IconParts.compose(styles, slot,
-                    IconStyles.powerState(signals.battery, signals.charging, signals.saver))) {
+            if (signals.battery.level() < 0 || !IconParts.compose(styles, slot, signals.battery.artwork())) {
                 item.batteryMotion = null;
                 return plain(host, item, height);
             }
@@ -579,7 +578,10 @@ final class StatusIconPainter {
         if (SpeedStyle.slot(item.slot) && !SpeedText.transform(host, canvas)) return true;
         var main = plan.main;
         int color = tint(host, item);
-        if ("battery".equals(item.slot)) updateBattery(host, item, color);
+        if ("battery".equals(item.slot)) {
+            if (signals.battery.level() < 0) return false;
+            updateBattery(host, item, color);
+        }
         if (!content(canvas, host, item, plan, color)) return false;
         DiagnosticPoint.ICONS.observed();
         DiagnosticPoint.ICON_STYLE.observed();
@@ -607,21 +609,19 @@ final class StatusIconPainter {
     }
 
     private void updateBattery(View host, Item item, int color) {
-        String state = IconStyles.powerState(signals.battery, signals.charging, signals.saver);
         if (item.batteryMotion == null) item.batteryMotion = new BatteryColors.Motion();
         var motion = item.batteryMotion;
-        var before = motion.colors();
         float dark = BatteryColors.appliedDark(color, item.batteryDark);
-        float scale = !(item.keyguard && dozing) && host.isAttachedToWindow() && host.getWindowVisibility() == View.VISIBLE
-                ? android.animation.ValueAnimator.getDurationScale() : 0;
-        motion.update(state, color, dark, android.view.animation.AnimationUtils.currentAnimationTimeMillis(), scale);
-        if (motion.colors() != before) item.recorded = null;
+        float scale = !(item.keyguard && dozing) && host.isAttachedToWindow() && host.isShown()
+                && host.getWindowVisibility() == View.VISIBLE ? android.animation.ValueAnimator.getDurationScale() : 0;
+        if (motion.update(signals.battery, BatteryState.numbered(styles, batteryText), color, dark,
+                android.view.animation.AnimationUtils.currentAnimationTimeMillis(), scale)) item.recorded = null;
         if (motion.moving()) host.postInvalidateOnAnimation();
     }
 
     private boolean content(Canvas canvas, View host, Item item, Plan plan, int color) {
         int detail = item.keyguard && lockDetail != 255
-                && (plan.levels() || item.batteryMotion != null && signals.battery < 100)
+                && (plan.levels() || item.batteryMotion != null && item.batteryMotion.level() < 100)
                 ? LockscreenInk.forTint(lockDetail, color) : 255;
         if (!canvas.isHardwareAccelerated() || item.softwareOnly || item.cached != plan && item.compact != plan)
             return paintContent(canvas, host, item, plan, color, detail);
@@ -671,8 +671,7 @@ final class StatusIconPainter {
         var main = plan.main;
         if ("battery".equals(item.slot))
             return artwork.battery(host.getContext(), canvas, styles, main.box.rect(), color,
-                    signals.battery, signals.charging, signals.saver, batteryText,
-                    item.batteryMotion == null ? null : item.batteryMotion.colors(), detail);
+                    signals.battery, batteryText, item.batteryMotion, detail);
         if (plan.nativePair != null) {
             if (!stackedDrawable(canvas, host, plan.nativePair.top, main.box, color)
                     || !stackedDrawable(canvas, host, plan.nativePair.bottom, main.box, color)) return false;

@@ -20,7 +20,7 @@ public final class BatteryWeightModule extends XposedModule
     private boolean allowed;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         allowed = !param.isSystemServer() && SYSTEM_UI_PACKAGE.equals(param.getProcessName());
     }
 

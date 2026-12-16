@@ -43,6 +43,22 @@ public class PresentationWindowTest {
         surface=ReflectionHelpers.getField(window,"view");surface.measure(View.MeasureSpec.makeMeasureSpec(500,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1000,View.MeasureSpec.EXACTLY));surface.layout(0,0,500,1000);
     }
     @After public void cleanup(){window.dispose();activity.pause().stop().destroy();}
+    @Test public void waveformInvalidatesVisibleSurfaceInTheCurrentFrameOnlyOnce() {
+        show();
+        var pixels = org.robolectric.Shadows.shadowOf(surface);
+        pixels.clearWasInvalidated();
+        window.repaintWave(100);
+        assertTrue(pixels.wasInvalidated());
+        pixels.clearWasInvalidated();
+        window.repaintWave(100);
+        assertFalse(pixels.wasInvalidated());
+        window.repaintWave(200);
+        assertTrue(pixels.wasInvalidated());
+        window.release();
+        pixels.clearWasInvalidated();
+        window.repaintWave(300);
+        assertFalse(pixels.wasInvalidated());
+    }
     void stage(double fraction){window.prepare();window.render(new CloudPresentationCoordinator.Frame(ticket,"media",CloudPresentationCoordinator.Owner.MODULE,fraction));}
     void show(){stage(1);window.request(CloudPresentationCoordinator.Owner.MODULE,ticket,()->{});}
     Bitmap draw(){Bitmap bitmap=Bitmap.createBitmap(500,1000,Bitmap.Config.ARGB_8888);surface.draw(new Canvas(bitmap));return bitmap;}

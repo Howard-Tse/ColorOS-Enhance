@@ -18,6 +18,7 @@ final class IconSpaceContinuity {
     private final Map<ValueAnimator,Boolean> following=new IdentityHashMap<>();
     private int animatorTag;
     private boolean lookedUp;
+    boolean hasGaps() { return !previous.isEmpty(); }
 
     List<IconDrawPlan.Transform> apply(ViewGroup parent,List<IconDrawPlan.Cell> cells,List<Boolean> allocated,
             boolean right,float progress,List<IconDrawPlan.Transform> base,Runnable pixels){

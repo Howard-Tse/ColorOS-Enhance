@@ -13,6 +13,7 @@ import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
+import dev.lsposed.fluidcloud.NotificationAutoHideOptions;
 import dev.lsposed.fluidcloud.CapsulePosition;
 import dev.lsposed.fluidcloud.CapsuleAvoidance;
 import dev.lsposed.fluidcloud.CapsuleSize;
@@ -63,6 +64,7 @@ public final class SettingsCatalog {
         public boolean adjustable() { return valueKey != null; }
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
         public List<String> options() {
+            if (NotificationAutoHideOptions.ACTION.equals(key)) return NotificationAutoHideOptions.ACTIONS;
             if (CapsuleAvoidance.MODE.equals(key)) return CapsuleAvoidance.LABELS;
             if (NavigationLongPress.ACTION.equals(key)) return NavigationLongPress.LABELS;
             if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
@@ -83,6 +85,7 @@ public final class SettingsCatalog {
             return values.get(key) instanceof Boolean enabled ? enabled : defaultFlag;
         }
         public boolean visible(Map<String, ?> values) {
+            if (key.startsWith(NotificationAutoHideOptions.PREFIX)) return NotificationAutoHideOptions.visible(key, values);
             if (key.startsWith(CapsuleAvoidance.PREFIX)) return CapsuleAvoidance.visible(key, values);
             if (NavigationLongPress.GOOGLE_SCREEN.equals(key))
                 return NavigationLongPress.action(values) == NavigationLongPress.GOOGLE_SEARCH;
@@ -153,6 +156,28 @@ public final class SettingsCatalog {
         return new Item("小胶囊外观", key, title, null, false, key, initial, min, max, 1, 1, unit,
                 new Visibility(switchKey, true), null);
     }
+    private static void addNotificationAutoHide(List<Item> items) {
+        String section = "胶囊停留时间";
+        items.add(flag(section, NotificationAutoHideOptions.ENABLED, "通知胶囊自动隐藏",
+                "仅在解锁亮屏、胶囊可见时计时。隐藏不会清除消息。选择保留卡片时，如果原通知已隐藏且通知中心没有可用卡片，将恢复原通知。"));
+        items.add(new Item(section, NotificationAutoHideOptions.ACTION, "隐藏后的行为",
+                "暂时让位、隐藏胶囊并保留卡片，或结束转换并恢复原通知。", false, NotificationAutoHideOptions.ACTION,
+                NotificationAutoHideOptions.Action.HIDE.ordinal(), 0, 2, 1, 1, "", null, null));
+        items.add(new Item(section, NotificationAutoHideOptions.SCROLL, "滚动结束后隐藏",
+                "完成设定次数后再计时。0 秒立即隐藏，关闭后滚动文字不自动隐藏。", true,
+                NotificationAutoHideOptions.AFTER, 2, 0, 30, 1, 1, "秒", null, null));
+        items.add(new Item(section, NotificationAutoHideOptions.LOOPS, "循环滚动时的滚动次数",
+                "仅限制参与自动隐藏的通知胶囊。0 次持续循环，不自动隐藏。", false,
+                NotificationAutoHideOptions.LOOPS, 1, 0, 10, 1, 1, "次", null, null));
+        items.add(new Item(section, NotificationAutoHideOptions.STATIC, "未滚动时隐藏",
+                "未开启滚动或文字放得下时使用。关闭后静止文字不自动隐藏。", true,
+                NotificationAutoHideOptions.SECONDS, 5, 1, 60, 1, 1, "秒", null, null));
+        String kinds = "自动隐藏的通知类型";
+        items.add(flag(kinds, NotificationAutoHideOptions.ORDINARY, "普通通知", null, true));
+        items.add(flag(kinds, NotificationAutoHideOptions.ONGOING, "持续／进度通知", "进度刷新不重新计时。"));
+        items.add(flag(kinds, NotificationAutoHideOptions.SILENT, "静默通知", null, true));
+        items.add(flag(kinds, NotificationAutoHideOptions.CALL, "通话通知", "仅限已转换的第三方通话通知。"));
+    }
     private static List<Item> cloudItems() {
         List<Item> items = new ArrayList<>();
         items.add(flag("通知转流体云", NotificationCloudRules.ENABLED, "通知转流体云",
@@ -169,6 +194,7 @@ public final class SettingsCatalog {
         items.add(new Item("通知转流体云", "notification_capsule_max_dp", "通知胶囊最大长度",
                 "0 dp 使用系统上限。开启固定尺寸后，通知胶囊也使用设定的固定长度。", false,
                 "notification_capsule_max_dp", 0, 0, 240, 1, 1, "dp", new Visibility(NotificationCloudRules.ENABLED, true), null));
+        addNotificationAutoHide(items);
         items.add(flag("媒体","keep_paused_music","保持媒体流体云",
                 "有效媒体会话未播放或暂停时也保持显示；会话结束或应用退出后恢复系统处理。"));
         items.add(flag("媒体","media_card_in_shade","在通知中心显示媒体卡片",
@@ -394,6 +420,7 @@ public final class SettingsCatalog {
         if (PersistentCapsuleOptions.WIDTH.equals(key) || PersistentCapsuleOptions.LANDSCAPE.equals(key)) return persistentCapsule;
         if ("skip_empty_capsule".equals(key)) return !persistentCapsule;
         if (NotificationCloudRules.ENABLED.equals(key)) return true;
+        if (key.startsWith(NotificationAutoHideOptions.PREFIX)) return NotificationAutoHideOptions.visible(key, values);
         if ("notification_capsule_min_dp".equals(key) || "notification_capsule_max_dp".equals(key))
             return Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED)) && !CapsuleSize.fixedEnabled(values);
         if ("notification_popup_seconds".equals(key) || NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND.equals(key))

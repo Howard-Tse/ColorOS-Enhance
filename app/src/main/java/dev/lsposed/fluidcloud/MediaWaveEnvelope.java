@@ -83,6 +83,7 @@ final class MediaWaveEnvelope {
         java.util.Arrays.fill(shown, 0);
         java.util.Arrays.fill(velocity, 0);
     }
+    int size(){return shown.length;}
     float at(int index){return shown[index];}
     MediaWaveLevels snapshot(){return new MediaWaveLevels(shown);}
     boolean moving(){

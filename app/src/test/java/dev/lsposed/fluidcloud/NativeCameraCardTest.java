@@ -781,6 +781,80 @@ public class NativeCameraCardTest {
         assertSame(page, stroke.getCallback());
     }
 
+    static final class LegacyTemplate {
+        android.view.ViewGroup j;
+        int k = 4;
+        LegacyTemplate(android.view.ViewGroup page) { j = page; }
+    }
+    static final class LegacyCollector {
+        int m;
+        LegacyTemplate n;
+        LegacyCollector(LegacyTemplate template, int phase) { n = template; m = phase; }
+        Object a(boolean value) { return null; }
+        Object b(Object value, Object continuation) { return null; }
+    }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void legacyTemplateStrokeTracksCameraEdgeAndNativeColorWithoutMovingContent() throws Exception {
+        var context = Robolectric.buildActivity(Activity.class).setup().get();
+        var legacy = lookup(true);
+        var collector = ColorOs16TemplateStroke.resolve(name -> switch (name) {
+            case "a7.g0" -> LegacyCollector.class;
+            case "a7.l0" -> LegacyTemplate.class;
+            case "kotlin.coroutines.Continuation" -> Object.class;
+            default -> throw new ClassNotFoundException(name);
+        });
+        for (int gap : new int[]{140, 92}) {
+            var cards = new NativeCameraCard(name -> {
+                if (name.startsWith("com.oplus.systemui.plugins.shared.template.")) throw new ClassNotFoundException(name);
+                return legacy.load(name);
+            }, (view, y) -> new NativeCameraCard.Plan(y - gap, gap));
+            assertTrue(cards.legacy);
+            var list = new Container(context);
+            var card = new Card(context);
+            var body = new FrameLayout(context);
+            var page = new FrameLayout(context);
+            page.addView(new View(context), new FrameLayout.LayoutParams(50, 50));
+            body.addView(page, new FrameLayout.LayoutParams(-1, 294));
+            card.i = card.s = body;
+            card.addView(body, new FrameLayout.LayoutParams(-1, -2));
+            list.addView(card);
+            var template = new LegacyTemplate(page);
+            var target = collector.before(new LegacyCollector(template, 0), cards);
+            var stroke = new GradientDrawable();
+            stroke.setColor(Color.TRANSPARENT);
+            stroke.setCornerRadius(90);
+            stroke.setStroke(template.k, Color.RED);
+            page.setForeground(stroke);
+            collector.after(target, cards);
+            assertTrue(cards.isSharedStrokeHost(page));
+            list.setTranslationY(168);
+            cards.afterNativeLayout(list, true);
+            card.measure(View.MeasureSpec.makeMeasureSpec(1160, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
+            card.layout(0, 0, 1160, card.getMeasuredHeight());
+            cards.beforeDraw(card, true);
+            assertEquals(gap + 294, card.getHeight());
+            var image = Bitmap.createBitmap(1160, card.getHeight(), Bitmap.Config.ARGB_8888);
+            card.draw(new Canvas(image));
+            assertEquals(Color.RED, image.getPixel(580, 0));
+            assertEquals(Color.RED, image.getPixel(580, gap + 293));
+            assertNotEquals(Color.RED, image.getPixel(580, gap + 1));
+            assertNull(collector.before(new LegacyCollector(template, 2), cards));
+            assertNotSame(stroke, page.getForeground());
+            target = collector.before(new LegacyCollector(template, 1), cards);
+            assertSame(stroke, page.getForeground());
+            stroke.setStroke(template.k, Color.GREEN);
+            collector.after(target, cards);
+            cards.beforeDraw(card, true);
+            card.draw(new Canvas(image));
+            assertEquals(Color.GREEN, image.getPixel(580, 0));
+            assertEquals(gap, body.getTop());
+            cards.afterLayout(card, false);
+            assertSame(stroke, page.getForeground());
+            assertSame(page, stroke.getCallback());
+        }
+    }
+
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void resizingTemplatesDrawBothMaterialLayersAtTheAnimatedHeight() throws Exception {
         var context = Robolectric.buildActivity(Activity.class).setup().get();

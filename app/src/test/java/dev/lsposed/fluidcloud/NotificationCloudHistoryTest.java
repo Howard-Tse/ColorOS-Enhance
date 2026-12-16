@@ -144,6 +144,18 @@ public class NotificationCloudHistoryTest {
         assertSame(target, current.getNotification().contentIntent);
     }
 
+    @Test public void autoHideTracksNewMessagesButIgnoresCosmeticRepostsAndProgress() {
+        var a = message(1, "chat", "first", 0);
+        var b = message(1, "chat", "first", 0);
+        b.getNotification().when = 99_000;
+        assertEquals(NotificationCloudHistory.contentStamp(a), NotificationCloudHistory.contentStamp(b));
+        b.getNotification().extras.putString(Notification.EXTRA_TEXT, "second");
+        assertNotEquals(NotificationCloudHistory.contentStamp(a), NotificationCloudHistory.contentStamp(b));
+        for (var sbn : List.of(a, b)) sbn.getNotification().extras.putInt(Notification.EXTRA_PROGRESS_MAX, 100);
+        b.getNotification().extras.putInt(Notification.EXTRA_PROGRESS, 99);
+        assertEquals(NotificationCloudHistory.contentStamp(a), NotificationCloudHistory.contentStamp(b));
+    }
+
     @Test public void progressUpdatesAreIgnoredAndTheArchiveIsBounded() {
         var history = new NotificationCloudHistory();
         for (int i = 0; i < 105; i++) history.observe(message(2, "chat", "msg " + i, 0), i);

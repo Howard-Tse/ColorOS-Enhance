@@ -27,14 +27,38 @@ public final class MigrationController {
     private volatile Phase phase=Phase.IDLE;
     private volatile String message="正在检查旧版本…";
     private boolean busy, openingMigration;
-    public MigrationController(EnhanceApplication app){this.app=app;}
+    private final ActivationRecovery<XposedService> recovery;
+    public MigrationController(EnhanceApplication app){
+        this.app=app;
+        recovery=new ActivationRecovery<>(main,task->new Thread(task,"coloros-activation").start(),
+                app::frameworkService,this::reconcileActivation);
+    }
     private SharedPreferences local(){return app.getSharedPreferences("package_migration_v1",Context.MODE_PRIVATE);}
     public Phase phase(){return phase;}
     public String message(){return message;}
     public boolean blocksEditing(){return !local().getBoolean("complete",false);}
     public boolean imported(){return local().getBoolean("imported",false);}
     public boolean pendingPin(){return local().getBoolean("pending_pin",false);}
-    public void frameworkChanged(){main.post(()->attempt(false));}
+    public void frameworkChanged(){
+        main.post(()->{
+            if(foreground.get()!=null)attempt(false);
+            else if(!blocksEditing())recovery.request();
+        });
+    }
+    void afterReplacement(Runnable finishBroadcast){recovery.afterReplacement(finishBroadcast);}
+    private void reconcileActivation(XposedService service){
+        PackageActivation.Change result;
+        synchronized(app.settings()){
+            result=PackageActivation.reconcile(local(),android.os.Process.myUid()/100000,
+                    group->prefs(service,group),this::legacyInstalled);
+            if(result!=PackageActivation.Change.NONE)app.migrationChanged();
+        }
+        if(result==PackageActivation.Change.RESTORED)main.post(()->{
+            if(foreground.get()==null || service!=app.frameworkService())return;
+            message="已恢复模块激活标记，请重启手机使增强生效。";
+            android.widget.Toast.makeText(app,message,android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
     public void foreground(Activity activity){
         foreground=new WeakReference<>(activity);
         if(activity instanceof MigrationActivity)openingMigration=false;
@@ -62,8 +86,12 @@ public final class MigrationController {
     private void attempt(boolean explicit){
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->attempt(explicit));return;}
         if(busy)return;
-        if(local().getBoolean("complete",false)){phase=Phase.COMPLETE;message=completionText();return;}
         XposedService service=app.frameworkService();
+        if(local().getBoolean("complete",false)){
+            phase=Phase.COMPLETE;message=completionText();
+            recovery.request();
+            return;
+        }
         if(service==null){
             if(legacyInstalled())change(Phase.FRAMEWORK,"检测到旧版本。请先让 LSPosed 识别新版并打开新版应用，等待配置服务连接；此时新版增强尚未激活。");
             return;
@@ -73,8 +101,8 @@ public final class MigrationController {
             String saved=local().getString("snapshot",null);
             if(saved!=null){try{finishImport(MigrationProtocol.decode(saved),service);}catch(RuntimeException failure){fail();}return;}
             try{
-                if(!service.getRemotePreferences("integration").edit().putBoolean(PackageActivation.READY,true).commit())throw new IllegalStateException();
-                if(!local().edit().putBoolean("complete",true).commit())throw new IllegalStateException();
+                if(!PackageActivation.initialize(group->prefs(service,group)))throw new IllegalStateException();
+                if(!local().edit().remove("attempted").putBoolean("complete",true).commit())throw new IllegalStateException();
                 change(Phase.COMPLETE,"未检测到旧包，使用新版默认设置。");
             }catch(RuntimeException failure){fail();}
             return;
@@ -134,10 +162,10 @@ public final class MigrationController {
         var result=new LinkedHashMap<String,Map<String,Object>>();
         for(String group:MigrationProtocol.GROUPS){
             var values=new LinkedHashMap<String,Object>(snapshot.importGroups().get(group));
-            if("integration".equals(group)){values.put(PackageActivation.READY,ready);if(!ready)values.put("show_entry",false);}
-            else if(!ready)values.put("enabled",false);
+            if(!ready)values.put("integration".equals(group)?"show_entry":"enabled",false);
             result.put(group,Map.copyOf(values));
         }
+        result.put(PackageActivation.GROUP,Map.of(PackageActivation.READY,ready));
         return Map.copyOf(result);
     }
     private void finishImport(MigrationProtocol.Snapshot snapshot,XposedService service){
@@ -158,14 +186,17 @@ public final class MigrationController {
                 +(pendingPin()?"\n\n检测到尚未确认的暂存 PIN，本次没有导出或复制它，SIM 增强暂时关闭；请在新版重新保存并核对卡槽。":"");
     }
     private void fail(){change(Phase.FAILED,"自动迁移尚未完成，旧包及旧数据未修改。请保留旧包，检查新版的 root 授权和 LSPosed 连接后重试；若仍失败，请反馈模块及框架版本。");}
+    private SharedPreferences prefs(XposedService service,String group){
+        if(service!=app.frameworkService())throw new IllegalStateException("Framework changed");
+        return service.getRemotePreferences(group);
+    }
     private MigrationTransaction.Store store(XposedService service){
         return new MigrationTransaction.Store(){
-            private SharedPreferences prefs(String group){if(service!=app.frameworkService())throw new IllegalStateException();return service.getRemotePreferences(group);}
             public Map<String,Object> read(String group){
-                var result=new LinkedHashMap<String,Object>();prefs(group).getAll().forEach((key,value)->result.put(key,value instanceof Set<?> set?Set.copyOf(set):value));return result;
+                var result=new LinkedHashMap<String,Object>();prefs(service,group).getAll().forEach((key,value)->result.put(key,value instanceof Set<?> set?Set.copyOf(set):value));return result;
             }
             public boolean replace(String group,Map<String,Object> values){
-                var editor=prefs(group).edit().clear();values.forEach((key,value)->{
+                var editor=prefs(service,group).edit().clear();values.forEach((key,value)->{
                     if(value instanceof Boolean v)editor.putBoolean(key,v);else if(value instanceof Integer v)editor.putInt(key,v);
                     else if(value instanceof Long v)editor.putLong(key,v);else if(value instanceof Float v)editor.putFloat(key,v);
                     else if(value instanceof String v)editor.putString(key,v);else if(value instanceof Set<?> v){

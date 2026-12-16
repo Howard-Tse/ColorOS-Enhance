@@ -67,6 +67,32 @@ public class ControlCenterIconMotionTest {
             root.setVisibility(View.INVISIBLE);motion.sync();assertNull(mirror.getAnimationMatrix());assertEquals(1,mirror.getAlpha(),0);motion.close();
         }finally{activity.pause().stop().destroy();}
     }
+    @Test public void lastPixelAtDownDecidesEvenWhenTheFirstCollapseFrameCrossesTheEdge(){
+        var activity=Robolectric.buildActivity(Activity.class).setup();
+        try{
+            var root=new FrameLayout(activity.get());var header=new View(activity.get());var mirror=new View(activity.get());
+            var params=new FrameLayout.LayoutParams(100,50);params.topMargin=100;
+            root.addView(header,params);root.addView(mirror,new FrameLayout.LayoutParams(100,50));
+            activity.get().setContentView(root);
+            root.measure(View.MeasureSpec.makeMeasureSpec(300,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(500,View.MeasureSpec.EXACTLY));
+            root.layout(0,0,300,500);
+            try(var motion=new ControlCenterIconMotion(root,header,mirror,1)){
+                for(int scroll:new int[]{149,150,149}){
+                    header.setTranslationY(0);root.scrollTo(0,scroll);motion.onDown();
+                    boolean visible=scroll==149;
+                    header.setTranslationY(visible?-5:5);
+                    for(float f:new float[]{.95f,.3f,.75f,0}){
+                        motion.fraction(f);root.getViewTreeObserver().dispatchOnPreDraw();
+                        assertEquals(visible?scroll*(1-f):0,matrixY(header),.001f);
+                        assertEquals(matrixY(header),matrixY(mirror),.001f);
+                        assertEquals(visible?1:0,mirror.getAlpha(),0);
+                    }
+                    motion.fraction(1);root.getViewTreeObserver().dispatchOnPreDraw();
+                    assertNull(header.getAnimationMatrix());assertEquals(1,mirror.getAlpha(),0);
+                }
+            }
+        }finally{activity.pause().stop().destroy();}
+    }
     @Test public void closingCancelsThePendingDrawAndRestoresNativeState(){
         var root=new FrameLayout(context);var header=new View(context);var mirror=new View(context);root.addView(header);root.addView(mirror);
         root.scrollTo(0,300);var motion=new ControlCenterIconMotion(root,header,mirror,.5f);motion.sync();assertEquals(0,mirror.getAlpha(),0);

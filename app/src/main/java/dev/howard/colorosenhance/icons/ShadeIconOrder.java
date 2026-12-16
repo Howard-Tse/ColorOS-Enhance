@@ -460,7 +460,8 @@ final class ShadeIconOrder {
             }
             float gap = host.getResources().getDisplayMetrics().density * 4;
             TextView text = label.isShown() ? carrierLabel(label, host) : null;
-            float carrierEnd = text == null ? Float.NaN : layoutX(text, host) + textRight(text);
+            float textEdge = text == null ? Float.NaN : textRight(text);
+            float carrierEnd = text == null ? Float.NaN : layoutX(text, host) + textEdge;
             boolean hasCarrier = Float.isFinite(carrierEnd);
             float start = hasCarrier ? hostX + carrierEnd * hostScale + gap
                     : hostX + Math.max(0, host.getWidth() * hostScale - (end - hostX));
@@ -474,7 +475,9 @@ final class ShadeIconOrder {
                 }
             }
             float carrierShift = (carrierX - layoutX(label, host)) * hostScale;
-            IconOrder saved = config.get().homeOrder();
+            StatusIconConfig cfg = config.get();
+            boolean orderedLock = keyguard && cfg.ordersKeyguard();
+            IconOrder saved = cfg.homeOrder();
             boolean volume = false, mute = false;
             var cells = new ArrayList<IconOrderPlan.Cell>(members.size());
             for (int i = 0; i < members.size(); i++) {
@@ -486,7 +489,8 @@ final class ShadeIconOrder {
             for (int i = 0; i < members.size(); i++) {
                 Member member = members.get(i);
                 cells.add(new IconOrderPlan.Cell(i, member.slot, member.width,
-                        landscape && !saved.onLeft(member.slot) && config.get().shade(member.view,member.slot)));
+                        (orderedLock ? cfg.keyguardFollow() : landscape) && !saved.onLeft(member.slot)
+                                && cfg.shade(member.view, member.slot)));
             }
             // The handoff moves both rows every frame, but the target layout
             // usually stays fixed. Cache only dimensions and IDs, never Views.
@@ -509,7 +513,7 @@ final class ShadeIconOrder {
             TextView carrierText = carrierDriven ? text : null;
             float carrierScale = carrierText == null ? 1 : scaleX(carrierText);
             var switchingLeft = carrierText == null ? Map.<Integer, IconOrderPlan.Position>of()
-                    : switchingLeftPositions(saved, members, carrierText, host, hostX, hostScale, carrierScale, gap);
+                    : switchingLeftPositions(saved, members, carrierText, host, hostX, hostScale, carrierScale, gap, textEdge);
             Map<View, Float> real = new IdentityHashMap<>(), copy = new IdentityHashMap<>();
             Map<View, Boolean> suppressReal = new IdentityHashMap<>();
             var nextTransfers = java.util.Collections.newSetFromMap(new IdentityHashMap<View, Boolean>());
@@ -523,7 +527,7 @@ final class ShadeIconOrder {
             textBounds.setEmpty();
             if (movingLeft && text != null && hasVisibleBounds(text, carrierClip)) {
                 textBounds.set(carrierClip);
-                textBounds.right = Math.min(textBounds.right, textRight(text));
+                textBounds.right = Math.min(textBounds.right, textEdge);
                 matrix.reset();
                 text.transformMatrixToGlobal(matrix);
                 host.transformMatrixToLocal(matrix);
@@ -596,7 +600,11 @@ final class ShadeIconOrder {
                 }
                 boolean followsCarrier = position.onLeft() && hasCarrier;
                 float target = position.left() + member.leading;
-                float nativeX = screenX(member.view);
+                // The keyguard mirror and panel already travel with the battery.
+                // Expand the same slots within that row. The bound HOME copy can
+                // follow this position but its own coordinates must not drive it.
+                boolean lockRight = orderedLock && !position.onLeft();
+                float nativeX = lockRight ? hostX + relativeLeft(member.view, host) * hostScale : screenX(member.view);
                 float shift = followsCarrier ? carrierShift : groupShift;
                 boolean movingRight = !keyguard && !position.onLeft();
                 // Both wide headers already move the battery and the entire right
@@ -608,7 +616,8 @@ final class ShadeIconOrder {
                     continue;
                 }
                 float panelX = target + shift - (movingRight ? nativeRightSlide : 0);
-                boolean panelAnchor = movingRight && switching;
+                if (lockRight) panelX += position.compactDx() * (1 - fraction);
+                boolean panelAnchor = lockRight || movingRight && switching;
                 float destination;
                 boolean borrowed = false;
                 boolean shadeOnly = config.get().shade(member.view,member.slot);
@@ -671,7 +680,7 @@ final class ShadeIconOrder {
                 float clipLeft = hostX + parentX * hostScale;
                 // A HOME-only icon leaves different spacing in the two native rows.
                 // Keep shared right icons on one path until the HOME mirror fades out.
-                boolean sharedRightHandoff = borrowed && !position.onLeft() && !home.onLeft(from)
+                boolean sharedRightHandoff = !keyguard && borrowed && !position.onLeft() && !home.onLeft(from)
                         && (hasHomeOnlyRightIcon || shadeOnly && !switching)
                         && mirrorVisible;
                 boolean drawOverlay = sharedRightHandoff || position.onLeft() || borrowed && home.onLeft(from)
@@ -738,8 +747,8 @@ final class ShadeIconOrder {
         }
 
         private Map<Integer, IconOrderPlan.Position> switchingLeftPositions(IconOrder order, List<Member> members,
-                TextView text, ViewGroup host, float hostX, float hostScale, float carrierScale, float gap) {
-            float start = screenX(text) + (textRight(text) + gap) * carrierScale;
+                TextView text, ViewGroup host, float hostX, float hostScale, float carrierScale, float gap, float textEdge) {
+            float start = screenX(text) + (textEdge + gap) * carrierScale;
             float end = hostX + host.getWidth() * hostScale;
             var cells = new ArrayList<IconOrderPlan.Cell>();
             for (int index = 0; index < members.size(); index++) {

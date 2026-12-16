@@ -53,8 +53,8 @@ final class NativeCardGlass {
             module.error("Native shared-template stroke unavailable", unavailable);
         }
         boolean flat = cameraCards.flattened;
-        Class<?> cardItem = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "os1"
-                : "com.oplus.systemui.plugins.seedling.card.ui.model.o");
+        Class<?> cardItem = flat ? FlattenedPlugin.row(name -> Reflect.type(loader, name))
+                : Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.o");
         Class<?> instantState = flat ? instant.getDeclaredMethod("getUiState").getReturnType()
                 : Reflect.type(loader, "com.oplus.systemui.plugins.seedling.card.ui.model.n");
         Field serviceId = null;
@@ -103,7 +103,7 @@ final class NativeCardGlass {
                     }
                 });
         // The animated light draws through the media view's separately cached outline.
-        Class<?> provider = flat ? Reflect.type(loader, r8 + "ag1") : PluginClasses.outline(card);
+        Class<?> provider = flat ? FlattenedPlugin.outline(name -> Reflect.type(loader, name)) : PluginClasses.outline(card);
         Class<?> tuple = Reflect.type(loader, "kotlin.Triple");
         var mask = Reflect.field(provider, "a", android.graphics.Rect.class);
         var profile = tuple.getDeclaredConstructor(Object.class, Object.class, Object.class);
@@ -136,9 +136,12 @@ final class NativeCardGlass {
 
     private void installSharedStroke(ClassLoader loader) throws ReflectiveOperationException {
         boolean flat = cameraCards.flattened;
-        Class<?> updates = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "if1" : TEMPLATE + "page.entity.s");
         Class<?> page = Reflect.type(loader, TEMPLATE + (flat ? "page.entity.d" : "page.entity.t"));
         Class<?> continuation = Reflect.type(loader, "kotlin.coroutines.Continuation");
+        Class<?> updates = flat ? FlattenedPlugin.find(loader, "if1", "jf1", type ->
+                type.getDeclaredField("d").getType() == page && type.getDeclaredField("c").getType() == byte.class
+                        && type.getDeclaredMethod("a", Object.class, continuation).getReturnType() == Object.class)
+                : Reflect.type(loader, TEMPLATE + "page.entity.s");
         var owner = Reflect.field(updates, flat ? "d" : "c", page);
         var branch = Reflect.field(updates, flat ? "c" : "b", flat ? byte.class : int.class);
         var root = Reflect.field(page, "k", ViewGroup.class);

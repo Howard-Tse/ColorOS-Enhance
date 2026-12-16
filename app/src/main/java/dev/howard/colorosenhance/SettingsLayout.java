@@ -66,7 +66,8 @@ public final class SettingsLayout {
         String section=item.section();
         return switch(route){
             case "cloud", "cloud_notification_apps" -> false;
-            case "cloud_notifications" -> section.equals("通知转流体云");
+            case "cloud_notifications" -> section.equals("通知转流体云")
+                    || item.key().startsWith(dev.lsposed.fluidcloud.NotificationAutoHideOptions.PREFIX);
             case "cloud_media" -> section.equals("媒体")||section.equals("媒体实时律动参数");
             case "cloud_capsule" -> section.startsWith("小胶囊")||section.equals("点击交互");
             case "cloud_cards" -> section.equals("展开卡片");

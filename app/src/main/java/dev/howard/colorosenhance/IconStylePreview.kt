@@ -49,6 +49,8 @@ internal fun previewLevel(slot: String, state: String) = when {
     slot != "battery" -> 72
     state == "low" -> 15
     state == "charging" -> 86
+    state == "full" -> 100
+    state == "paused" -> 80
     state == "lowpower" -> 42
     else -> 68
 }
@@ -125,12 +127,12 @@ internal fun IconStateGrid(renderer: IconPreviewRenderer, styles: IconStyles, sl
 
 internal val signalScenarios = IconArtwork.SignalPreview.values()
 internal val networkScenarios = listOf("Wi-Fi", "5G", "5GA", "5G+", "4G", "LTE", "5GUC", "5GUW", "Wi-Fi · 互联网不可用")
-internal val powerScenarios = listOf("68%", "15% · 低电量", "86% · 充电", "42% · 省电", "100% · 充电")
+internal val powerScenarios = BatteryPreview.SAMPLES.map { it.title() }
 
 @Composable
 internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles, slot: String, state: String,
                               level: Int, combo: Boolean, toggleCombo: (() -> Unit)?, signal: Int,
-                              network: Int, power: Int, compact: Boolean, followSelection: Boolean) {
+                              network: Int, power: BatteryState, compact: Boolean, followSelection: Boolean) {
     var zoom by rememberSaveable { mutableStateOf(true) }
     val source = IconStyleCatalog.source(styles, slot, state)
     val animate = slot == "bluetooth" && state == "transfer" && IconParts.pulse(styles)
@@ -143,6 +145,21 @@ internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles,
         }
     }
     val sample = remember(renderer, styles, slot, state, level, dim) { renderer.mark(styles, slot, state, level, dim) }
+    val showPower = combo || slot == "battery" && IconParts.compose(styles, slot, state)
+    val transition = remember(renderer, combo, showPower) {
+        if (showPower) renderer.transition().also { it.advance(power, styles, combo, 0, 0f) } else null
+    }
+    val frame = remember { mutableLongStateOf(0) }
+    LaunchedEffect(transition, power, styles) {
+        if (transition == null) return@LaunchedEffect
+        do {
+            val moving = withFrameMillis { now ->
+                val active = transition.advance(power, styles, combo, now, android.animation.ValueAnimator.getDurationScale())
+                frame.longValue++
+                active
+            }
+        } while (moving)
+    }
     val title = if (combo) "iOS 27 组合预览" else {
         val label = if (source == IconStyleCatalog.STOCK) "原厂示意" else source
         if (state == "default") label else shortState(slot, state) + " · " + label
@@ -157,6 +174,8 @@ internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles,
         }
         Canvas(Modifier.fillMaxWidth().height(if (compact) 48.dp else if (combo) 110.dp else 80.dp)
             .clickable(onClickLabel = "切换预览倍率") { zoom = !zoom }) {
+            // Read in the draw phase so an animation doesn't recompose the settings page.
+            if (transition != null) frame.longValue
             val canvas = drawContext.canvas.nativeCanvas
             val scale = density * if (zoom) 2f else 1f
             val vertical = combo && !compact
@@ -172,8 +191,8 @@ internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles,
                         val saved = canvas.save()
                         try {
                             canvas.translate(x, y)
-                            renderer.combination(canvas, styles, w/2, h/2, scale, color, signalScenarios[signal],
-                                networkScenarios[network], power, if (followSelection) slot else "", state)
+                            renderer.combination(canvas, w/2, h/2, scale, color, signalScenarios[signal],
+                                networkScenarios[network], checkNotNull(transition), if (followSelection) slot else "", state)
                         } finally { canvas.restoreToCount(saved) }
                     } else {
                         val style = styles.style(slot)
@@ -185,8 +204,9 @@ internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles,
                             (h - 6.dp.toPx())/(height + 2*kotlin.math.abs(dy)))
                         val cx = x + w/2 + dx*fit
                         val cy = y + h/2 + dy*fit
-                        sample.draw(canvas, RectF(cx - width*fit/2, cy - height*fit/2,
-                            cx + width*fit/2, cy + height*fit/2), color)
+                        val rect = RectF(cx - width*fit/2, cy - height*fit/2, cx + width*fit/2, cy + height*fit/2)
+                        if (transition != null) renderer.drawBattery(canvas, rect, color, transition)
+                        else sample.draw(canvas, rect, color)
                     }
                 }
             }

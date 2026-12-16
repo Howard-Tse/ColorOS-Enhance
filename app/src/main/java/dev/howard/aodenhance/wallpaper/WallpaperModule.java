@@ -27,7 +27,7 @@ public final class WallpaperModule extends XposedModule {
     private final AtomicInteger prepareTraces=new AtomicInteger(),updateTraces=new AtomicInteger();
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         allowed=Build.VERSION.SDK_INT>=37 && !param.isSystemServer() && PACKAGE.equals(param.getProcessName());
     }
     @Override public void onPackageReady(PackageReadyParam param) {

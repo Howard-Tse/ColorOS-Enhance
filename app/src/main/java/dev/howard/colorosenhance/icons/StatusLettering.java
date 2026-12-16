@@ -107,7 +107,8 @@ final class StatusLettering {
         Key key = new Key(label, style);
         Line line = lines.get(key);
         if (line != null) return line;
-        Typeface font = font(context, style.weight(), style.width() == 0 ? autoWidth(label) : style.width());
+        int width = style.width() == 0 ? autoWidth(label) + style.widthAdjustment() : style.width();
+        Typeface font = font(context, style.weight(), width);
         String suffix = switch (label) {
             case "5GA", "5GE" -> label.substring(2);
             case "5GUC", "5GUW" -> label.substring(2);
@@ -136,19 +137,22 @@ final class StatusLettering {
 
     void number(Context context, Canvas canvas, String digits, int color, int weight,
                 float centerX, float centerY, float height, float maxWidth) {
-        number(context, canvas, digits, color, weight, centerX, centerY, height, maxWidth, BlendMode.SRC_OVER);
+        number(context, canvas, digits, color, weight, centerX, centerY, height, maxWidth, BlendMode.SRC_OVER, 93);
     }
 
-    void number(Context context, Canvas canvas, String digits, int color, int weight,
-                float centerX, float centerY, float height, float maxWidth, BlendMode mode) {
-        String key = digits + "/" + weight;
+    float number(Context context, Canvas canvas, String digits, int color, int weight,
+                 float centerX, float centerY, float height, float maxWidth, BlendMode mode, int widthAxis) {
+        String key = digits + "/" + weight + "/" + widthAxis;
         Run run = numbers.get(key);
         if (run == null) {
-            run = new Run(digits, battery.get(context, weight, digits.length() == 3 ? 78 : 93), 0, false);
+            run = new Run(digits, battery.get(context, weight, widthAxis), 0, false);
             numbers.put(key, run);
         }
+        // UIKit's 13-point label is an em size. Explicit user heights are ink heights.
+        if (height == 0) height = 13f * run.ink.height() / run.paint.getTextSize();
         float width = Math.min(maxWidth, run.width(height));
         run.paint.setBlendMode(mode);
         run.draw(canvas, color, centerX - width / 2, centerY - height / 2, width, height);
+        return width;
     }
 }

@@ -219,6 +219,11 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         return Math.round(Math.max(48, maximum) * view.getResources().getDisplayMetrics().density);
     }
     @Override public boolean isConvertedCapsule(View view) { return projection(view) != null; }
+    private List<String> statusKeys = List.of();
+    @Override public boolean hasShadeCard(String key) {
+        var projection = projections.get(key);
+        return projection != null && projection.shade() != null && rendered(projection.shade());
+    }
 
     private Projection projection(View view) {
         if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return null;
@@ -285,12 +290,14 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             if (obsolete.shade() != null) { retired.add(obsolete.shade()); shadeChanged = true; }
             listChanged = true;
         }
-        listChanged |= !List.copyOf(next.keySet()).equals(List.copyOf(projections.keySet()));
+        var visibleKeys = next.keySet().stream().filter(key -> !feature.autoHide.hidden(key)).toList();
+        listChanged |= !visibleKeys.equals(statusKeys);
         projections = next;
         previousRules = rules;
         lockedPlacement = lockCards;
         feature.lockCardsPublished(lockCards ? next.keySet() : Set.of(), lockRebound);
-        if (listChanged) Reflect.call(changed, statusListener, next.values().stream().map(Projection::capsule).toList());
+        if (listChanged) Reflect.call(changed, statusListener, visibleKeys.stream().map(next::get).map(Projection::capsule).toList());
+        statusKeys = visibleKeys;
         if (shadeChanged || listChanged && showShade)
             Reflect.call(changed, shadeListener, next.values().stream().map(Projection::shade).filter(v -> v != null).toList());
         for (Object obsolete : retired) try { Reflect.call(destroy, obsolete); }
@@ -343,7 +350,8 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             boolean pending = false, updated = false;
             for (Projection projection : projections.values()) {
                 if (projection.members().stream().allMatch(item -> feature.store.ready(item.key()))) continue;
-                if (rendered(projection.capsule()) && (projection.shade() == null || rendered(projection.shade())))
+                if ((feature.autoHide.hidden(projection.members().getFirst().key()) || rendered(projection.capsule()))
+                        && (projection.shade() == null || rendered(projection.shade())))
                     for (var item : projection.members()) updated |= feature.ready(item.key(), item.revision());
                 else pending = true;
             }

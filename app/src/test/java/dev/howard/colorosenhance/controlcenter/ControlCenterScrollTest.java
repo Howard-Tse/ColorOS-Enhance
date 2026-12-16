@@ -2,8 +2,10 @@ package dev.howard.colorosenhance.controlcenter;
 
 import android.app.Activity;
 import android.app.Application;
+import android.graphics.Insets;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.SeekBar;
 import org.junit.Test;
@@ -48,6 +50,87 @@ public class ControlCenterScrollTest {
             params.topMargin=250;assertFalse(footer.matches(500));footer.resize(500);assertEquals(750,params.topMargin);
             footer.restore();assertEquals(250,params.topMargin);footer.restore();assertEquals(250,params.topMargin);
             footer.resize(200);params.topMargin=123;footer.restore();assertEquals(123,params.topMargin);
+        }finally{owner.pause().stop().destroy();}
+    }
+    @Test public void portraitRangeUsesOnlyTheOverflowAboveTheNavigationBar(){
+        var context=org.robolectric.RuntimeEnvironment.getApplication();
+        var root=new FrameLayout(context){
+            int navigation=48;
+            @Override public WindowInsets getRootWindowInsets(){
+                return new WindowInsets.Builder()
+                        .setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(),Insets.of(0,0,0,navigation))
+                        .setInsets(WindowInsets.Type.systemGestures(),Insets.of(0,0,0,96)).build();
+            }
+        };
+        var panel=new FrameLayout(context);var tiles=new FrameLayout(context);
+        root.addView(panel);panel.addView(tiles);
+        var height=new ControlCenterPanel(panel);
+        root.layout(0,0,1080,2344);panel.layout(0,0,1080,2570);
+        assertEquals(226,height.scrollRange(root,tiles,4,226,226,false));
+        tiles.layout(0,1368,1080,2570);
+        assertEquals(0,height.scrollRange(root,tiles,4,226,226,false));
+        root.navigation=120;
+        assertEquals(48,height.scrollRange(root,tiles,4,226,226,false));
+        root.setPadding(0,0,0,120);
+        assertEquals(48,height.scrollRange(root,tiles,4,226,226,false));
+        assertEquals(274,height.scrollRange(root,tiles,5,226,452,false));
+        assertEquals(0,height.scrollRange(root,tiles,3,226,0,false));
+    }
+    @Test public void unusedBottomOfTheLastCellsDoesNotConsumeAnUpwardSwipe(){
+        var context=org.robolectric.RuntimeEnvironment.getApplication();
+        var root=new FrameLayout(context);var panel=new FrameLayout(context);var tiles=new FrameLayout(context);
+        root.addView(panel);panel.addView(tiles);
+        root.layout(0,0,1080,2344);root.setPadding(0,0,0,48);
+        panel.layout(0,0,1080,2581);tiles.layout(0,1368,1080,2581);
+        var height=new ControlCenterPanel(panel);
+        // The fourth cell extends 20 px into the bottom inset, but its round
+        // button ends above it. The invisible label fills the entire cell.
+        var scroll=new ControlCenterScroller(root);
+        int initial=height.scrollRange(root,tiles,4,237,237,false);
+        assertEquals(20,initial);scroll.resize(initial);
+        var first=new FrameLayout(context);var second=new FrameLayout(context);
+        tiles.addView(first);tiles.addView(second);
+        first.layout(0,711,237,948);second.layout(237,711,474,948);
+        var phone=new View(context);var camera=new View(context);var label=new View(context);
+        first.addView(phone);second.addView(camera);second.addView(label);
+        phone.layout(22,0,215,193);camera.layout(22,0,215,193);
+        label.layout(0,0,237,237);label.setVisibility(View.INVISIBLE);
+        first.setTranslationY(35);camera.setTranslationY(50);
+        int measured=height.scrollRange(root,tiles,4,237,237,false);
+        assertEquals(0,measured);scroll.resize(measured);
+        begin(scroll,800,1800);assertFalse(intercept(scroll,800,1200));assertFalse(scroll.captured());
+        assertEquals(237,height.scrollRange(root,tiles,4,237,237,true));
+        label.setVisibility(View.VISIBLE);
+        assertEquals(20,height.scrollRange(root,tiles,4,237,237,false));
+        label.setVisibility(View.GONE);camera.layout(22,0,215,218);
+        int clipped=height.scrollRange(root,tiles,4,237,237,false);
+        assertTrue(clipped>0);scroll.resize(clipped);
+        begin(scroll,800,1800);assertTrue(intercept(scroll,800,1200));scroll.close();
+    }
+    @Test public void fittingPortraitGridLeavesTheFirstSwipeToThePanelEvenAfterASizeChange(){
+        var owner=Robolectric.buildActivity(Activity.class).setup().visible();
+        try {
+            var root=new FrameLayout(owner.get());var panel=new FrameLayout(owner.get());var tiles=new FrameLayout(owner.get());
+            root.addView(panel,new FrameLayout.LayoutParams(1000,1200));
+            panel.addView(tiles,new FrameLayout.LayoutParams(1000,800));
+            owner.get().setContentView(root);root.measure(exact(1000),exact(1000));root.layout(0,0,1000,1000);
+            var height=new ControlCenterPanel(panel);
+            var scroll=new ControlCenterScroller(root);
+            root.setPadding(0,0,0,80);
+            tiles.setPadding(0,10,0,1);
+            // The pager extends to the panel bottom. Only its four occupied cells matter.
+            tiles.layout(0,410,1000,1200);
+            assertEquals(100,height.scrollRange(root,tiles,4,150,150,false));
+            scroll.resize(100);root.scrollTo(0,100);
+            tiles.layout(0,310,1000,1200);
+            tiles.setTranslationY(60);panel.setTranslationY(-130);
+            int range=height.scrollRange(root,tiles,4,150,150,false);
+            assertEquals(0,range);scroll.resize(range);assertEquals(0,root.getScrollY());
+            begin(scroll,800,500);assertFalse(intercept(scroll,800,300));assertFalse(intercept(scroll,800,700));
+            assertEquals(150,height.scrollRange(root,tiles,4,150,150,true));
+            tiles.layout(0,311,1000,1200);
+            assertEquals(1,height.scrollRange(root,tiles,4,150,150,false));
+            scroll.close();
         }finally{owner.pause().stop().destroy();}
     }
     @Test public void bodyScrollsButSlidersBottomStripAndBottomUpwardGesturesStayNative(){
@@ -254,16 +337,43 @@ public class ControlCenterScrollTest {
     private float[] regionOffsets(ControlCenterStretch stretch)throws Exception {
         return (float[])NativeControlCenter.get(NativeControlCenter.field(ControlCenterStretch.class,"offsets"),stretch);
     }
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void visibleHeaderAndMirrorReleaseTheirOwnFrozenReboundAtTheNativeEndpoint()throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            var root=new FrameLayout(owner.get());owner.get().setContentView(root);
+            var stretch=returningRegions(root,new ReturnChain());
+            var header=root.getChildAt(0);var mirror=root.getChildAt(1);
+            root.measure(exact(1000),exact(600));root.layout(0,0,1000,600);
+            header.layout(0,131,500,181);mirror.layout(0,131,500,181);
+            root.scrollTo(0,100);stretch.pose(-200,100);root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(-80,header.getTranslationY(),0);assertEquals(-20,mirror.getTranslationY(),0);
+            stretch.freeze();
+            try(var motion=new ControlCenterIconMotion(root,header,mirror,1)){
+                motion.onDown();stretch.begin(100,100,motion);
+                for(float f:new float[]{.8f,.5f,.9f,0,1}){
+                    float nativeY=-100*(1-f);
+                    header.setTranslationY(nativeY);mirror.setTranslationY(nativeY);
+                    motion.fraction(f);root.getViewTreeObserver().dispatchOnPreDraw();
+                    assertEquals(nativeY-80*f,header.getTranslationY(),.001f);
+                    assertEquals(nativeY-20*f,mirror.getTranslationY(),.001f);
+                    assertEquals(1,mirror.getAlpha(),0);
+                    assertArrayEquals(new float[]{-80,-20},regionOffsets(stretch),.001f);
+                }
+            }
+            stretch.clear();assertEquals(0,header.getTranslationY(),0);assertEquals(0,mirror.getTranslationY(),0);
+        }finally{owner.pause().stop().destroy();}
+    }
     @Test public void largeInterruptedStretchRetiresBeforeTheOppositeEdgeAndCannotGrowBack()throws Exception {
         var owner=Robolectric.buildActivity(Activity.class).setup();
         try {
             var root=new FrameLayout(owner.get());var stretch=returningRegions(root,new ReturnChain());
             // A fast pull can leave more stretch than the entire content scroll range.
-            stretch.pose(10000,0);stretch.freeze();stretch.begin(0,800);
+            stretch.pose(10000,0);stretch.freeze();stretch.begin(0,800,null);
             stretch.pose(0,400);assertArrayEquals(new float[]{500,2000},regionOffsets(stretch),.001f);
             stretch.pose(0,200);assertArrayEquals(new float[]{500,2000},regionOffsets(stretch),.001f);
             stretch.pose(-200,800);assertArrayEquals(new float[]{-80,-20},regionOffsets(stretch),.001f);
-            stretch.freeze();stretch.begin(800,800);stretch.pose(200,0);
+            stretch.freeze();stretch.begin(800,800,null);stretch.pose(200,0);
             assertArrayEquals(new float[]{20,80},regionOffsets(stretch),.001f);stretch.clear();
         }finally{owner.pause().stop().destroy();}
     }
@@ -276,7 +386,7 @@ public class ControlCenterScrollTest {
             int[] finished={0,0};stretch.pose(200,0);assertTrue(stretch.release(()->finished[0]++));
             assertArrayEquals(new float[]{20,80},regionOffsets(stretch),.001f);
             Runnable old=(Runnable)NativeControlCenter.get(NativeControlCenter.field(ControlCenterStretch.class,"monitor"),stretch);
-            stretch.freeze();stretch.begin(0,800);stretch.pose(-200,800);
+            stretch.freeze();stretch.begin(0,800,null);stretch.pose(-200,800);
             NativeControlCenter.call(changed,stretch,0,0f); // Paused native chain delivers a late update.
             assertArrayEquals(new float[]{-80,-20},regionOffsets(stretch),.001f);
             assertTrue(stretch.release(()->finished[1]++));
@@ -329,7 +439,7 @@ public class ControlCenterScrollTest {
         @Override public boolean performHapticFeedback(int effect){feedback.add(effect);return true;}
     }
     private int exact(int size){return View.MeasureSpec.makeMeasureSpec(size,View.MeasureSpec.EXACTLY);}
-    private void begin(ControlCenterScroller view,float x,float y){MotionEvent event=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,x,y,0);try{view.begin(event);}finally{event.recycle();}}
+    private void begin(ControlCenterScroller view,float x,float y){MotionEvent event=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,x,y,0);try{view.begin(event,null);}finally{event.recycle();}}
     private boolean intercept(ControlCenterScroller view,float x,float y){MotionEvent event=MotionEvent.obtain(0,100,MotionEvent.ACTION_MOVE,x,y,0);try{return view.intercept(event);}finally{event.recycle();}}
     private void touch(ControlCenterScroller view,float x,float y,int action){MotionEvent event=MotionEvent.obtain(0,200,action,x,y,0);try{view.touch(event);}finally{event.recycle();}}
 }

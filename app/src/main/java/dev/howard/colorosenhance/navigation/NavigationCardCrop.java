@@ -36,7 +36,7 @@ final class NavigationCardCrop {
     private static final String KEY = "io.github.howard_tse.colorosenhance.navigation.crop";
     private static final String NAV_APPEARANCE = "topOpaqueSystemBarsAppearance";
     private static final String SURFACE_PREFIX = "Surface(name=";
-    private static final String RECENTS_CARRIER = "COSGestureHandleTransit";
+    static final String RECENTS_CARRIER = "COSGestureHandleTransit";
     private static final long KEEP_ALIASES_MS = 30_000;
     private static final long TARGET_MATCH_MS = 850;
     private static final DiagnosticPoint LAUNCHER_POINT = DiagnosticPoint.NAVIGATION_LAUNCHER;
@@ -207,6 +207,16 @@ final class NavigationCardCrop {
 
         Registration attach(Object target, SurfaceControl layer, Rect bounds) throws ReflectiveOperationException {
             return attach(target, layer, null, bounds, false, null, NavigationTransitionEdge.BOTTOM);
+        }
+
+        boolean canAttachRecents(Object target) throws IllegalAccessException {
+            return extras.get(target) instanceof Bundle destination && !destination.containsKey(KEY);
+        }
+
+        SurfaceControl recentsLayer(Object target) throws IllegalAccessException {
+            if (!(extras.get(target) instanceof Bundle destination)) return null;
+            Bundle data = destination.getBundle(KEY);
+            return data == null ? null : data.getParcelable("layer", SurfaceControl.class);
         }
 
         Registration attach(Object target, SurfaceControl layer, SurfaceControl flat, Rect bounds,
@@ -608,6 +618,11 @@ final class NavigationCardCrop {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
             module.log(Log.DEBUG, "COSNavigation", "Recents binder transaction unavailable", unsupported);
         }
+    }
+
+    boolean isRecentsCarrier(SurfaceControl layer) throws ReflectiveOperationException {
+        return layer != null && layer.isValid() && layerName.invoke(layer) instanceof String name
+                && name.startsWith(RECENTS_CARRIER);
     }
 
     private void readOpeningTaskCarrier(int id, SurfaceControl leash, Bundle task) throws ReflectiveOperationException {

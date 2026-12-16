@@ -69,7 +69,7 @@ final class NativeNavigationLaunch {
     private static final int SKIP_TRANSITION_FLAGS = 0x7fe0;
     // TransitionInfo change flags: display or IME changes, and unsafe/open-behind app targets.
     private static final int DISPLAY_CHANGE = 1 << 5;
-    private static final int IME_OR_OTHER_SYSTEM_WINDOW = (1 << 8) | (1 << 11);
+    private static final int INPUT_METHOD = 1 << 8, WILL_IME_SHOWN = 1 << 11;
     private static final int SKIP_APP_FLAGS = (1 << 2) | (1 << 15) | (1 << 18) | (1 << 19);
     private static final int BACK_GESTURE_ANIMATED = 1 << 17;
     private static final int MOVED_TO_TOP = 1 << 20;
@@ -97,6 +97,8 @@ final class NativeNavigationLaunch {
     private Launch active;
     private final ArrayList<Launch> departing = new ArrayList<>();
     private Launch handingToRecents;
+    private volatile GestureCard gestureCard;
+    private GestureCard nativeCard;
     private Launch awaitingBarRestore;
     private OpeningPresentation openingPresentation;
     private QuickLanding quickLanding;
@@ -148,6 +150,10 @@ final class NativeNavigationLaunch {
                           OpeningFrame openingFrame) {
         SurfaceControl parent() { return attachment == null ? leash : attachment.anchor.layer; }
 
+        boolean opensTask() {
+            return opening && taskId >= 0 && !quickSwitch && !reorients && appJump == null;
+        }
+
         boolean returnsFrom(Target previous) {
             return !opening && previous.opening && sameTask(previous);
         }
@@ -173,6 +179,7 @@ final class NativeNavigationLaunch {
 
     private static final class OpeningFrame {
         boolean watching, committed, external;
+        NavigationPlayingTransitions transitions;
     }
 
     private static final class AppJump {
@@ -240,7 +247,24 @@ final class NativeNavigationLaunch {
         }
     }
     private record Start(IBinder token, Target target, long deadline) { }
-    private record RecentsStart(RunningTaskInfo outgoing, long order, boolean tracksCommit) { }
+    private record RecentsStart(RunningTaskInfo outgoing, long order, boolean tracksCommit, GestureCard card) { }
+
+    private static final class GestureCard {
+        final SurfaceControl parent;
+        final CardAttachment attachment;
+        final Rect bounds;
+        final int taskId;
+        SurfaceControl buffer;
+        float tone = Float.NaN;
+        boolean returning, retired;
+
+        GestureCard(SurfaceControl parent, CardAttachment attachment, Rect bounds, int taskId) {
+            this.parent = parent;
+            this.attachment = attachment;
+            this.bounds = new Rect(bounds);
+            this.taskId = taskId;
+        }
+    }
     private record Handoff(int taskId, float alpha, long expires) { }
     private record PreviewTone(Boolean light, long expires, int nightMode, ComponentName activity) {
         PreviewTone(boolean light, long expires, int nightMode) { this(light, expires, nightMode, null); }
@@ -732,6 +756,7 @@ final class NativeNavigationLaunch {
     private void register(ClassLoader loader, Method register, Class<?> observer, Object shell)
             throws ReflectiveOperationException {
         if (registeredShells.contains(shell)) return;
+        var transitions = NavigationPlayingTransitions.resolve(shell);
         // These targets belong to this Shell executor. View and layer work stays on SystemUI's UI thread.
         Map<IBinder, Target> queued = new HashMap<>();
         Map<IBinder, RecentsStart> recents = new HashMap<>();
@@ -758,8 +783,11 @@ final class NativeNavigationLaunch {
                                 observeFloatingExchange(token, info, (SurfaceControl.Transaction) args[3]);
                             } else if (kind == COLOR_OS_RECENTS) {
                                 long order = overview.nextTransitionOrder();
-                                recents.put(token, new RecentsStart(leavingFullscreenTask(info), order,
-                                        observeCarrierFinish(token, (SurfaceControl.Transaction) args[3])));
+                                Object outgoing = leavingFullscreenChange(info);
+                                RunningTaskInfo task = outgoing == null ? null : (RunningTaskInfo) taskInfo.invoke(outgoing);
+                                recents.put(token, new RecentsStart(task, order,
+                                        observeCarrierFinish(token, (SurfaceControl.Transaction) args[3]),
+                                        prepareGestureCard(outgoing, task, (SurfaceControl.Transaction) args[2])));
                             } else if (kind == PREPARE_BACK
                                     || (opening(kind) || closing(kind)) && (bits & SKIP_TRANSITION_FLAGS) == 0) {
                                 Long requestedOrder = openingRequests.remove(token);
@@ -774,6 +802,7 @@ final class NativeNavigationLaunch {
                                         openMotion, order);
                                 trace("ready kind=" + kind + " flags=" + bits + " target=" + (target != null));
                                 if (target != null) {
+                                    target.openingFrame.transitions = transitions;
                                     boolean redirectCandidate = markOpeningRedirect(target, queued.values());
                                     queued.put(token, target);
                                     boolean quick = openMotion == Kind.QUICK_SWITCH;
@@ -827,13 +856,13 @@ final class NativeNavigationLaunch {
                     // acknowledges Shell's start transaction.
                     if (target != null) ui.post(() -> requestStart(token, target));
                     RecentsStart start = recents.get(token);
-                    if (start != null) ui.post(() -> startNativeRecents(token, start.outgoing, start.order, start.tracksCommit));
+                    if (start != null) ui.post(() -> startNativeRecents(token, start));
                 }
                 case "onTransitionMerged" -> {
                     IBinder token = (IBinder) args[0];
                     stopFloatingExchange(token, false);
                     Target target = queued.remove(token);
-                    boolean wasRecents = recents.remove(token) != null;
+                    RecentsStart gesture = recents.remove(token);
                     IBinder playing = (IBinder) args[1];
                     finishTransactions.remove(token);
                     QuickLanding movedLanding = quickLandings.remove(token);
@@ -848,7 +877,7 @@ final class NativeNavigationLaunch {
                     ui.post(() -> {
                         overview.finishUnlockTransition(token, false);
                         overview.moveExternalOpening(token, playing);
-                        if (wasRecents) finishNativeRecents(token);
+                        if (gesture != null) finishNativeRecents(token, gesture.card);
                         clearWaiting(token, target);
                         for (Launch exit : departing)
                             if (exit.token.equals(token)) exit.token = playing;
@@ -861,7 +890,7 @@ final class NativeNavigationLaunch {
                 case "onTransitionFinished" -> {
                     IBinder token = (IBinder) args[0];
                     Target target = queued.remove(token);
-                    boolean wasRecents = recents.remove(token) != null;
+                    RecentsStart gesture = recents.remove(token);
                     boolean completed = !Boolean.TRUE.equals(args[1]);
                     openingRequests.remove(token);
                     SurfaceControl.Transaction finish = finishTransactions.remove(token);
@@ -880,7 +909,7 @@ final class NativeNavigationLaunch {
                         overview.finishUnlockTransition(token, completed);
                         if (!completed) overview.finishExternalOpening(token);
                         else if (external && !releasesExternalOnCommit) overview.finishExternalOpeningOnDraw(token);
-                        if (wasRecents) finishNativeRecents(token);
+                        if (gesture != null) finishNativeRecents(token, gesture.card);
                         clearWaiting(token, null);
                         for (Launch exit : List.copyOf(departing))
                             if (exit.token.equals(token)) finishDeparting(exit);
@@ -922,7 +951,10 @@ final class NativeNavigationLaunch {
                 && geometry != null && cropTransport != null && independentChange != null;
         for (Object change : (List<?>) changes.invoke(info)) {
             int bits = (int) flags.invoke(change);
-            if ((bits & IME_OR_OTHER_SYSTEM_WINDOW) != 0) return null;
+            // WILL_IME_SHOWN describes the destination app. An accompanying
+            // INPUT_METHOD change has its own leash and must never become our target.
+            if (!toHome && (bits & INPUT_METHOD) != 0) continue;
+            if (toHome && (bits & (INPUT_METHOD | WILL_IME_SHOWN)) != 0) return null;
             if ((bits & DISPLAY_CHANGE) != 0) {
                 int fromDisplay = rotation(changeStartDisplay, change), toDisplay = rotation(changeEndDisplay, change);
                 if (preview || !NavigationTransitionEdge.quarterTurn((int) startRotation.invoke(change),
@@ -1025,7 +1057,7 @@ final class NativeNavigationLaunch {
         ComponentName activity = null;
         for (Object change : (List<?>) changes.invoke(info)) {
             if (change == opening || !closing((int) mode.invoke(change)) || !isIndependent(info, change)
-                    || ((int) flags.invoke(change) & SKIP_APP_FLAGS) != 0
+                    || ((int) flags.invoke(change) & (SKIP_APP_FLAGS | INPUT_METHOD)) != 0
                     || !frame.equals(startBounds.invoke(change)) || rotation(startRotation, change) != rotation
                     || !isFullscreenWindow(change, frame)) continue;
             var task = (RunningTaskInfo) taskInfo.invoke(change);
@@ -1149,7 +1181,8 @@ final class NativeNavigationLaunch {
         boolean geometric = geometry != null && enabled.getAsBoolean();
         try {
             if (anchor == null) {
-                var builder = new SurfaceControl.Builder().setName(NativeNavigationSnapshotExclusions.ANCHOR)
+                String name = kind == null ? NavigationCardCrop.RECENTS_CARRIER : NativeNavigationSnapshotExclusions.ANCHOR;
+                var builder = new SurfaceControl.Builder().setName(name)
                         .setParent(surface).setHidden(false);
                 containerLayer.invoke(builder);
                 SurfaceControl layer = builder.build();
@@ -1195,12 +1228,12 @@ final class NativeNavigationLaunch {
         return false;
     }
 
-    private RunningTaskInfo leavingFullscreenTask(Object info) throws ReflectiveOperationException {
+    private Object leavingFullscreenChange(Object info) throws ReflectiveOperationException {
         for (Object change : (List<?>) changes.invoke(info)) {
             if (!closing((int) mode.invoke(change))) continue;
             var task = (RunningTaskInfo) taskInfo.invoke(change);
             if (task != null && display.getInt(task) == Display.DEFAULT_DISPLAY && (int) activityType.invoke(task) == STANDARD
-                    && (int) windowingMode.invoke(task) == FULLSCREEN) return task;
+                    && (int) windowingMode.invoke(task) == FULLSCREEN) return change;
         }
         return null;
     }
@@ -1354,7 +1387,7 @@ final class NativeNavigationLaunch {
             retireAnchor(target);
             return;
         }
-        View handle = overview.launchHandle(target.opening || target.preview, active != null);
+        View handle = overview.launchHandle(target.opening || target.preview, active != null, target.opensTask());
         if (handle == null) {
             // Focus and native gesture-surface restore can lag the Shell callback by a few frames.
             if (SystemClock.uptimeMillis() < request.deadline) ui.postDelayed(() -> start(request), 16);
@@ -1483,7 +1516,7 @@ final class NativeNavigationLaunch {
             animator.setInterpolator(new LinearInterpolator());
             animator.addUpdateListener(value -> drawFrame(launch, (float) value.getAnimatedValue()));
             if (!target.preview) {
-                launch.timeout = () -> finish(launch, false);
+                launch.timeout = () -> checkLaunchTimeout(launch);
                 ui.postDelayed(launch.timeout, FINISH_TIMEOUT_MS);
             }
             animator.start();
@@ -1510,7 +1543,7 @@ final class NativeNavigationLaunch {
                 || previous.target.quickSwitch || previous.target.reorients || previous.target.activity == null
                 || !previous.target.activity.equals(closing.activity)
                 || closing.taskId >= 0 && previous.target.taskId != closing.taskId
-                || !Float.isFinite(previous.movingAlpha) || !overview.canDrawLaunch(true)) return null;
+                || !Float.isFinite(previous.movingAlpha) || !overview.canPresentOpening(false)) return null;
         return new NativeNavigationOverview.AppSource(previous.target.taskId, closing.activity,
                 previous.movingAlpha, previous.drawnTone);
     }
@@ -1595,7 +1628,7 @@ final class NativeNavigationLaunch {
         return buffer == null ? null : new HandleFrame(viewport, buffer, resting, edge, view.getWidth(), view.getHeight());
     }
 
-    private record HandleCapture(Bitmap buffer, Integer color) { }
+    private record HandleCapture(Bitmap buffer, Integer color, float tone) { }
 
     private static Bitmap captureHandle(View view, HandleFrame frame, float tone) {
         return captureHandlePaint(view, frame, tone).buffer;
@@ -1610,8 +1643,8 @@ final class NativeNavigationLaunch {
             else if (frame.edge == NavigationTransitionEdge.RIGHT) canvas.translate(0, frame.view.height());
             canvas.rotate(frame.edge.degrees);
             canvas.scale(frame.lengthScale(), 1f);
-            Integer color = NativeNavigationAppearance.drawTransitionSnapshot(view, canvas, tone, frame.resting);
-            return new HandleCapture(bitmap.copy(Bitmap.Config.HARDWARE, false), color);
+            var snapshot = NativeNavigationAppearance.drawTransitionSnapshot(view, canvas, tone, frame.resting);
+            return new HandleCapture(bitmap.copy(Bitmap.Config.HARDWARE, false), snapshot.color, snapshot.renderedTone);
         } finally { bitmap.recycle(); }
     }
 
@@ -2064,6 +2097,10 @@ final class NativeNavigationLaunch {
     }
 
     private OpeningTone targetTone(Target target, Context context, boolean fromQuickSwitch) {
+        // A parallel reopen can race the app's last pre-keyboard background sample.
+        GestureCard card = gestureCard;
+        if (card != null && target.opensTask() && target.taskId == card.taskId && Float.isFinite(card.tone))
+            return new OpeningTone(card.tone >= .5f, ToneSource.PREVIOUS_SAMPLE);
         if (fromQuickSwitch || target.resuming) {
             Boolean preview = previewTone(target);
             if (preview != null) return new OpeningTone(preview, ToneSource.PREVIEW);
@@ -2188,7 +2225,7 @@ final class NativeNavigationLaunch {
             return;
         }
         launch.progress = progress;
-        boolean visible = overview.canKeepLaunch() && !overview.supersededByHome(launch.target.order);
+        boolean visible = overview.canKeepLaunch(launch.target.opensTask()) && !overview.supersededByHome(launch.target.order);
         boolean geometric = launch.target.attachment != null && launch.target.attachment.geometric;
         float moving = !visible ? 0f : geometric ? 1f : launch.target.opening || launch.target.preview
                 ? movingAlpha(progress, launch.movingStart) : closingAlpha(progress, launch.movingStart);
@@ -2254,8 +2291,118 @@ final class NativeNavigationLaunch {
         }
     }
 
-    private void startNativeRecents(IBinder token, RunningTaskInfo outgoing, long order, boolean tracksCommit) {
+    private GestureCard prepareGestureCard(Object change, RunningTaskInfo task, SurfaceControl.Transaction start) {
+        if (task == null || task.taskId < 0 || geometry == null || cropTransport == null) return null;
+        try {
+            if (((int) flags.invoke(change) & INPUT_METHOD) != 0) return null;
+            Rect bounds = (Rect) startBounds.invoke(change);
+            if (!isFullscreenWindow(change, bounds)
+                    || !(leash.invoke(change) instanceof SurfaceControl surface) || !surface.isValid()) return null;
+            // WM can restore the navigation window on a page transition's finish
+            // while Launcher is still cropping this carrier. Borrow it only then.
+            SurfaceControl carrier = cropTransport.recentsLayer(change);
+            if (geometry.isRecentsCarrier(carrier)) return new GestureCard(carrier, null, bounds, task.taskId);
+            // With the IME visible WM retains its relative layer. Move only the glyph.
+            if (!overview.needsKeyboardCard() || !cropTransport.canAttachRecents(change)) return null;
+            // A Recents carrier follows the gesture's current destination, not a fixed opening/closing curve.
+            CardAttachment attachment = attachCardEdge(change, surface, bounds, null, start, false, null,
+                    NavigationTransitionEdge.BOTTOM);
+            if (attachment == null) return null;
+            if (attachment.registration == null) {
+                ui.post(() -> retireAttachment(attachment));
+                return null;
+            }
+            trace("prepared keyboard gesture card");
+            return new GestureCard(attachment.anchor.layer, attachment, bounds, task.taskId);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            report(unavailable);
+            return null;
+        }
+    }
+
+    private boolean showGestureCard(GestureCard card, View view) {
+        if (card == null || view == null || view.getDisplay() == null || !view.isAttachedToWindow()
+                || !overview.canKeepLaunch(true) || !ValueAnimator.areAnimatorsEnabled()
+                || card.retired || !card.parent.isValid()) return false;
+        Bitmap image = null;
+        try (var tx = new SurfaceControl.Transaction()) {
+            var size = new Point();
+            view.getDisplay().getRealSize(size);
+            var frame = handleFrame(view, card.bounds, size, true);
+            if (frame == null) return false;
+            float source = active != null && active.destination().taskId == card.taskId
+                    ? active.drawnTone : Float.isFinite(card.tone) ? card.tone : overview.currentGestureTone(view);
+            var capture = captureHandlePaint(view, frame, source);
+            image = capture.buffer;
+            card.tone = capture.tone;
+            if (image == null) return false;
+            card.buffer = stageHandle(card.parent, frame.buffer.left, frame.buffer.top,
+                    image, tx, 1f, false);
+            gestureCard = card;
+            overview.refreshQuickSwitchPaint();
+            // Swap the real glyph and the moving copy in the same committed frame.
+            if (applyWithHandle(tx)) {
+                trace((card.attachment == null ? "early restore" : "keyboard") + " handle attached to gesture card tone=" + card.tone);
+                return true;
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            report(unavailable);
+        } finally {
+            if (image != null) image.recycle();
+        }
+        retireGestureCard(card);
+        return false;
+    }
+
+    void coverEarlyRestore(IBinder token) {
+        if (nativeCard == null || !token.equals(recentsOwner) || gestureCard != null || active != null
+                || waiting != null || quickLanding != null || awaitingBarRestore != null || !enabled.getAsBoolean()) return;
+        showGestureCard(nativeCard, overview.renderedHandle());
+    }
+
+    boolean handBackGestureCard(IBinder token, Runnable restore) {
+        GestureCard card = gestureCard;
+        if (card == null || !token.equals(recentsOwner) || !overview.isRestingHandleVisible()) return false;
+        overview.holdGestureTone(card.tone);
+        // WM reassigns the IME-relative window after Shell finishes. Drawing
+        // onto it before that reparent can still leave an empty display frame.
+        if (card.attachment != null && !overview.isNativeNavigationRestored()) {
+            card.returning = true;
+            trace("keeping keyboard card through window restore");
+            return false;
+        }
+        unmaskGestureCard(card, restore);
+        return true;
+    }
+
+    private void unmaskGestureCard(GestureCard card, Runnable complete) {
+        gestureCard = null;
+        overview.refreshQuickSwitchPaint();
+        overview.afterNavigationFrame(card.buffer, complete);
+    }
+
+    private void retireGestureCard(GestureCard card) {
+        if (card == null || card.retired) return;
+        if (gestureCard == card) {
+            unmaskGestureCard(card, () -> retireGestureCard(card));
+            return;
+        }
+        card.retired = true;
+        if (card.buffer != null) {
+            trace("gesture card released");
+            removeLayer(card.buffer);
+        }
+        // Only the keyboard path owns the parent. Leave WM's native carrier intact.
+        retireAttachment(card.attachment);
+    }
+
+    private void startNativeRecents(IBinder token, RecentsStart start) {
+        long order = start.order;
+        RunningTaskInfo outgoing = start.outgoing;
         if (!enabled.getAsBoolean() || overview.supersededByHome(order)) return;
+        if (token.equals(recentsOwner)) return;
+        retireGestureCard(gestureCard);
+        nativeCard = null;
         cancelEarlierFloatingExchange(order);
         if (awaitingBarRestore != null && awaitingBarRestore.target.order < order) discardAwaitingRestore();
         recentsStartedAt = SystemClock.uptimeMillis();
@@ -2288,7 +2435,10 @@ final class NativeNavigationLaunch {
             }
         }
         int outgoingTaskId = outgoing != null ? outgoing.taskId : -1;
-        boolean takesAppOwnership = overview.startNativeRecents(token, order, outgoingTaskId >= 0, paint, tracksCommit);
+        boolean hasKeyboardCard = start.card != null && start.card.attachment != null && showGestureCard(start.card, handle);
+        if (hasKeyboardCard) paint = start.card.tone;
+        boolean takesAppOwnership = overview.startNativeRecents(token, order, outgoingTaskId >= 0, paint,
+                start.tracksCommit, hasKeyboardCard);
         if (landing != null) {
             if (continuesLanding && takesAppOwnership) {
                 landing.continuingGesture = token;
@@ -2297,39 +2447,64 @@ final class NativeNavigationLaunch {
         }
         cacheQuickSwitchFrame();
         if (!takesAppOwnership) return;
+        if (start.card != null && start.card.attachment == null) {
+            nativeCard = start.card;
+            nativeCard.tone = paint;
+        }
         if (active != null && active.destination().taskId == outgoingTaskId) handingToRecents = active;
         trace("native recents took app ownership tone=" + paint);
-        if (handingToRecents != null && !overview.canDrawFlatLaunch()) deferToNative();
+        if (handingToRecents != null && (hasKeyboardCard || !overview.canDrawFlatLaunch())) deferToNative();
     }
 
-    private void finishNativeRecents(IBinder token) {
+    private void finishNativeRecents(IBinder token, GestureCard card) {
         if (token.equals(recentsOwner)) {
             recentsOwner = null;
+            nativeCard = null;
             recentsStartRotation = -1;
             handingToRecents = null;
             overview.settleQuickSwitchBottom();
         }
         overview.finishNativeRecents(token);
+        if (card != null && gestureCard == card && card.returning && !overview.isNativeNavigationRestored()) {
+            ui.postDelayed(() -> retireGestureCard(card), START_RETRY_MS);
+            return;
+        }
+        retireGestureCard(card);
     }
 
-    void cancel() {
+    void onImeVisible() {
+        // SysUiState can publish the keyboard before the app's first frame or
+        // midway through its expansion. Shell still owns the opening until finish.
+        cancel(true);
+    }
+
+    void cancel() { cancel(false); }
+
+    private void cancel(boolean keepOpeningTask) {
+        if (!keepOpeningTask) retireGestureCard(gestureCard);
         var exchange = floatingExchange.get();
         if (exchange != null) finishFloatingExchange(exchange, false);
-        if (waiting != null) {
+        if (waiting != null && !(keepOpeningTask && waiting.target.opensTask())) {
             retireAnchor(waiting.target);
             waiting = null;
         }
         if (overviewRestingCopy != null) overviewRestingCopy.release();
         overviewRestingCopy = null;
-        discardAwaitingRestore();
+        if (!keepOpeningTask || awaitingBarRestore == null || !awaitingBarRestore.target.opensTask())
+            discardAwaitingRestore();
         if (quickLanding != null) removeQuickLanding(quickLanding);
         for (Launch exit : List.copyOf(departing)) finishDeparting(exit);
         Launch current = active;
-        if (current != null) finish(current, false);
+        if (current != null && !(keepOpeningTask && current.target.opensTask())) finish(current, false);
         if (!enabled.getAsBoolean()) interrupted = null;
     }
 
     void navigationSurfaceRestored() {
+        GestureCard card = gestureCard;
+        if (card != null && card.returning && recentsOwner == null) {
+            trace("restored navigation window before gesture card release");
+            retireGestureCard(card);
+        }
         if (openingPresentation != null) {
             if (!canKeepOpeningPresentation(openingPresentation)) {
                 discardAwaitingRestore();
@@ -2361,14 +2536,14 @@ final class NativeNavigationLaunch {
         }
     }
 
-    boolean masksRestingHandle() { return openingPresentation != null || quickLanding != null; }
+    boolean masksRestingHandle() { return gestureCard != null || openingPresentation != null || quickLanding != null; }
 
     private boolean canKeepOpeningPresentation(OpeningPresentation presentation) {
         Display display = presentation.view.getDisplay();
         return awaitingBarRestore != null && presentation.view == overview.renderedHandle()
                 && presentation.view.isShown() && presentation.view.getWindowVisibility() == View.VISIBLE
                 && display != null && display.getRotation() == presentation.rotation
-                && enabled.getAsBoolean() && overview.canDrawLaunch(true)
+                && enabled.getAsBoolean() && overview.canPresentOpening(awaitingBarRestore.target.opensTask())
                 && overview.ownsOpeningPresentation(awaitingBarRestore.target.order) && canRetireOnDraw(awaitingBarRestore);
     }
 
@@ -2378,7 +2553,7 @@ final class NativeNavigationLaunch {
                 || getViewRoot == null || getRootSurface == null) return;
         View view = overview.renderedHandle();
         Display display = view == null ? null : view.getDisplay();
-        if (display == null || !view.isShown() || !overview.canDrawLaunch(true)) return;
+        if (display == null || !view.isShown() || !overview.canPresentOpening(finished.target.opensTask())) return;
         SurfaceControl layer = null;
         try (var tx = new SurfaceControl.Transaction()) {
             Object root = getViewRoot.invoke(view);
@@ -2476,6 +2651,50 @@ final class NativeNavigationLaunch {
         if (exit.toneFade != null) exit.toneFade.cancel();
         removeLayer(exit.layer);
         retireAnchor(exit.target);
+    }
+
+    private boolean canContinueOpening(Launch current) {
+        return active == current && current.target.opensTask() && current.layer.isValid()
+                && enabled.getAsBoolean() && overview.canKeepLaunch(true)
+                && !overview.hasNewerNavigationOwner(current.target.order);
+    }
+
+    private void checkLaunchTimeout(Launch current) {
+        if (!canContinueOpening(current)) {
+            finish(current, false);
+            return;
+        }
+        long remaining = overview.remainingLaunchTimeout(current.target.order, FINISH_TIMEOUT_MS);
+        if (remaining > 0) {
+            trace("continued parallel opening after gesture reversal");
+            ui.postDelayed(current.timeout, remaining);
+            return;
+        }
+        // With the IME visible there may be no native navigation carrier or
+        // early detach. Check this card's actual Shell lifetime before retiring it.
+        var transitions = current.target.openingFrame.transitions;
+        if (transitions == null) {
+            finish(current, false);
+            return;
+        }
+        IBinder token = current.token;
+        Runnable check = current.timeout;
+        Runnable expire = () -> finish(current, false);
+        current.timeout = expire;
+        ui.postDelayed(expire, START_RETRY_MS);
+        transitions.check(token, playing -> ui.post(() -> {
+            if (active != current || current.timeout != expire) return;
+            ui.removeCallbacks(expire);
+            if (!canContinueOpening(current) || !playing && token.equals(current.token)) {
+                finish(current, false);
+                return;
+            }
+            current.timeout = check;
+            if (token.equals(current.token)) {
+                trace("continued opening on active Shell track");
+                ui.postDelayed(check, FINISH_TIMEOUT_MS);
+            } else ui.post(check);
+        }));
     }
 
     private void awaitReversal(Launch current, boolean completed) {

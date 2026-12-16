@@ -44,7 +44,7 @@ final class NativeCardCorners {
         constructor.setAccessible(true);
         Class<?> manager = Reflect.type(loader, "com.oplus.view.ViewRootManager");
         Class<?> background = Reflect.type(loader, cards.flattened ? r8 + "t41" : "com.heytap.log.nx.obus.a");
-        Class<?> spotlight = cards.flattened ? Reflect.type(loader, r8 + "qg1")
+        Class<?> spotlight = cards.flattened ? cards.cardType.getDeclaredField("g").getType()
                 : PluginClasses.of(cards.cardType).unique(NativeCameraCard.VIEWS, type ->
                 PluginClasses.has(type,void.class,android.graphics.Canvas.class,int.class,int.class)
                         && PluginClasses.has(type,void.class,FrameLayout.class));
@@ -53,6 +53,10 @@ final class NativeCardCorners {
                     && caller.getParameterTypes()[0]==View.class && caller.getParameterTypes()[1]==manager)
                 module.deoptimize(caller);
         if (cards.flattened) {
+            if (!spotlight.getName().startsWith(r8)
+                    || !PluginClasses.has(spotlight, void.class, android.graphics.Canvas.class, int.class, int.class)
+                    || !PluginClasses.has(spotlight, void.class, FrameLayout.class))
+                throw new NoSuchMethodException("Native card spotlight");
             module.deoptimize(Reflect.method(cards.cardType, "e", void.class));
             module.deoptimize(Reflect.method(cards.cardType, "i", void.class));
             module.deoptimize(Reflect.method(cards.cardType, "k", void.class, cards.cardType));

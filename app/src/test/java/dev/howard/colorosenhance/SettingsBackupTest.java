@@ -7,6 +7,7 @@ import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.MediaWaveBands;
+import dev.lsposed.fluidcloud.NotificationAutoHideOptions;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +24,17 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void notificationHidePolicyRoundTripsWithoutAnAppList() {
+        var cloud = Map.of(NotificationAutoHideOptions.ENABLED, true, NotificationAutoHideOptions.ACTION, 2,
+                NotificationAutoHideOptions.SCROLL, true, NotificationAutoHideOptions.AFTER, 0,
+                NotificationAutoHideOptions.LOOPS, 7, NotificationAutoHideOptions.STATIC, false,
+                NotificationAutoHideOptions.SECONDS, 46, NotificationAutoHideOptions.SILENT, false,
+                NotificationAutoHideOptions.ONGOING, true, NotificationAutoHideOptions.CALL, true);
+        var plan = SettingsBackup.decode(SettingsBackup.encode(Map.of("cloud", cloud), Set.of("cloud"), List.of()));
+        assertTrue(plan.issues().isEmpty());
+        cloud.forEach((key, value) -> assertEquals(key, value, plan.groups().get("cloud").get(key)));
+        assertEquals(NotificationAutoHideOptions.from(cloud), NotificationAutoHideOptions.from(plan.groups().get("cloud")));
+    }
     @Test public void savedWaveBoundariesRoundTripAndMissingLayoutsRemainAutomatic() {
         String old = "40,125,315,800,2000,5000,16000";
         String eight = "30,94,220,450,730,1400,2400,5200,15500";

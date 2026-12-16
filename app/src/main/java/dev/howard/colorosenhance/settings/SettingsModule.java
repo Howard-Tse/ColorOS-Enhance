@@ -17,7 +17,7 @@ public final class SettingsModule extends XposedModule {
     private SettingsHostAdapter adapter;
     private final Set<String> warned=ConcurrentHashMap.newKeySet();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         allowed=!param.isSystemServer() && "com.android.settings".equals(param.getProcessName());
     }
     @Override public void onPackageReady(PackageReadyParam param) {

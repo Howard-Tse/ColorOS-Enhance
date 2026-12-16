@@ -21,6 +21,11 @@ final class CloudExtras {
     private final Field host,fakeHost;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayList<Session> sessions=new ArrayList<>();
+    NativeCapsuleTasks tasks(View pill) {
+        for (Session session : sessions)
+            if (session.loader == pill.getClass().getClassLoader() && !session.closing) return session.tasks;
+        return null;
+    }
     final NativeCapsuleMarquee marquee;
     private final Runnable refreshCapsuleText = this::refreshCapsuleText;
     private WeakReference<Object> capsuleController = new WeakReference<>(null);
@@ -60,6 +65,8 @@ final class CloudExtras {
             hooks.add(module.hook(removed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 ViewGroup view=(ViewGroup)Reflect.get(host,chain.getThisObject());
                 for(Session session:new ArrayList<>(sessions))if(session.belongsTo(view)){session.close();sessions.remove(session);}
+                if(module.notificationCloud!=null && capsuleController.get()==chain.getThisObject())
+                    module.notificationCloud.autoHide.detach();
                 refreshMarquee();
                 return chain.proceed();
             }));
@@ -149,6 +156,7 @@ final class CloudExtras {
         NativeCardDim dim;
         NativeCardDismissal dismissal;
         NativeMediaWave wave;
+        NativeCapsuleTasks tasks;
         NativeMediaShadeText shadeText;
         NativeMediaShadePager shadePager;
         final View root;
@@ -287,14 +295,20 @@ final class CloudExtras {
                 boolean legacy=appearance!=null?appearance.legacy:legacy(lookup);
                 NativeCapsuleCycle cycle=new NativeCapsuleCycle(lookup,legacy);
                 cycle.trace=module::info;
+                try { tasks = new NativeCapsuleTasks(lookup, cycle, legacy); }
+                catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                    module.info("Notification capsule switching unavailable");
+                }
                 for(Method event:new Method[]{cycle.slide,cycle.show})hooks.add(module.hook(event)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                             safe(()->cycle.trace(chain.getThisObject(),event==cycle.slide?"slide":"show",(int)chain.getArg(0),
                                     (int)chain.getArg(1),(int)chain.getArg(2),(int)chain.getArg(3),skipNativeEmptyCapsule()));
+                            if (tasks != null && module.notificationCloud != null && module.notificationCloud.autoHide.tracking())
+                                safe(() -> module.notificationCloud.autoHide.manual(tasks.swipeTarget(chain.getThisObject(), (int) chain.getArg(1))));
                             return chain.proceed();
                         }));
                 hooks.add(module.hook(cycle.hide).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                    boolean skip=skipNativeEmptyCapsule();
+                    boolean skip=skipNativeEmptyCapsule() && (module.notificationCloud == null || !module.notificationCloud.autoHide.yielding());
                     safe(()->cycle.trace(chain.getThisObject(),"hide",(int)chain.getArg(0),(int)chain.getArg(1),
                             (int)chain.getArg(2),(int)chain.getArg(3),skip));
                     if(skip){
@@ -313,12 +327,13 @@ final class CloudExtras {
                         .intercept(chain -> {
                             // The native swipe uses both flags off. New or high-priority
                             // events use the native selection paths with a flag set.
-                            if (closing || !module.config.keepCapsuleSelection()
+                            boolean yielding = module.notificationCloud != null && module.notificationCloud.autoHide.yielding();
+                            if (closing || !module.config.keepCapsuleSelection() && !yielding
                                     || Boolean.TRUE.equals(chain.getArg(2)) || Boolean.TRUE.equals(chain.getArg(3))
                                     || !(chain.getArg(0) instanceof String next) || next.isEmpty()
                                     || autoReturn.alreadySelected(chain.getThisObject(), next)) return chain.proceed();
                             Object result = chain.proceed();
-                            if (autoReturn.keep(chain.getThisObject(), next))
+                            if (autoReturn.keep(chain.getThisObject(), next) && !yielding)
                                 module.report(DiagnosticPoint.CAPSULE_SELECTION, DiagnosticPoint.State.ACTIVE);
                             return result;
                         }));
@@ -333,12 +348,14 @@ final class CloudExtras {
                 dim.failed=error->module.error("Card backdrop unavailable; native window retained",error);
                 hooks.add(module.hook(dim.added).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     if(module.mediaWaves!=null)module.mediaWaves.card(chain.getThisObject(),true);
+                    if(module.notificationCloud!=null)module.notificationCloud.autoHide.expanded(true);
                     if(order!=null)order.expanded(true);
                     Object result=chain.proceed();safe(()->dim.added(chain.getThisObject(),!closing&&module.config.dimCardBackground(),module.config.extras().dimPercent()));return result;
                 }));
                 hooks.add(module.hook(dim.removed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                     Object result=chain.proceed();
                     if (!closing) safe(() -> {
+                        if(module.notificationCloud!=null)module.notificationCloud.autoHide.expanded(false);
                         for (View view : roots) marquee.resumeAfterCard(view);
                     });
                     dim.removed(chain.getThisObject());

@@ -1771,6 +1771,53 @@ public class HomeIconOrderTest {
         }
     }
 
+    @Test public void lockscreenRightIconsStayOnTheNativeRowWhenTheHomeMirrorIsStillBound() throws Exception {
+        try (var f = new Fixture()) {
+            f.prefs.putAll(Map.of("enabled", true, "order_enabled", true, "shade_only.mobile", true,
+                    IconOrder.KEY, new IconOrder(List.of(), List.of("wifi", "mobile")).encode()));
+            f.adapter.refresh();
+            var panel = new FrameLayout(f.activity.get());
+            var carrier = new TextView(f.activity.get());
+            var icons = new NativeGroup(f.activity.get());
+            var wifi = new NativeIcon(f.activity.get(), "wifi");
+            var mobile = new NativeIcon(f.activity.get(), "mobile");
+            var mirror = new Mirror(f.activity.get(), f.icons);
+            f.root.addView(panel);
+            panel.addView(carrier);
+            panel.addView(icons);
+            panel.addView(mirror);
+            icons.addView(mobile);
+            icons.addView(wifi);
+            panel.layout(0, 0, 1000, 80);
+            carrier.layout(20, 0, 280, 40);
+            icons.layout(550, 0, 880, 40);
+            wifi.layout(300, 0, 330, 40);
+            mobile.layout(260, 0, 300, 40);
+            mirror.layout(480, 0, 900, 40);
+            mirror.setAlpha(0);
+            var shade = new ShadeIconOrder(() -> StatusIconConfig.from(f.prefs), f.adapter, view -> 1f, f.failures::add);
+            shade.group(icons, new NativeIconPolicy(List.of(), true));
+            for (var icon : List.of(wifi, mobile))
+                shade.icon(icon, icon.slot, NativeIcon.class.getMethod("isIconVisible"),
+                        NativeIcon.class.getMethod("isIconBlocked"));
+            shade.register(icons, carrier, mirror, null, Mirror.class.getMethod("getMView"), true, () -> true);
+            for (boolean follow : new boolean[]{true, false}) {
+                f.prefs.put("keyguard_follow", follow);
+                for (float fraction : new float[]{.19f, .21f, .49f, .51f, 1, .51f, .49f, .21f, .19f}) {
+                    icons.setTranslationX(45 * (1 - fraction));
+                    // HOME is hidden on the lock screen and its old geometry can change independently.
+                    f.icons.setTranslationX(fraction < .5f ? 0 : -57);
+                    shade.controlsFraction(mirror, fraction);
+                    panel.getViewTreeObserver().dispatchOnPreDraw();
+                    assertEquals(290, mobile.getX() + shade.offset(mobile), .01f);
+                    assertEquals(260 + (follow ? 40 * (1 - fraction) : 0),
+                            wifi.getX() + shade.offset(wifi), .01f);
+                }
+            }
+            assertTrue(f.failures.isEmpty());
+        }
+    }
+
     @Test public void aHomeOnlyRightIconDoesNotSplitWifiIntoTwoCopiesDuringEitherShadeHandoff() throws Exception {
         try (var f = new Fixture()) {
             f.prefs.putAll(Map.of("enabled", true, "order_enabled", true,

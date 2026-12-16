@@ -33,6 +33,7 @@ final class NotificationCloudFeature {
     final HookEntry module;
     final Handler main = new Handler(Looper.getMainLooper());
     final NotificationCloudStore<StatusBarNotification> store = new NotificationCloudStore<>();
+    final NotificationCapsuleAutoHide autoHide = new NotificationCapsuleAutoHide(this);
     final NotificationShadePages shadePages = new NotificationShadePages();
     final NotificationShadePages expandedPages = new NotificationShadePages();
     final NotificationCloudHistory history = new NotificationCloudHistory();
@@ -244,6 +245,7 @@ final class NotificationCloudFeature {
             history.removed(item, reason, now, openCleanup.consumeOpen(item, now), historyEnabled());
         }
         newNotificationKeys.remove(key);
+        autoHide.removed(key);
         if (capsuleResume != null) capsuleResume.removed(key);
         if (presentation != null) presentation.removed(key);
         store.remove(key);
@@ -331,10 +333,13 @@ final class NotificationCloudFeature {
             module.report(DiagnosticPoint.NOTIFICATION_RENDERER, DiagnosticPoint.State.UNSUPPORTED);
             failure("Notification cloud contract unavailable; original notifications retained", failure);
         }
-        if (capsuleResume != null && (root.getDisplay() == null || root.getDisplay().getDisplayId() == android.view.Display.DEFAULT_DISPLAY))
-            capsuleResume.host(root);
+        if (root.getDisplay() == null || root.getDisplay().getDisplayId() == android.view.Display.DEFAULT_DISPLAY) {
+            if (capsuleResume != null) capsuleResume.host(root);
+            autoHide.host(root);
+        }
     }
     private void enterKeyguard() {
+        autoHide.lock();
         incoming.clear();
         nativeKeyguardExit = false;
         if (capsuleResume != null) capsuleResume.cancelNativeExit();
@@ -387,6 +392,14 @@ final class NotificationCloudFeature {
         if (!configured && !active) return;
         if (!scheduled) { scheduled = true; main.postDelayed(refreshTask, 60); }
     }
+    void autoHideChanged() {
+        main.removeCallbacks(refreshTask);
+        scheduled = true;
+        main.post(refreshTask);
+    }
+    boolean hasShadeCard(String key) {
+        return rules.shadeCards() && nativeCloud != null && nativeCloud.hasShadeCard(key);
+    }
     void configurationChanged(Map<String, ?> values) {
         NotificationCloudRules next = NotificationCloudRules.from(values);
         boolean enabled = Boolean.TRUE.equals(values.get("enabled")) && Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
@@ -396,9 +409,12 @@ final class NotificationCloudFeature {
         int min = !enabled || sizing.mode() == CapsuleSize.Mode.FIXED ? 0
                 : values.get("notification_capsule_min_dp") instanceof Number n ? Math.max(0, Math.min(240, n.intValue())) : 120;
         boolean marquee = enabled && Boolean.TRUE.equals(values.get(CapsuleMarqueeOptions.ENABLED));
+        var hide = NotificationAutoHideOptions.from(values);
+        var scroll = CapsuleMarqueeOptions.from(values);
         main.post(() -> {
+            boolean hideChanged = autoHide.configure(hide, scroll, configured != enabled || !rules.equals(next));
             if (configured == enabled && capsuleMaxDp == max && capsuleMinDp == min
-                    && capsuleMarquee == marquee && rules.equals(next)) return;
+                    && capsuleMarquee == marquee && rules.equals(next) && !hideChanged) return;
             if (!enabled || !rules.equals(next)) {
                 if (capsuleResume != null) capsuleResume.reset();
                 if (presentation != null) presentation.finishUnlock();
@@ -462,6 +478,7 @@ final class NotificationCloudFeature {
         boolean nextActive = enabled() && (awake || rules.retainOnLock() && lockPolicy != null) && nativeCloud != null;
         publishAlertStatus(nextActive && collection != null && nativeCloud.available() && rules.muteAlerts(!awake), !awake);
         if (!nextActive || collection == null) {
+            autoHide.pause();
             if (aodLayout != null) aodLayout.clear();
             if (presentation != null) presentation.clear();
             if (collectionPage != null) collectionPage.close();
@@ -512,7 +529,8 @@ final class NotificationCloudFeature {
             updatingNative = true;
             try {
                 var shown = store.entries().stream().filter(e -> !store.suppressed(e.key())).toList();
-                nativeCloud.update(shown, rules, autoExpand);
+                nativeCloud.update(autoHide.update(shown, liveKeys), rules, autoExpand);
+                autoHide.refresh();
             }
             finally { updatingNative = false; }
             if (presentation != null) presentation.refresh(live);
@@ -538,14 +556,20 @@ final class NotificationCloudFeature {
         if (!incoming.contains(item) || !unlocked() || capsuleResume == null) return false;
         Object entry = entries.get(item.getKey());
         if (entry == null) return false;
+        return kind(entry, item) == NotificationCloudRules.Kind.ORDINARY && permitsAutoExpansion();
+    }
+
+    NotificationCloudRules.Kind kind(Object entry, StatusBarNotification item) {
         var rank = (NotificationListenerService.Ranking) Reflect.call(ranking, entry);
         return NotificationCloudPolicy.kind(item, rank.getImportance(),
-                rank.getChannel() == null ? NotificationManager.IMPORTANCE_UNSPECIFIED : rank.getChannel().getImportance())
-                == NotificationCloudRules.Kind.ORDINARY && permitsAutoExpansion();
+                rank.getChannel() == null ? NotificationManager.IMPORTANCE_UNSPECIFIED : rank.getChannel().getImportance());
     }
 
     void showIncoming(Object owner, String key) {
         if (capsuleResume != null) capsuleResume.showIncoming(owner, key);
+    }
+    void showYielded(String key) {
+        if (capsuleResume != null && unlocked() && permitsAutoExpansion()) capsuleResume.showYielded(key);
     }
     private boolean permitsAutoExpansion() {
         if (!allowsAutoExpansionInOrientation()) return false;
@@ -600,7 +624,8 @@ final class NotificationCloudFeature {
     boolean mayReplaceBanner(Object entry, StatusBarNotification notification) {
         if (!enabled() || !unlocked() || nativeCloud == null || !nativeCloud.available() || notification == null
                 || !rules.replaceHeadsUp()) return false;
-        return !store.suppressed(notification.getKey(), notification) && eligible(entry, notification);
+        return !store.suppressed(notification.getKey(), notification) && !autoHide.restored(entry, notification)
+                && eligible(entry, notification);
     }
     boolean mayHoldOriginal(Object entry, StatusBarNotification notification) {
         return canConvertForIcon(entry, notification) && (unlocked() || rules.retainOnLock()
@@ -609,11 +634,12 @@ final class NotificationCloudFeature {
     boolean canConvertForIcon(Object entry, StatusBarNotification notification) {
         return enabled() && nativeCloud != null && nativeCloud.available() && rules.hideOriginal()
                 && (rules.original() != NotificationCloudRules.Original.COLLECT || collectionSupported())
-                && !listenerRemoved(notification) && !store.suppressed(notification.getKey(), notification) && eligible(entry, notification);
+                && !listenerRemoved(notification) && !store.suppressed(notification.getKey(), notification)
+                && !autoHide.restored(entry, notification) && eligible(entry, notification);
     }
     boolean convertibleAfterUnlock(Object entry) {
         StatusBarNotification source = notification(entry);
-        return enabled() && !store.suppressed(source.getKey()) && eligible(entry, source);
+        return enabled() && !store.suppressed(source.getKey()) && !autoHide.hidden(source.getKey()) && eligible(entry, source);
     }
     void conversionFailed(String key, long generation) {
         if (store.expire(key, generation)) {
@@ -622,6 +648,7 @@ final class NotificationCloudFeature {
         }
     }
     boolean ready(String key, long generation) {
+        if (autoHide.restored(key)) return false;
         var item = store.get(key);
         if (item == null || !store.ready(key, generation) || item.ready()) return false;
         DiagnosticPoint.NOTIFICATION_CLOUD.observed();
@@ -632,6 +659,7 @@ final class NotificationCloudFeature {
     void readinessChanged() {
         // Synchronous readiness is picked up by refresh() with its collection snapshot.
         if (updatingNative) return;
+        autoHide.refresh();
         if (presentation != null) presentation.refresh();
         if (collectionPage != null) collectionPage.refresh();
     }

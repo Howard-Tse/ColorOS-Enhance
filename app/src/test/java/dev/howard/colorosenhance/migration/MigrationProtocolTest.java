@@ -48,12 +48,14 @@ public class MigrationProtocolTest {
     }
     @Test public void copiedSettingsStayInactiveWhileTheOldModuleIsEnabled(){
         var waiting=MigrationController.activation(sample(),false);
-        assertEquals(false,waiting.get("integration").get(PackageActivation.READY));
+        assertEquals(false,waiting.get(PackageActivation.GROUP).get(PackageActivation.READY));
+        assertFalse(waiting.get("integration").containsKey(PackageActivation.READY));
         assertEquals(false,waiting.get("integration").get("show_entry"));
         assertEquals(false,waiting.get("cloud").get("enabled"));
         assertEquals(40,waiting.get("cloud").get("wave_interval_ms"));
         var active=MigrationController.activation(sample(),true);
-        assertEquals(true,active.get("integration").get(PackageActivation.READY));
+        assertEquals(true,active.get(PackageActivation.GROUP).get(PackageActivation.READY));
+        assertFalse(active.get("integration").containsKey(PackageActivation.READY));
         assertEquals(true,active.get("cloud").get("enabled"));
     }
     @Test public void startupDefaultInstallerMetadataIsNotTreatedAsUserConfiguration(){
@@ -63,8 +65,8 @@ public class MigrationProtocolTest {
     }
     @Test public void activationIsClosedUntilExplicitlyCommittedAndOnReadFailure(){
         var app=org.robolectric.RuntimeEnvironment.getApplication();var prefs=app.getSharedPreferences("gate",Context.MODE_PRIVATE);
-        assertFalse(PackageActivation.allowed(()->prefs));
-        prefs.edit().putBoolean(PackageActivation.READY,true).commit();assertTrue(PackageActivation.allowed(()->prefs));
-        assertFalse(PackageActivation.allowed(()->{throw new IllegalStateException();}));
+        assertFalse(PackageActivation.allowed(group->prefs));
+        prefs.edit().putBoolean(PackageActivation.READY,true).commit();assertTrue(PackageActivation.allowed(group->prefs));
+        assertFalse(PackageActivation.allowed(group->{throw new IllegalStateException();}));
     }
 }

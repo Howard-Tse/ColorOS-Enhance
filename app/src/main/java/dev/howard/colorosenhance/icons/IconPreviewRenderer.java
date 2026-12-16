@@ -34,23 +34,25 @@ public final class IconPreviewRenderer {
             return SpeedText.preview(speed.enabled() ? speed : SpeedStyle.DEFAULT, level);
         }
         if (slot.equals("battery") && IconParts.compose(styles, slot, state)) {
-            int percent = switch (state) {
-                case "low" -> Math.clamp(level, 0, 20);
-                case "normal" -> Math.clamp(level, 21, 100);
-                default -> Math.clamp(level, 0, 100);
-            };
+            var power = BatteryState.sample(state, level, false);
             return new IconArtwork.Mark(32f / 15, 12, (canvas, rect, color) ->
-                    art.battery(context, canvas, styles, rect, color, percent, state.equals("charging"),
-                            state.equals("lowpower"), typography));
+                    art.battery(context, canvas, styles, rect, color, power, typography, null, 255));
         }
         var mark = art.mark(context, styles, slot, state, false, level, dim);
         if (mark != null) return mark;
         return stock.computeIfAbsent(slot + "/" + state, ignored -> nativeSample(slot, state));
     }
 
-    public void combination(Canvas canvas, IconStyles styles, float x, float y, float density, int color,
-                            IconArtwork.SignalPreview signal, String link, int power, String slot, String state) {
-        art.preview(context, canvas, styles, typography, x, y, density, color, signal, link, power, slot, state);
+    public BatteryPreview.Transition transition() { return new BatteryPreview.Transition(typography); }
+
+    public void drawBattery(Canvas canvas, RectF rect, int color, BatteryPreview.Transition preview) {
+        art.battery(context, canvas, preview.styles, rect, color, preview.state, typography, preview.motion(color), 255);
+    }
+
+    public void combination(Canvas canvas, float x, float y, float density, int color, IconArtwork.SignalPreview signal,
+                            String link, BatteryPreview.Transition preview, String slot, String state) {
+        art.preview(context, canvas, preview.styles, typography, x, y, density, color, signal, link,
+                preview.state, preview.motion(color), slot, state);
     }
 
     private IconArtwork.Mark nativeSample(String slot, String state) {
@@ -227,7 +229,7 @@ public final class IconPreviewRenderer {
             c.drawRoundRect(b.left + u, b.top + u, b.right - 3*u, b.bottom - u, 2*u, 2*u, paint);
             paint.setStyle(Paint.Style.FILL);
             c.drawRect(b.right - 2*u, b.top + 4*u, b.right, b.bottom - 4*u, paint);
-            int width = switch (state) { case "low" -> 3; case "lowpower" -> 7; case "charging" -> 14; default -> 11; };
+            int width = switch (state) { case "low" -> 3; case "lowpower" -> 7; case "charging" -> 14; case "full" -> 16; case "paused" -> 13; default -> 11; };
             c.drawRect(b.left + 3*u, b.top + 3*u, b.left + (3+width)*u, b.bottom - 3*u, paint);
         });
     }

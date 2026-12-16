@@ -37,6 +37,15 @@ final class NativeCapsuleSource {
     private final Matrix toWindow = new Matrix();
     private final Matrix toHost = new Matrix();
     private final Matrix mapped = new Matrix();
+    private final RectF mappedBounds = new RectF();
+    // Scratch space only. Never retain views or geometry decisions between frames.
+    private static final class Level {
+        final Matrix transform = new Matrix();
+        final Region clip = new Region();
+        final RectF bounds = new RectF();
+    }
+    private final List<Level> levels = new ArrayList<>();
+    private final Region capsuleArea = new Region();
     private final List<View> transformPath = new ArrayList<>();
     private final int[] screenLocation = new int[2], windowLocation = new int[2];
     private int offsetX, offsetY;
@@ -140,7 +149,7 @@ final class NativeCapsuleSource {
             if (independentPlacement) break; // Bar ancestors do not own this presentation surface.
         }
         drawBounds.set(clip.getBounds());
-        if (opacity > 0 && !clip.isEmpty()) collect(host, window, clip, 1f);
+        if (opacity > 0 && !clip.isEmpty()) collect(host, window, clip, 1f, 0);
         if(animationsDirty || !animationRoots.equals(capsules)){
             animationRoots.clear();animationRoots.addAll(capsules);animationViews.clear();
             for(View capsule:capsules)collectAnimations(capsule);
@@ -170,23 +179,42 @@ final class NativeCapsuleSource {
         clip.set(area);
     }
 
-    private void collect(View view, View window, Region clip, float alpha) {
+    private void collect(View view, View window, Region clip, float alpha, int depth) {
         if (!(view == host && independentHostPresentation)) {
             if (view.getVisibility() != View.VISIBLE) return;
             alpha *= view.getAlpha();
         }
         if (alpha <= 0) return;
-        RectF bounds = new RectF(0, 0, view.getWidth(), view.getHeight());
-        Region childClip = new Region(clip);
-        if (parent(view) instanceof ViewGroup group && group.getClipChildren()) {
-            intersect(view, window, bounds, childClip);
+        if (depth == levels.size()) levels.add(new Level());
+        Level level = levels.get(depth);
+        Matrix transform = level.transform;
+        View parent = parent(view);
+        // The independent path strips transforms above the host. Extend that
+        // same matrix one child at a time instead of walking to the root again.
+        if (depth == 0) transform.set(toWindow);
+        else if (independentPlacement && parent != null) {
+            transform.set(levels.get(depth - 1).transform);
+            transform.preTranslate(view.getLeft() - parent.getScrollX(), view.getTop() - parent.getScrollY());
+            transform.preConcat(view.getMatrix());
+        } else transform.set(matrixInWindow(view, window));
+        RectF bounds = level.bounds;
+        bounds.set(0, 0, view.getWidth(), view.getHeight());
+        Region childClip = level.clip;
+        childClip.set(clip);
+        boolean clipped = parent instanceof ViewGroup group && group.getClipChildren();
+        if (clipped) {
+            intersect(transform, bounds, childClip);
         }
         Rect explicit = view.getClipBounds();
-        if (explicit != null) intersect(view, window, new RectF(explicit), childClip);
+        if (explicit != null) intersect(transform, new RectF(explicit), childClip);
         if (childClip.isEmpty()) return;
         if (isCapsule(view)) {
-            Region area = new Region(childClip);
-            intersect(view, window, bounds, area);
+            Region area = childClip;
+            if (!clipped) {
+                area = capsuleArea;
+                area.set(childClip);
+                intersect(transform, bounds, area);
+            }
             touchable.op(area, Region.Op.UNION);
             if(!area.isEmpty())capsules.add(view);
             // All descendant regions can only shrink childClip. Once it is covered,
@@ -194,9 +222,9 @@ final class NativeCapsuleSource {
             if (area.equals(childClip)) return;
         }
         if (view instanceof ViewGroup group) {
-            if (clipsPadding(group)) intersect(view, window, paddingBounds(view), childClip);
+            if (clipsPadding(group)) intersect(transform, paddingBounds(view), childClip);
             for (int i = 0; i < group.getChildCount(); i++) {
-                collect(group.getChildAt(i), window, childClip, alpha);
+                collect(group.getChildAt(i), window, childClip, alpha, depth + 1);
             }
         }
     }
@@ -264,9 +292,22 @@ final class NativeCapsuleSource {
         return path;
     }
 
-    private void intersect(View view, View window, RectF bounds, Region clip) {
+    private void intersect(Matrix transform, RectF bounds, Region clip) {
+        if (transform.mapRect(mappedBounds, bounds)) {
+            int left = (int) mappedBounds.left, top = (int) mappedBounds.top;
+            int right = (int) mappedBounds.right, bottom = (int) mappedBounds.bottom;
+            if (mappedBounds.left == left && mappedBounds.top == top
+                    && mappedBounds.right == right && mappedBounds.bottom == bottom) {
+                clip.op(left, top, right, bottom, Region.Op.INTERSECT);
+                return;
+            }
+        }
+        // Preserve native rasterization for rotated and subpixel animation frames.
+        Path path = new Path();
+        path.addRect(bounds, Path.Direction.CW);
+        path.transform(transform);
         Region area = new Region();
-        area.setPath(mappedPath(view, window, bounds), clip);
+        area.setPath(path, clip);
         clip.set(area);
     }
 
@@ -419,7 +460,11 @@ final class NativeCapsuleSource {
             }finally{canvas.restoreToCount(save);}
         }
     }
-    void clearMorph(){for(Skin skin:skins.values())for(RenderNode node:skin.nodes.values())node.discardDisplayList();skins.clear();}
+    void clearMorph(){
+        if (skins.isEmpty()) return;
+        for(Skin skin:skins.values())for(RenderNode node:skin.nodes.values())node.discardDisplayList();
+        skins.clear();
+    }
     private static final class Skin{
         Drawable originalBackground,originalForeground,background,foreground;
         final Map<Integer,RenderNode> nodes=new HashMap<>();

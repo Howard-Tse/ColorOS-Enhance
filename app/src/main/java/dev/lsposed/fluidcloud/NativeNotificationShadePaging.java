@@ -258,7 +258,8 @@ final class NativeNotificationShadePaging {
         static ExpandedRow resolve(ClassLoader loader, boolean flat) throws ReflectiveOperationException {
             String base = PLUGIN + ".seedling.card.ui.";
             Class<?> card = Reflect.type(loader, base + "view.CardView");
-            Class<?> model = Reflect.type(loader, flat ? CapsulePluginContract.FLATTENED + "os1" : base + "model.o");
+            Class<?> model = flat ? FlattenedPlugin.row(name -> Reflect.type(loader, name))
+                    : Reflect.type(loader, base + "model.o");
             return new ExpandedRow(Reflect.method(card, "onLayout", void.class, boolean.class,
                     int.class, int.class, int.class, int.class),
                      Reflect.method(card, "getContentView", View.class),

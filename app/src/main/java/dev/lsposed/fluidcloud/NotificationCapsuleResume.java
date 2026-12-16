@@ -78,7 +78,7 @@ final class NotificationCapsuleResume {
         select = flattened ? Reflect.signature(vm, void.class, String.class, String.class, boolean.class, boolean.class)
                 : Reflect.method(vm, "G", void.class, String.class, String.class, boolean.class, boolean.class);
         Method update = null;
-        if (flattened || !legacy && vm.getSimpleName().equals("A")) try {
+        if (flattened || earlier || vm.getSimpleName().equals("A") || vm.getName().equals(ColorOs16Plugin.CAPSULE_MODEL)) try {
             update = Reflect.method(vm, flattened ? "N" : "A", void.class, int.class);
         } catch (NoSuchMethodException unsupported) { /* Keep native candidate selection. */ }
         updateSelection = update;
@@ -215,7 +215,7 @@ final class NotificationCapsuleResume {
 
     private boolean restoreSelection(Object vm) {
         if (vm == null || !feature.unlocked()) return false;
-        if (!feature.enabled() || feature.store.suppressed(saved) || feature.liveEntry(saved) == null) {
+        if (!feature.enabled() || feature.store.suppressed(saved) || feature.autoHide.hidden(saved) || feature.liveEntry(saved) == null) {
             reset();
             return true;
         }
@@ -237,10 +237,22 @@ final class NotificationCapsuleResume {
     // Ask the stock view model to select and animate an existing candidate,
     // without rebinding the container or pretending a swipe took place.
     void showIncoming(Object vm, String updated) {
+        showIncoming(vm, updated, false);
+    }
+
+    void showYielded(String updated) {
+        View view = findContainer(host.get());
+        if (view == null || !view.isAttachedToWindow()) return;
+        Object content = Reflect.get(state, view);
+        if (!normal(content) && !(content instanceof Enum<?> value && "HIDE".equals(value.name()))) return;
+        showIncoming(Reflect.get(owner, view), updated, true);
+    }
+
+    private void showIncoming(Object vm, String updated, boolean yielded) {
         if (updateSelection == null || waiting != null || !feature.unlocked()
                 || !updateSelection.getDeclaringClass().isInstance(vm) || !feature.store.ready(updated)) return;
         String shown = (String) Reflect.get(selectedKey, vm);
-        if (updated.equals(shown) || !feature.store.ready(shown)) return;
+        if (updated.equals(shown) || !yielded && !feature.store.ready(shown)) return;
         Object match = null;
         for (Object model : (List<?>) Reflect.get(candidates, vm)) {
             if (Boolean.TRUE.equals(Reflect.get(urgent, model)) || Boolean.TRUE.equals(Reflect.get(callStyle, model))) return;
@@ -276,7 +288,7 @@ final class NotificationCapsuleResume {
         if (view == null || !normal(Reflect.get(state, view))) return;
         String current = (String) Reflect.get(key, view);
         if (current == null || current.isEmpty()) return;
-        if (feature.store.ready(current)) saved = current;
+        if (feature.store.ready(current) && !feature.autoHide.retired(current)) saved = current;
         else if (feature.store.get(current) == null && feature.rules().retainOnLock() && !restoredCandidateHooks.isEmpty()) {
             var converted = new HashSet<String>();
             for (var item : feature.store.entries()) if (item.ready()) converted.add(item.key());

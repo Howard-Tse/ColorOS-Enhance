@@ -22,6 +22,7 @@ final class IconVisibility {
     private final Set<ViewGroup> keyguardDrawGroups=Collections.newSetFromMap(new WeakHashMap<>());
     private NativeIconPolicy keyguardPolicy=new NativeIconPolicy(List.of(),false);
     private final Set<View> mirrors = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> keyguardMirrors = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<View> panelClocks = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<ViewGroup> panelClockParents = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<View> panelCarriers = Collections.newSetFromMap(new WeakHashMap<>());
@@ -93,6 +94,7 @@ final class IconVisibility {
     private void invalidatePresentation(){
         for(ViewGroup group:new ArrayList<>(drawGroups.keySet()))group.invalidate();
         for(View mirror:new ArrayList<>(mirrors))mirror.invalidate();
+        for(View mirror:new ArrayList<>(keyguardMirrors))mirror.invalidate();
     }
     void group(ViewGroup group, String location) {
         group(group, location, new NativeIconPolicy(List.of(),true));
@@ -119,7 +121,15 @@ final class IconVisibility {
         return icon == null ? null : icon.slot;
     }
     boolean tracks(ViewGroup parent) { return drawGroups.containsKey(parent) || panelClockParents.contains(parent); }
-    void mirror(View view, boolean home) { if(home)mirrors.add(view);else mirrors.remove(view); }
+    void mirror(View view, String type) {
+        mirrors.remove(view);
+        keyguardMirrors.remove(view);
+        if (type == null) return;
+        switch (type) {
+            case "FAKE_CLOCK", "FAKE_NOTIFICATION", "FAKE_SYSTEM_ICON" -> mirrors.add(view);
+            case "KEYGUARD_FAKE_SYSTEM_ICON" -> keyguardMirrors.add(view);
+        }
+    }
     void fraction(float value) {
         if (!Float.isFinite(value)) return;
         float next=Math.max(0,Math.min(1,value));
@@ -130,7 +140,9 @@ final class IconVisibility {
             // The status bar window may stop drawing while the shade is open. Its OnDrawListener
             // then cannot invalidate the OEM mirror's hardware display list for the next fraction.
             if (!cfg.shadeOnly().isEmpty() || cfg.placesSystemIcons() || cfg.homeAppearance().adjustsLeftBoundaries()) {
-                invalidatePresentation();
+                for (ViewGroup group : drawGroups.keySet())
+                    if (!keyguardDrawGroups.contains(group)) group.invalidate();
+                for (View mirror : mirrors) mirror.invalidate();
                 if (ordering != null) ordering.invalidateLeftPresentation();
             }
             if (cfg.shadeOnly().contains("clock")) {
@@ -145,9 +157,9 @@ final class IconVisibility {
         keyguardFraction=next;
         StatusIconConfig cfg = config.get();
         if(cfg.enabled() && cfg.keyguardFollow() && !cfg.shadeOnly().isEmpty()) {
-            lockOrder.invalidate();
-            for(ViewGroup group:new ArrayList<>(keyguardDrawGroups))group.invalidate();
-            for(View mirror:new ArrayList<>(mirrors))mirror.invalidate();
+            if (cfg.ordersKeyguard()) lockOrder.invalidate();
+            for(ViewGroup group:keyguardDrawGroups)group.invalidate();
+            for(View mirror:keyguardMirrors)mirror.invalidate();
         }
     }
     void bluetooth(StatusIconConfig.BluetoothState state) {
@@ -324,10 +336,23 @@ final class IconVisibility {
         boolean keyguard=keyguardDrawGroups.contains(parent);
         if (!seamless || !cfg.enabled() || (keyguard ? !cfg.keyguardFollow() : cfg.shadeOnly().isEmpty() && cfg.bluetoothMode()==0)) return null;
         boolean nativeSpacing=!keyguard && parent.getWidth()>0 && parent instanceof LinearLayout && Boolean.TRUE.equals(end);
-        List<View> children=new ArrayList<>();List<IconDrawPlan.Cell> cells=new ArrayList<>();List<Boolean> allocated=new ArrayList<>();
-        for (int i=0;i<parent.getChildCount();i++) {
+        int count = parent.getChildCount();
+        IconSpaceContinuity continuity = nativeSpacing ? spacing.get(parent) : null;
+        // Most rows have no selected slot. A removed slot can still have an
+        // animated gap, so finish that motion even after the last selection left.
+        int first = 0;
+        Selection firstSelection = Selection.NORMAL;
+        while (first < count) {
+            firstSelection = selection(parent, parent.getChildAt(first), cfg, keyguard);
+            if (firstSelection != Selection.NORMAL) break;
+            first++;
+        }
+        if (first == count && (continuity == null || !continuity.hasGaps())) return null;
+        List<IconDrawPlan.Cell> cells=new ArrayList<>(count);
+        List<Boolean> allocated=nativeSpacing ? new ArrayList<>(count) : List.of();
+        for (int i=0;i<count;i++) {
             View child=parent.getChildAt(i);
-            var selection = selection(parent, child, cfg, keyguard);
+            var selection = i < first ? Selection.NORMAL : i == first ? firstSelection : selection(parent, child, cfg, keyguard);
             float width=child.getVisibility()==View.VISIBLE && selection.occupiesSpace ? child.getWidth() : 0;
             if (width>0 && icons.containsKey(child) && (ordering == null || !ordering.styled(child)))
                 width+=child.getPaddingStart()+child.getPaddingEnd();
@@ -337,10 +362,11 @@ final class IconVisibility {
             // slot (e.g. VPN) changes. Those animated coordinates can cross or coincide;
             // they do not change which side of a hidden cell a neighbor belongs to.
             float order=parent instanceof LinearLayout ? (parent.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ? -i : i) : child.getLeft();
-            children.add(child);cells.add(new IconDrawPlan.Cell(order,width,selection.selected,selection.alwaysHidden));
+            cells.add(new IconDrawPlan.Cell(order,width,selection.selected,selection.alwaysHidden));
+            if (!nativeSpacing) continue;
             boolean nativeCell=width>0;
             Icon known=icons.get(child);
-            if(nativeSpacing && nativeCell && known!=null)try{nativeCell=Boolean.TRUE.equals(known.visible.invoke(child)) && stockAllows(parent,child,known.slot);}
+            if(nativeCell && known!=null)try{nativeCell=Boolean.TRUE.equals(known.visible.invoke(child)) && stockAllows(parent,child,known.slot);}
             catch(ReflectiveOperationException|RuntimeException unavailable){nativeCell=false;}
             allocated.add(nativeCell);
         }
@@ -349,8 +375,8 @@ final class IconVisibility {
         if(nativeSpacing)
             plan=spacing.computeIfAbsent(parent,unused->new IconSpaceContinuity()).apply(parent,cells,allocated,right,fraction,plan,
                     ()->{for(View mirror:new ArrayList<>(mirrors))mirror.invalidate();});
-        Map<View,IconDrawPlan.Transform> transforms=new IdentityHashMap<>();
-        for (int i=0;i<children.size();i++) transforms.put(children.get(i),plan.get(i));
+        Map<View,IconDrawPlan.Transform> transforms=new IdentityHashMap<>(count);
+        for (int i=0;i<count;i++) transforms.put(parent.getChildAt(i),plan.get(i));
         Frame frame=new Frame(parent,transforms,drawing.get());drawing.set(frame);return frame;
     }
     void end(Frame frame) { if (frame!=null) { if(frame.previous==null)drawing.remove();else drawing.set(frame.previous); } }

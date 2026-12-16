@@ -414,7 +414,14 @@ final class NativeMediaWave implements AutoCloseable {
             if(original==null || original!=Reflect.get(lottie,view) || !(original instanceof Animatable animation))continue;
             Binding existing = active.get(original);
             if (existing != null && existing.view == view) {
-                if (owns(view)) tail.forget(view);
+                boolean current = owns(view);
+                if (current) tail.forget(view);
+                // An incoming or previously hidden view may miss the final tick.
+                if (tail.frame(view) == null && (existing.paintedLive != current
+                        || current && feature.missedLastFrame(existing.redraw)) && eligible(view)) {
+                    view.invalidate();
+                    feature.pixels(view);
+                }
             }
             else {
                 Binding binding = bind(view, original);
@@ -444,8 +451,28 @@ final class NativeMediaWave implements AutoCloseable {
             binding.view.invalidate();feature.pixels(binding.view);
         }
     }
-    boolean activeVisible(){for(Binding binding:active.values())if(owns(binding.view)
-            && tail.frame(binding.view)==null && eligible(binding.view))return true;return false;}
+    private boolean live(Binding binding) {
+        return tail.frame(binding.view) == null && owns(binding.view) && eligible(binding.view);
+    }
+    boolean activeVisible() {
+        for (Binding binding : active.values()) if (live(binding)) return true;
+        return false;
+    }
+    boolean prepareFrame() {
+        boolean any = false;
+        for (Binding binding : active.values()) {
+            binding.animate = live(binding);
+            any |= binding.animate;
+        }
+        return any;
+    }
+    void invalidateFrame(MediaWaveEnvelope envelope, boolean settled, long vsync) {
+        for (Binding binding : active.values()) {
+            if (!binding.animate || !binding.redraw.needed(envelope, settled)) continue;
+            binding.view.invalidate();
+            feature.pixels(binding.view, vsync);
+        }
+    }
     void restore(){
         visibilityWake.clear();
         tail.clear();
@@ -493,6 +520,8 @@ final class NativeMediaWave implements AutoCloseable {
     private final class Binding {
         final ImageView view;final Drawable original;final MediaWaveStyle style;
         boolean wasRunning;
+        boolean animate, paintedLive;
+        final MediaWaveRedraw redraw = new MediaWaveRedraw();
         final float maximumHeight;
         private final MediaWaveLevels rest;
         private Bitmap artwork;
@@ -553,12 +582,19 @@ final class NativeMediaWave implements AutoCloseable {
             float shortBar = Math.min(tall, barWidth);
             for (int i=0;i<count;i++) {
                 float level = frozen != null ? frozen.at(i) : currentPlayer ? feature.level(i) : 0;
+                redraw.record(i, level);
                 float width = barWidth * (1 + (breath - 1) * level);
                 float height = shortBar + (tall - shortBar) * level;
                 float x = first + i * step, y = bounds.exactCenterY();
                 float radius = Math.min(width, height) / 2;
                 canvas.drawRoundRect(x - width/2, y - height/2, x + width/2, y + height/2, radius, radius, paint);
             }
+            // A drawable can be scaled up by the ImageView. Bound the change in
+            // view pixels for both bar height and the spring's width expansion.
+            float scale = Math.max(1f, Math.max((float) view.getHeight() / bounds.height(),
+                    (float) view.getWidth() / bounds.width()));
+            redraw.finish(count, (tall - shortBar) * scale, (breath - 1) * barWidth * scale);
+            paintedLive = currentPlayer && frozen == null;
             if (cover != null) paint.setShader(null);
             feature.waveformDrawn(frozen!=null);
         }

@@ -15,6 +15,7 @@ interface NotificationCloudRenderer {
         update(notifications, rules, Set.of());
     }
     boolean available();
+    boolean hasShadeCard(String key);
     default boolean supportsGroupPager() { return false; }
     default NotificationShadePages.Page expandedPage(String key) { return null; }
     default boolean handlesExpandedSwipe(View row, int direction) { return false; }

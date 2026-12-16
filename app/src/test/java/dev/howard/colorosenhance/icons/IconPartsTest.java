@@ -70,6 +70,17 @@ public class IconPartsTest {
         assertEquals(40, painter.prepared(host,item,24).width()-first.width());
     }
 
+    @Test public void fullInheritsChargingPartsBeforeSharedPartsWhilePauseStaysIndependent() throws Exception {
+        var shared = battery();
+        var custom = svg("battery-fill",false);
+        var configured = shared.withImage("battery","charging.fill",custom);
+        assertEquals(custom,IconParts.resolve(configured,"battery","full","fill"));
+        assertEquals(shared.image("battery","fill"),IconParts.resolve(configured,"battery","paused","fill"));
+        var full = configured.withImage("battery","full.fill",shared.image("battery","fill"));
+        assertEquals(shared.image("battery","fill"),IconParts.resolve(full,"battery","full","fill"));
+        assertEquals(configured,full.withImage("battery","full.fill",null));
+    }
+
     @Test public void overridesRoundTripAndRemovalOnlyAffectsOnePart() throws Exception {
         for (String slot : List.of("battery","bluetooth")) {
             var shared = slot.equals("battery") ? battery() : bluetooth();
@@ -113,7 +124,8 @@ public class IconPartsTest {
         assertNotEquals(0xffff453a,cell(style,0,false,false,Color.WHITE).getPixel(19,70));
         assertEquals(0x80ffffff,cell(style,99,false,false,Color.WHITE).getPixel(270,70));
         assertEquals(0xffffcc00,cell(style,62,false,true,Color.WHITE).getPixel(75,70));
-        assertEquals(0xff30d158,cell(style,62,true,true,Color.WHITE).getPixel(75,70));
+        assertEquals(0xff30d158,cell(style,62,true,false,Color.WHITE).getPixel(75,70));
+        assertEquals(0xffffcc00,cell(style,62,true,true,Color.WHITE).getPixel(75,70));
         assertEquals(0xffffcc00,cell(style,62,true,true,Color.WHITE).getPixel(145,75));
         assertEquals(0x80ffffff,cell(style,21,false,false,Color.WHITE).getPixel(86,72));
         assertEquals(Color.WHITE,cell(style,100,false,false,Color.WHITE).getPixel(305,72));
@@ -126,9 +138,9 @@ public class IconPartsTest {
         painter.styles = styles;
         var item = new StatusIconPainter.Item("battery");
         var host = new FrameLayout(app);
-        signals.battery = 50;
+        signals.battery = BatteryState.of(50, false, false);
         assertNull(painter.plan(host,item,24));
-        signals.charging = true;
+        signals.battery = BatteryState.of(50, true, false);
         assertNotNull(painter.plan(host,item,24));
         var numbered = styles.flag(IconStyles.Flag.NUMBER,true);
         assertFalse(cell(styles,50,true,false,Color.WHITE).sameAs(cell(numbered,50,true,false,Color.WHITE)));

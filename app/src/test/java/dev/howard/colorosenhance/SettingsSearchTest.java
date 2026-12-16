@@ -34,6 +34,8 @@ public class SettingsSearchTest {
                 result.route().equals("icons_styles") && result.tab() == 2));
         assertTrue(SettingsSearch.search(context(), "字距").stream().anyMatch(result ->
                 result.route().equals("icons_styles") && result.tab() == 1));
+        assertTrue(SettingsSearch.search(context(), "字宽微调").stream().anyMatch(result ->
+                result.route().equals("icons_styles") && result.tab() == 1));
         assertTrue(SettingsSearch.search(context(), "iOS电池").stream().anyMatch(result ->
                 result.route().equals("battery") && result.title().equals("iOS 27 电池内显数字")));
         assertTrue(SettingsSearch.search(context(), "iOS 27 电池").stream().anyMatch(result -> result.route().equals("battery")));

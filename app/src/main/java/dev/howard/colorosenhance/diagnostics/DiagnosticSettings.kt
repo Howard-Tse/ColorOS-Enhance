@@ -7,6 +7,7 @@ import dev.howard.colorosenhance.notifications.NotificationCloudRules
 import dev.lsposed.fluidcloud.CapsuleSize
 import dev.lsposed.fluidcloud.CapsuleAvoidance
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions
+import dev.lsposed.fluidcloud.NotificationAutoHideOptions
 
 /** Resolve configuration once per snapshot. Runtime evidence comes separately from the host. */
 internal class DiagnosticSettings(private val values: Map<String, Map<String, Any>>) {
@@ -105,6 +106,11 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
                 add("避让间距（左 / 右 / 垂直）· 竖屏 ${gaps(avoidance.portrait())}，横屏 ${gaps(avoidance.landscape())}，保护时钟和电池 ${avoidance.protect()}")
             }
             val m = CapsuleMarqueeOptions.from(v)
+            val hide = NotificationAutoHideOptions.from(v)
+            if (hide.enabled()) {
+                fun delay(seconds: Int) = if (seconds < 0) "关闭" else if (seconds == 0) "立即" else "$seconds 秒"
+                add("通知胶囊自动隐藏 · ${NotificationAutoHideOptions.ACTIONS[hide.action().ordinal]}，滚动后 ${delay(hide.afterScroll())}，静止 ${delay(hide.stationary())}，循环次数 ${hide.loops()}，类型 ${hide.kinds()}")
+            }
             add("通知胶囊 · 下限 ${v["notification_capsule_min_dp"] as? Int ?: 120} dp，上限 ${v["notification_capsule_max_dp"] as? Int ?: 0} dp，固定尺寸 ${CapsuleSize.fixedEnabled(v)}")
             add("滚动 · ${m.mode()}，跟随图标 ${m.followIcon()}，挖孔避让 ${m.avoidCutout()}，宽度 ${m.cutoutWidthDp()} dp")
             val r = NotificationCloudRules.from(v)

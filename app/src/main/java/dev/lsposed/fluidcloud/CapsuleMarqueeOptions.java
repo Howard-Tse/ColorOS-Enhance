@@ -77,6 +77,11 @@ public record CapsuleMarqueeOptions(boolean enabled, int speed, int pause, int r
     record Frame(float offset, long delay) { }
 
     Frame frame(float distance, float period, float density, long elapsed) {
+        return frame(distance, period, density, elapsed, 0);
+    }
+
+    Frame frame(float distance, float period, float density, long elapsed, int loopLimit) {
+        int repeats = this.repeats == 0 ? loopLimit : this.repeats;
         if (distance <= 0 || period <= distance || density <= 0) return new Frame(0, -1);
         double pixelsPerMs = speed * density / 1000.0;
         long travel = (long) Math.ceil(distance / pixelsPerMs);

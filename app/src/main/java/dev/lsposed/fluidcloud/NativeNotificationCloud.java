@@ -32,6 +32,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     private final Field placementMetadata;
     private final Map<String, Object> models = new LinkedHashMap<>();
     private final Map<String, Object> shadeModels = new LinkedHashMap<>();
+    private List<String> statusKeys = List.of();
     private final Map<String, NotificationCloudGrouping.RenderVersion> versions = new LinkedHashMap<>();
     private final Map<String, String> captions = new LinkedHashMap<>();
     private final NotificationCapsuleFallback fallback;
@@ -180,7 +181,8 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         long historyVersion = feature.history.generation();
         if (!placementChanged && autoExpand.isEmpty() && !changedAppearance && showShade == shadeShown && grouped == rules.groupApps()
                 && projectedHistory == historyVersion && projectedUnlocked == feature.unlocked()
-                && notifications.equals(projected)) return;
+                && notifications.equals(projected)
+                && statusKeys.equals(models.keySet().stream().filter(key -> !feature.autoHide.hidden(key)).toList())) return;
         boolean enteringLockWithCards = placementChanged && lockCards && showShade && projectedUnlocked
                 && projected != null && !changedAppearance;
         projected = null;
@@ -315,7 +317,8 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                     for (var member : group) feature.conversionFailed(member.key(), member.revision());
                 else if (missingPanel || lockCards && placementChanged)
                     for (var member : group) feature.store.failed(member.key());
-                next.add(model); removed.remove(model); nextVersions.put(item.key(), version);
+                if (!feature.autoHide.hidden(item.key())) next.add(model);
+                removed.remove(model); nextVersions.put(item.key(), version);
                 if (showShade && panelModel != null) { shadeNext.add(panelModel); removedFromShade.remove(panelModel); }
                 coverage.put(item.key(), group); for (var member : group) representatives.put(member.key(), item.key());
                 if (expandedPager) feature.expandedPages.bind(item.key(), expanded);
@@ -325,7 +328,8 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
                 feature.failure("Notification template unavailable; original retained", failure);
             }
         }
-        boolean listChanged = !List.copyOf(nextVersions.keySet()).equals(List.copyOf(versions.keySet()));
+        var visibleKeys = nextVersions.keySet().stream().filter(key -> !feature.autoHide.hidden(key)).toList();
+        boolean listChanged = !visibleKeys.equals(statusKeys);
         // A repost may reuse the same model key after the old preparation budget
         // was exhausted. Give the new revision its own checks, within the hold.
         boolean checkViews = listChanged || placementChanged || !nextVersions.equals(versions)
@@ -342,6 +346,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         versions.clear(); versions.putAll(nextVersions);
         feature.lockCardsPublished(lockCards ? shadeModels.keySet() : Set.of(), lockRebound);
         if (placementChanged || listChanged || reminderChanged) Reflect.call(changed, listener, next);
+        statusKeys = visibleKeys;
         if (shadeDismissal != null) shadeDismissal.publish(shadeModels, coverage);
         if (shadeListener != null && (!previousShade.equals(List.copyOf(shadeModels.keySet())) || shadeShown != showShade || placementChanged))
             Reflect.call(changed, shadeListener, shadeNext);
@@ -485,6 +490,7 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
         });
     }
     @Override public boolean available() { return controls != null; }
+    @Override public boolean hasShadeCard(String key) { return viewsReady(shadeModels.get(key), true); }
     boolean owns(String key, Object candidate) {
         return candidate != null && (models.get(key) == candidate || shadeModels.get(key) == candidate);
     }
@@ -592,8 +598,9 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
             var members = coverage.get(item.getKey());
             if (members == null || members.stream().allMatch(member -> feature.store.ready(member.key()))) continue;
             try {
-                boolean needPanel = lockedPlacement || originalLayout && shadeShown;
-                if (viewsReady(item.getValue(), false) && (!needPanel || viewsReady(shadeModels.get(item.getKey()), true))) {
+                boolean hidden = feature.autoHide.hidden(item.getKey());
+                boolean needPanel = lockedPlacement || (originalLayout || hidden) && shadeShown;
+                if ((hidden || viewsReady(item.getValue(), false)) && (!needPanel || hasShadeCard(item.getKey()))) {
                     for (var member : members) changed |= feature.ready(member.key(), member.revision());
                 } else waiting = true;
             } catch (RuntimeException | LinkageError unavailable) {

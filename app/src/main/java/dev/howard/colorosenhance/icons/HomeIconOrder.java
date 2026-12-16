@@ -514,7 +514,8 @@ final class HomeIconOrder {
                         if (dirty) rebuild(view);
                         View side = rightSide.get();
                         if (side == null || leftSide.get() == null) clearAvoidance(view);
-                        else projectCapsules(view, rightEnd(view, side));
+                        else projectCapsules(view, rightEnd(view, side),
+                                avoidance.protect() ? clockTextEnd(clockText.get(), view) : Float.NaN);
                     }
                     return;
                 }
@@ -749,8 +750,11 @@ final class HomeIconOrder {
                 if(cutout.top<view.getHeight()&&cutout.centerX()>view.getWidth()/4&&cutout.centerX()<view.getWidth()*3/4){
                     centerLeft=Math.min(centerLeft,cutout.left-gap);centerRight=Math.max(centerRight,cutout.right+gap);
                 }
+            // The guard and the icon plan need the same glyph edge in this pass.
+            // Re-measure on the next pass, including when the clock reuses its Layout.
+            float textEnd = clockTextEnd(clockText.get(), view);
             if (smartAvoidance()) {
-                projectCapsules(view, end);
+                projectCapsules(view, end, textEnd);
                 centerLeft = Math.min(centerLeft, clearance.left);
                 centerRight = Math.max(centerRight, clearance.right);
             } else if (avoidance.mode() == CapsuleAvoidance.STOCK) {
@@ -783,7 +787,6 @@ final class HomeIconOrder {
             float leftEnd=Math.max(start,centerLeft);
             View time=clock.get();
             StatusBarAppearance appearance = config.get().homeAppearance();
-            float textEnd = clockTextEnd(clockText.get(), view);
             float fixedEnd = Math.max(start, Float.isFinite(textEnd) ? textEnd : visibleEnd(time, view));
             float density = view.getResources().getDisplayMetrics().density;
             float notificationEnd=visibleEnd(notification,view);
@@ -803,7 +806,7 @@ final class HomeIconOrder {
                     appearance.notificationGap() * density, appearance.adjustsLeftBoundaries()
                     || smartAvoidance() && Float.isFinite(clearance.left));
         }
-        void projectCapsules(ViewGroup bar, float end) {
+        void projectCapsules(ViewGroup bar, float end, float clockEnd) {
             float density = bar.getResources().getDisplayMetrics().density;
             boolean landscape = bar.getResources().getConfiguration().orientation
                     == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -818,7 +821,6 @@ final class HomeIconOrder {
             if (clearance.battery.bottom <= clearance.battery.top && power == null)
                 clearance.battery.include(rightSide.get(), bar, density, null);
             if (avoidance.protect()) {
-                float clockEnd = clockTextEnd(clockText.get(), bar);
                 if (!Float.isFinite(clockEnd)) clockEnd = visibleEnd(time, bar);
                 float batteryStart = power == null ? end : origin(power, bar);
                 float v = gaps.vertical() * density;

@@ -32,12 +32,20 @@ public record IconStyles(Set<Flag> flags, Map<String, Style> slots, Map<String, 
         }
     }
 
-    /** Width 0 uses the per-label width axis. Spacing and offset are quarter-dp units. */
-    public record Lettering(int size, int weight, int width, int spacing, int suffixSize, int suffixOffset) {
+    /** Width 0 adds widthAdjustment to each label's width axis. Spacing and offset are quarter-dp units. */
+    public record Lettering(int size, int weight, int width, int spacing, int suffixSize, int suffixOffset,
+                            int widthAdjustment) {
+        public static final int MIN_WIDTH = 60, MAX_WIDTH = 150;
+        public static final int MIN_ADJUSTMENT = -20, MAX_ADJUSTMENT = 30;
         public static final Lettering DEFAULT = new Lettering(100, 590, 0, 0, 100, 0);
+        public Lettering(int size, int weight, int width, int spacing, int suffixSize, int suffixOffset) {
+            this(size, weight, width, spacing, suffixSize, suffixOffset, 0);
+        }
         public Lettering {
             if (size < 60 || size > 150 || weight < 100 || weight > 1000
-                    || width != 0 && (width < 60 || width > 100) || spacing < -4 || spacing > 12
+                    || width != 0 && (width < MIN_WIDTH || width > MAX_WIDTH)
+                    || widthAdjustment < MIN_ADJUSTMENT || widthAdjustment > MAX_ADJUSTMENT
+                    || spacing < -4 || spacing > 12
                     || suffixSize < 50 || suffixSize > 150 || Math.abs((long) suffixOffset) > 16)
                 throw new IllegalArgumentException("Invalid network lettering");
         }
@@ -127,12 +135,9 @@ public record IconStyles(Set<Flag> flags, Map<String, Style> slots, Map<String, 
                 yield List.copyOf(pairs);
             }
             case "volume" -> List.of("mute", "vibrate");
-            case "battery" -> List.of("normal", "low", "charging", "lowpower");
+            case "battery" -> List.of("normal", "low", "charging", "lowpower", "full", "paused");
             default -> List.of("default");
         };
-    }
-    public static String powerState(int level, boolean charging, boolean saver) {
-        return charging ? "charging" : saver ? "lowpower" : level <= 20 ? "low" : "normal";
     }
     public IconStyles flag(Flag flag, boolean on) {
         if (flag == Flag.STACK) return withStyle("stacked_mobile", style("stacked_mobile").ios(on));
@@ -185,9 +190,12 @@ public record IconStyles(Set<Flag> flags, Map<String, Style> slots, Map<String, 
         int unit = extended ? 4 : 1;
         StringBuilder out = new StringBuilder(gap ? "v3" : extended ? "v2" : "v1");
         for (Flag flag : Flag.values()) if (has(flag)) out.append(',').append(flag.name());
-        if (extended) out.append("|@text,").append(lettering.size).append(',').append(lettering.weight)
-                .append(',').append(lettering.width).append(',').append(lettering.spacing)
-                .append(',').append(lettering.suffixSize).append(',').append(lettering.suffixOffset);
+        if (extended) {
+            out.append("|@text,").append(lettering.size).append(',').append(lettering.weight)
+                    .append(',').append(lettering.width).append(',').append(lettering.spacing)
+                    .append(',').append(lettering.suffixSize).append(',').append(lettering.suffixOffset);
+            if (lettering.widthAdjustment != 0) out.append(',').append(lettering.widthAdjustment);
+        }
         if (gap) out.append("|@gap,").append(gapQuarters);
         if (!bluetooth.equals(Bluetooth.DEFAULT)) {
             out.append("|@bt,").append(bluetooth.headphones ? 1 : 0).append(',').append(bluetooth.arrows ? 1 : 0)
@@ -227,9 +235,11 @@ public record IconStyles(Set<Flag> flags, Map<String, Style> slots, Map<String, 
         if (extended) {
             if (parts.length < 2) throw new IllegalArgumentException("Missing text settings");
             var v = parts[1].split(",", -1);
-            if (v.length != 7 || !v[0].equals("@text")) throw new IllegalArgumentException("Invalid text settings");
+            if ((v.length != 7 && v.length != 8) || !v[0].equals("@text"))
+                throw new IllegalArgumentException("Invalid text settings");
             text = new Lettering(Integer.parseInt(v[1]), Integer.parseInt(v[2]), Integer.parseInt(v[3]),
-                    Integer.parseInt(v[4]), Integer.parseInt(v[5]), Integer.parseInt(v[6]));
+                    Integer.parseInt(v[4]), Integer.parseInt(v[5]), Integer.parseInt(v[6]),
+                    v.length == 8 ? Integer.parseInt(v[7]) : 0);
         }
         int spacing = DEFAULT_GAP;
         if (gap) {

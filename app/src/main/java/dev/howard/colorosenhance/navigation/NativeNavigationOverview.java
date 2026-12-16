@@ -52,7 +52,7 @@ final class NativeNavigationOverview {
     private static final long UNLOCK_TRANSITION_TIMEOUT_MS = 1000;
     private static final long APP_START_GRACE_MS = 144;
     private static final long FOCUS_STABLE_MS = 160;
-    private static final long HOME_FRAME_TIMEOUT_MS = 48;
+    private static final long HANDOFF_FRAME_TIMEOUT_MS = 48;
     private static final long ACTIVE_PAINT_HANDOFF_MS = 320;
     private static final long TONE_RELEASE_MS = 120;
     private static final long TONE_HANDOFF_TIMEOUT_MS = 1000;
@@ -97,7 +97,7 @@ final class NativeNavigationOverview {
     private NavigationHomeTask homeTask;
     private boolean atHome;
     private boolean keyguardObserved, unlocking, desktopDeparture, launching;
-    private long launchOrder;
+    private long launchOrder, lastLaunchGestureAt;
     private volatile long homeCommitOrder;
     private boolean sleepingFromHiddenHome, screenOnObserverRegistered;
     private IBinder unlockTransition;
@@ -112,8 +112,9 @@ final class NativeNavigationOverview {
     private volatile IBinder nativeRecentsFromApp;
     private long nativeRecentsOrder;
     private float carriedAppTone = Float.NaN;
-    private HomeDetach pendingHomeDetach;
-    private boolean notificationFlag, controlsFlag, imeVisible;
+    private volatile HomeDetach pendingHomeDetach;
+    private boolean notificationFlag, controlsFlag;
+    private volatile boolean imeVisible;
     private boolean navigationRequested = true;
     private String navigationPackage, homePackage;
     private long navigationPackageSince;
@@ -128,6 +129,7 @@ final class NativeNavigationOverview {
     private float restingIntensity = Float.NaN;
     private long restingIntensitySince;
     private NavigationAppearance.HandoffTone handoffTone;
+    private boolean gestureToneHeld;
     private int handoffTaskId;
     private ComponentName handoffActivity;
     private long handoffAt;
@@ -322,7 +324,7 @@ final class NativeNavigationOverview {
                             && (finishing ? leavingApp : !overviewRequested && carriedByApp);
                     boolean overview = toLauncher && !leavingApp && requestedFinish && canDefer();
                     boolean homeMayCancel = finishing && !home && hideHome.getAsBoolean();
-                    boolean mayDetachEarly = !finishing && hideHome.getAsBoolean() && nativeRecentsFromApp != null;
+                    boolean mayDetachEarly = !finishing && nativeRecentsFromApp != null;
                     boolean returning = finishing && !toLauncher && requestedFinish && finishState != null
                             && nativeRecentsFromApp != null;
                     if (!home && !overview && !homeMayCancel && !mayDetachEarly && !returning) return chain.proceed();
@@ -330,6 +332,11 @@ final class NativeNavigationOverview {
                     if (displayId.getInt(owner) != Display.DEFAULT_DISPLAY
                             || !(transition.get(owner) instanceof IBinder token))
                         return chain.proceed();
+                    if (mayDetachEarly) {
+                        long gestureAt = SystemClock.uptimeMillis();
+                        ui.post(() -> noteLaunchGesture(token, gestureAt));
+                        if (!hideHome.getAsBoolean() && !overview) return chain.proceed();
+                    }
                     boolean entersFloat = finishing && requestedFinish && floatingFinish != null
                             && floatingFinish.entersFloatingWindow(owner);
                     boolean originalApp = returning && !entersFloat && finishState.returnsToOriginalApp(owner);
@@ -358,9 +365,13 @@ final class NativeNavigationOverview {
                             else new Handler(caller).post(resume);
                         };
                         if (originalApp) {
-                            // Prepare the glyph before Shell can finish and release the app's carrier.
-                            try { finishOriginalAppReturn(token); }
-                            finally { restore.run(); }
+                            boolean awaitingDraw = false;
+                            try {
+                                if (finishOriginalAppReturn(token) && launch != null)
+                                    awaitingDraw = launch.handBackGestureCard(token, restore);
+                            } finally {
+                                if (!awaitingDraw) restore.run();
+                            }
                             return;
                         }
                         if (!finishing && hideHome.getAsBoolean() && !locked && token.equals(nativeRecentsFromApp)) {
@@ -427,8 +438,8 @@ final class NativeNavigationOverview {
                         if (imeVisible && launch != null) {
                             appPaint = null;
                             resetToneEvidence();
-                            clearHandoffTone();
-                            launch.cancel();
+                            if (!gestureToneHeld) clearHandoffTone();
+                            launch.onImeVisible();
                         }
                         updateIdleAlpha();
                         if (hideControlCenter.getAsBoolean()) applyAlpha(alpha);
@@ -1219,6 +1230,8 @@ final class NativeNavigationOverview {
                 else invalidateAppearance();
             }
             if (launch != null) {
+                if (sampling && pendingHomeDetach != null && needsGestureCover(pendingHomeDetach.token))
+                    launch.coverEarlyRestore(pendingHomeDetach.token);
                 if (!sampling && !wasCarried && carriedByApp) launch.deferToNative();
                 else launch.visibilityChanged();
             }
@@ -1343,6 +1356,7 @@ final class NativeNavigationOverview {
         // to an earlier animation even while Shell is playing a new transition.
         if (order < launchOrder || order < homeCommitOrder) return false;
         homeCommitOrder = order;
+        if (gestureToneHeld) clearHandoffTone();
         traceHandoff("committed Home");
         rememberHomeHandoff(token);
         clearExternalOpening();
@@ -1357,8 +1371,13 @@ final class NativeNavigationOverview {
     }
 
     private void afterHiddenHomeFrame(Runnable restore) {
+        if (alpha != 0f) restore.run();
+        else afterNavigationFrame(null, restore);
+    }
+
+    void afterNavigationFrame(SurfaceControl movingHandle, Runnable restore) {
         View view = handle.get();
-        if (alpha != 0f || view == null || view.getWindowVisibility() != View.VISIBLE) {
+        if (view == null || view.getWindowVisibility() != View.VISIBLE) {
             restore.run();
             return;
         }
@@ -1378,9 +1397,10 @@ final class NativeNavigationOverview {
             }
         };
         try (var transaction = new SurfaceControl.Transaction()) {
+            if (movingHandle != null && movingHandle.isValid()) transaction.reparent(movingHandle, null);
             transaction.addTransactionCommittedListener(ui::post, once::run);
             if (root.applyTransactionOnDraw(transaction)) {
-                ui.postDelayed(once, HOME_FRAME_TIMEOUT_MS);
+                ui.postDelayed(once, HANDOFF_FRAME_TIMEOUT_MS);
                 view.getRootView().invalidate();
                 return;
             }
@@ -1395,6 +1415,13 @@ final class NativeNavigationOverview {
     }
 
     boolean startNativeRecents(IBinder token, long order, boolean fromApp, float tone, boolean tracksCommit) {
+        return startNativeRecents(token, order, fromApp, tone, tracksCommit, false);
+    }
+
+    boolean needsKeyboardCard() { return imeVisible && !locked && optimizeTransitions.getAsBoolean(); }
+
+    boolean startNativeRecents(IBinder token, long order, boolean fromApp, float tone, boolean tracksCommit,
+                               boolean hasKeyboardCard) {
         if (supersededByHome(order)) return false;
         if (returningToOriginalApp) clearAppHandoff();
         nativeRestoreGeneration++;
@@ -1412,7 +1439,7 @@ final class NativeNavigationOverview {
         nativeRecentsFromApp = null;
         carriedAppTone = Float.NaN;
         if (!fromApp) return false;
-        if (!optimizeTransitions.getAsBoolean() || locked || unlocking || imeVisible) return false;
+        if (!optimizeTransitions.getAsBoolean() || locked || unlocking || imeVisible && !hasKeyboardCard) return false;
         nativeRecentsFromApp = token;
         nativeRecentsOrder = order;
         carriedAppTone = tone;
@@ -1435,10 +1462,22 @@ final class NativeNavigationOverview {
     }
 
     private void holdAppTone(float intensity, int taskId, ComponentName activity, long settleGraceMs) {
+        holdTone(intensity, taskId, activity, settleGraceMs, false);
+    }
+
+    void holdGestureTone(float intensity) {
+        if (!Float.isFinite(intensity) || !canKeepLaunch(true) || !hasTransitionAppearanceEnabled()
+                || notificationFlag || controlsFlag) return;
+        holdTone(intensity, -1, null, FOCUS_STABLE_MS, true);
+        traceHandoff("kept gesture tone=" + intensity + " native=" + nativeHandleTone);
+    }
+
+    private void holdTone(float intensity, int taskId, ComponentName activity, long settleGraceMs, boolean keyboard) {
         // The native sampler can still be reading the Launcher while the app takes over.
         long now = SystemClock.uptimeMillis();
+        gestureToneHeld = keyboard;
         handoffTone = new NavigationAppearance.HandoffTone(intensity, now + settleGraceMs,
-                now + TONE_HANDOFF_TIMEOUT_MS);
+                now + (keyboard ? settleGraceMs + TONE_RELEASE_MS : TONE_HANDOFF_TIMEOUT_MS));
         handoffTaskId = taskId;
         handoffActivity = activity;
         handoffAt = now;
@@ -1453,6 +1492,7 @@ final class NativeNavigationOverview {
 
     private void clearHandoffTone() {
         handoffTone = null;
+        gestureToneHeld = false;
         handoffActivity = null;
         handoffFrameToken = null;
         handoffFrameCommittedAt = 0;
@@ -1527,13 +1567,13 @@ final class NativeNavigationOverview {
                 && !supersededByHome(nativeRecentsOrder) && !supersededByOverview(nativeRecentsOrder)) prepareAppHandoff();
     }
 
-    void finishOriginalAppReturn(IBinder token) {
+    boolean finishOriginalAppReturn(IBinder token) {
         if (!token.equals(nativeRecentsFromApp) || locked || unlocking
                 || homeHandoff != null || overviewReturningHome || supersededByHome(nativeRecentsOrder)
                 || launchOrder > nativeRecentsOrder || launching
                 || overviewGestureTarget && overviewGestureOrder > nativeRecentsOrder) {
             traceHandoff("skipped stale original-app finish");
-            return;
+            return false;
         }
         if (pendingHomeDetach != null && token.equals(pendingHomeDetach.token)) takeHomeDetach();
         // Shell has decided to return to the original app. Temporary Launcher
@@ -1547,6 +1587,7 @@ final class NativeNavigationOverview {
         resumeNative();
         animate(idleAlpha(), 0, null);
         traceHandoff("prepared original-app finish");
+        return true;
     }
 
     private void rememberHomeHandoff(IBinder token) {
@@ -1673,9 +1714,10 @@ final class NativeNavigationOverview {
         if (!launching) animate(idleAlpha(), locked || !enabled.getAsBoolean() ? 0 : FADE_IN_MS, null);
     }
 
-    View launchHandle(boolean opening, boolean replacing) {
+    View launchHandle(boolean opening, boolean replacing, boolean openingTask) {
         View view = handle.get();
-        return optimizeTransitions.getAsBoolean() && (replacing ? canKeepLaunch() : canDrawLaunch(opening))
+        return optimizeTransitions.getAsBoolean() && canKeepLaunch(openingTask)
+                && (replacing || launchSurfaceAvailable(opening))
                 && view != null && view.isAttachedToWindow()
                 && view.getWidth() > 0 && view.getHeight() > 0 ? view : null;
     }
@@ -1689,15 +1731,21 @@ final class NativeNavigationOverview {
                 + " windowVisible=" + (view != null && view.getWindowVisibility() == View.VISIBLE));
     }
 
-    boolean canDrawLaunch(boolean opening) {
+    boolean canPresentOpening(boolean openingTask) {
+        return canKeepLaunch(openingTask) && launchSurfaceAvailable(true);
+    }
+
+    private boolean launchSurfaceAvailable(boolean opening) {
         // An interrupted Home gesture can still own the normal nav window when
         // the app's opening leash is ready to take over.
-        return !locked && !unlocking && (opening || !carriedByApp) && !imeVisible
+        return (opening || !carriedByApp)
                 && (navigationRequested || SystemClock.uptimeMillis() - navigationHiddenAt < NAV_REQUEST_GRACE_MS);
     }
 
-    boolean canKeepLaunch() {
-        return !locked && !unlocking && !imeVisible;
+    boolean canKeepLaunch() { return canKeepLaunch(false); }
+
+    boolean canKeepLaunch(boolean openingTask) {
+        return !locked && !unlocking && (!imeVisible || openingTask);
     }
 
     boolean canDrawFlatLaunch() { return !carriedByApp; }
@@ -1707,6 +1755,11 @@ final class NativeNavigationOverview {
     boolean canStageQuickSwitch() { return !locked && !inOverview(); }
 
     NavigationTransitionMotion.Kind openingMotion() {
+        // During a parallel launch the old Recents controller can still set the
+        // Overview flag while the new card is growing from a Home icon.
+        HomeDetach home = pendingHomeDetach;
+        if (home != null && home.token.equals(nativeRecentsFromApp) && !launcherOverviewVisible && !overviewGestureTarget)
+            return NavigationTransitionMotion.Kind.OPEN_HOME;
         return inOverview() ? NavigationTransitionMotion.Kind.OPEN_RECENTS : NavigationTransitionMotion.Kind.OPEN_HOME;
     }
 
@@ -1843,6 +1896,27 @@ final class NativeNavigationOverview {
 
     boolean supersededByHome(long order) { return hideHome.getAsBoolean() && order < homeCommitOrder; }
 
+    // Launcher can reverse the same gesture repeatedly without a new Shell start.
+    // Each detach belongs to the original Recents controller, even after a parallel open.
+    void noteLaunchGesture(IBinder token, long at) {
+        if (launch != null && needsGestureCover(token)) launch.coverEarlyRestore(token);
+        if (launching && token.equals(nativeRecentsFromApp) && launchOrder > nativeRecentsOrder)
+            lastLaunchGestureAt = Math.max(lastLaunchGestureAt, at);
+    }
+
+    boolean needsGestureCover(IBinder token) {
+        return token.equals(nativeRecentsFromApp) && !carriedByApp && !nativeCarrierCommitted
+                && !launching && !returningToOriginalApp && !locked && !unlocking
+                && !notificationFlag && !controlsFlag && !overviewReturningHome
+                && !hasNewerNavigationOwner(nativeRecentsOrder);
+    }
+
+    long remainingLaunchTimeout(long order, long timeout) {
+        if (!launching || order != launchOrder || lastLaunchGestureAt == 0 || hasNewerNavigationOwner(order))
+            return 0;
+        return Math.max(0, lastLaunchGestureAt + timeout - SystemClock.uptimeMillis());
+    }
+
     float beginLaunch(long order) { return beginLaunch(order, false); }
 
     float beginLaunch(long order, boolean opening) {
@@ -1853,6 +1927,7 @@ final class NativeNavigationOverview {
         }
         launching = true;
         launchOrder = order;
+        lastLaunchGestureAt = 0;
         if (waitsForExternalFrame(order)) clearExternalOpening();
         appDeparture = null;
         resetToneEvidence();
@@ -1907,7 +1982,9 @@ final class NativeNavigationOverview {
             }
         }
         float next = Float.isFinite(carryAlpha) && carriedByApp && !locked && !imeVisible ? carryAlpha : idleAlpha();
-        if (Boolean.FALSE.equals(home) && Float.isFinite(intensity) && canHoldAppTone()) {
+        if (Boolean.FALSE.equals(home) && imeVisible && Float.isFinite(intensity) && !supersededByOverview(order)) {
+            holdGestureTone(intensity);
+        } else if (Boolean.FALSE.equals(home) && Float.isFinite(intensity) && canHoldAppTone()) {
             holdAppTone(intensity, taskId, activity, 0);
             handoffFrameToken = token;
             traceHandoff("kept opening app tone");
@@ -1959,10 +2036,28 @@ final class NativeNavigationOverview {
     boolean hasActiveAppearance(View view) {
         return view == handle.get() && hasTransitionAppearanceEnabled()
                 && (launching || carriedByApp || SystemClock.uptimeMillis() < activeAppearanceUntil
-                || (handoffTone != null || floatingExchange != null) && !imeVisible && !notificationFlag && !controlsFlag);
+                || (handoffTone != null || floatingExchange != null) && (!imeVisible || gestureToneHeld)
+                && !notificationFlag && !controlsFlag);
+    }
+
+    float currentGestureTone(View view) {
+        return gestureToneHeld ? handleToneIntensity(view, nativeHandleTone) : Float.NaN;
     }
 
     float handleToneIntensity(View view, float nativeIntensity) {
+        // Preserve the rendered glyph through the focus change. Keyboard and
+        // wallpaper samples must not become the app's persistent tone.
+        if (gestureToneHeld && handoffTone != null && hasActiveAppearance(view) && !notificationFlag && !controlsFlag) {
+            long remaining = handoffTone.expiresAt - SystemClock.uptimeMillis();
+            if (!Float.isFinite(nativeIntensity)) return handoffTone.intensity;
+            if (remaining > TONE_RELEASE_MS) {
+                view.postInvalidateDelayed(remaining - TONE_RELEASE_MS);
+                return handoffTone.intensity;
+            }
+            if (remaining > 0) view.postInvalidateOnAnimation();
+            return NavigationAppearance.blendHandoffTone(handoffTone.intensity, nativeIntensity,
+                    remaining / (float) TONE_RELEASE_MS);
+        }
         // Launcher can report its wallpaper tone throughout a continuous Home reversal.
         // The real bar is still attached to the app for the lifetime of this gesture.
         if (carriedByApp && Float.isFinite(carriedAppTone) && !imeVisible && hasActiveAppearance(view))
@@ -1976,7 +2071,7 @@ final class NativeNavigationOverview {
             return Float.isFinite(source) ? source + (destination - source) * exchange.coverage : destination;
         }
         var handoff = handoffTone;
-        if (handoff != null && !imeVisible && !notificationFlag && !controlsFlag && hasActiveAppearance(view)) {
+        if (handoff != null && !gestureToneHeld && !imeVisible && !notificationFlag && !controlsFlag && hasActiveAppearance(view)) {
             long now = SystemClock.uptimeMillis();
             boolean knownOwner = handoffActivity != null && canAttributeTone()
                     && now - toneOwnerSince() >= FOCUS_STABLE_MS;

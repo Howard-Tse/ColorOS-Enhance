@@ -45,17 +45,23 @@ public final class IconArtwork {
     private final Path clip = new Path();
     private final Path terminal = batteryTerminal();
 
-    // The inner edge is nearly flat. The outer edge follows a half ellipse.
+    // SystemStatusUI size 13, scaled as one 32 × 15 unit. The terminal is a circular segment.
+    private static final float RADIUS = 15f / 3.125f;
+    private static final float NUMBER_SCALE = .7f * 13 / 11.5f;
+    private static final float PLAIN_SCALE = 15 / 11.5f;
     private static Path batteryTerminal() {
         Path cap = new Path();
-        cap.moveTo(30, 5.35f);
-        cap.quadTo(30, 5, 30.32f, 5.07f);
-        cap.cubicTo(31.31f, 5.29f, 32, 6.28f, 32, 7.5f);
-        cap.cubicTo(32, 8.72f, 31.31f, 9.71f, 30.32f, 9.93f);
-        cap.quadTo(30, 10, 30, 9.65f);
+        float angle = (float) Math.toDegrees(Math.acos((3 - 1.75f) / 3));
+        cap.addArc(26, 4.5f, 32, 10.5f, -angle, 2 * angle);
         cap.close();
         return cap;
     }
+
+    // With no label the bolt has a transparent gutter cut out of the cell.
+    private final Path boltMask = androidx.core.graphics.PathParser.createPathFromPathData(
+            "M27.83 -2.5H20.17L17.29 .95L2.35 18.93C1.58 19.86 1.19 20.89 1.19 21.99"
+            + "C1.19 24.37 3.09 26.24 5.52 26.24H10.38L4.18 42.5H11.83L14.71 39.05L29.65 21.07"
+            + "C30.42 20.14 30.81 19.12 30.81 18.02C30.81 15.64 28.91 13.77 26.48 13.77H21.62Z");
     private int lastTint;
     private ColorFilter tint;
 
@@ -231,12 +237,13 @@ public final class IconArtwork {
     }
     public void preview(Context context, Canvas canvas, IconStyles styles, TypographySettings settings,
                         float x, float y, float density, int color, SignalPreview sample, String link, int power) {
-        preview(context, canvas, styles, settings, x, y, density, color, sample, link, power, "", "");
+        preview(context, canvas, styles, settings, x, y, density, color, sample, link,
+                BatteryPreview.at(power).state(), null, "", "");
     }
 
     void preview(Context context, Canvas canvas, IconStyles styles, TypographySettings settings,
-                 float x, float y, float density, int color, SignalPreview sample, String link, int power,
-                 String selected, String state) {
+                 float x, float y, float density, int color, SignalPreview sample, String link,
+                 BatteryState power, BatteryColors.Motion motion, String selected, String state) {
         String signal = sample.slot;
         boolean wifi = link.startsWith("Wi-Fi");
         String network = wifi ? "wifi" : "network";
@@ -260,11 +267,13 @@ public final class IconArtwork {
             canvas.scale(fit, fit);
             first.draw(canvas, a.rect(), color);
             if (second != null) second.draw(canvas, b.rect(), color);
-            int level = switch (power) { case 1 -> 15; case 2 -> 86; case 3 -> 42; case 4 -> 100; default -> 68; };
-            var config = IconParts.compose(styles, "battery", IconStyles.powerState(level, power == 2 || power == 4, power == 3))
-                    ? styles : styles.withStyle("battery", styles.style("battery").ios(true)).flag(IconStyles.Flag.NUMBER, true);
-            battery(context, canvas, config, c.rect(), color, level, power == 2 || power == 4, power == 3, settings);
+            battery(context, canvas, combinationStyles(styles, power), c.rect(), color, power, settings, motion, 255);
         } finally { canvas.restoreToCount(save); }
+    }
+
+    static IconStyles combinationStyles(IconStyles styles, BatteryState power) {
+        return IconParts.compose(styles, "battery", power.artwork()) ? styles
+                : styles.withStyle("battery", styles.style("battery").ios(true)).flag(IconStyles.Flag.NUMBER, true);
     }
 
     // The lock screen and shade may redraw on each frame of a tint transition.
@@ -330,29 +339,46 @@ public final class IconArtwork {
     boolean battery(Context context, Canvas canvas, IconStyles styles, RectF target, int color,
                     int percent, boolean charging, boolean saver, TypographySettings settings, BatteryColors colors,
                     int detail) {
-        if (percent < 0 || percent > 100) return false;
-        String state = IconStyles.powerState(percent, charging, saver);
-        BatteryParts parts = batteryParts(styles, state);
+        return battery(context, canvas, styles, target, color, BatteryState.of(percent, charging, saver), settings,
+                colors, percent, colors == null ? 0 : colors.bolt(), detail);
+    }
+
+    boolean battery(Context context, Canvas canvas, IconStyles styles, RectF target, int color, BatteryState power,
+                    TypographySettings settings, BatteryColors.Motion motion, int detail) {
+        return battery(context, canvas, styles, target, color, power, settings,
+                motion == null ? null : motion.colors(), motion == null ? power.level() : motion.level(),
+                motion == null ? 0 : motion.position(), detail);
+    }
+
+    private boolean battery(Context context, Canvas canvas, IconStyles styles, RectF target, int color, BatteryState power,
+                            TypographySettings settings, BatteryColors colors, float level, float position, int detail) {
+        if (power.level() < 0 || power.level() > 100 || target.isEmpty()) return false;
+        BatteryParts parts = batteryParts(styles, power.artwork());
         if (parts == null) return false;
-        boolean numbered = styles.has(IconStyles.Flag.NUMBER) && !settings.hidesInsideText();
-        if (colors == null) colors = BatteryColors.resolve(state, color, BatteryColors.inferredDark(color));
+        boolean numbered = BatteryState.numbered(styles, settings);
+        if (colors == null) {
+            colors = BatteryColors.resolve(power, numbered, color, BatteryColors.inferredDark(color));
+            position = colors.bolt();
+        }
         // Confine destination-out to this icon. A partially transparent row needs
         // the same isolation on software canvases; RenderNode applies its own alpha.
         int alpha = Color.alpha(color);
-        int layer = alpha < 255 ? canvas.saveLayerAlpha(target, alpha)
-                : numbered && Color.alpha(colors.digits()) < 255 ? canvas.saveLayer(target, null) : -1;
+        boolean cutout = numbered ? Color.alpha(colors.digits()) < 255 : colors.bolt() > 0 && parts.bolt == null;
+        int layer = alpha < 255 ? canvas.saveLayerAlpha(target, alpha) : cutout ? canvas.saveLayer(target, null) : -1;
         try {
-            drawBattery(context, canvas, target, color | Color.BLACK, percent, settings, numbered, colors, detail, parts);
+            drawBattery(context, canvas, target, color | Color.BLACK, power, settings, numbered, colors, detail,
+                    parts, level, position);
         } finally {
             if (layer >= 0) canvas.restoreToCount(layer);
         }
         return true;
     }
 
-    private void drawBattery(Context context, Canvas canvas, RectF target, int ink, int percent,
-                             TypographySettings settings, boolean numbered, BatteryColors colors, int detail, BatteryParts parts) {
-        int track = percent == 100 ? colors.fill() : LockscreenInk.track(colors, detail);
-        float boundary = parts.left + (parts.right - parts.left) * percent / 100;
+    private void drawBattery(Context context, Canvas canvas, RectF target, int ink, BatteryState power,
+                             TypographySettings settings, boolean numbered, BatteryColors colors, int detail,
+                             BatteryParts parts, float level, float position) {
+        int track = level >= 99.5f ? colors.fill() : LockscreenInk.track(colors, detail);
+        float boundary = parts.left + (parts.right - parts.left) * level / 100;
         if (parts.fill != null) {
             // Shell and full texture share the 32 x 15 artboard, including the cap.
             // Reveal the visible portion without rescaling the texture.
@@ -360,8 +386,8 @@ public final class IconArtwork {
             try {
                 float edge = target.left + target.width() * 29 / 32;
                 canvas.clipRect(target.left, target.top, edge, target.bottom);
-                if (percent < 100 && parts.track != null) parts.track.draw(canvas, target, track);
-                if (percent > 0) {
+                if (level < 100 && parts.track != null) parts.track.draw(canvas, target, track);
+                if (level > 0) {
                     canvas.clipRect(target.left, target.top, target.left + target.width()*boundary/32, target.bottom);
                     parts.fill.draw(canvas, target, colors.fill());
                 }
@@ -373,25 +399,27 @@ public final class IconArtwork {
             canvas.scale(target.width() / 32, target.height() / 15);
             body.setColor(track);
             if (parts.shell == null) canvas.drawPath(terminal, body);
-            if (clip.isEmpty()) clip.addRoundRect(0, 0, 29, 15, 5.65f, 5.65f, Path.Direction.CW);
-            if (parts.fill == null && percent < 100) {
-                canvas.drawPath(clip, body);
-            }
-            if (parts.fill == null && percent > 0) {
+            if (clip.isEmpty()) clip.addRoundRect(0, 0, 29, 15, RADIUS, RADIUS, Path.Direction.CW);
+            if (parts.fill == null && level < 100) canvas.drawPath(clip, body);
+            if (parts.fill == null && level > 0) {
                 body.setColor(colors.fill());
                 int clipped = canvas.save();
-                canvas.clipRect(0, 0, boundary, 15);
+                float unit = target.width() / 32;
+                float edge = level >= 99.5f ? 29 : Math.max(1, Math.round(boundary * unit) / unit);
+                canvas.clipRect(0, 0, edge, 15);
                 canvas.drawPath(clip, body);
                 canvas.restoreToCount(clipped);
             }
         } finally { canvas.restoreToCount(save); }
         if (parts.shell != null) parts.shell.draw(canvas, target, ink);
+        float boltCenter = 14.5f;
+        float digitRight = 0;
         if (numbered) {
             save = canvas.save();
             try {
                 canvas.translate(target.left, target.top);
                 canvas.scale(target.width() / 32, target.height() / 15);
-                float height = settings.appliesTextSize() ? settings.textSizeTenthsDp() / 10f : 10;
+                float height = settings.appliesTextSize() ? settings.textSizeTenthsDp() / 10f : 0;
                 float dx = settings.appliesHorizontalOffset() ? settings.horizontalOffsetTenthsDp() / 8f : 0;
                 float dy = settings.appliesVerticalOffset() ? settings.verticalOffsetTenthsDp() / 8f : 0;
                 int weight = settings.appliesWeight() ? settings.weight() : 790;
@@ -404,25 +432,51 @@ public final class IconArtwork {
                     case 255 -> BlendMode.SRC_OVER;
                     default -> BlendMode.SRC;
                 };
-                text.number(context, canvas, Integer.toString(percent),
+                float pixel = 32 / target.width();
+                float shift = power.level() == 100 ? pixel : position * (1.25f + pixel + 16f/9 * NUMBER_SCALE);
+                boolean narrow = power.level() == 100 || power.charge() != BatteryState.Charge.UNPLUGGED;
+                float width = text.number(context, canvas, Integer.toString(power.level()),
                         blend == BlendMode.DST_OUT ? Color.WHITE : digit, weight,
-                        14.5f - 3.7f * colors.bolt() + dx, 7.5f + dy, height,
-                        24 - 7.25f * colors.bolt(), blend);
+                        14.5f - shift + dx, 7.5f + dy, height, 24 - 7.25f * position, blend, narrow ? 80 : 100);
+                digitRight = 14.5f - shift + width / 2;
+                boltCenter += Math.min(8.6f, width / 2 + .7f);
             } finally { canvas.restoreToCount(save); }
         }
-        if (colors.bolt() > 0) {
-            Mark bolt = parts.bolt != null ? parts.bolt : symbol(context, "bolt", "default");
-            if (bolt != null) {
-                // Resolve the symbol at screen size outside the battery's 32 x 15 design grid.
-                float x = numbered ? 23.3f : 14.5f;
-                // The iOS 27 reference leaves about 2.75 units above and below the bolt.
-                float cx = target.left + target.width() * x / 32;
-                float halfH = target.height() * 4.75f / 15;
-                float halfW = Math.min(halfH * bolt.aspect, target.width() * (numbered ? 4 : 12) / 32);
-                boltBox.set(cx - halfW, target.centerY() - halfH, cx + halfW, target.centerY() + halfH);
-                int boltInk = numbered ? Color.WHITE : ink;
-                bolt.draw(canvas, boltBox, (boltInk & 0xffffff) | (Math.round(255 * colors.bolt()) << 24));
+        if (colors.bolt() <= 0) return;
+        Mark bolt = parts.bolt != null ? parts.bolt : symbol(context, "bolt", "default");
+        if (bolt == null) return;
+        float scale = (.75f * PLAIN_SCALE + ((numbered ? NUMBER_SCALE : PLAIN_SCALE) - .75f * PLAIN_SCALE)
+                * colors.bolt()) / 3;
+        float unit = target.width() / 32;
+        float halfH = target.height() * 17.8f * scale / 15;
+        float halfW = Math.min(halfH * bolt.aspect, unit * (numbered ? 4 : 12));
+        if (numbered) {
+            // The label recenters before the outgoing bolt has faded. Keep the remaining
+            // bolt in the gap to its right, including on a reversal mid-transition.
+            float left = digitRight + .35f;
+            float fit = Math.min(1f, (28.65f - left) * unit / (2 * halfW));
+            halfW *= fit;
+            halfH *= fit;
+            boltCenter = Math.max(boltCenter, left + halfW / unit);
+        }
+        float cx = target.left + unit * boltCenter;
+        if (!numbered && parts.bolt == null) {
+            save = canvas.save();
+            try {
+                canvas.translate(cx, target.centerY());
+                canvas.scale(target.width() / 32 * scale, target.height() / 15 * scale);
+                canvas.translate(-16, -20);
+                body.setBlendMode(BlendMode.DST_OUT);
+                body.setColor(Color.WHITE);
+                body.setAlpha(Math.round(colors.bolt() * 255));
+                canvas.drawPath(boltMask, body);
+            } finally {
+                body.setBlendMode(BlendMode.SRC_OVER);
+                canvas.restoreToCount(save);
             }
         }
+        boltBox.set(cx - halfW, target.centerY() - halfH, cx + halfW, target.centerY() + halfH);
+        int opacity = Math.round(Color.alpha(colors.boltInk()) * colors.bolt());
+        bolt.draw(canvas, boltBox, (colors.boltInk() & 0xffffff) | (opacity << 24));
     }
 }

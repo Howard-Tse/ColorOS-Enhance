@@ -8,6 +8,8 @@ import android.os.Looper;
 import android.view.View;
 import java.lang.ref.WeakReference;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -28,6 +30,245 @@ import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, manifest = Config.NONE)
 public class NativeNavigationOverviewTest {
+    @Test public void parallelOpeningFromAHomeIconDoesNotUseTheRecentsCardThreshold() {
+        var overview = overview();
+        var recents = new Binder();
+        assertTrue(overview.startNativeRecents(recents, overview.nextTransitionOrder(), true, Float.NaN));
+        ReflectionHelpers.setField(overview, "overviewRequested", true);
+        ReflectionHelpers.callInstanceMethod(overview, "scheduleHomeDetach", from(IBinder.class, recents),
+                from(long.class, overview.nextTransitionOrder()), from(Runnable.class, () -> {}));
+        assertEquals(NavigationTransitionMotion.Kind.OPEN_HOME, overview.openingMotion());
+        overview.launcherOverviewTarget(true);
+        assertEquals(NavigationTransitionMotion.Kind.OPEN_RECENTS, overview.openingMotion());
+        overview.launcherOverviewSettled(true);
+        overview.launcherOverviewTarget(false);
+        assertEquals(NavigationTransitionMotion.Kind.OPEN_RECENTS, overview.openingMotion());
+    }
+
+    @Test public void repeatedHomeReversalsKeepTheParallelOpeningUntilTheGestureSettles() {
+        for (boolean hideHome : new boolean[]{true, false}) {
+            var overview = overview(hideHome);
+            var recents = new Binder();
+            assertTrue(overview.startNativeRecents(recents, overview.nextTransitionOrder(), true, Float.NaN));
+            long opening = overview.nextTransitionOrder();
+            overview.beginLaunch(opening, true);
+            overview.launchFrame(0);
+            // One Shell opening survives more than two original timeout periods.
+            for (int i = 0; i < 11; i++) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+                overview.noteLaunchGesture(recents, android.os.SystemClock.uptimeMillis());
+                assertEquals(2000, overview.remainingLaunchTimeout(opening, 2000));
+                assertFalse(overview.isRestingHandleVisible());
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800));
+            overview.noteLaunchGesture(new Binder(), android.os.SystemClock.uptimeMillis());
+            assertEquals(1200, overview.remainingLaunchTimeout(opening, 2000));
+            assertTrue(overview.endLaunch(recents, opening, false, Float.NaN, Float.NaN, 12, null));
+            assertEquals(0, overview.remainingLaunchTimeout(opening, 2000));
+            assertTrue(overview.isRestingHandleVisible());
+        }
+    }
+
+    @Test public void abandonedAndReplacedOpeningsCannotKeepTheTimeoutAlive() {
+        var overview = overview();
+        var recents = new Binder();
+        assertTrue(overview.startNativeRecents(recents, overview.nextTransitionOrder(), true, Float.NaN));
+        long first = overview.nextTransitionOrder();
+        overview.beginLaunch(first, true);
+        overview.noteLaunchGesture(recents, android.os.SystemClock.uptimeMillis());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2001));
+        assertEquals(0, overview.remainingLaunchTimeout(first, 2000));
+        overview.noteLaunchGesture(recents, android.os.SystemClock.uptimeMillis());
+        long second = overview.nextTransitionOrder();
+        overview.beginLaunch(second, true);
+        assertEquals(0, overview.remainingLaunchTimeout(first, 2000));
+        assertEquals(0, overview.remainingLaunchTimeout(second, 2000));
+        assertTrue(commitHome(overview, new Binder(), overview.nextTransitionOrder()));
+        overview.noteLaunchGesture(recents, android.os.SystemClock.uptimeMillis());
+        assertEquals(0, overview.remainingLaunchTimeout(second, 2000));
+    }
+
+    @Test public void keyboardDuringAnOpeningKeepsTheCardUntilShellHandsBackTheRestingHandle() {
+        for (boolean keyboardAlreadyShown : new boolean[]{false, true}) {
+            var overview = overview();
+            var handle = new View(RuntimeEnvironment.getApplication()) {
+                @Override public boolean isAttachedToWindow() { return true; }
+            };
+            handle.layout(0, 0, 300, 44);
+            ReflectionHelpers.setField(overview, "handle", new WeakReference<>(handle));
+            ReflectionHelpers.setField(overview, "imeVisible", keyboardAlreadyShown);
+            assertNotNull(overview.launchHandle(true, false, true));
+            long opening = overview.nextTransitionOrder();
+            overview.beginLaunch(opening, true);
+            overview.launchFrame(0);
+            ReflectionHelpers.setField(overview, "imeVisible", true);
+            ReflectionHelpers.callInstanceMethod(overview, "updateIdleAlpha");
+            assertTrue(overview.canKeepLaunch(true));
+            assertFalse(overview.canKeepLaunch());
+            assertNull(overview.launchHandle(true, false, false));
+            assertFalse(overview.isRestingHandleVisible());
+            assertTrue(overview.endLaunch(new Binder(), opening, false, Float.NaN, Float.NaN, 12, null));
+            assertTrue(overview.isRestingHandleVisible());
+            ReflectionHelpers.setField(overview, "locked", true);
+            assertNull(overview.launchHandle(true, true, true));
+        }
+    }
+
+    @Test public void keyboardReversalsCanKeepTheSameOpeningWithoutANativeDetach() {
+        var overview = overview();
+        var shell = new TestShell();
+        var transitions = NavigationPlayingTransitions.resolve(shell);
+        assertNotNull(transitions);
+        var app = new TestShell.ActiveTransition();
+        var recents = new TestShell.ActiveTransition();
+        shell.tracks.add(app);
+        long opening = overview.nextTransitionOrder();
+        overview.beginLaunch(opening, true);
+        overview.launchFrame(0);
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        assertFalse(overview.startNativeRecents(recents.mToken, overview.nextTransitionOrder(), true, Float.NaN));
+        for (int i = 0; i < 3; i++) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000));
+            assertEquals(0, overview.remainingLaunchTimeout(opening, 2000));
+            assertFalse(overview.hasNewerNavigationOwner(opening));
+            assertFalse(overview.isRestingHandleVisible());
+            transitions.check(app.mToken, playing -> assertTrue(playing));
+            shell.runCheck();
+            // The next two checks see the same opening behind Recents.
+            recents.remote = app;
+            shell.tracks.set(0, recents);
+        }
+        recents.remote = null;
+        transitions.check(app.mToken, playing -> assertFalse(playing));
+        shell.runCheck();
+        assertTrue(overview.endLaunch(app.mToken, opening, false, Float.NaN, Float.NaN, 12, null));
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void keyboardRecentsNeedsACardAndOnlyTheCurrentGestureCanReturnToTheApp() {
+        var overview = overview();
+        var first = new Binder();
+        var second = new Binder();
+        assertFalse(overview.needsKeyboardCard());
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        assertTrue(overview.needsKeyboardCard());
+        assertFalse(overview.startNativeRecents(first, overview.nextTransitionOrder(), true, Float.NaN));
+        assertTrue(overview.startNativeRecents(first, overview.nextTransitionOrder(), true, Float.NaN, false, true));
+        assertTrue(overview.startNativeRecents(second, overview.nextTransitionOrder(), true, Float.NaN, false, true));
+        overview.finishNativeRecents(first);
+        ReflectionHelpers.setField(overview, "imeVisible", false);
+        ReflectionHelpers.setField(overview, "atHome", true);
+        assertFalse(overview.finishOriginalAppReturn(first));
+        assertTrue(overview.finishOriginalAppReturn(second));
+        overview.finishNativeRecents(second);
+        assertTrue(overview.isRestingHandleVisible());
+        assertFalse(overview.needsKeyboardCard());
+    }
+
+    @Test public void keyboardGestureReturningHomeCannotExposeTheRestingHandle() {
+        var overview = overview();
+        var recents = new Binder();
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        assertTrue(overview.startNativeRecents(recents, overview.nextTransitionOrder(), true, Float.NaN, false, true));
+        ReflectionHelpers.setField(overview, "imeVisible", false);
+        assertTrue(commitHome(overview, recents, overview.nextTransitionOrder()));
+        overview.finishNativeRecents(recents);
+        assertFalse(overview.finishOriginalAppReturn(recents));
+        assertFalse(overview.isRestingHandleVisible());
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        ReflectionHelpers.setField(overview, "locked", true);
+        assertFalse(overview.needsKeyboardCard());
+        assertFalse(overview.startNativeRecents(new Binder(), overview.nextTransitionOrder(), true, Float.NaN, false, true));
+    }
+
+    @Test public void missingNavigationWindowResumesTheGestureExactlyOnce() {
+        var overview = overview();
+        int[] resumed = {0};
+        overview.afterNavigationFrame(null, () -> resumed[0]++);
+        assertEquals(1, resumed[0]);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        assertEquals(1, resumed[0]);
+    }
+
+    @Test public void keyboardReturnIgnoresATransientOppositeToneThenBlendsToTheStableColor() {
+        var overview = overview();
+        var view = new View(RuntimeEnvironment.getApplication());
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(view));
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        overview.holdGestureTone(.2f);
+        assertEquals(.2f, overview.handleToneIntensity(view, 1f), .001f);
+        assertEquals(.2f, overview.currentGestureTone(view), .001f);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+        ReflectionHelpers.setField(overview, "imeVisible", false);
+        assertEquals(.2f, overview.handleToneIntensity(view, 0f), .001f);
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120));
+        assertEquals(.6f, overview.handleToneIntensity(view, 1f), .001f);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60));
+        assertEquals(1f, overview.handleToneIntensity(view, 1f), .001f);
+        assertTrue(Float.isNaN(overview.currentGestureTone(view)));
+    }
+
+    @Test public void keyboardOpeningKeepsItsLastToneButCannotColorTheNextTaskOrHome() {
+        var overview = overview();
+        var view = new View(RuntimeEnvironment.getApplication());
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(view));
+        ReflectionHelpers.setField(overview, "imeVisible", true);
+        assertTrue(overview.canPresentOpening(true));
+        assertFalse(overview.canPresentOpening(false));
+        long opening = overview.nextTransitionOrder();
+        overview.beginLaunch(opening, true);
+        assertTrue(overview.endLaunch(new Binder(), opening, false, Float.NaN, 1f, 12, null));
+        assertEquals(1f, overview.handleToneIntensity(view, 0f), .001f);
+        assertTrue(commitHome(overview, new Binder(), overview.nextTransitionOrder()));
+        assertEquals(0f, overview.handleToneIntensity(view, 0f), .001f);
+        overview.holdGestureTone(1f);
+        overview.beginLaunch(overview.nextTransitionOrder(), true);
+        assertEquals(0f, overview.handleToneIntensity(view, 0f), .001f);
+    }
+
+    @Test public void aQueuedCheckRejectsAnAbortedOrReplacedCardAndUnrelatedTracks() {
+        var shell = new TestShell();
+        var transitions = NavigationPlayingTransitions.resolve(shell);
+        var app = new TestShell.ActiveTransition();
+        var recents = new TestShell.ActiveTransition();
+        recents.remote = app;
+        shell.tracks.add(recents);
+        shell.tracks.add(new TestShell.ActiveTransition());
+        transitions.check(app.mToken, playing -> assertFalse(playing));
+        app.mAborted = true;
+        shell.runCheck();
+        app.mAborted = false;
+        recents.mAborted = true;
+        transitions.check(app.mToken, playing -> assertFalse(playing));
+        shell.runCheck();
+        recents.mAborted = false;
+        transitions.check(app.mToken, playing -> assertFalse(playing));
+        recents.remote = new TestShell.ActiveTransition();
+        shell.runCheck();
+        assertNull(NavigationPlayingTransitions.resolve(new Object()));
+    }
+
+    private static final class TestShell {
+        private static final class ActiveTransition {
+            final IBinder mToken = new Binder();
+            boolean mAborted;
+            ActiveTransition remote;
+        }
+
+        private final ArrayList<ActiveTransition> tracks = new ArrayList<>();
+        private Runnable pending;
+        Executor getMainExecutor() { return command -> pending = command; }
+        ArrayList<ActiveTransition> getPlayingTransitions() { return tracks; }
+        ActiveTransition getTmpRemoteFromRecent(ActiveTransition track) { return track.remote; }
+
+        void runCheck() {
+            assertNotNull(pending);
+            pending.run();
+            pending = null;
+        }
+    }
+
     @Test public void lateOpeningFinishDoesNotRevealTheHandleAfterParallelReturnHome() {
         var overview = overview();
         var lastOpening = new Binder();
@@ -140,6 +381,43 @@ public class NativeNavigationOverviewTest {
         overview.finishOriginalAppReturn(gesture);
         overview.finishNativeRecents(gesture);
         assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void pageAnimationCanRestoreTheWindowBeforeTheGestureFinishes() {
+        var overview = overview();
+        var gesture = new Binder();
+        assertTrue(overview.startNativeRecents(gesture, overview.nextTransitionOrder(), true, 0f, true));
+        ReflectionHelpers.callInstanceMethod(overview, "onLumaSampling", from(boolean.class, false));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(overview.needsGestureCover(gesture));
+        ReflectionHelpers.setField(overview, "overviewRequested", true);
+        ReflectionHelpers.setField(overview, "atHome", true);
+        ReflectionHelpers.callInstanceMethod(overview, "onLumaSampling", from(boolean.class, true));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(overview.needsGestureCover(gesture));
+        assertFalse(overview.needsGestureCover(new Binder()));
+        assertFalse(overview.isNativeNavigationRestored());
+        assertTrue(overview.finishOriginalAppReturn(gesture));
+        assertFalse(overview.needsGestureCover(gesture));
+        overview.finishNativeRecents(gesture);
+        overview.nativeCarrierTransactionCommitted(gesture);
+        assertTrue(overview.isNativeNavigationRestored());
+        assertTrue(overview.isRestingHandleVisible());
+    }
+
+    @Test public void pageCoverCannotResurfaceAfterHomeOrAnotherOpeningOwnsTheGesture() {
+        var overview = overview();
+        var old = new Binder();
+        assertTrue(overview.startNativeRecents(old, overview.nextTransitionOrder(), true, Float.NaN));
+        assertTrue(overview.needsGestureCover(old));
+        assertTrue(commitHome(overview, old, overview.nextTransitionOrder()));
+        assertFalse(overview.needsGestureCover(old));
+        var next = new Binder();
+        assertTrue(overview.startNativeRecents(next, overview.nextTransitionOrder(), true, Float.NaN));
+        assertTrue(overview.needsGestureCover(next));
+        assertFalse(overview.needsGestureCover(old));
+        overview.beginLaunch(overview.nextTransitionOrder(), true);
+        assertFalse(overview.needsGestureCover(next));
     }
 
     @Test public void supersededShallowSwipeReturnCannotRevealTheHandleOverHome() {

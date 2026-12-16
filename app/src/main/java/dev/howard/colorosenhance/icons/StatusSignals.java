@@ -5,7 +5,6 @@ import android.content.pm.PackageManager;
 import android.Manifest;
 import android.media.AudioManager;
 import android.net.*;
-import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.telephony.*;
@@ -129,9 +128,9 @@ final class StatusSignals {
             changed();
         }
     }
-    int battery = -1, wifiLevel = -1, data = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+    BatteryState battery = BatteryState.UNKNOWN;
+    int wifiLevel = -1, data = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
     int source, slotOne = -1, slotTwo = -1, voice = -1;
-    boolean charging, saver;
     StatusRoutes.Path route = StatusRoutes.Path.UNKNOWN;
     boolean airplane, noSim;
     // null means we could not read the subscription inventory. Never infer no SIM
@@ -175,18 +174,11 @@ final class StatusSignals {
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent intent) {
             if (!powerActive) return;
-            int old = battery;
-            boolean oldCharge = charging, oldSaver = saver;
-            if (Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) {
-                int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-                int value = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                battery = value < 0 || scale <= 0 ? -1 : Math.min(100, Math.round(value * 100f / scale));
-                charging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0) == BatteryManager.BATTERY_STATUS_CHARGING;
-            }
             PowerManager manager = c.getSystemService(PowerManager.class);
-            saver = manager != null && manager.isPowerSaveMode();
-            if ((old != battery || oldCharge != charging || oldSaver != saver) && !main.hasCallbacks(powerRefresh))
-                main.post(powerRefresh);
+            BatteryState next = BatteryState.read(intent, battery, manager != null && manager.isPowerSaveMode());
+            if (next.equals(battery)) return;
+            battery = next;
+            if (!main.hasCallbacks(powerRefresh)) main.post(powerRefresh);
         }
     };
     // Initial validation is asynchronous. Changes in RSSI do not restart this timer.
@@ -272,7 +264,8 @@ final class StatusSignals {
                 });
             } else {
                 attempt(() -> context.unregisterReceiver(power));
-                battery = -1;
+                battery = BatteryState.UNKNOWN;
+                main.removeCallbacks(powerRefresh);
             }
         }
         if (networkNeeded == networkActive) return;

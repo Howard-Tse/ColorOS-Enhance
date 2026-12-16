@@ -61,7 +61,7 @@ final class NativeNotificationControls {
             cardSingleton = Reflect.uniqueField(card, field -> !Reflect.instance(field) && field.getType() == card);
             timeout = Reflect.method(card, "w", boolean.class, String.class);
             cardShowing = Reflect.method(card, "y", boolean.class);
-            Class<?> cardItem = Reflect.type(loader, r8 + "os1");
+            Class<?> cardItem = FlattenedPlugin.row(name -> Reflect.type(loader, name));
             Method close = null, transition = null;
             Field currentState = null;
             try {
@@ -189,9 +189,13 @@ final class NativeNotificationControls {
             throws ReflectiveOperationException {
         String r8 = CapsulePluginContract.FLATTENED;
         boolean original = card.getName().equals("k5.j");
-        Class<?> actionEvent = Reflect.type(loader, original ? "com.heytap.log.strategy.e" : flat ? r8 + "fv1" : "com.heytap.log.strategy.f");
         Class<?> clickEvent = Reflect.type(loader, original ? "h5.c" : flat ? r8 + "jr" : "com.oplus.systemui.plugins.seedling.card.ui.model.c");
-        Class<?> cardItem = Reflect.type(loader, original ? "h5.o" : flat ? r8 + "os1" : "com.oplus.systemui.plugins.seedling.card.ui.model.o");
+        Class<?> actionEvent = flat ? clickEvent.getSuperclass()
+                : Reflect.type(loader, original ? "com.heytap.log.strategy.e" : "com.heytap.log.strategy.f");
+        if (flat && (actionEvent == null || !actionEvent.getName().startsWith(r8)))
+            throw new NoSuchMethodException("Native card event family");
+        Class<?> cardItem = flat ? FlattenedPlugin.row(name -> Reflect.type(loader, name))
+                : Reflect.type(loader, original ? "h5.o" : "com.oplus.systemui.plugins.seedling.card.ui.model.o");
         Field clickedItem = Reflect.uniqueField(clickEvent, f -> Reflect.instance(f) && f.getType() == cardItem);
         Field cardKey = Reflect.field(cardItem, "a", String.class);
         Method dispatch = Reflect.method(card, original ? "i" : flat ? "t" : "h", void.class, actionEvent);

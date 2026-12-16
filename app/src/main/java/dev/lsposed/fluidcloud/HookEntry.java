@@ -37,7 +37,7 @@ public final class HookEntry extends XposedModule {
     private SharedPreferences.OnSharedPreferenceChangeListener preferenceListener;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) {
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) {
             if (!param.isSystemServer() && SYSTEM_UI.equals(param.getProcessName())) {
                 info("SystemUI scope loaded, but module activation is not ready; check initialization or migration");
             }
@@ -316,6 +316,7 @@ public final class HookEntry extends XposedModule {
     }
 
     Map<String, ?> cloudValues() { return preferences == null ? Map.of() : preferences.getAll(); }
+    NativeCapsuleTasks capsuleTasks(View pill) { return extras == null ? null : extras.tasks(pill); }
     boolean keepCapsuleInForeground() { return keepCapsuleInForeground; }
 
     boolean mediaShadeActive() { return mediaShade != null && mediaShade.active(); }
@@ -333,7 +334,7 @@ public final class HookEntry extends XposedModule {
         if(adapter!=null){Boolean presented=adapter.mediaWaveVisibility(view);if(presented!=null)return presented;}
         return view.isShown() && view.getWindowVisibility()==android.view.View.VISIBLE;
     }
-    void mediaWavePixels(android.view.View view){if(adapter!=null)adapter.mediaWavePixels(view);}
+    void mediaWavePixels(android.view.View view, long vsync){if(adapter!=null)adapter.mediaWavePixels(view, vsync);}
 
     void report(DiagnosticPoint point, DiagnosticPoint.State state) { DiagnosticReporter.report(point, state); }
 

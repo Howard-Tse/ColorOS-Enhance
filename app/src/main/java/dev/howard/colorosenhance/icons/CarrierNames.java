@@ -76,7 +76,8 @@ final class CarrierNames {
         String value = text.toLowerCase(Locale.ROOT).replace(" ", "");
         return value.contains("紧急") || value.contains("緊急") || value.contains("无服务") || value.contains("無服務")
                 || value.contains("无网络") || value.contains("無網路") || value.contains("正在搜索") || value.contains("飞行模式")
-                || value.contains("无sim") || value.contains("未插入") || value.contains("sim卡已") || value.contains("sim卡错误")
+                || value.contains("无sim") || value.contains("無sim") || value.contains("无卡") || value.contains("無卡")
+                || value.contains("未插入") || value.contains("sim卡已") || value.contains("sim卡错误") || value.contains("飛航模式")
                 || value.contains("emergency") || value.contains("noservice") || value.contains("searching")
                 || value.contains("nosim") || value.contains("simlocked") || value.contains("airplanemode")
                 || value.contains("simpin") || value.contains("simpuk") || value.equals("sos");

@@ -80,12 +80,16 @@ final class ControlCenterSession {
         if(scroller==null || !positions.equals(appliedLocs))originalLocs=List.copyOf(positions);
         Object adapter=call(api.adapter,tiles);if(adapter==null || originalRows<=0 || columns<=0 || cell<=0)return;
         List<?> items=(List<?>)call(api.data,adapter);if(items.size()!=originalLocs.size())return;
+        int previousExtra=ControlCenterLayout.extraHeight(originalRows,appliedRows,cell);
         if(scroller!=null && originalRows==lastRows && columns==lastColumns && cell==lastCell
                 && root.getWidth()==lastWidth && root.getHeight()==lastHeight && originalLocs.equals(lastSource)
                 && positions.equals(appliedLocs) && sameItems(items)
-                && panel.getLayoutParams().height==root.getHeight()+ControlCenterLayout.extraHeight(originalRows,appliedRows,cell)
-                && footer.matches(ControlCenterLayout.extraHeight(originalRows,appliedRows,cell))
-                && (int)call(api.pageCount,layout)==1 && (indicator==null || indicator.getVisibility()==View.GONE))return;
+                && panelHeight.matches(root.getHeight()+previousExtra) && footer.matches(previousExtra)
+                && (int)call(api.pageCount,layout)==1 && (indicator==null || indicator.getVisibility()==View.GONE)){
+            // Insets and the upper section can change without rebinding the grid.
+            updateScrollRange();
+            return;
+        }
         List<ControlCenterLayout.Cell> cells=new ArrayList<>();
         for(int i=0;i<items.size();i++){
             Object at=originalLocs.get(i),span=call(api.size,items.get(i));
@@ -96,7 +100,7 @@ final class ControlCenterSession {
         if(plan==null || plan.rows()>32)throw new IllegalStateException("Unsupported native tile spans/animation row count");
         List<Object> expanded=new ArrayList<>();
         for(var at:plan.positions())expanded.add(api.loc.newInstance(0,at.column(),at.row()));
-        int height=root.getHeight()+ControlCenterLayout.extraHeight(originalRows,plan.rows(),cell);
+        int extra=ControlCenterLayout.extraHeight(originalRows,plan.rows(),cell);
         applying=true;
         try {
             if(scroller==null){
@@ -106,9 +110,8 @@ final class ControlCenterSession {
                 if(api.seamless!=null && !iconMotionFailed)try{iconMotion=api.seamless.create(component,root);}
                 catch(RuntimeException|LinkageError unavailable){iconMotionFailed=true;failed.accept(unavailable);}
             }
-            panelHeight.resize(height);
-            scroller.resize(height-root.getHeight());
-            footer.resize(ControlCenterLayout.extraHeight(originalRows,plan.rows(),cell));
+            panelHeight.resize(root.getHeight()+extra);
+            footer.resize(extra);
             boolean changedRows=appliedRows!=plan.rows();appliedRows=plan.rows();
             if(!expanded.equals(appliedLocs) || !positions.equals(expanded)){
                 appliedLocs=List.copyOf(expanded);call(api.setLocations,layout,expanded);
@@ -119,8 +122,13 @@ final class ControlCenterSession {
             if(changedRows)call(api.animationRowsChanged,get(api.tileComponent,component),columns,appliedRows);
             lastSource=List.copyOf(originalLocs);lastItems=items.toArray();lastRows=originalRows;lastColumns=columns;lastCell=cell;
             lastWidth=root.getWidth();lastHeight=root.getHeight();
+            updateScrollRange();
             dev.howard.colorosenhance.diagnostics.DiagnosticPoint.CONTROL_CENTER.observed(wide() ? "landscape" : "portrait");
         }finally{applying=false;}
+    }
+    private void updateScrollRange(){
+        int extra=ControlCenterLayout.extraHeight(lastRows,appliedRows,lastCell);
+        scroller.resize(panelHeight.scrollRange(root,tiles,appliedRows,lastCell,extra,wide()));
     }
     private boolean sameItems(List<?> items){if(items.size()!=lastItems.length)return false;for(int i=0;i<items.size();i++)if(items.get(i)!=lastItems[i])return false;return true;}
     void nativeLocations(Object manager,List<?> source){
@@ -138,7 +146,11 @@ final class ControlCenterSession {
         if(event.getActionMasked()!=MotionEvent.ACTION_DOWN)return;
         eligibleGesture=!faulted && scroller!=null && !editing() && !Boolean.TRUE.equals(get(api.closing,component)) && transition.ready();
         // Never switch from native expansion to content scrolling mid-gesture.
-        if(eligibleGesture)scroller.begin(event);
+        if(eligibleGesture){
+            // The pager may have attached the final row since the last layout callback.
+            updateScrollRange();
+            scroller.begin(event,iconMotion);
+        }
     }
     boolean keepGesture(MotionEvent event){
         if(!eligibleGesture || scroller==null || Boolean.TRUE.equals(get(api.closing,component))

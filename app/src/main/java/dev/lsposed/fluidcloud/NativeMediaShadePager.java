@@ -67,7 +67,9 @@ final class NativeMediaShadePager {
         model = Reflect.field(sectionType, fw.model, Object.class);
         configFlow = Reflect.field(model.getType(), "b", Object.class);
         value = configFlow.getType().getMethod("getValue");
-        Class<?> config = Reflect.type(loader, flat ? prefix + "r8.ap1" : prefix + "shared.data.model.h");
+        Class<?> config = flat ? FlattenedPlugin.find(loader, "ap1", "bp1", type ->
+                type.getDeclaredField("u").getType() == int.class && type.getDeclaredField("v").getType() == boolean.class)
+                : Reflect.type(loader, prefix + "shared.data.model.h");
         pageIndex = Reflect.field(config, "u", int.class);
         keyguard = Reflect.field(config, "v", boolean.class);
     }

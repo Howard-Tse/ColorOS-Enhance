@@ -41,6 +41,7 @@ public class IconStylesTest {
         for (int tab = 1; tab <= targets.size(); tab++)
             assertEquals(targets.get(tab-1), IconStyleCatalog.detail("icons_styles", null, tab, slots));
         assertTrue(IconStyleCatalog.matches("network", "5ga"));
+        assertTrue(IconStyleCatalog.matches("network", "字宽微调"));
         assertTrue(IconStyleCatalog.matches("wifi", "Wi-Fi"));
         assertTrue(IconStyleCatalog.matches("wifi", "角标"));
         assertTrue(IconStyleCatalog.matches("bluetooth", "airpods"));
@@ -189,9 +190,11 @@ public class IconStylesTest {
             var slot = entry.getKey();
             var styles = ios.withImage(slot,entry.getValue() + (slot.equals("battery") ? ".shell" : ""),image);
             var pixels = Bitmap.createBitmap(720,120,Bitmap.Config.ARGB_8888);
-            renderer.combination(new Canvas(pixels), styles,360,60,4,Color.BLACK,
+            var transition = renderer.transition();
+            transition.advance(BatteryPreview.at(slot.equals("battery") ? 1 : 0).state(), styles, true, 0, 1);
+            renderer.combination(new Canvas(pixels),360,60,4,Color.BLACK,
                     slot.equals("mobile") ? IconArtwork.SignalPreview.SINGLE : IconArtwork.SignalPreview.DUAL,
-                    slot.equals("wifi") ? "Wi-Fi" : "5GA", slot.equals("battery") ? 1 : 0, slot,entry.getValue());
+                    slot.equals("wifi") ? "Wi-Fi" : "5GA", transition, slot,entry.getValue());
             int[] buffer = new int[720*120];
             pixels.getPixels(buffer,0,720,0,0,720,120);
             assertTrue(slot, Arrays.stream(buffer).anyMatch(pixel -> pixel == Color.MAGENTA));
@@ -209,6 +212,23 @@ public class IconStylesTest {
         assertEquals(IconStyles.Lettering.DEFAULT, custom.reset("network").lettering());
         assertFalse(IconStyles.valid("v2|@text,100,590,0,0,100,17"));
         assertFalse(IconStyles.valid("v2|@text,100,590,0,0,100,0|wifi,1,100,-33,0,0"));
+    }
+    @Test public void networkWidthsKeepLegacyValuesAndRejectOutOfRangeBackups() {
+        for (String raw : List.of("v2|@text,100,590,88,0,100,0", "v3|@text,100,590,0,0,100,0|@gap,20")) {
+            var old = IconStyles.decode(raw);
+            assertEquals(0, old.lettering().widthAdjustment());
+            assertEquals(raw, old.encode());
+        }
+        for (int delta : new int[]{-20, 10, 30}) {
+            var tuned = ios.withLettering(new IconStyles.Lettering(100,590,0,0,100,0,delta));
+            assertEquals(tuned, IconStyles.decode(tuned.encode()));
+            assertEquals(tuned.lettering(), tuned.preset(false).preset(true).lettering());
+            assertEquals(IconStyles.Lettering.DEFAULT, tuned.reset("network").lettering());
+        }
+        for (String width : List.of("-1", "59", "151"))
+            assertFalse(IconStyles.valid("v2|@text,100,590," + width + ",0,100,0"));
+        for (String delta : List.of("-21", "31", "", "5.5", "0,1"))
+            assertFalse(IconStyles.valid("v2|@text,100,590,0,0,100,0," + delta));
     }
     @Test public void originalTypefaceAndSuffixGeometryUseTheSelectedParameters() {
         var typeface = art.text.font(app, 590, 100);
@@ -405,26 +425,25 @@ public class IconStylesTest {
         assertTrue(failures.toString(), failures.isEmpty());
     }
 
-    @Test public void chargingBoltUsesScreenPixelsInBothBatteryModes() {
+    @Test public void fullBatteryKeepsTheCentralBoltOnlyWithoutNumbers() {
         var settings = com.howard.batterypercentweight.TypographySettings.defaults();
-        var bolt = new StatusVectors().mark(app, art, "bolt", "default");
         var actual = Bitmap.createBitmap(128,64,Bitmap.Config.ARGB_8888);
-        var expected = Bitmap.createBitmap(128,64,Bitmap.Config.ARGB_8888);
         var box = new RectF(10,8,106,53);
         for (boolean numbered : new boolean[]{true,false}) {
             actual.eraseColor(Color.TRANSPARENT);
             assertTrue(art.battery(app,new Canvas(actual),ios.flag(NUMBER,numbered),box,
                     Color.BLACK,100,true,false,settings));
-            expected.eraseColor(0xff30d158);
-            float cx = box.left + (numbered ? 23.3f : 14.5f) * 3;
-            float half = 14.25f * bolt.aspect();
-            bolt.draw(new Canvas(expected),new RectF(cx-half,16.25f,cx+half,44.75f),
-                    numbered ? Color.WHITE : Color.BLACK);
-            for (int y=12; y<49; y++) for (int x=(int)cx-9; x<=cx+9; x++)
-                assertEquals(expected.getPixel(x,y),actual.getPixel(x,y));
+            assertEquals(0xff30d158, actual.getPixel(103,30));
+            if (!numbered) {
+                assertEquals(Color.BLACK, actual.getPixel(54,30));
+                assertEquals(0, Color.alpha(actual.getPixel(37,30)));
+                assertEquals(0xff30d158, actual.getPixel(32,30));
+            } else {
+                for (int y=18; y<43; y++) for (int x=87; x<=91; x++)
+                    assertEquals(0xff30d158, actual.getPixel(x,y));
+            }
         }
         actual.recycle();
-        expected.recycle();
     }
 
     @Test public void bluetoothSettingsAndPartsSurvivePresetsAndResetIndependently() throws Exception {
@@ -624,7 +643,7 @@ public class IconStylesTest {
     }
     @Test public void batteryCompositesOnceAtItsActualBoundsIncludingImportedLayers() throws Exception {
         var signals = new StatusSignals(new Handler(Looper.getMainLooper()), () -> {});
-        signals.battery = 50;
+        signals.battery = BatteryState.of(50, false, false);
         var painter = new StatusIconPainter(art, signals, new StackedSignalState());
         painter.styles = ios.withStyle("battery", new IconStyles.Style(true, 175, -8, -8, -8))
                 .withImage("battery", "charging.fill", sample(Bitmap.CompressFormat.PNG));
@@ -638,7 +657,7 @@ public class IconStylesTest {
         item.setTint(0xccffffff, false);
         item.batteryDark = 1;
         for (boolean imported : new boolean[]{false, true, false}) {
-            signals.charging = imported;
+            signals.battery = BatteryState.of(50, imported, false);
             item.recorded = null;
             var canvas = row.beginRecording();
             try { assertTrue(painter.draw(canvas, view, item, plan)); }
@@ -686,7 +705,7 @@ public class IconStylesTest {
         var actual = Bitmap.createBitmap(460,80,Bitmap.Config.ARGB_8888);
         for (var style : List.of(ios,IconStyles.STOCK)) {
             var plain = style.withStyle("battery",style.style("battery").ios(true)).flag(NUMBER,false);
-            for (int power=0; power<=4; power++) {
+            for (int power=0; power<BatteryPreview.SAMPLES.size(); power++) {
                 expected.eraseColor(Color.TRANSPARENT);
                 actual.eraseColor(Color.TRANSPARENT);
                 art.preview(app,new Canvas(expected),plain,TypographySettings.defaults(),230,40,3.5f,
@@ -795,10 +814,11 @@ public class IconStylesTest {
             }
         assertNull(art.mark(app, ios, "vendor_unknown", "default", false));
         var settings = com.howard.batterypercentweight.TypographySettings.defaults();
-        assertEquals("charging", IconStyles.powerState(5, true, true));
-        assertEquals("lowpower", IconStyles.powerState(5, false, true));
-        assertEquals("low", IconStyles.powerState(20, false, false));
-        assertEquals("normal", IconStyles.powerState(21, false, false));
+        assertEquals("charging", BatteryState.of(5, true, true).artwork());
+        assertEquals("lowpower", BatteryState.of(5, true, true).palette());
+        assertEquals("lowpower", BatteryState.of(5, false, true).palette());
+        assertEquals("low", BatteryState.of(20, false, false).palette());
+        assertEquals("normal", BatteryState.of(21, false, false).palette());
         var output = Bitmap.createBitmap(96, 45, Bitmap.Config.ARGB_8888);
         var rect = new RectF(0, 0, 96, 45);
         for (int color : new int[]{Color.WHITE, Color.BLACK}) for (int state = 0; state < 3; state++) {
@@ -981,7 +1001,7 @@ public class IconStylesTest {
     @Test public void mergedNetworkKeepsTheOemLabelAndSpacingUntilWifiTakesOver() throws Exception {
         var signals = new StatusSignals(new Handler(Looper.getMainLooper()), () -> {});
         signals.data = 8;
-        signals.battery = 68;
+        signals.battery = BatteryState.of(68, false, false);
         signals.route = StatusRoutes.Path.CELLULAR;
         signals.wifiLevel = 3;
         var model = new StackedSignalState();
@@ -999,6 +1019,15 @@ public class IconStylesTest {
         painter.items.put(mobile, signalItem);
         painter.items.put(wifi, wifiItem);
         var battery = painter.plan(new ImageView(app), new StatusIconPainter.Item("battery"), 24);
+        var original = painter.plan(mobile, signalItem, 24);
+        painter.styles = ios.withLettering(new IconStyles.Lettering(100,590,150,0,100,0,10));
+        var wide = painter.plan(mobile, signalItem, 24);
+        assertTrue(wide.width() > original.width());
+        assertEquals(original.main().box(), wide.main().box());
+        assertEquals(original.network().box().height(), wide.network().box().height(), 0);
+        assertEquals(6, wide.network().box().x() - wide.main().box().rect().right, .51);
+        assertEquals(6, wide.width() - wide.network().box().rect().right + battery.main().box().x(), .51);
+        painter.styles = ios;
         for (boolean connected : List.of(false, true)) {
             signals.route = connected ? StatusRoutes.Path.WIFI : StatusRoutes.Path.CELLULAR;
             signalItem.changed();

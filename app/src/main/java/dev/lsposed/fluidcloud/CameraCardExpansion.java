@@ -114,7 +114,21 @@ final class CameraCardExpansion {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
                     module.info("Native media card padding adapter unavailable");
                 }
-                if (!nativeCard.legacy) {
+                if (nativeCard.legacy && !nativeCard.alternateLegacy) {
+                    try {
+                        var stroke = ColorOs16TemplateStroke.resolve(name -> Reflect.type(loader, name));
+                        hooks.add(module.hook(stroke.update()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .intercept(chain -> {
+                                    ViewGroup page = stroke.before(chain.getThisObject(), nativeCard);
+                                    Object result = chain.proceed();
+                                    stroke.after(page, nativeCard);
+                                    return result;
+                                }));
+                        module.info("Native legacy card template stroke installed");
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                        module.info("Native legacy template stroke unavailable");
+                    }
+                } else if (!nativeCard.legacy) {
                     try {
                         glass = new NativeCardGlass(module, () -> module.config.corners().card(), nativeCard,
                                 Reflect.type(loader, NativeCameraCard.VIEWS + "InstantContainer"));

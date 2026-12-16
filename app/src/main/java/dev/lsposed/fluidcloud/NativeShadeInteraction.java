@@ -53,8 +53,10 @@ final class NativeShadeInteraction {
         legacy=older;
         String r8 = CapsulePluginContract.FLATTENED;
         clickType=lookup.load(flattened?r8+"wj":alternate?"k4.a":legacy?"y4.a":"com.oplus.systemui.plugins.seedling.capsule.ui.model.a");
-        Class<?> state=lookup.load(flattened?r8+"hk1":"com.oplus.systemui.plugins.seedling.state."+(alternate?"m":legacy?"n":"q"));
-        Class<?> cache=lookup.load(flattened?r8+"ik1":alternate?"q3.i":legacy?"g4.i":"com.oplus.systemui.plugins.baseservice.g");
+        Class<?> state=flattened?FlattenedPlugin.state(lookup::load)
+                :lookup.load("com.oplus.systemui.plugins.seedling.state."+(alternate?"m":legacy?"n":"q"));
+        Class<?> cache=flattened?state.getDeclaredField("c").getType()
+                :lookup.load(alternate?"q3.i":legacy?"g4.i":"com.oplus.systemui.plugins.baseservice.g");
         Class<?> content=lookup.load(alternate?ColorOs16Plugin.CAPSULE_STATE:legacy?"v4.e":"com.oplus.systemui.plugins.seedling.capsule.data.model.ContentState");
         touch=Reflect.method(rootType,"onTouchEvent",boolean.class,MotionEvent.class);
         Method dispatch;

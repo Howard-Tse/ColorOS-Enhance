@@ -61,11 +61,12 @@ public class BatteryColorsTest {
         for (int tint : new int[]{Color.BLACK, Color.WHITE}) {
             for (boolean saver : new boolean[]{false,true}) {
                 var charging = render(Color.TRANSPARENT,tint, 36, true, saver, null);
-                assertTrue(count(charging, 25, 102, Color.WHITE) > 300);
-                assertTrue(count(charging, 110, 195, Color.WHITE) > 300);
-                assertTrue(count(charging, 206, 264, Color.WHITE) > 300);
-                assertEquals(0xff30d158, charging.getPixel(15,75));
-                assertEquals(77, Color.alpha(charging.getPixel(280,75)));
+                int text = saver ? Color.BLACK : Color.WHITE;
+                assertTrue(count(charging, 25, 102, text) > 300);
+                assertTrue(count(charging, 110, 195, text) > 300);
+                assertTrue(count(charging, 206, 264, text) > 300);
+                assertEquals(saver ? 0xffffcc00 : 0xff30d158, charging.getPixel(15,75));
+                assertEquals(saver ? (tint == Color.BLACK ? 51 : 128) : 77, Color.alpha(charging.getPixel(280,75)));
                 charging.recycle();
             }
             var low = render(Color.TRANSPARENT,tint,20,false,false,null);
@@ -84,20 +85,20 @@ public class BatteryColorsTest {
 
     @Test public void dissolveReplacesInkInsteadOfShowingFillUnderTheDigits() {
         var motion = new BatteryColors.Motion();
-        motion.update("normal",Color.WHITE,0,0,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.WHITE,0,0,1);
         assertFalse(motion.moving());
-        motion.update("charging",Color.WHITE,0,1000,1);
-        motion.update("charging",Color.WHITE,0,1100,1);
+        motion.update(BatteryState.sample("charging",50,false),true,Color.WHITE,0,1000,1);
+        motion.update(BatteryState.sample("charging",50,false),true,Color.WHITE,0,1250,1);
         var halfway = motion.colors();
         assertEquals(0x80ffffff,halfway.digits());
-        assertEquals(.5f,halfway.bolt(),.001);
+        assertEquals(1f,halfway.bolt(),.001);
         var image = render(Color.TRANSPARENT,Color.WHITE,50,true,false,halfway);
         assertTrue(count(image,55,140,0x80ffffff) > 300);
         assertTrue(count(image,151,214,0x80ffffff) > 300);
         image.recycle();
-        motion.update("lowpower",Color.WHITE,0,1100,1);
+        motion.update(BatteryState.sample("lowpower",50,false),true,Color.WHITE,0,1250,1);
         assertEquals(halfway,motion.colors());
-        motion.update("lowpower",Color.WHITE,0,1300,1);
+        motion.update(BatteryState.sample("lowpower",50,false),true,Color.WHITE,0,1750,1);
         assertFalse(motion.moving());
         assertEquals(Color.BLACK,motion.colors().digits());
     }
@@ -105,18 +106,18 @@ public class BatteryColorsTest {
     @Test public void nativeProgressAndReversalAreImmediateAndDoNotStartAnotherAnimation() {
         var motion = new BatteryColors.Motion();
         for (float value : new float[]{0,.25f,.8f,.6f,.1f,0,.3f,1}) {
-            motion.update("normal",Color.GRAY,value,1010,1);
-            assertEquals(BatteryColors.resolve("normal",Color.GRAY,value),motion.colors());
+            motion.update(BatteryState.sample("normal",50,false),true,Color.GRAY,value,1010,1);
+            assertEquals(BatteryColors.resolve(BatteryState.sample("normal",50,false),true,Color.GRAY,value),motion.colors());
             assertFalse(motion.moving());
         }
         var end = motion.colors();
-        motion.update("normal",0x80888888,1,1200,1);
+        motion.update(BatteryState.sample("normal",50,false),true,0x80888888,1,1200,1);
         assertSame(end,motion.colors());
-        motion.update("normal",Color.WHITE,0,1300,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.WHITE,0,1300,1);
         assertTrue(motion.moving());
-        motion.update("normal",Color.WHITE,0,1400,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.WHITE,0,1400,1);
         assertNotEquals(end,motion.colors());
-        motion.update("normal",Color.BLACK,1,1410,0);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.BLACK,1,1410,0);
         assertFalse(motion.moving());
         assertEquals(Color.BLACK,motion.colors().fill());
     }
@@ -133,19 +134,19 @@ public class BatteryColorsTest {
 
     @Test public void endpointFallbackCompletesAndReversesFromTheDisplayedFrame() {
         var motion = new BatteryColors.Motion();
-        motion.update("normal",Color.BLACK,1,0,1);
-        motion.update("normal",Color.WHITE,0,10,1);
-        motion.update("normal",Color.WHITE,0,110,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.BLACK,1,0,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.WHITE,0,10,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.WHITE,0,110,1);
         var half = motion.colors();
         assertEquals(128, Color.red(half.fill()));
         assertEquals(0, Color.alpha(half.digits()));
-        motion.update("normal",Color.BLACK,1,110,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.BLACK,1,110,1);
         assertEquals(half, motion.colors());
-        motion.update("normal",Color.BLACK,1,310,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.BLACK,1,310,1);
         assertFalse(motion.moving());
         assertEquals(Color.BLACK, motion.colors().fill());
-        motion.update("normal",Color.WHITE,0,400,1);
-        motion.update("normal",0xffaaaaaa,.35f,410,1);
+        motion.update(BatteryState.sample("normal",50,false),true,Color.WHITE,0,400,1);
+        motion.update(BatteryState.sample("normal",50,false),true,0xffaaaaaa,.35f,410,1);
         assertFalse(motion.moving());
         assertEquals(0xffaaaaaa, motion.colors().fill());
     }
@@ -185,11 +186,70 @@ public class BatteryColorsTest {
             }
             row++;
         }
+        save(grid,"battery-grid");
+    }
+
+    @Test public void previewTracksTheStatusBarFrameByFrameInBothModes() throws Exception {
+        var preview = new IconPreviewRenderer(app, settings);
+        var samples = BatteryPreview.SAMPLES;
+        var grid = Bitmap.createBitmap(800, 110 * samples.size(), Bitmap.Config.ARGB_8888);
+        var frames = Bitmap.createBitmap(1000, 440, Bitmap.Config.ARGB_8888);
+        var actual = Bitmap.createBitmap(160, 75, Bitmap.Config.ARGB_8888);
+        var live = Bitmap.createBitmap(160, 75, Bitmap.Config.ARGB_8888);
+        var bounds = new RectF(0, 0, 160, 75);
+        for (int col = 0; col < 4; col++) {
+            int tint = col < 2 ? Color.BLACK : Color.WHITE;
+            int bg = col < 2 ? 0xfffafafa : 0xff191919;
+            var config = ios.flag(IconStyles.Flag.NUMBER, col % 2 == 0);
+            var transition = preview.transition();
+            var motion = new BatteryColors.Motion();
+            int row = 0;
+            for (var sample : samples) {
+                var state = sample.state();
+                int step = 0;
+                for (int ms : new int[]{0, 100, 200, 300, 500}) {
+                    long now = row * 1000L + ms;
+                    boolean moving = transition.advance(state,config,false,now,1);
+                    motion.update(state,col%2==0,tint,col<2?1:0,now,1);
+                    assertEquals(motion.moving(),moving);
+                    actual.eraseColor(bg);
+                    live.eraseColor(bg);
+                    preview.drawBattery(new Canvas(actual),bounds,tint,transition);
+                    assertTrue(art.battery(app,new Canvas(live),config,bounds,tint,state,settings,motion,255));
+                    assertTrue(sample.title() + " @" + ms, live.sameAs(actual));
+                    if (col < 2 && (row == 2 || row == 3))
+                        tile(frames,actual,bg,step,2*col+row-2);
+                    if (ms == 500) {
+                        assertFalse(moving);
+                        live.eraseColor(bg);
+                        assertTrue(art.battery(app,new Canvas(live),config,bounds,tint,state,settings,null,255));
+                        assertTrue(sample.title(),live.sameAs(actual));
+                        tile(grid,actual,bg,col,row);
+                    }
+                    step++;
+                }
+                row++;
+            }
+        }
+        save(grid,"power-states");
+        save(frames,"power-frames");
+        actual.recycle();
+        live.recycle();
+    }
+
+    private static void tile(Bitmap sheet, Bitmap icon, int bg, int col, int row) {
+        var canvas = new Canvas(sheet);
+        canvas.clipRect(col*200,row*110,col*200+200,row*110+110);
+        canvas.drawColor(bg);
+        canvas.drawBitmap(icon,col*200+20,row*110+17,null);
+    }
+
+    private static void save(Bitmap image, String name) throws Exception {
         File dir = new File("build/status-battery-blend");
         assertTrue(dir.isDirectory() || dir.mkdirs());
-        try(var stream = new FileOutputStream(new File(dir, "battery-grid.png"))) {
-            assertTrue(grid.compress(Bitmap.CompressFormat.PNG,100,stream));
+        try (var stream = new FileOutputStream(new File(dir, name+".png"))) {
+            assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,stream));
         }
-        grid.recycle();
+        image.recycle();
     }
 }

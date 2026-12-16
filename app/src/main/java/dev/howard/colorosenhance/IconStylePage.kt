@@ -46,6 +46,8 @@ internal fun stateTitle(slot: String, key: String): String = when (slot) {
         "low" -> "低电量"
         "lowpower" -> "省电模式"
         "charging" -> "充电中"
+        "full" -> "已充满"
+        "paused" -> "暂停充电"
         "mute" -> "静音"
         "vibrate" -> "振动"
         "default" -> "默认"
@@ -111,12 +113,10 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
         else -> if (styles.has(Flag.STACK)) IconArtwork.SignalPreview.DUAL else IconArtwork.SignalPreview.SINGLE
     }
     val link = if (selected == "network") 2 else 0
-    val charge = if (selected == "battery") when (status) {
-        "low" -> 1
-        "charging" -> 2
-        "lowpower" -> 3
-        else -> 0
-    } else 0
+    var previewSaver by rememberSaveable(selected) { mutableStateOf(false) }
+    val charge = if (selected == "battery" && (!combo || power == 0))
+        BatteryState.sample(status, level, previewSaver)
+    else BatteryPreview.at(power - 1).state()
     val followSelection = when (selected) {
         "mobile", "stacked_mobile" -> signal == 0
         "wifi", "network" -> network == 0
@@ -163,7 +163,7 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
             IconPreviewPanel(renderer, draft ?: styles, selected, status, level, combo,
                 if (supportCombo) ({ combo = !combo; list.requestScrollToItem(0) }) else null,
                 if (signal == 0) sample.ordinal else signal - 1,
-                if (network == 0) link else network - 1, if (power == 0) charge else power - 1, compact, followSelection)
+                if (network == 0) link else network - 1, charge, compact, followSelection)
             LazyColumn(Modifier.weight(1f), state = list,
                 contentPadding = PaddingValues(bottom = 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                     top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -232,14 +232,22 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                             }
                         }
                         if (layered) {
-                            if (!combo && IconParts.compose(styles, selected, status) &&
-                                (selected == "battery" || status.endsWith("_power") && styles.bluetooth().battery())) {
+                            val cell = selected == "battery"
+                            val previewCell = cell && (if (combo) power == 0 else IconParts.compose(styles, selected, status))
+                            val accessory = !combo && !cell && status.endsWith("_power") && styles.bluetooth().battery()
+                                    && IconParts.compose(styles, selected, status)
+                            if (previewCell && status in listOf("charging", "paused", "full")) {
+                                SwitchPreference(previewSaver, { previewSaver = it }, "预览省电模式",
+                                    summary = "只改变上方预览的配色，不会更改系统省电模式。")
+                            }
+                            if (previewCell && status != "full" || accessory) {
                                 val low = if (status == "normal") 21 else 0
-                                val high = if (status == "low") 20 else 100
+                                val high = when (status) { "low" -> 20; "paused" -> 99; else -> 100 }
                                 key(selected, status) {
-                                    NumberSetting(if (selected == "battery") "预览电量" else "预览配件电量", level,
+                                    NumberSetting(if (cell) "预览电量" else "预览配件电量", level,
                                         NumberScale(low..high, previewLevel(selected, status), "%"),
-                                        summary = "仅影响上方预览") { value, _ -> level = value }
+                                        summary = if (status == "charging") "达到 100% 时内显数字居中。选择「已充满」可预览停止充电后变淡的闪电。"
+                                            else "仅影响上方预览") { value, _ -> level = value }
                                 }
                             }
                             return@Card
@@ -293,7 +301,7 @@ internal fun IconStylePage(activity: MainActivity, controller: SettingsUiControl
                         SwitchPreference(!hidden && styles.has(Flag.NUMBER), { save(styles.flag(Flag.NUMBER, it)) },
                             "iOS 27 和自定义电池内显数字", enabled = enabled && !hidden,
                             summary = if (hidden) "已启用「隐藏内显文字」。取消隐藏后恢复之前的选择。"
-                                else "关闭后只显示电量。充电时绿色加闪电，省电时黄色，普通电量不超过 20% 时红色。")
+                                else "接电充满后数字居中，关闭内显时保留闪电。省电优先显示黄色，其次是低电量红色、暂停充电灰色和充电绿色。")
                         SwitchPreference(typography.enabled(), { feedback(controller.toggle("battery", "enabled", it)) },
                             "启用电池文字调整", summary = "原厂、iOS 27 和自定义电池共用内显文字设置。",
                             enabled = battery.writable())
@@ -370,8 +378,9 @@ private fun PartImports(styles: IconStyles, slot: String, state: String, enabled
     val battery = slot == "battery"
     Card(Modifier.fillMaxWidth()) {
         SettingsChoice("部件范围", listOf("共用", "仅当前状态"), if (specific) 1 else 0, { specific = it == 1 }, enabled = enabled)
-        BasicComponent(stateTitle(slot, state), if (specific)
-            "本状态的部件优先，移除后恢复共用部件。"
+        BasicComponent(stateTitle(slot, state), if (specific && battery && state == "full")
+            "充满后仍接电时使用。移除部件后优先沿用充电中的部件，再使用共用部件。"
+            else if (specific) "本状态的部件优先，移除后恢复共用部件。"
             else "共用部件适用于未单独设置的状态。缺少的部件用 iOS 27 补齐，未自定义的状态沿用所选样式。")
         for (part in IconParts.parts(slot, state)) {
             val shared = IconParts.sharedKey(styles, slot, state, part)
@@ -392,8 +401,10 @@ private fun PartImports(styles: IconStyles, slot: String, state: String, enabled
                 !visible -> "当前显示选项下不绘制此部件。"
                 !single && !specific && styles.image(slot, local) != null -> "当前状态已单独设置。"
                 image != null -> if (image.svg()) "已导入 SVG" else "已导入位图"
+                !single && battery && state == "full" && styles.image(slot, "charging.$part") != null ->
+                    "沿用充电中的部件"
                 !single && specific && styles.image(slot, shared) != null -> "使用共用部件"
-                single -> "仅在充电时显示，自动为数字留出空间。"
+                single -> "接电状态共用。开启内显数字后，满电时隐藏闪电。"
                 part == "arrows" -> "传输时跟随箭头闪烁设置。"
                 else -> "未导入"
             }
@@ -518,10 +529,11 @@ private fun BluetoothStyle(bt: IconStyles.Bluetooth, enabled: Boolean, save: (Ic
 }
 
 @Composable
-private fun NetworkLettering(s: IconStyles.Lettering, enabled: Boolean, commit: (IconStyles.Lettering, Boolean) -> Unit) {
+internal fun NetworkLettering(s: IconStyles.Lettering, enabled: Boolean, commit: (IconStyles.Lettering, Boolean) -> Unit) {
     fun update(size: Int = s.size(), weight: Int = s.weight(), width: Int = s.width(), spacing: Int = s.spacing(),
-               suffix: Int = s.suffixSize(), offset: Int = s.suffixOffset(), done: Boolean = true) =
-        commit(IconStyles.Lettering(size, weight, width, spacing, suffix, offset), done)
+               suffix: Int = s.suffixSize(), offset: Int = s.suffixOffset(),
+               adjustment: Int = s.widthAdjustment(), done: Boolean = true) =
+        commit(IconStyles.Lettering(size, weight, width, spacing, suffix, offset, adjustment), done)
     BasicComponent("网络文字高级设置", "适用于内置 iOS 27 字标。不同网络共用设置，已导入的图片优先。")
     val defaults = IconStyles.Lettering.DEFAULT
     NumberSetting("字号", s.size(), NumberScale(60..150, defaults.size(), "%"), enabled) { v, done -> update(size = v, done = done) }
@@ -529,10 +541,19 @@ private fun NetworkLettering(s: IconStyles.Lettering, enabled: Boolean, commit: 
         update(weight = v, done = done)
     }
     // A width of zero is the separate automatic mode. Resetting manual width keeps that switch off.
-    val manualWidth = NumberScale(60..100, 100, "%")
+    val manualWidth = NumberScale(IconStyles.Lettering.MIN_WIDTH..IconStyles.Lettering.MAX_WIDTH, 100, "%")
     SwitchPreference(s.width() == 0, { update(width = if (it) 0 else manualWidth.default) }, "按网络类型自动选择字宽",
         summary = "为 5GA、LTE、5G+ 等分别匹配字宽。", enabled = enabled)
-    if (s.width() != 0) NumberSetting("字宽", s.width(), manualWidth, enabled) { v, done -> update(width = v, done = done) }
+    if (s.width() == 0) {
+        val adjustment = NumberScale(IconStyles.Lettering.MIN_ADJUSTMENT..IconStyles.Lettering.MAX_ADJUSTMENT,
+            defaults.widthAdjustment(), "%", showPlus = true)
+        NumberSetting("字宽微调", s.widthAdjustment(), adjustment, enabled,
+            summary = "在各自的默认字宽上增减。设为 +10% 时，5G 从 100% 调到 110%，5GA 从 82% 调到 92%。") { v, done ->
+            update(adjustment = v, done = done)
+        }
+    } else {
+        NumberSetting("字宽", s.width(), manualWidth, enabled) { v, done -> update(width = v, done = done) }
+    }
     NumberSetting("字距", s.spacing(), NumberScale(-4..12, defaults.spacing(), "dp", divisor = 4), enabled) { v, done ->
         update(spacing = v, done = done)
     }

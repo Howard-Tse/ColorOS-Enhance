@@ -85,7 +85,8 @@ public final class SettingsPresentation {
             default -> NAVIGATION_APPEARANCE_TAB;
         };
         if ("cloud_notifications".equals(route))
-            return "notification_capsule_max_dp".equals(item.key()) || "notification_capsule_min_dp".equals(item.key()) ? 1 : 0;
+            return "notification_capsule_max_dp".equals(item.key()) || "notification_capsule_min_dp".equals(item.key())
+                    || item.key().startsWith(dev.lsposed.fluidcloud.NotificationAutoHideOptions.PREFIX) ? 1 : 0;
         if ("cloud_capsule".equals(route)) return switch (item.section()) {
             case "小胶囊文字滚动" -> 1;
             case "小胶囊切换", "点击交互" -> 2;

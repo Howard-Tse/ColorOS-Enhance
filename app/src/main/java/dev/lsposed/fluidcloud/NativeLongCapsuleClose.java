@@ -58,7 +58,9 @@ final class NativeLongCapsuleClose {
                 long.class, PathInterpolator.class, int.class);
         scaleConstructor.setAccessible(true);
 
-        Class<?> size = Reflect.type(loader, flat ? r8 + "jf1" : CARD_ANIMATION + "J");
+        Class<?> size = flat ? FlattenedPlugin.find(loader, "jf1", "kf1", type ->
+                type.getDeclaredField("e").getType() == View.class && PluginClasses.has(type, Animator.class, context))
+                : Reflect.type(loader, CARD_ANIMATION + "J");
         buildSize = Reflect.signature(size, Animator.class, context);
         sizeView = Reflect.field(size, flat ? "e" : "d", View.class);
         widthFrom = Reflect.field(size, flat ? "f" : "e", float.class);

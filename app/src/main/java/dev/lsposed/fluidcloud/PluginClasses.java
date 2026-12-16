@@ -96,7 +96,7 @@ final class PluginClasses {
     static Method materialPath(NativeCameraCard.Lookup lookup, Class<?> tuple) throws ReflectiveOperationException {
         Method matched = null;
         for (String helper : List.of("com.oplus.systemui.plugins.common.util.l", "com.oplus.systemui.plugins.common.util.k",
-                CapsulePluginContract.FLATTENED + "bg1")) {
+                CapsulePluginContract.FLATTENED + "bg1", CapsulePluginContract.FLATTENED + "cg1")) {
             Method path;
             try {
                 path = Reflect.method(lookup.load(helper),

@@ -60,6 +60,51 @@ import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 class SettingsNavigationInteractionTest {
     @get:Rule val composeTeardown = ComposeTeardownRule()
 
+    @Test fun networkWidthControlsRestoreAutoAdjustmentAfterManualEdits() {
+        for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->
+                val activity = controller.get()
+                val text = mutableStateOf(IconStyles.Lettering.DEFAULT)
+                activity.setContent {
+                    SettingsTheme(style, dark = false, systemAccent = false) {
+                        CompositionLocalProvider(LocalSquircleEnabled provides false) {
+                            Column {
+                                NetworkLettering(text.value, true) { value, done -> if (done) text.value = value }
+                            }
+                        }
+                    }
+                }
+                fun nodes() = generateSequence(listOf(checkNotNull(activity.layoutFrame().composeRoot()).semanticsOwner.rootSemanticsNode)) {
+                    parents -> parents.flatMap { it.children }.takeIf { it.isNotEmpty() }
+                }.flatten()
+                fun set(title: String, value: Float) {
+                    val track = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "value:$title" }
+                    assertTrue(track.config[SemanticsActions.SetProgress].action!!.invoke(value))
+                }
+                fun toggle() {
+                    val switch = nodes().first { it.config.getOrNull(SemanticsProperties.ToggleableState) != null &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null }
+                    assertTrue(switch.config[SemanticsActions.OnClick].action!!.invoke())
+                }
+                set("字宽微调", 10f)
+                assertEquals(10, text.value.widthAdjustment())
+                toggle()
+                assertEquals(100, text.value.width())
+                set("字宽", 150f)
+                assertEquals(150, text.value.width())
+                toggle()
+                assertEquals(0, text.value.width())
+                val adjustment = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "+10%" }
+                assertTrue(adjustment.config[SemanticsActions.OnLongClick].action!!.invoke())
+                assertEquals(IconStyles.Lettering.DEFAULT, text.value)
+                set("字宽微调", -20f)
+                assertEquals(-20, text.value.widthAdjustment())
+                set("字宽微调", 30f)
+                assertEquals(30, text.value.widthAdjustment())
+            }
+        }
+    }
+
     @Test fun sharedNumberFieldTracksTheSliderAndResetsOnlyItsOwnValueInBothThemes() {
         for (style in listOf(SettingsPresentation.MIUIX, SettingsPresentation.MATERIAL)) {
             Robolectric.buildActivity(ComponentActivity::class.java).setup().visible().use { controller ->

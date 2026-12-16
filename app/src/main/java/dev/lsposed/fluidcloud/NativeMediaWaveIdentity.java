@@ -56,7 +56,8 @@ final class NativeMediaWaveIdentity {
             Class<?> selected = Reflect.type(loader, r8 + "yq0");
             Class<?> player = Reflect.type(loader, r8 + "vq0");
             Class<?> art = Reflect.type(loader, r8 + "ev0");
-            Class<?> image = Reflect.type(loader, r8 + "wi1");
+            Class<?> image = art.getDeclaredField("a").getType();
+            if (!image.getName().startsWith(r8)) throw new NoSuchFieldException("Media image record");
             parse = Reflect.method(parser, "g", result, StatusBarNotification.class, Map.class);
             items = Reflect.method(result, "a", List.class);
             sections = Reflect.field(item, "f", Map.class);

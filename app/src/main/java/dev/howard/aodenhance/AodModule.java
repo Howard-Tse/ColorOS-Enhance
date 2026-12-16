@@ -24,7 +24,7 @@ public final class AodModule extends XposedModule {
     private final Map<String, Integer> traceCounts = new ConcurrentHashMap<>();
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         allowed = !param.isSystemServer() && "com.android.systemui".equals(param.getProcessName());
     }
     @Override public void onPackageReady(PackageReadyParam param) {

@@ -25,6 +25,35 @@ public class StatusTypeRenderingTest {
         return new IconStyles.Lettering(100, weight, 0, 0, 100, 0);
     }
 
+    @Test public void widthAdjustmentAddsPointsToEachLabelWithoutChangingHeightOrBaseline() {
+        var preview = new IconPreviewRenderer(app, TypographySettings.defaults());
+        var plusTen = new IconStyles.Lettering(100,590,0,0,100,0,10);
+        var labels = java.util.Map.of("5G",110, "4G",110, "5GA",92, "5G+",96, "5GUC",96,
+                "5GUW",96, "LTE+",86, "5G++",86, "1x",100);
+        labels.forEach((label, width) -> {
+            var original = art.text.line(app, label, ios.lettering());
+            var adjusted = art.text.line(app, label, plusTen);
+            var manual = art.text.line(app, label, new IconStyles.Lettering(100,590,width,0,100,0,-20));
+            assertTrue(label, adjusted.width() > original.width());
+            assertEquals(label, manual.width(), adjusted.width(), .001);
+            assertEquals(label, original.height(), adjusted.height(), 0);
+            assertEquals(label, original.secondY(), adjusted.secondY(), 0);
+            assertEquals(label, original.secondHeight(), adjusted.secondHeight(), 0);
+            var sample = preview.mark(ios.withLettering(plusTen), "network", label, 0, false);
+            assertEquals(label, adjusted.width(), sample.aspect() * sample.height(), .001);
+        });
+        var narrow = new IconStyles.Lettering(100,590,0,0,100,0,-20);
+        var wide = new IconStyles.Lettering(100,590,0,0,100,0,30);
+        var widest = new IconStyles.Lettering(100,590,150,0,100,0);
+        for (String label : IconStyles.TYPES) {
+            var normal = art.text.line(app, label, ios.lettering());
+            assertTrue(label, art.text.line(app, label, narrow).width() < normal.width());
+            var expanded = art.text.line(app, label, wide);
+            assertTrue(label, expanded.width() > normal.width());
+            assertTrue(label, art.text.line(app, label, widest).width() > expanded.width());
+        }
+    }
+
     @Test public void heavyFiveHasFlatTerminalsAndNoSyntheticRoundCaps() {
         for (int weight : new int[]{700, 800, 900, 1000}) {
             var line = art.text.line(app, "5GA", style(weight));
@@ -68,7 +97,9 @@ public class StatusTypeRenderingTest {
                 };
                 assertEquals(Math.round(opacity * Color.alpha(tint)), Color.alpha(terminal), 1f);
                 assertEquals(bitmap.getPixel(282,75), terminal);
-                assertEquals(terminal, bitmap.getPixel(301,56));
+                // The flat edge of the 1.75 pt circular segment starts at x=30.25.
+                assertEquals(0, Color.alpha(bitmap.getPixel(301,56)));
+                assertEquals(terminal, bitmap.getPixel(304,56));
                 assertEquals(0, Color.alpha(bitmap.getPixel(318,56)));
                 assertEquals(0, Color.alpha(bitmap.getPixel(295,75)));
             }

@@ -18,7 +18,9 @@ final class StatusStyleHooks {
     private final Handler main;
     private final BiConsumer<String, Throwable> warn;
     private final BiConsumer<View, Boolean> radioChanged;
-    private final java.util.function.Consumer<View> badgeParent;
+    private final java.util.function.Consumer<View> drawTarget;
+    private final Set<View> sharedHosts = Collections.newSetFromMap(new WeakHashMap<>());
+    private Method sharedDispatch;
     private final Method measured;
     private final Set<Method> installed = new HashSet<>();
     private final WeakHashMap<View, Rect> omitted = new WeakHashMap<>();
@@ -34,13 +36,13 @@ final class StatusStyleHooks {
     private final Set<View> inDraw = Collections.newSetFromMap(new WeakHashMap<>());
 
     StatusStyleHooks(XposedModule module, Handler main, ClassLoader loader, Method inAreas, BiConsumer<String, Throwable> warn,
-                     java.util.function.Consumer<View> badgeParent, BiConsumer<View, Boolean> radioChanged)
+                     java.util.function.Consumer<View> drawTarget, BiConsumer<View, Boolean> radioChanged)
             throws NoSuchMethodException {
         this.module = module;
         this.main = main;
         this.warn = warn;
         this.radioChanged = radioChanged;
-        this.badgeParent = badgeParent;
+        this.drawTarget = drawTarget;
         measured = IconReflection.method(View.class, "setMeasuredDimension", int.class, int.class);
         signals = new StatusSignals(main, changed, this::refreshPower, this::refreshRinger);
         painter = new StatusIconPainter(new IconArtwork(module.getModuleApplicationInfo().sourceDir), signals, stacked);
@@ -186,7 +188,7 @@ final class StatusStyleHooks {
         painter.items.forEach((view, item) -> {
             if (!"battery".equals(item.slot) || !painter.active(item.slot)) return;
             if (!view.isShown() || view.getWindowVisibility() != View.VISIBLE) item.batteryMotion = null;
-            if (item.cached != null && painter.styles.style("battery").ios()) {
+            if (item.cached != null && signals.battery.level() >= 0 && painter.styles.style("battery").ios()) {
                 item.recorded = null;
                 view.invalidate();
             } else updateContent(view, item);
@@ -287,20 +289,33 @@ final class StatusStyleHooks {
             prepare(view, slot);
         }
     }
-    void tint(View view, int color) { tint(view, color, false); }
-    void tint(View view, int color, boolean modern) {
+    boolean tint(View view, int color, boolean modern) {
         var item = painter.items.get(view);
-        if (item != null && item.setTint(color, modern)) {
+        if (item == null) return true;
+        if (item.setTint(color, modern)) {
             if (active && painter.active(item.slot)) view.invalidate();
+            return true;
         }
+        // For modern radio art the bound tint is authoritative. Other slots
+        // may read native drawable state even when the callback color repeats.
+        return !active || !item.modernTint || !StatusIconPainter.isRadio(item.slot) || item.recorded == null;
     }
+    void shareDispatch(Method dispatch) {
+        if (!installed.contains(dispatch)) sharedDispatch = dispatch;
+    }
+    boolean drawsInGroup(ViewGroup host) { return active && sharedHosts.contains(host); }
     private void prepare(View view, String slot) {
         if (!painter.active(slot)) return;
         try {
             var type = view.getClass();
             var measure = IconReflection.method(type, "onMeasure", int.class, int.class);
             var draw = IconReflection.method(type, view instanceof ViewGroup ? "dispatchDraw" : "onDraw", Canvas.class);
-            if (installed.add(draw)) module.hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            // Some radio/battery containers inherit ViewGroup.dispatchDraw.
+            // Reuse the row hook so unrelated SystemUI groups cross it only once.
+            if (draw.equals(sharedDispatch)) {
+                drawTarget.accept(view);
+                sharedHosts.add(view);
+            } else if (installed.add(draw)) module.hook(draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(this::draw);
             if (installed.add(measure)) module.hook(measure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
@@ -419,7 +434,7 @@ final class StatusStyleHooks {
                 // A cached parent display list can bypass drawChild on the next frame.
                 // Clip only the badge RenderNode without touching the OEM visibility state.
                 if (!omitted.containsKey(child)) omitted.put(child, child.getClipBounds());
-                badgeParent.accept(group);
+                drawTarget.accept(group);
                 child.setClipBounds(new Rect());
                 child.invalidate();
             } else markBadges(child,hideType);
@@ -441,7 +456,7 @@ final class StatusStyleHooks {
     }
     boolean skip(View child) { return active && !omitted.isEmpty() && omitted.containsKey(child); }
 
-    private Object draw(XposedInterface.Chain chain) throws Throwable {
+    Object draw(XposedInterface.Chain chain) throws Throwable {
         if (!active || Looper.myLooper() != main.getLooper()) return chain.proceed();
         View host = (View) chain.getThisObject();
         var item = painter.items.get(host);

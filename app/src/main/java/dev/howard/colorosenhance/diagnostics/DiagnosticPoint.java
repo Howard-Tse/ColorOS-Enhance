@@ -69,7 +69,8 @@ public enum DiagnosticPoint {
     ICON_EVENT_TIP(Scope.UI, "icons", "event_tip", "动态信息提示拦截"),
     CAPSULE_MARQUEE(Scope.UI, "cloud", "capsule_marquee_enabled", "胶囊滚动与挖孔避让"),
     CAPSULE_BOUNDS(Scope.UI, "cloud", "notification_capsule_min_dp", "通知胶囊宽度约束"),
-    CAPSULE_AVOIDANCE(Scope.UI, "cloud", dev.lsposed.fluidcloud.CapsuleAvoidance.MODE, "小胶囊图标避让");
+    CAPSULE_AVOIDANCE(Scope.UI, "cloud", dev.lsposed.fluidcloud.CapsuleAvoidance.MODE, "小胶囊图标避让"),
+    CAPSULE_AUTO_HIDE(Scope.UI, "cloud", dev.lsposed.fluidcloud.NotificationAutoHideOptions.ENABLED, "通知胶囊自动隐藏");
 
     boolean extended() { return ordinal() >= ICON_STYLE.ordinal(); }
 

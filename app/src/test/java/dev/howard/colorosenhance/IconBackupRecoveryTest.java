@@ -56,6 +56,17 @@ public class IconBackupRecoveryTest {
         assertTrue(plan.groups().get("icons").containsKey("hidden.stacked_mobile"));
     }
 
+    @Test public void automaticAndManualNetworkWidthsSurviveExportAndRestore() {
+        for (int width : new int[]{0, 150}) {
+            var s = data().withLettering(new IconStyles.Lettering(107,650,width,1,95,-1,10));
+            var issues = new ArrayList<SettingsBackup.Issue>();
+            var plan = SettingsBackup.decode(backup(s.encode(), issues));
+            assertTrue(issues.toString(), issues.isEmpty());
+            assertTrue(plan.issues().isEmpty());
+            assertEquals(s, IconStyles.from(plan.groups().get("icons")));
+        }
+    }
+
     @Test public void skipOnlyBrokenPartsAndPreserveThosePartsLocally() {
         var s = data();
         String truncated = Base64.getEncoder().encodeToString(Arrays.copyOf(png(),45));

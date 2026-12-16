@@ -34,18 +34,17 @@ record CardPluginContract(Class<?> root, Class<?> window, Field windowRoot, Fiel
             }
         }
         if (!FrameLayout.class.isAssignableFrom(root)) throw new NoSuchMethodException("Native card root type");
-        Class<?> window = lookup.load(flattened ? CapsulePluginContract.FLATTENED + "ha1"
-                : alternate ? ColorOs16Plugin.CARD_WINDOW : legacy ? "l5.h"
+        Class<?> window = flattened ? FlattenedPlugin.window(lookup::load, root)
+                : lookup.load(alternate ? ColorOs16Plugin.CARD_WINDOW : legacy ? "l5.h"
                 : "com.oplus.systemui.plugins.seedling.card.window.i");
         Field windowRoot = flattened ? CapsulePluginContract.instanceField(window, root)
                 : Reflect.field(window, legacy ? "f" : "g", root);
         Field anchor = flattened ? CapsulePluginContract.instanceField(root, Rect.class)
                 : Reflect.field(root, alternate ? "r" : legacy ? "s" : "h", Rect.class);
         Class<?> outline = null;
-        String outlineName = flattened ? CapsulePluginContract.FLATTENED + "ag1"
-                : alternate ? ColorOs16Plugin.CARD_OUTLINE : legacy ? "j6.h" : "com.oplus.systemui.plugins.common.util.j";
+        String outlineName = alternate ? ColorOs16Plugin.CARD_OUTLINE : legacy ? "j6.h" : "com.oplus.systemui.plugins.common.util.j";
         try {
-            Class<?> candidate = lookup.load(outlineName);
+            Class<?> candidate = flattened ? FlattenedPlugin.outline(lookup::load) : lookup.load(outlineName);
             if (ViewOutlineProvider.class.isAssignableFrom(candidate)) outline = candidate;
         } catch (ClassNotFoundException missing) { /* Try the typed outline contract. */ }
         if (outline == null) outline = PluginClasses.outline(card);

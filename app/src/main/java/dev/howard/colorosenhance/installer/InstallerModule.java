@@ -24,7 +24,7 @@ public final class InstallerModule extends XposedModule {
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(() -> getRemotePreferences("integration"))) return; systemServer = param.isSystemServer(); }
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return; systemServer = param.isSystemServer(); }
 
     @Override public void onSystemServerStarting(SystemServerStartingParam param) {
         if (!systemServer || initialized) return;

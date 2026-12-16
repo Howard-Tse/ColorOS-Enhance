@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
+import dev.lsposed.fluidcloud.NotificationAutoHideOptions;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
 import org.junit.Test;
 
@@ -129,7 +130,11 @@ public class SettingsCatalogCloudTest {
         assertNotNull(cloud);
         assertEquals(List.of("notification_cloud_enabled", "notification_popup_seconds",
                 dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND,
-                "notification_capsule_min_dp", "notification_capsule_max_dp", "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", MediaWaveOptions.REACTIVITY_KEY, "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
+                "notification_capsule_min_dp", "notification_capsule_max_dp",
+                NotificationAutoHideOptions.ENABLED, NotificationAutoHideOptions.ACTION, NotificationAutoHideOptions.SCROLL,
+                NotificationAutoHideOptions.LOOPS, NotificationAutoHideOptions.STATIC, NotificationAutoHideOptions.ORDINARY,
+                NotificationAutoHideOptions.ONGOING, NotificationAutoHideOptions.SILENT, NotificationAutoHideOptions.CALL,
+                "keep_paused_music", "media_card_in_shade", "realtime_media_wave", "wave_mix_compatibility", "wave_legacy_private", "wave_interval_ms", "wave_bluetooth_delay_ms", "wave_wired_delay_ms", "wave_speaker_delay_ms", "wave_sensitivity", MediaWaveOptions.REACTIVITY_KEY, "wave_attack_ms", "wave_release_ms", "wave_hold_paused",
                 MediaWaveOptions.REST_ON_FAILURE_KEY, "wave_bar_count", "wave_bar_width", "wave_bar_gap", "wave_album_tint", "wave_spring", "wave_spring_ms", "wave_spring_damping",
                 "capsule_size_enabled", "capsule_width_percent", "capsule_height_percent",
                 "capsule_fixed_size_enabled", "capsule_fixed_width_dp", "capsule_fixed_height_dp",
@@ -151,7 +156,9 @@ public class SettingsCatalogCloudTest {
                 "landscape_follow_portrait", "landscape_fullscreen", "landscape_fullscreen_animation", "landscape_recents", "landscape_recents_shrink",
                 "landscape_shade_keep", "landscape_shade_collapse_on_open", "landscape_other_keep", "landscape_other_animation"),
                 cloud.items().stream().map(SettingsCatalog.Item::key).toList());
-        assertEquals(List.of(MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_avoid_protect", "capsule_avoid_sync",
+        assertEquals(List.of(NotificationAutoHideOptions.SCROLL, NotificationAutoHideOptions.STATIC,
+                        NotificationAutoHideOptions.ORDINARY, NotificationAutoHideOptions.SILENT,
+                        MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_avoid_protect", "capsule_avoid_sync",
                         "capsule_avoid_follow", "capsule_avoid_landscape_sync", "capsule_keep_during_launch"),
                 cloud.items().stream().filter(SettingsCatalog.Item::defaultFlag).map(SettingsCatalog.Item::key).toList());
     }
@@ -241,6 +248,33 @@ public class SettingsCatalogCloudTest {
         assertFalse(SettingsCatalog.controlEnabled("cloud","keep_paused_music",Map.of()));
     }
 
+    @Test public void notificationAutoHideSharesTheCardTabAndShowsLoopsOnlyForContinuousMarquee() {
+        var values = new java.util.HashMap<String, Object>();
+        values.put("enabled", true);
+        values.put("notification_cloud_enabled", true);
+        assertTrue(item(NotificationAutoHideOptions.ENABLED).visible(values));
+        assertFalse(item(NotificationAutoHideOptions.ENABLED).checked(values));
+        assertFalse(item(NotificationAutoHideOptions.STATIC).visible(values));
+        values.put(NotificationAutoHideOptions.ENABLED, true);
+        values.put("capsule_fixed_size_enabled", true);
+        assertEquals(1, item(NotificationAutoHideOptions.ACTION).selectedOption(values));
+        assertEquals(3, item(NotificationAutoHideOptions.ACTION).options().size());
+        var loops = item(NotificationAutoHideOptions.LOOPS);
+        assertFalse(loops.visible(values));
+        values.put(CapsuleMarqueeOptions.ENABLED, true);
+        assertFalse(loops.visible(values));
+        values.put(CapsuleMarqueeOptions.REPEATS, 0);
+        for (var row : SettingsLayout.items(null, "cloud_notifications")) {
+            if (!row.key().startsWith(NotificationAutoHideOptions.PREFIX)) continue;
+            assertEquals(1, SettingsPresentation.itemTab("cloud_notifications", row));
+            assertTrue(row.visible(values));
+            assertTrue(SettingsCatalog.controlEnabled("cloud", row.key(), values));
+        }
+        values.put(NotificationAutoHideOptions.SCROLL, false);
+        assertFalse(loops.visible(values));
+        assertTrue(item(NotificationAutoHideOptions.STATIC).valueEnabled(values));
+    }
+
     @Test public void notificationConversionControlsRespectTheirOwnSwitchAndTheCloudMaster() {
         String conversion = "notification_cloud_enabled";
         String landscape = dev.howard.colorosenhance.notifications.NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND;
@@ -252,7 +286,10 @@ public class SettingsCatalogCloudTest {
                     "capsule_fixed_size_enabled", true)));
         }
         assertEquals("cloud", SettingsLayout.group("cloud_notifications"));
-        assertEquals(List.of(conversion, parameters.get(0), landscape, parameters.get(2), parameters.get(3)),
+        assertEquals(List.of(conversion, parameters.get(0), landscape, parameters.get(2), parameters.get(3),
+                        NotificationAutoHideOptions.ENABLED, NotificationAutoHideOptions.ACTION, NotificationAutoHideOptions.SCROLL,
+                        NotificationAutoHideOptions.LOOPS, NotificationAutoHideOptions.STATIC, NotificationAutoHideOptions.ORDINARY,
+                        NotificationAutoHideOptions.ONGOING, NotificationAutoHideOptions.SILENT, NotificationAutoHideOptions.CALL),
                 SettingsLayout.items(null, "cloud_notifications").stream().map(SettingsCatalog.Item::key).toList());
         assertFalse(item(landscape).defaultFlag());
         assertTrue(SettingsCatalog.controlEnabled("cloud", conversion, Map.of("enabled", true)));

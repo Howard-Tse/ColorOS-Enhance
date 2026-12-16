@@ -52,7 +52,7 @@ public final class NavigationFollowModule extends XposedModule {
     private NativeNavigationBackground background;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!PackageActivation.allowed(() -> getRemotePreferences("integration"))) return;
+        if (!PackageActivation.allowed(this::getRemotePreferences)) return;
         systemServer = param.isSystemServer();
         systemUi = !systemServer && SYSTEM_UI.equals(param.getProcessName());
         launcher = !systemServer && LAUNCHER.equals(param.getProcessName());

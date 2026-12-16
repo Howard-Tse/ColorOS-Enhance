@@ -98,11 +98,45 @@ public class IconVisibilityTest {
     }
     @Test public void gestureProgressInvalidatesNativeMirrorsWithoutDependingOnSourceWindowDrawing() {
         var mirror=new InvalidatedView(RuntimeEnvironment.getApplication());
-        prefs.putAll(Map.of("enabled",true,"shade_only.wifi",true));adapter.mirror(mirror,true);
+        prefs.putAll(Map.of("enabled",true,"shade_only.wifi",true));adapter.mirror(mirror,"FAKE_SYSTEM_ICON");
         int initial=mirror.invalidations;adapter.fraction(.25f);assertEquals(initial+1,mirror.invalidations);
         adapter.fraction(.25f);assertEquals(initial+1,mirror.invalidations);
         adapter.fraction(.5f);assertEquals(initial+2,mirror.invalidations);
-        adapter.mirror(mirror,false);adapter.fraction(1);assertEquals(initial+2,mirror.invalidations);
+        adapter.mirror(mirror,null);adapter.fraction(1);assertEquals(initial+2,mirror.invalidations);
+    }
+    @Test public void controlPullInvalidatesEachMirrorOnlyForItsOwnProgressAndFollowsRebinding() {
+        var mirror = new InvalidatedView(RuntimeEnvironment.getApplication());
+        prefs.putAll(Map.of("enabled", true, "shade_only.wifi", true));
+        adapter.mirror(mirror, "FAKE_NOTIFICATION");
+        int initial = mirror.invalidations;
+        adapter.keyguardFraction(.25f);
+        assertEquals(initial, mirror.invalidations);
+        adapter.fraction(.25f);
+        assertEquals(initial + 1, mirror.invalidations);
+        adapter.mirror(mirror, "KEYGUARD_FAKE_SYSTEM_ICON");
+        adapter.fraction(.5f);
+        assertEquals(initial + 1, mirror.invalidations);
+        adapter.keyguardFraction(.5f);
+        assertEquals(initial + 2, mirror.invalidations);
+        adapter.refresh();
+        assertEquals(initial + 3, mirror.invalidations);
+    }
+    @Test public void rowWithoutSelectedSlotsRespondsWhenOneArrives() throws Exception {
+        var row = new LinearLayout(RuntimeEnvironment.getApplication());
+        prefs.putAll(Map.of("enabled", true, "shade_only.wifi", true));
+        adapter.group(row, "QS");
+        adapter.seamless(true);
+        row.addView(new View(row.getContext()));
+        assertNull(adapter.begin(row));
+        var wifi = new FakeIcon(row.getContext());
+        row.addView(wifi);
+        wifi.layout(20, 0, 40, 20);
+        adapter.icon(wifi, "wifi", IconReflection.method(FakeIcon.class, "isIconVisible"),
+                IconReflection.method(FakeIcon.class, "isIconBlocked"));
+        adapter.fraction(.4f);
+        var frame = adapter.begin(row);
+        try { assertEquals(.4f, adapter.transform(row, wifi).alpha(), 0f); }
+        finally { adapter.end(frame); }
     }
     static class InvalidatedView extends View {
         int invalidations;

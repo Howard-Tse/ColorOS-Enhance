@@ -155,6 +155,18 @@ final class NotificationCloudHistory {
                 NotificationCloudGrouping.identity(sbn).conversation());
     }
 
+    static int contentStamp(StatusBarNotification sbn) {
+        try {
+            Bundle extras = sbn.getNotification().extras;
+            if (extras == null) return 0;
+            if (extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0
+                    || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) return 1;
+            return java.util.Objects.hash(messageContent(extras), text(extras.getCharSequence(Notification.EXTRA_TEXT), 1600));
+        } catch (RuntimeException malformed) {
+            return Long.hashCode(sbn.getPostTime());
+        }
+    }
+
     private static Content content(StatusBarNotification sbn) {
         Notification n = sbn.getNotification();
         Bundle extras = n.extras;
@@ -162,6 +174,10 @@ final class NotificationCloudHistory {
                 || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
                 || extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0
                 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) return null;
+        return messageContent(extras);
+    }
+
+    private static Content messageContent(Bundle extras) {
         String title = text(extras.getCharSequence(Notification.EXTRA_TITLE), 180);
         String body = text(extras.getCharSequence(Notification.EXTRA_BIG_TEXT), 1600);
         long messageTime = 0L;

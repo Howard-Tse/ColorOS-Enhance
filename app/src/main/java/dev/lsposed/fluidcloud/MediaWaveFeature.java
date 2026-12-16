@@ -24,6 +24,7 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.SparseIntArray;
+import android.view.Choreographer;
 import android.view.View;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -55,7 +56,8 @@ final class MediaWaveFeature {
     private volatile MediaWaveOptions options=MediaWaveOptions.DEFAULTS;
     private final MediaWaveContinuity continuity=new MediaWaveContinuity();
     private final Runnable refresh=this::refresh;
-    private final Runnable frame=this::frame;
+    private final MediaWaveFrameClock frameClock = new MediaWaveFrameClock();
+    private final Choreographer.FrameCallback frame = this::frame;
     private final Runnable missingTrack=this::missingTrack;
     private final Runnable finishPlaybackStop = () -> {
         ended = true;
@@ -71,10 +73,10 @@ final class MediaWaveFeature {
     private String selectedPlayer;
     private boolean singlePlayer;
     private List<AudioPlaybackConfiguration> playbacks=List.of();
-    private boolean enabled,listening,screenReady,playing,resting,ended,queued,framing,rendering,blocked,waitingTrack,waitingVisibility;
+    private boolean enabled,listening,screenReady,playing,resting,ended,queued,rendering,blocked,waitingTrack,waitingVisibility;
     private boolean captureUnavailable;
     private int uid=-1,routeEpoch;
-    private long lastFrame=-1,lastScreenCheck;
+    private long lastScreenCheck;
     private MediaWaveCapture.Request request;
     private Run run;
     private String diagnostic;
@@ -564,43 +566,57 @@ final class MediaWaveFeature {
             boolean any=false;for(var plugin:plugins)any|=plugin.present();
             if(!any){rendering=false;changed();return;}
         }
-        boolean visible=false;for(var plugin:plugins)visible|=plugin.activeVisible();
-        if(!visible){changed();return;}
-        // The same target still needs interpolation after a visibility interruption;
-        // scheduleFrame itself excludes an already settled or hidden presentation.
-        scheduleFrame();
+        scheduleFrame(true);
     }
-    private void scheduleFrame(){
-        if(!rendering || framing || !screenReady || !cards.isEmpty() || !envelope.moving())return;
-        boolean visible=false;for(var plugin:plugins)visible|=plugin.activeVisible();
-        if(!visible)return;
-        // No idle timer: a state transition can request one frame; only interpolation continues.
-        long now = SystemClock.uptimeMillis();
-        if (lastFrame < 0) lastFrame = now;
-        framing = true;
-        main.postDelayed(frame, Math.max(0, frameInterval() - (now - lastFrame)));
+
+    private void scheduleFrame() { scheduleFrame(false); }
+
+    private void scheduleFrame(boolean fromSample) {
+        if (!rendering || frameClock.running() || !screenReady || !cards.isEmpty()) return;
+        // Even silence must release capture when the last visible capsule disappears.
+        boolean moving = envelope.moving();
+        if (!moving && !fromSample) return;
+        for (var plugin : plugins) {
+            if (!plugin.activeVisible()) continue;
+            if (moving) {
+                frameClock.start(System.nanoTime());
+                Choreographer.getInstance().postFrameCallback(frame);
+            }
+            return;
+        }
+        if (fromSample) changed();
     }
-    private void frame(){
-        framing=false;if(!rendering || !enabled)return;
-        try{drawFrame();}
-        catch(RuntimeException|LinkageError error){unavailable("Media waveform display unavailable");}
+
+    private void frame(long vsync) {
+        if (!frameClock.running()) return;
+        if (!rendering || !enabled || !screenReady || !cards.isEmpty()) {
+            frameClock.stop();
+            return;
+        }
+        try {
+            float elapsed = frameClock.advance(vsync, options.appearance().spring());
+            if (elapsed > 0 && !drawFrame(elapsed, vsync)) frameClock.stop();
+            if (frameClock.running()) Choreographer.getInstance().postFrameCallback(frame);
+        } catch (RuntimeException | LinkageError error) {
+            unavailable("Media waveform display unavailable");
+        }
     }
-    private void drawFrame(){
+
+    private boolean drawFrame(float elapsed, long vsync) {
         // Recheck only local view/presentation facts, not Binder services, on animation frames.
-        boolean any=false;for(var plugin:plugins)any|=plugin.activeVisible();
-        if(!any){lastFrame=-1;changed();return;}
-        long now=SystemClock.uptimeMillis();long elapsed=now-lastFrame;lastFrame=now;
-        if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))trace.frame(now);
-        boolean moving=envelope.step(elapsed);
-        for(var plugin:plugins)plugin.invalidate();
-        if(moving){framing=true;main.postDelayed(frame,frameInterval());}
-        else lastFrame=-1;
+        boolean any = false;
+        for (var plugin : plugins) any |= plugin.prepareFrame();
+        if (!any) { changed(); return false; }
+        if (android.util.Log.isLoggable("COSMediaWave", android.util.Log.DEBUG)) trace.frame(SystemClock.uptimeMillis());
+        boolean moving = envelope.step(elapsed);
+        for (var plugin : plugins) plugin.invalidateFrame(envelope, !moving, vsync);
+        return moving;
     }
 
     private void stopFrames() {
-        main.removeCallbacks(frame);
-        framing = false;
-        lastFrame = -1;
+        if (!frameClock.running()) return;
+        frameClock.stop();
+        Choreographer.getInstance().removeFrameCallback(frame);
     }
 
     private void suspendMotion() {
@@ -660,11 +676,14 @@ final class MediaWaveFeature {
     private void syncVisibilityWatch(){for(var plugin:plugins)plugin.awaitVisibility(awaitingVisibility());}
     boolean resumeOem(){return playing && screenReady;}
     boolean awaitingVisibleWave(){return enabled && !blocked && !continuity.failed() && run!=null && playing && screenReady && request==null && cards.isEmpty();}
-    private int frameInterval() { return options.appearance().spring() ? 16 : MediaWaveEnvelope.FRAME_MS; }
     MediaWaveOptions.Appearance appearance() { return options.appearance(); }
     Bitmap artwork() { return artwork.displayed(); }
     float level(int index){return screenReady ? envelope.at(index) : 0;}
+    boolean missedLastFrame(MediaWaveRedraw redraw) {
+        return !frameClock.running() && !envelope.moving() && redraw.needed(envelope, true);
+    }
     void waveformDrawn(boolean tail){if(android.util.Log.isLoggable("COSMediaWave",android.util.Log.DEBUG))trace.draw(SystemClock.uptimeMillis(),tail);}
     boolean visible(View view){return screenReady && module.mediaWaveVisible(view);}
-    void pixels(View view){module.mediaWavePixels(view);}
+    void pixels(View view){pixels(view, 0);}
+    void pixels(View view, long vsync){module.mediaWavePixels(view, vsync);}
 }

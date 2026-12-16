@@ -52,7 +52,10 @@ final class NotificationCapsuleUpdate {
         Class<?> ui = Reflect.type(loader, flat ? r8 + "ck" : BASE + "capsule.ui.model.f");
         Class<?> change = Reflect.type(loader, flat ? r8 + "kb" : BASE + "capsule.ui.viewmodel.u");
         Class<?> data = Reflect.type(loader, flat ? r8 + "g70" : BASE + "statemachine.fluid.x");
-        Class<?> type = Reflect.type(loader, flat ? r8 + "za1" : BASE + "statemachine.event.c");
+        Class<?> dispatcher = Reflect.type(loader, flat ? r8 + "ue0" : "com.heytap.log.core.bean.b");
+        Class<?> type = flat ? FlattenedPlugin.find(loader, "za1", "ab1", candidate ->
+                Modifier.isStatic(Reflect.method(dispatcher, "S", void.class, candidate).getModifiers()))
+                : Reflect.type(loader, BASE + "statemachine.event.c");
         if (!data.isAssignableFrom(change)) throw new NoSuchMethodException("Capsule change data");
         owner = Reflect.field(container, flat ? "o" : "n", model);
         selected = CapsulePluginContract.key(container, false);
@@ -63,10 +66,12 @@ final class NotificationCapsuleUpdate {
         content = Reflect.field(ui, "c", Reflect.type(loader, BASE + "capsule.data.model.ContentState"));
         makeChange = Reflect.method(model, flat ? "y" : "m", change, model, Boolean.class, boolean.class, boolean.class,
                 ui, ui, int.class);
-        currentState = Reflect.method(Reflect.type(loader, flat ? r8 + "bc1" : BASE + "statemachine.i"), "b", String.class);
+        Class<?> machine = flat ? FlattenedPlugin.find(loader, "bc1", "cc1", candidate ->
+                Modifier.isStatic(Reflect.method(candidate, "b", String.class).getModifiers()))
+                : Reflect.type(loader, BASE + "statemachine.i");
+        currentState = Reflect.method(machine, "b", String.class);
         event = type.getConstructor(String.class, data, Reflect.type(loader, flat ? r8 + "gb0" : BASE + "statemachine.event.a"));
-        dispatch = Reflect.method(Reflect.type(loader, flat ? r8 + "ue0" : "com.heytap.log.core.bean.b"),
-                flat ? "S" : "I", void.class, type);
+        dispatch = Reflect.method(dispatcher, flat ? "S" : "I", void.class, type);
         for (Method method : new Method[]{makeChange, currentState, dispatch})
             if (!Modifier.isStatic(method.getModifiers())) throw new NoSuchMethodException(method.getName());
 

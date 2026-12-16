@@ -29,7 +29,8 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 
 /** All callbacks use stored integers. The divisor applies only when displaying and parsing a value. */
 internal data class NumberScale(
-    val range: IntRange, val default: Int, val unit: String = "", val step: Int = 1, val divisor: Int = 1
+    val range: IntRange, val default: Int, val unit: String = "", val step: Int = 1, val divisor: Int = 1,
+    val showPlus: Boolean = false
 ) {
     constructor(item: SettingsCatalog.Item) : this(
         item.min()..item.max(), item.valueDefault(), item.unit(), item.step(), item.divisor()
@@ -40,7 +41,7 @@ internal data class NumberScale(
         .roundToInt() * step).coerceIn(range)
     fun decimal(value: Int): String = BigDecimal.valueOf(value.toLong())
         .divide(BigDecimal.valueOf(divisor.toLong())).stripTrailingZeros().toPlainString()
-    fun label(value: Int) = decimal(value) + when (unit) {
+    fun label(value: Int) = (if (showPlus && value > 0) "+" else "") + decimal(value) + when (unit) {
         "" -> ""
         "%", "°" -> unit
         else -> " $unit"

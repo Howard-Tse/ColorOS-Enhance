@@ -221,6 +221,32 @@ public class NativeCapsuleSourceTest {
         assertEquals(0f, root.getAlpha(), 0.001f);
         assertEquals(15f, nativeRoot.getTranslationX(), 0.001f);
     }
+    @Test public void independentTouchFollowsScrolledAndScaledSiblingsWithoutReusingLastFramesClip() {
+        var sibling = new CapsuleView(host.getContext());
+        var params = new FrameLayout.LayoutParams(30, 20);
+        params.leftMargin = 120;
+        nativeRoot.addView(sibling, params);
+        layout();
+        nativeRoot.scrollTo(7, 0);
+        nativeRoot.setPivotX(0);
+        nativeRoot.setScaleX(2);
+        pill.setClipBounds(new Rect(10, 0, 30, 20));
+        sibling.setTranslationX(4);
+        source = new NativeCapsuleSource(host, true);
+        source.refresh(window, region);
+        Region expected = new Region(86, 30, 126, 50);
+        expected.op(274, 20, 334, 40, Region.Op.UNION);
+        assertEquals(expected, region);
+
+        nativeRoot.setClipChildren(false);
+        nativeRoot.setScaleX(1);
+        nativeRoot.scrollTo(0, 0);
+        sibling.setVisibility(View.GONE);
+        pill.setClipBounds(null);
+        pill.setTranslationY(7);
+        source.refresh(window, region);
+        assertEquals(new Region(60, 37, 120, 67), region);
+    }
     @Test public void onlyNativeCapsuleBoundsBecomeTouchable() {
         source.refresh(window, region);
         assertTrue(region.contains(65, 35));
