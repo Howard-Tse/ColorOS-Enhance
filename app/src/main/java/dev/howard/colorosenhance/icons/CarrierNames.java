@@ -71,7 +71,7 @@ final class CarrierNames {
         return copy.newInstance(IconReflection.read(raw, "dataUsage"), label, ready, airplane);
     }
 
-    private static boolean prompt(String text) {
+    static boolean prompt(String text) {
         // Emergency service and SIM lock can be reported with anySimReady=true.
         String value = text.toLowerCase(Locale.ROOT).replace(" ", "");
         return value.contains("紧急") || value.contains("緊急") || value.contains("无服务") || value.contains("無服務")

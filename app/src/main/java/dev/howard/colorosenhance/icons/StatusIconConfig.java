@@ -32,6 +32,8 @@ public record StatusIconConfig(boolean enabled, int bluetoothMode, Set<String> s
         return true;
     }
     public static boolean validValue(String key, Object value) {
+        if (LockCarrierPolicy.MODE.equals(key)) return value instanceof Integer n && n >= 0 && n < LockCarrierPolicy.MODES.size();
+        if (LockCarrierPolicy.PRIORITY.equals(key)) return value instanceof Integer n && n >= 0 && n < LockCarrierPolicy.PRIORITIES.size();
         if (key != null && MobileDisplay.KEYS.contains(key)) return MobileDisplay.valid(key, value);
         if (IconStyles.KEY.equals(key)) return IconStyles.valid(value);
         if ("enabled".equals(key) || "force_hd_home".equals(key) || "keyguard_follow".equals(key) || "order_enabled".equals(key)

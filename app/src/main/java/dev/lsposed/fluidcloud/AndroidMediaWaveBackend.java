@@ -24,18 +24,29 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
     private final Context host;
     private MediaWaveCapture.Request diagnosticRequest;
     private ApprovedCapture approved;
+    // A revalidated AudioRecord can outlive the track group that opened it.
+    private MediaWaveCapture.Request verifiedRequest;
     private final CopyAttempts copies = new CopyAttempts();
     /** Scoped to the serialized worker. A refresh or a new player handle can keep the same track. */
     static final class CopyAttempts {
-        private record Target(int uid, int session, int ports, MediaWaveOutput output, boolean a2dp) { }
-        private Target failed;
+        private record Target(int uid, int session, int ports, MediaWaveOutput output, boolean a2dp,
+                              java.util.List<Integer> sessions) { }
+        private Target failed, failedGroup;
         boolean select(MediaWaveCapture.Request request, int session) {
+            if (request.group() != null) {
+                if (failedGroup != null && !failedGroup.equals(target(request, session))) failedGroup = null;
+                return failedGroup == null && AndroidMediaWaveLoopback.eligible(request);
+            }
             if (failed != null && !failed.equals(target(request, session))) failed = null;
             return failed == null && AndroidMediaWaveLoopback.eligible(request);
         }
-        void failed(MediaWaveCapture.Request request, int session) { failed = target(request, session); }
+        void failed(MediaWaveCapture.Request request, int session) {
+            if (request.group() == null) failed = target(request, session);
+            else failedGroup = target(request, session);
+        }
         private static Target target(MediaWaveCapture.Request request, int session) {
-            return new Target(request.uid(), session, request.route(), request.output(), request.routedToA2dp());
+            return new Target(request.uid(), session, request.route(), request.output(), request.routedToA2dp(),
+                    request.group() == null ? null : request.group().sessions());
         }
     }
     private MediaWaveOutput presentationOutput=MediaWaveOutput.UNKNOWN;
@@ -72,16 +83,26 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         checkNumber++;
         approved=null;
         try{
+            if (request.group() != null) {
+                String[] owners = host == null ? null : host.getPackageManager().getPackagesForUid(request.uid());
+                if (owners == null || owners.length != 1) {
+                    acquisition.accept("route=WAIT reason=ambiguous group owner " + request.summary());
+                    return MediaWaveCapture.Route.WAIT;
+                }
+            }
             String live = snapshot();
             var assessment = AudioFlingerWaveRoute.assess(live,request);
             var resolved = assessment.resolve(request);
             presentationOutput=resolved.output();
             if(presentationOutput==MediaWaveOutput.UNKNOWN)presentationOutput=policyOutput.get();
-            if(assessment.route().canOpen())approved=new ApprovedCapture(request,resolved,assessment);
+            if(assessment.route().canOpen()){
+                approved=new ApprovedCapture(request,resolved,assessment);
+                verifiedRequest=resolved;
+            }
             diagnostic.accept("Media wave route check: request="+requestNumber+" check="+checkNumber+" "+assessment.route()+" "+assessment.reason());
             acquisition.accept("route="+assessment.route()+" reason="+assessment.reason()+assessment.output()
-                    +" mode="+(request.session()==0?"scoped-copy":request.legacyPrivate()?"legacy-private":
-                    options.get().mixCompatibility()?"protected-with-mix":"protected-private")
+                    +(request.group()!=null ? " "+request.summary() : " mode="+(request.session()==0?"scoped-copy":
+                    request.legacyPrivate()?"legacy-private":options.get().mixCompatibility()?"protected-with-mix":"protected-private"))
                     +" mix-eligible="+request.allowOutputMix()
                     +" output="+presentationOutput
                     +" output-source="+outputSource(request,resolved)
@@ -132,12 +153,13 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         if(copies.select(request,copySession) && host!=null){
             try{
                 var source=AndroidMediaWaveLoopback.open(host,request,copySession,options,reason->{
-                    copies.failed(request,copySession);
+                    copies.failed(verifiedRequest,copySession);
                     acquisition.accept("long-window fallback="+reason);
                 });
                 if(source!=null){
-                    acquisition.accept("capture="+(request.session()==0?"verified-uid-session":"session")
+                    acquisition.accept("capture="+(request.group()!=null?"group":request.session()==0?"verified-uid-session":"session")
                             +"-pcm-copy analysis-rate=48000 mixer-rate="+pcmRate+" fft="+source.fftSize()
+                            +(request.group()==null?"":" "+request.summary())
                             +" output="+request.output()+" a2dp="+request.routedToA2dp()
                             +" output-source="+outputSource(original,request));
                     return source;
@@ -149,6 +171,9 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
                 acquisition.accept("long-window fallback="+unavailable.getClass().getSimpleName());
             }
         }
+        // A private effect on the first session would omit the remaining players.
+        // A global Visualizer would also include unrelated apps.
+        if (request.group() != null) throw new MediaWaveCapture.CopyFailed("group PCM copy unavailable");
         // Without a reported private session, the copy above is the only allowed route.
         if(request.session()==0)throw new MediaWaveCapture.NotReady("scoped PCM without private session unavailable");
         boolean preferShort=AndroidMediaWaveLoopback.eligible(request);

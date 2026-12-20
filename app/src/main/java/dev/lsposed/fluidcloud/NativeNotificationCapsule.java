@@ -288,10 +288,14 @@ final class NativeNotificationCapsule {
     }
 
     String convertedKey(View view) {
+        String modelKey = displayedKey(view);
+        return modelKey != null && feature.store.get(modelKey) != null ? modelKey : null;
+    }
+
+    String displayedKey(View view) {
         if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return null;
         Object shown = Reflect.call(viewItem, view);
-        String modelKey = shown == null ? null : (String) Reflect.get(key, shown);
-        return modelKey != null && feature.store.get(modelKey) != null ? modelKey : null;
+        return shown == null ? null : (String) Reflect.get(key, shown);
     }
 
     boolean supportsIconOverride() { return iconOverride; }

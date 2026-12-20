@@ -4,6 +4,7 @@ import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
 import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
@@ -46,6 +47,7 @@ public final class SettingsCoordinator {
             if ("icons".equals(group) && canonicalRinger.getAsBoolean()) dev.howard.colorosenhance.icons.StatusIconPreferences.initialize(store);
             PreferenceSession created = new PreferenceSession(store,changed,
                     switch (group) {
+                        case ControlCenterConfig.GROUP -> Map.of(FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY);
                         case "installer" -> Map.of("target_package", "");
                         case NavigationFollowModule.GROUP -> Map.of(NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, false);
                         default -> Map.of();
@@ -70,7 +72,7 @@ public final class SettingsCoordinator {
     }
     public synchronized Result write(String group,String key,Object value,long expectedRevision) {
         if (!validValue(group,key,value)) return new Result("invalid",null);
-        if (NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key))
+        if (isColor(group,key))
             value = NavigationAppearance.normalizeColor((String) value);
         PreferenceSession session = session(group);
         if (session == null) return new Result("unavailable",null);
@@ -144,12 +146,18 @@ public final class SettingsCoordinator {
         },read(group));
     }
     public static boolean knownGroup(String group) { return "integration".equals(group) || SettingsCatalog.find(group) != null; }
+    public static boolean isColor(String group,String key) {
+        return NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key)
+                || "dock".equals(group) && dev.howard.colorosenhance.dock.DockConfig.isColor(key);
+    }
     public static boolean validValue(String group,String key,Object value) {
+        if (ControlCenterConfig.GROUP.equals(group) && FreeTileSnapshot.KEY.equals(key))
+            return FreeTileSnapshot.valid(value);
         if ("integration".equals(group)) return "show_entry".equals(key) && value instanceof Boolean;
         SettingsCatalog.Group catalog = SettingsCatalog.find(group);
         if (catalog == null || key == null) return false;
         if ("icons".equals(group)) return dev.howard.colorosenhance.icons.StatusIconConfig.validValue(key,value);
-        if (NavigationFollowModule.GROUP.equals(group) && NavigationAppearance.isColor(key))
+        if (isColor(group,key))
             return value instanceof String text && NavigationAppearance.normalizeColor(text) != null;
         if (NavigationFollowModule.GROUP.equals(group)
                 && dev.howard.colorosenhance.navigation.NavigationInsetRules.KEY.equals(key))

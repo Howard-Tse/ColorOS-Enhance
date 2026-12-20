@@ -14,23 +14,46 @@ import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** ColorOS 16/17 native resolution hook. No Activity launch, grant or installation is performed here. */
+/** Independent system-server hooks for APK routing and ColorOS's ADB confirmation. */
 public final class InstallerModule extends XposedModule {
     private final Set<String> warnings = ConcurrentHashMap.newKeySet();
     private boolean systemServer, initialized;
-    private record Configuration(boolean enabled,boolean skip,String target) {}
-    private volatile Configuration configuration=new Configuration(false,false,"");
+    private record Configuration(boolean enabled,boolean skip,String target,boolean skipAdb) {}
+    private static final Configuration OFF = new Configuration(false,false,"",false);
+    private volatile Configuration configuration=OFF;
     private SharedPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return; systemServer = param.isSystemServer(); }
+        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
+        systemServer = param.isSystemServer();
+    }
 
     @Override public void onSystemServerStarting(SystemServerStartingParam param) {
         if (!systemServer || initialized) return;
         initialized = true;
+        ClassLoader loader = param.getClassLoader();
         try {
-            ClassLoader loader = param.getClassLoader();
+            preferences = getRemotePreferences("installer");
+            listener = (prefs,key) -> reload();
+            preferences.registerOnSharedPreferenceChangeListener(listener);
+            reload();
+        } catch (Throwable failure) {
+            DiagnosticReporter.unavailable(DiagnosticPoint.ADB_INSTALL_CONFIRM, failure);
+            DiagnosticReporter.unavailable(DiagnosticPoint.INSTALLER, failure);
+            return;
+        }
+        try {
+            AdbInstallConfirmation.install(this, loader, () -> configuration.skipAdb());
+            DiagnosticReporter.report(DiagnosticPoint.ADB_INSTALL_CONFIRM, DiagnosticPoint.State.INSTALLED);
+        } catch (Throwable failure) {
+            DiagnosticReporter.unavailable(DiagnosticPoint.ADB_INSTALL_CONFIRM, failure);
+        }
+        installRoutingHooks(loader);
+    }
+
+    private void installRoutingHooks(ClassLoader loader) {
+        try {
             Class<?> supervisor = Class.forName("com.android.server.wm.ActivityTaskSupervisor",false,loader);
             Class<?> request = Class.forName("com.android.server.wm.ActivityStarter$Request",false,loader);
             Method requestResolve = request.getDeclaredMethod("resolveActivity",supervisor);
@@ -40,10 +63,6 @@ public final class InstallerModule extends XposedModule {
             InstallerLaunchScope launchScope = new InstallerLaunchScope();
             // Its compiled body may contain an inlined supervisor.resolveIntent call.
             if (!deoptimize(requestResolve)) throw new IllegalStateException("Request resolution deoptimization unavailable");
-            preferences = getRemotePreferences("installer");
-            listener = (prefs,key) -> reload();
-            preferences.registerOnSharedPreferenceChangeListener(listener);
-            reload();
             // Install the inner hook first. It remains inert if the outer hook cannot be installed.
             hook(resolve).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
                 Object original = chain.proceed(); // Native failures propagate unchanged and are never retried.
@@ -78,7 +97,7 @@ public final class InstallerModule extends XposedModule {
             installConfirmationHook(loader,launchScope);
             DiagnosticReporter.report(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.INSTALLED);
             log(Log.INFO,"ColorOSEnhance","Installer routing hook loaded (default off; configuration controls routing)");
-        } catch (Throwable failure) { DiagnosticReporter.report(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.UNSUPPORTED); configuration=new Configuration(false,false,""); warn("initialization",failure); }
+        } catch (Throwable failure) { DiagnosticReporter.report(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.UNSUPPORTED); warn("initialization",failure); }
     }
     private void installConfirmationHook(ClassLoader loader,InstallerLaunchScope scope) {
         try {
@@ -119,8 +138,13 @@ public final class InstallerModule extends XposedModule {
             Object selected=values.get("target_package");
             String target=selected instanceof String text ? text : values.containsKey("enabled") ? InstallerPreferences.LEGACY_TARGET : "";
             configuration=new Configuration(Boolean.TRUE.equals(values.get("enabled")),
-                    Boolean.TRUE.equals(values.get("skip_confirmation")),InstallerPreferences.validPackage(target)?target:"");
-        } catch (RuntimeException failure) { configuration=new Configuration(false,false,""); warn("configuration",failure); }
+                    Boolean.TRUE.equals(values.get("skip_confirmation")),InstallerPreferences.validPackage(target)?target:"",
+                    Boolean.TRUE.equals(values.get(InstallerPreferences.SKIP_ADB_CONFIRMATION)));
+        } catch (RuntimeException failure) {
+            configuration=OFF;
+            DiagnosticReporter.failure(DiagnosticPoint.ADB_INSTALL_CONFIRM, failure);
+            warn("configuration",failure);
+        }
     }
     private void warn(String operation,Throwable failure) {
         if (warnings.add(operation)) {

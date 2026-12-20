@@ -21,6 +21,8 @@ public final class ControlCenterModule extends XposedModule {
     private volatile ControlCenterConfig config=ControlCenterConfig.from(Map.of());
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Map<Object,ControlCenterSession> sessions=new IdentityHashMap<>();
+    private final ControlCenterMedia media=new ControlCenterMedia(()->config);
+    private final ControlCenterBackground background=new ControlCenterBackground();
     private final ArrayList<XposedInterface.HookHandle> hooks=new ArrayList<>();
     private SharedPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
@@ -36,22 +38,35 @@ public final class ControlCenterModule extends XposedModule {
         try {
             preferences=getRemotePreferences(ControlCenterConfig.GROUP);listener=(prefs,key)->reload();
             preferences.registerOnSharedPreferenceChangeListener(listener);reload();
-            new ControlCenterBackground().install(this, param.getClassLoader(), () -> config.disableBackgroundZoom());
+            // SystemUI caches themed resources. Apply the whole setting once per process.
+            SystemUiTheme.install(this, param.getClassLoader(), config.keepThemeInDarkMode());
+            media.install(this, param.getClassLoader());
+            background.install(this, param.getClassLoader(), () -> config.disableBackgroundZoom(),
+                    () -> config.iosShadeBackground());
             NativeControlCenter api=new NativeControlCenter(param.getClassLoader());
+            boolean editorRows=VerticalTileDrag.install(this,api,param.getClassLoader(),sessions.values(),hooks);
+            var freeEdit=ControlCenterFreeEdit.install(this,api,param.getClassLoader(),sessions.values(),media,preferences);
             hooks.add(hook(api.attach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();safe(()->{
                     Object owner=chain.getThisObject();ControlCenterSession previous=sessions.remove(owner);if(previous!=null)previous.close();
-                    sessions.put(owner,new ControlCenterSession(api,owner,()->config,this::warn,message->log(Log.INFO,"ControlCenter",message)));
+                    var session=new ControlCenterSession(api,owner,()->config,this::warn,message->log(Log.INFO,"ControlCenter",message));
+                    session.editorRows=editorRows;
+                    sessions.put(owner,session);
+                    if(freeEdit!=null)freeEdit.attach(session);
                 });return result;
             }));
             hooks.add(hook(api.detach).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 safe(()->{ControlCenterSession session=sessions.remove(chain.getThisObject());if(session!=null)session.close();});return chain.proceed();
             }));
             hooks.add(hook(api.enterEdit).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                safe(()->{var session=sessions.get(chain.getThisObject());if(session!=null)session.suspend();});return chain.proceed();
+                var session=sessions.get(chain.getThisObject());
+                if(session!=null)safe(session::suspend);
+                try{return chain.proceed();}finally{if(session!=null)safe(session::resume);}
             }));
             hooks.add(hook(api.exitEdit).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
-                Object result=chain.proceed();safe(()->{var session=sessions.get(chain.getThisObject());if(session!=null)session.resume();});return result;
+                var session=sessions.get(chain.getThisObject());
+                if(session!=null)safe(session::suspend);
+                try{return chain.proceed();}finally{if(session!=null)safe(session::resume);}
             }));
             hooks.add(hook(api.panelExpanded).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();safe(()->{var session=sessions.get(chain.getThisObject());if(session!=null)session.expandedChanged();});return result;
@@ -126,7 +141,11 @@ public final class ControlCenterModule extends XposedModule {
     private ControlCenterSession forRoot(View root){for(var session:sessions.values())if(session.root==root)return session;return null;}
     private void reload(){ControlCenterConfig previous=config;try{config=ControlCenterConfig.from(preferences.getAll());}catch(RuntimeException error){config=ControlCenterConfig.from(Map.of());warn(error);}
         if(!previous.equals(config))log(Log.INFO,"ControlCenter","Configuration changed: "+config);
-        main.post(()->{for(var session:sessions.values())session.settingsChanged();});}
+        main.post(()->{
+            if(!config.iosShadeBackground())background.resetMaterial();
+            media.settingsChanged();
+            for(var session:sessions.values())session.settingsChanged();
+        });}
     private void safe(Runnable action){try{action.run();}catch(RuntimeException|LinkageError error){warn(error);}}
     private void warn(Throwable error) {
         DiagnosticReporter.report(DiagnosticPoint.CONTROL_CENTER, DiagnosticPoint.State.FAILED);

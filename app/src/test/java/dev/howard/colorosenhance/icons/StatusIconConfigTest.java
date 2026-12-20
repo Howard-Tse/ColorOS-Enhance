@@ -87,15 +87,17 @@ public class StatusIconConfigTest {
     @Test public void firmwareInventoryKeepsUnknownSlotsAndRemovesDuplicatesAndInvalidEntries() {
         var items=StatusIconCatalog.items(List.of("clock","battery","wifi","wifi","future_vendor_icon","bad/slot",""))
                 .stream().filter(item -> StatusBarAppearance.setting(item.key()) == null).toList();
-        assertEquals(10,items.size());
+        assertEquals(12,items.size());
         assertEquals("order_enabled",items.get(0).key());assertFalse(items.get(0).defaultFlag());
         assertEquals(StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT,items.get(1).key());
         assertEquals("keyguard_follow",items.get(2).key());assertTrue(items.get(2).defaultFlag());
         assertEquals("keyguard_order",items.get(3).key());assertTrue(items.get(3).defaultFlag());
-        assertEquals(StatusIconConfig.WAKE_CONTRAST,items.get(4).key());assertFalse(items.get(4).defaultFlag());
-        assertEquals("force_hd_home",items.get(5).key());
-        assertEquals("shade_only.future_vendor_icon",items.get(9).key());
-        assertTrue(items.get(9).title().contains("future_vendor_icon"));
+        assertEquals(LockCarrierPolicy.MODE,items.get(4).key());
+        assertEquals(LockCarrierPolicy.PRIORITY,items.get(5).key());
+        assertEquals(StatusIconConfig.WAKE_CONTRAST,items.get(6).key());assertFalse(items.get(6).defaultFlag());
+        assertEquals("force_hd_home",items.get(7).key());
+        assertEquals("shade_only.future_vendor_icon",items.get(11).key());
+        assertTrue(items.get(11).title().contains("future_vendor_icon"));
         assertTrue(items.stream().filter(i->!i.section().equals("锁屏")).noneMatch(i->i.defaultFlag()));
     }
     @Test public void overflowCountRequiresBothSwitchesAndDefaultsOff() {

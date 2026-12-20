@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.migration;
 
 import dev.howard.colorosenhance.BuildConfig;
 import dev.howard.colorosenhance.SettingsCoordinator;
+import dev.howard.colorosenhance.installer.InstallerPreferences;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +25,8 @@ public final class MigrationProtocol {
         if("enabled".equals(key))return true;
         if("cloud".equals(group) && dev.lsposed.fluidcloud.MediaWaveBands.countForKey(key) > 0)return true;
         if("cloud".equals(group) && dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY.equals(key))return true;
-        if("installer".equals(group) && "target_package".equals(key))return true;
+        // The legacy package could select an installer, but cannot opt this device into ADB installs.
+        if("installer".equals(group)) return InstallerPreferences.TARGET_KEY.equals(key) || "skip_confirmation".equals(key);
         for(var item:catalog.items())if(item.key().equals(key) || item.adjustable() && item.valueKey().equals(key))return true;
         return false;
     }
@@ -39,7 +41,8 @@ public final class MigrationProtocol {
                 if (values == null || values.size() > 256) throw new IllegalArgumentException("Invalid migration group size");
                 for (var entry : values.entrySet()) {
                     Object value = entry.getValue();
-                    if (!SettingsCoordinator.validValue(group, entry.getKey(), value)
+                    if (("installer".equals(group) && !knownKey(group, entry.getKey()))
+                            || !SettingsCoordinator.validValue(group, entry.getKey(), value)
                             || value instanceof String text && text.length() > 16384)
                         throw new IllegalArgumentException("Unsupported migration value");
                 }

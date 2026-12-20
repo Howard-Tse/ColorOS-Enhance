@@ -99,11 +99,19 @@ final class PresentationWindow {
         this(host,camera,allowed,accepts,changed,pixels,failure,false);
     }
 
-    @SuppressLint({"WrongConstant","RtlHardcoded"})
     PresentationWindow(ViewGroup host, Supplier<RectF> camera, BooleanSupplier allowed,
             Predicate<CloudPresentationCoordinator.Ticket> accepts, Runnable changed, Runnable pixels,
             Consumer<Throwable> failure, boolean onTop) throws ReflectiveOperationException {
-        source = new NativeCapsuleSource(host,true);source.independentHostPresentation=true;
+        this(new NativeCapsuleSource(host,true),camera,allowed,accepts,changed,pixels,failure,onTop);
+    }
+
+    @SuppressLint({"WrongConstant","RtlHardcoded"})
+    PresentationWindow(NativeCapsuleSource shared, Supplier<RectF> camera, BooleanSupplier allowed,
+            Predicate<CloudPresentationCoordinator.Ticket> accepts, Runnable changed, Runnable pixels,
+            Consumer<Throwable> failure, boolean onTop) throws ReflectiveOperationException {
+        source = shared;
+        source.independentHostPresentation = true;
+        ViewGroup host = source.host;
         this.camera=camera;this.allowed=allowed;this.accepts=accepts;this.changed=changed;this.pixels=pixels;this.failure=failure;
         int type=onTop?DISPLAY_OVERLAY:STATUS_BAR_SUB_PANEL;
         Context context=host.getContext().createWindowContext(host.getDisplay(),type,null);
@@ -390,7 +398,7 @@ final class PresentationWindow {
         publishCapsuleBounds();
         clearCapsuleGeometry();
         Throwable error=null;
-        try{source.cancelTouch();}catch(RuntimeException|LinkageError failure){error=failure;}
+        try{source.releaseDesktop();}catch(RuntimeException|LinkageError failure){error=failure;}
         try{source.clearMorph();}catch(RuntimeException|LinkageError failure){error=combine(error,failure);}
         try{source.restoreVisibility();}catch(RuntimeException|LinkageError failure){error=combine(error,failure);}
         try{

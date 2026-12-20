@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import dev.howard.colorosenhance.BasicComponent
+import dev.howard.colorosenhance.BuildConfig
 import dev.howard.colorosenhance.Card
 import dev.howard.colorosenhance.EnhanceApplication
 import dev.howard.colorosenhance.LocalFloatingSettingsBar
@@ -261,7 +262,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                     val sdk = SeedlingSdkDiagnostics.request(app, options.interfaces)
                     val grantedScopes = runCatching { app.frameworkService()?.scope?.toSet() }.getOrNull()
                     val report = buildString {
-                        appendLine("ColorOS 增强 · 模块诊断")
+                        appendLine("${BuildConfig.MODULE_NAME} · 模块诊断")
                         appendLine("格式 4")
                         appendLine("导出时间 ${reportTime.format(Instant.ofEpochMilli(now))}")
                         appendLine(current.service)
@@ -400,7 +401,7 @@ internal fun ModuleStatusContent(activity: AppCompatActivity, modifier: Modifier
                 tip = "记录系统组件中选定的类、方法签名、字段和代码引用。")
             BasicComponent(title = if (saving) "正在保存…" else "保存诊断包", enabled = !saving,
                 summary = "将版本、运行状态和最近日志保存为 ZIP。",
-                onClick = { picker.launch("ColorOS-Enhance-diagnostics.zip") })
+                onClick = { picker.launch("${BuildConfig.MODULE_NAME}-diagnostics.zip") })
         } }
     }
 }

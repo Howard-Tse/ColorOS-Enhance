@@ -6,6 +6,7 @@ import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudStore;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 interface NotificationCloudRenderer {
     ClassLoader loader();
@@ -25,6 +26,7 @@ interface NotificationCloudRenderer {
     }
     int capsuleWidthLimit(View view);
     boolean isConvertedCapsule(View view);
+    default Function<View, String> returningCaption(String key, long revision) { return null; }
     default String ongoingCapsuleKey(View view) { return null; }
     boolean open(String key);
     default boolean open(String key, View anchor) { return open(key); }

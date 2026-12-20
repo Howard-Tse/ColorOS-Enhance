@@ -10,6 +10,7 @@ import com.coui.appcompat.preference.COUISwitchPreference;
 import com.oplus.settings.widget.preference.SettingsPreferenceCategory;
 import com.oplus.settings.widget.preference.SettingsSimpleJumpPreference;
 import dev.howard.colorosenhance.SettingsCatalog;
+import dev.howard.colorosenhance.SettingsLayout;
 import dev.howard.colorosenhance.SettingsPresentation;
 import dev.howard.colorosenhance.bridge.SettingsBridgeClient;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
@@ -24,6 +25,27 @@ import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
 public class NativeSettingsPageTest {
+    @Test public void darkThemeSwitchWritesOnlyItsOwnSettingWithMasterOff() throws Exception {
+        String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
+        Fixture f = new Fixture("control_center");
+        f.page.start();
+        f.backend.connected();
+        f.backend.reply("snapshot", config(2, false));
+        SwitchPreference theme = f.switchAt(key);
+        assertTrue(theme.isEnabled());
+        assertFalse(theme.isChecked());
+        theme.getOnPreferenceChangeListener().onPreferenceChange(theme, true);
+        Bundle write = f.backend.find("put").request;
+        assertEquals("control_center", write.getString("group"));
+        assertEquals(key, write.getString("key"));
+        assertTrue(write.getBoolean("value"));
+        Bundle saved = config(3, false);
+        saved.getBundle("values").putBoolean(key, true);
+        f.backend.reply("put", saved);
+        assertTrue(theme.isChecked());
+        assertFalse(f.switchAt("enabled").isChecked());
+    }
+
     @Test public void cloudRootShowsTopicNavigationInsteadOfAllSwitches()throws Exception{
         Fixture f=new Fixture("cloud");f.page.start();f.backend.connected();f.backend.reply("snapshot",config(1,true));
         assertNotNull(f.host.screen.findPreference("enabled"));assertNull(f.host.screen.findPreference("recents"));
@@ -154,6 +176,29 @@ public class NativeSettingsPageTest {
         Bundle write=f.backend.find("put").request;assertEquals("target_package",write.getString("key"));
         assertEquals("second.installer",write.getString("value"));assertEquals(7,write.getLong("revision"));
         assertTrue(row.getSummary().toString().contains("first.installer"));
+    }
+    @Test public void adbConfirmationWritesIndependentlyAndWaitsForTheBridge() throws Exception {
+        Fixture f = new Fixture("installer");
+        f.page.start();
+        f.backend.connected();
+        f.backend.reply("snapshot", config(7, false));
+        String key = "skip_adb_confirmation";
+        SwitchPreference adb = f.switchAt(key);
+        assertTrue(adb.isEnabled());
+        assertFalse(adb.isChecked());
+        adb.getOnPreferenceChangeListener().onPreferenceChange(adb, true);
+        Bundle write = f.backend.find("put").request;
+        assertEquals("installer", write.getString("group"));
+        assertEquals(key, write.getString("key"));
+        assertTrue(write.getBoolean("value"));
+        assertEquals(7, write.getLong("revision"));
+        assertFalse(adb.isChecked());
+        Bundle saved = config(8, false);
+        saved.getBundle("values").putBoolean(key, true);
+        f.backend.reply("put", saved);
+        assertTrue(adb.isChecked());
+        assertFalse(f.switchAt("enabled").isChecked());
+        assertFalse(f.switchAt("skip_confirmation").isChecked());
     }
     @Test public void installerStartsOffExplainsFrameworkRestartAndWritesOnlyItsGroup() throws Exception {
         Fixture f=new Fixture("installer"); f.page.start(); f.backend.connected();
@@ -676,6 +721,50 @@ public class NativeSettingsPageTest {
         assertFalse(openStrength.isVisible());
     }
 
+    @Test public void dockOpensWithCommonControlsAndLinkToAdvanced() throws Exception {
+        Fixture f = new Fixture("dock");
+        f.page.start();
+        f.backend.connected();
+        Bundle snapshot = config(7, false);
+        snapshot.getBundle("values").putBoolean("dock_gap_custom", true);
+        f.backend.reply("snapshot", snapshot);
+        assertFalse(f.switchAt("enabled").isChecked());
+        var screen=f.host.screen;
+        assertNotNull(screen.findPreference("preview_dock"));
+        assertEquals("iOS 27",screen.findPreference("dock_preset").getSummary());
+        assertTrue(((com.coui.appcompat.preference.COUIPreference)screen.findPreference("dock_gap")).isVisible());
+        assertEquals("高级设置",screen.findPreference("open_dock_advanced").getTitle());
+        assertNull(screen.findPreference("feature_tabs"));
+        assertNull(screen.findPreference("dock_line_color"));
+        assertNull(screen.findPreference("dock_gesture"));
+    }
+
+    @Test public void dockTabsShowColorsAndConditionalMotionWithoutNavigationEnabled() throws Exception {
+        Fixture f = new Fixture(SettingsLayout.DOCK_ADVANCED);
+        f.page.start();
+        f.backend.connected();
+        assertEquals(Set.of("dock"),f.backend.requestedGroups());
+        Bundle snapshot = config(7, false);
+        snapshot.getBundle("values").putString("dock_line_color", "#235577");
+        snapshot.getBundle("values").putInt("dock_lock", 2);
+        f.backend.reply("snapshot", snapshot);
+        var screen=f.host.screen;
+        assertNotNull(screen.findPreference("preview_dock"));
+        assertNull(screen.findPreference("enabled"));
+        assertNull(screen.findPreference("dock_preset"));
+        assertNotNull(screen.findPreference("feature_tabs"));
+        f.page.selectTab(1);
+        assertEquals("#235577",screen.findPreference("dock_line_color").getSummary());
+        assertEquals("默认 #F5FAFF",screen.findPreference("dock_light_color").getSummary());
+        f.page.selectTab(2);
+        assertTrue(((com.coui.appcompat.preference.COUIPreference)screen.findPreference("dock_lock_y")).isVisible());
+        assertFalse(((com.coui.appcompat.preference.COUIPreference)screen.findPreference("dock_lock_scale")).isVisible());
+        assertFalse(((com.coui.appcompat.preference.COUIPreference)screen.findPreference("dock_unlock_ms")).isVisible());
+        assertTrue(f.switchAt("dock_gesture").isChecked());
+        f.page.selectTab(3);
+        assertNotNull(screen.findPreference("dock_navigation"));
+    }
+
     @Test public void navigationAppearanceIsEditableIndependentlyAndShowsBothColors() throws Exception {
         Fixture f = new Fixture("navigation");
         f.page.start();
@@ -725,7 +814,8 @@ public class NativeSettingsPageTest {
     }
     @Test public void homeUsesNativeRoutesAndKeepsEntryToggleSeparate() throws Exception {
         Fixture f=new Fixture("home"); f.page.start(); f.backend.connected();
-        assertEquals(Set.of("battery","icons","aod","cloud","control_center","navigation","sim","installer","integration"),f.backend.requestedGroups());
+        assertEquals(Set.of("battery","icons","aod","cloud","control_center","dock","navigation","sim","installer","integration"),f.backend.requestedGroups());
+        assertNotNull(f.host.screen.findPreference("open_dock"));
         assertNotNull(f.host.screen.findPreference("open_control_center"));
         assertNull(f.host.screen.findPreference("open_memory"));
         Preference sim=f.host.screen.findPreference("open_sim");

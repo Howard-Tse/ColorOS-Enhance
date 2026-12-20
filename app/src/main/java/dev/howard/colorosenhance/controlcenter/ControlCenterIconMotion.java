@@ -28,11 +28,13 @@ public final class ControlCenterIconMotion implements AutoCloseable {
         // The first native collapse frame can already have moved the last
         // visible pixel offscreen. DOWN freezes the rebound at the user's pose.
         sampledScroll=root.getScrollY();
-        if(sampledScroll!=0)offscreen=outsideHeader();
+        offscreen=sampledScroll!=0 && outsideHeader();
     }
     private boolean outsideHeader(){return !header.getGlobalVisibleRect(visible) || visible.isEmpty();}
     float reboundScale(View view){
-        return !closed && !offscreen && sampledScroll!=0 && (view==header || view==mirror.view)?fraction:1;
+        // Stretch calls this only for an interrupted spring. At the top the
+        // scroll is already clamped to zero while the spring is still displaced.
+        return !closed && !offscreen && (view==header || view==mirror.view)?fraction:1;
     }
     void schedule(){
         if(closed)return;
@@ -70,7 +72,7 @@ public final class ControlCenterIconMotion implements AutoCloseable {
         }
     }
     private void reset(){
-        sampledScroll=0;departing=false;
+        sampledScroll=0;departing=false;offscreen=false;
         real.restore();mirror.restore();mirrorVisibility.restore();
     }
     /** The relocated icons draw outside the real/mirror animation matrices and need the same displacement. */

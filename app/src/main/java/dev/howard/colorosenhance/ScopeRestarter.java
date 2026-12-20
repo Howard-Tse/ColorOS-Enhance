@@ -8,7 +8,7 @@ public final class ScopeRestarter {
     public enum Action {
         STANDARD("launcher","systemui","phone","settings"),
         ALL("engine","launcher","systemui","phone","settings"),
-        SYSTEM_UI("systemui"), NAVIGATION("launcher","systemui"), PHONE("phone"),
+        SYSTEM_UI("systemui"), LAUNCHER("launcher"), NAVIGATION("launcher","systemui"), PHONE("phone"),
         AOD("engine","systemui"), SETTINGS("settings"), REBOOT("reboot");
 
         private final List<String> targets;
@@ -32,6 +32,7 @@ public final class ScopeRestarter {
             return switch (feature) {
                 case "cloud", "battery", "icons", "control_center" -> SYSTEM_UI;
                 case "navigation" -> NAVIGATION;
+                case "dock" -> LAUNCHER;
                 case "aod" -> AOD;
                 case "sim" -> PHONE;
                 case "integration" -> SETTINGS;
@@ -66,7 +67,7 @@ public final class ScopeRestarter {
             String prefix=completed.isEmpty()?"":"已完成："+String.join("、",completed.stream().map(ScopeRestarter::title).toList())+"。";
             return prefix+switch(code) {
                 case ROOT_UNAVAILABLE -> "未找到 root 服务。";
-                case ROOT_DENIED -> "未获得 root 权限，请检查 KernelSU 对 ColorOS 增强的授权。";
+                case ROOT_DENIED -> "未获得 root 权限，请检查 KernelSU 对「" + BuildConfig.MODULE_NAME + "」的授权。";
                 case TARGET_UNAVAILABLE -> title(target)+"进程不可用，操作已停止。";
                 case TIMEOUT -> title(target)+"重启结果未确认，操作已停止。请检查状态后再试。";
                 default -> title(target)+"重启未完成，请检查设备状态。";

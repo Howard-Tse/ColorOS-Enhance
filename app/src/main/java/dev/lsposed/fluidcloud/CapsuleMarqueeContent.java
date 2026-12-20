@@ -69,11 +69,16 @@ final class CapsuleMarqueeContent {
 
     static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected, Runnable switching,
                                                    boolean reserveIcon) {
+        return findNotification(capsule, rejected, switching, reserveIcon, null);
+    }
+
+    static CapsuleMarqueeContent findNotification(View capsule, Consumer<String> rejected, Runnable switching,
+                                                   boolean reserveIcon, String returning) {
         View pictureArea = slot(capsule, "left_section");
         View captionArea = slot(capsule, "right_section");
         if (captionArea == null || !visible(captionArea)) return reject(rejected, "no visible right section");
         View caption = slot(captionArea, "title");
-        if (caption == null) return legacyNotification(capsule, rejected, switching);
+        if (caption == null) return legacyNotification(capsule, rejected, switching, returning);
         View secondaryCaption = slot(captionArea, "content");
 
         View actions = slot(pictureArea, "button_list");
@@ -88,16 +93,17 @@ final class CapsuleMarqueeContent {
         if (reserveIcon && pictureArea != null && pictureArea.getVisibility() == View.VISIBLE
                 && picture instanceof ImageView image && !(image.getDrawable() instanceof Animatable)
                 && (image.getDrawable() != null || image.getBackground() == null && image.getForeground() == null)) {
-            var content = notificationContent(caption, secondaryCaption, null, rejected, switching);
+            var content = notificationContent(caption, secondaryCaption, null, rejected, switching, returning);
             if (content != null) content.icon = image;
             return content;
         }
         if (pictureArea == null || !visible(pictureArea)) picture = null;
         else if (picture == null) return reject(rejected, "no primary icon slot");
-        return notificationContent(caption, secondaryCaption, picture, rejected, switching);
+        return notificationContent(caption, secondaryCaption, picture, rejected, switching, returning);
     }
 
-    private static CapsuleMarqueeContent legacyNotification(View capsule, Consumer<String> rejected, Runnable switching) {
+    private static CapsuleMarqueeContent legacyNotification(View capsule, Consumer<String> rejected, Runnable switching,
+                                                             String returning) {
         // The older normal capsule alternates two TextViews in the same caption slot.
         View caption = slot(capsule, "capsule_text");
         View nextCaption = slot(capsule, "capsule_text_next");
@@ -117,7 +123,7 @@ final class CapsuleMarqueeContent {
             switching.run();
             return reject(rejected, "legacy caption is switching");
         }
-        return notificationContent(caption, null, picture, rejected, switching);
+        return notificationContent(caption, null, picture, rejected, switching, returning);
     }
 
     private static boolean hasImage(View view) {
@@ -135,6 +141,11 @@ final class CapsuleMarqueeContent {
 
     static CapsuleMarqueeContent notificationContent(View caption, View secondaryCaption, View picture,
                                                       Consumer<String> rejected, Runnable switching) {
+        return notificationContent(caption, secondaryCaption, picture, rejected, switching, null);
+    }
+
+    private static CapsuleMarqueeContent notificationContent(View caption, View secondaryCaption, View picture,
+                                                            Consumer<String> rejected, Runnable switching, String returning) {
         if (caption == null || !visible(caption)) return reject(rejected, "title slot is hidden");
         // Newer templates keep the unused secondary ContentSwitchView visible at width 0.
         if (visibleContent(secondaryCaption))
@@ -148,8 +159,10 @@ final class CapsuleMarqueeContent {
                 return reject(rejected, "primary icon is not ready");
             }
         }
-        if (!content.collectCaption(caption, rejected, switching)) return null;
+        if (!content.collectCaption(caption, rejected, switching, returning)) return null;
         if (content.label == null) return reject(rejected, "title content is empty");
+        if (!TextUtils.isEmpty(returning) && !TextUtils.equals(returning, content.label.getText()))
+            return reject(rejected, "returning caption changed");
         return content;
     }
 
@@ -169,11 +182,14 @@ final class CapsuleMarqueeContent {
         return SMART_CAPTION.get(text.getClass());
     }
 
-    private boolean collectCaption(View view, Consumer<String> rejected, Runnable switching) {
+    private boolean collectCaption(View view, Consumer<String> rejected, Runnable switching, String returning) {
         if (!visible(view)) return true;
         if (view instanceof TextView text) {
             if (TextUtils.isEmpty(text.getText())) return true;
-            if (label == null && stableDrawing(text) && (isSmartCaption(text) || supportsLabel(text))) {
+            // During a card return the plugin clips the title to its old right
+            // slot. Only the exact live caption may ignore that temporary slot.
+            if (label == null && (stableDrawing(text) || TextUtils.equals(returning, text.getText()))
+                    && (isSmartCaption(text) || supportsLabel(text))) {
                 label = text;
                 return true;
             }
@@ -187,12 +203,12 @@ final class CapsuleMarqueeContent {
             reject(rejected, "non-text title view=" + view.getClass().getSimpleName());
             return false;
         }
-        if (!stableDrawing(group)) {
+        if (TextUtils.isEmpty(returning) && !stableDrawing(group)) {
             switching.run();
             return false;
         }
         for (int i = 0; i < group.getChildCount(); i++) {
-            if (!collectCaption(group.getChildAt(i), rejected, switching)) return false;
+            if (!collectCaption(group.getChildAt(i), rejected, switching, returning)) return false;
         }
         return true;
     }

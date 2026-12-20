@@ -8,10 +8,19 @@ public enum DiagnosticPoint {
     ICONS(Scope.UI, "icons", "enabled", "图标布局、排序与下拉显示"),
     ICON_SHADE_HANDOFF(Scope.UI, "icons", "shade_handoff", "下拉面板图标排序与衔接"),
     CONTROL_CENTER(Scope.UI, "control_center", "enabled", "磁贴布局、滑动与回弹"),
+    CONTROL_CENTER_MEDIA(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.MEDIA_RESIZE, "媒体控件尺寸调整与 4×2 布局"),
+    CONTROL_CENTER_FREE_EDIT(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.FREE_EDIT, "磁贴跨区拖放与布局恢复"),
     CONTROL_CENTER_BACKGROUND(Scope.UI, "control_center",
             dev.howard.colorosenhance.controlcenter.ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "通知中心与控制中心的背景缩放"),
+    SYSTEM_UI_THEME(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE, "深色模式下的系统界面主题"),
     NAVIGATION_FOLLOW(Scope.SYSTEM, "navigation", "enabled", "应用转场的导航栏跟随条件"),
     NAVIGATION_LAUNCHER(Scope.LAUNCHER, "navigation", "transition_optimizations", "桌面转场中小横条跟随卡片底边"),
+    DOCK(Scope.LAUNCHER, "dock", "enabled", "桌面 Dock 底板与图标布局"),
+    DOCK_MATERIAL(Scope.LAUNCHER, "dock", "enabled", "Dock 玻璃材质与壁纸折射"),
+    DOCK_MOTION(Scope.LAUNCHER, "dock", "enabled", "Dock 锁屏与解锁转场"),
     NAVIGATION_TRANSITION(Scope.UI, "navigation", "transition_optimizations", "系统界面小横条转场与取色"),
     NAVIGATION_HANDLE(Scope.UI, "navigation", "enabled", "小横条的独立上移动画"),
     NAVIGATION_OCR_HOLD(Scope.UI, "navigation",
@@ -32,6 +41,8 @@ public enum DiagnosticPoint {
     SCENES(Scope.UI, "cloud", "unbind_status_bar", "状态栏插件与场景交接"),
     SCENE_HOST(Scope.UI, "cloud", "unbind_status_bar", "胶囊原生宿主"),
     LOCKSCREEN(Scope.UI, "cloud", "capsule_lock_exit", "锁屏时胶囊收缩"),
+    LOCK_CAPSULE(Scope.UI, "cloud", "capsule_keep_lock", "锁屏顶部胶囊"),
+    AOD_CAPSULE(Scope.UI, "cloud", "capsule_keep_aod", "全景息屏顶部胶囊"),
     MEDIA_SHADE(Scope.UI, "cloud", "media_card_in_shade", "媒体卡片分发到通知中心"),
     MEDIA_SHADE_ROUTE(Scope.UI, "cloud", "media_card_in_shade", "媒体通知中心投递"),
     MEDIA_SHADE_ROW(Scope.UI, "cloud", "media_card_in_shade", "通知中心原生媒体行"),
@@ -70,7 +81,13 @@ public enum DiagnosticPoint {
     CAPSULE_MARQUEE(Scope.UI, "cloud", "capsule_marquee_enabled", "胶囊滚动与挖孔避让"),
     CAPSULE_BOUNDS(Scope.UI, "cloud", "notification_capsule_min_dp", "通知胶囊宽度约束"),
     CAPSULE_AVOIDANCE(Scope.UI, "cloud", dev.lsposed.fluidcloud.CapsuleAvoidance.MODE, "小胶囊图标避让"),
-    CAPSULE_AUTO_HIDE(Scope.UI, "cloud", dev.lsposed.fluidcloud.NotificationAutoHideOptions.ENABLED, "通知胶囊自动隐藏");
+    NOTIFICATION_SHADE_MATERIAL(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.IOS_SHADE_BACKGROUND, "通知中心的 iOS 27 风格背景"),
+    QS_SHADE_MATERIAL(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.IOS_SHADE_BACKGROUND, "控制中心的 iOS 27 风格背景"),
+    CAPSULE_AUTO_HIDE(Scope.UI, "cloud", dev.lsposed.fluidcloud.NotificationAutoHideOptions.ENABLED, "通知胶囊自动隐藏"),
+    ADB_INSTALL_CONFIRM(Scope.SYSTEM, "installer",
+            dev.howard.colorosenhance.installer.InstallerPreferences.SKIP_ADB_CONFIRMATION, "跳过 ADB 安装确认");
 
     boolean extended() { return ordinal() >= ICON_STYLE.ordinal(); }
 

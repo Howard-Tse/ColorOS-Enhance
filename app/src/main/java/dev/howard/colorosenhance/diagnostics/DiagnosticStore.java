@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.provider.Settings;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -15,6 +16,8 @@ final class DiagnosticStore extends SQLiteOpenHelper {
     static final long RETENTION_MS = 86_400_000;
     static final int LIMIT = 512;
     private static final int CRASH_LIMIT = 64;
+    private static final Map<String, DiagnosticPoint> POINTS = byName(DiagnosticPoint.values());
+    private static final Map<String, DiagnosticPoint.State> STATES = byName(DiagnosticPoint.State.values());
     private static DiagnosticStore instance;
     record Signal(DiagnosticPoint point, DiagnosticPoint.State state, long time, String detail) {
         Signal(DiagnosticPoint point, DiagnosticPoint.State state, long time) { this(point, state, time, ""); }
@@ -107,8 +110,10 @@ final class DiagnosticStore extends SQLiteOpenHelper {
                 + "SELECT _id,point,state,time,detail,1 AS crash FROM crash_events"
                 + ") WHERE time >= ? AND time <= ? ORDER BY time ASC, crash ASC, _id ASC",
                 new String[]{Long.toString(now - Math.min(duration, RETENTION_MS)), Long.toString(now)})) {
-            while (cursor.moveToNext()) result.add(new Signal(DiagnosticPoint.valueOf(cursor.getString(0)),
-                    DiagnosticPoint.State.valueOf(cursor.getString(1)), cursor.getLong(2), cursor.getString(3)));
+            while (cursor.moveToNext()) {
+                Signal signal = signal(cursor, true);
+                if (signal != null) result.add(signal);
+            }
         }
         return result;
     }
@@ -119,8 +124,8 @@ final class DiagnosticStore extends SQLiteOpenHelper {
                 + "SELECT point,state,time,boot,app_update FROM feature_latest UNION ALL "
                 + "SELECT point,state,time,boot,app_update FROM crash_latest", null)) {
             while (cursor.moveToNext()) {
-                Signal signal = signal(cursor);
-                result.put(signal.point, new Latest(signal, cursor.getInt(3), cursor.getLong(4)));
+                Signal signal = signal(cursor, false);
+                if (signal != null) result.put(signal.point, new Latest(signal, cursor.getInt(3), cursor.getLong(4)));
             }
         }
         return result;
@@ -131,15 +136,24 @@ final class DiagnosticStore extends SQLiteOpenHelper {
         try (Cursor cursor = getReadableDatabase().rawQuery("SELECT point,state,time,detail FROM events WHERE detail <> '' "
                 + "UNION ALL SELECT point,state,time,detail FROM feature_events WHERE detail <> '' ORDER BY time DESC", null)) {
             while (cursor.moveToNext()) {
-                DiagnosticPoint point = DiagnosticPoint.valueOf(cursor.getString(0));
-                if (!result.containsKey(point)) result.put(point, new Signal(point, DiagnosticPoint.State.valueOf(cursor.getString(1)),
-                        cursor.getLong(2), cursor.getString(3)));
+                Signal signal = signal(cursor, true);
+                if (signal != null) result.putIfAbsent(signal.point, signal);
             }
         }
         return result;
     }
 
-    private static Signal signal(Cursor cursor) {
-        return new Signal(DiagnosticPoint.valueOf(cursor.getString(0)), DiagnosticPoint.State.valueOf(cursor.getString(1)), cursor.getLong(2));
+    // Other builds may have recorded different probes or states. Leave those rows for builds that understand them.
+    private static Signal signal(Cursor cursor, boolean withDetail) {
+        DiagnosticPoint point = POINTS.get(cursor.getString(0));
+        DiagnosticPoint.State state = STATES.get(cursor.getString(1));
+        if (point == null || state == null) return null;
+        return new Signal(point, state, cursor.getLong(2), withDetail ? cursor.getString(3) : "");
+    }
+
+    private static <E extends Enum<E>> Map<String, E> byName(E[] values) {
+        Map<String, E> result = new HashMap<>();
+        for (E value : values) result.put(value.name(), value);
+        return result;
     }
 }

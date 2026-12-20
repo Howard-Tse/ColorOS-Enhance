@@ -32,6 +32,10 @@ import java.util.function.Function;
 /** The existing native host is retained; this object never owns its lifecycle. */
 final class NativeCapsuleSource {
     final ViewGroup host;
+    private NativeCapsuleSelection selection;
+    private final Rect lastPlacement = new Rect();
+    private int lastRotation, lastWidth;
+    java.util.function.IntSupplier verticalOffset = () -> 0;
     private final boolean independentPlacement;
     boolean independentHostPresentation;
     private final Matrix toWindow = new Matrix();
@@ -78,7 +82,49 @@ final class NativeCapsuleSource {
         this.host = host;
         this.independentPlacement = independentPlacement;
     }
+    void bindSelection(ClassLoader loader) throws ReflectiveOperationException {
+        selection = NativeCapsuleSelection.resolve(host, loader);
+    }
+    NativeCapsuleSelection.Pill selected() { return selection == null ? null : selection.selected(); }
+    String selectedKey() { return selection == null ? null : selection.key(); }
+
+    // The keyguard bar lives in a different ViewRoot. Use the same independent matrix
+    // as the desktop, excluding shade translations and the keyguard wallpaper animation.
+    private Rect screenBounds(View pill, int extraY) {
+        View root = host.getRootView();
+        captureWindowOffset(root);
+        RectF area = new RectF(0, 0, pill.getWidth(), pill.getHeight());
+        matrixInWindow(pill, root).mapRect(area);
+        root.getLocationOnScreen(screenLocation);
+        root.getLocationInWindow(windowLocation);
+        area.offset(screenLocation[0]-windowLocation[0], screenLocation[1]-windowLocation[1]+extraY);
+        Rect result = new Rect();
+        area.round(result);
+        return result;
+    }
+    void rememberPlacement(int extraY) {
+        var current = selected();
+        if (current == null) return;
+        View pill = current.view();
+        Rect area = screenBounds(pill, extraY);
+        if (area.width() != pill.getWidth() || area.height() != pill.getHeight() || pill.isLayoutRequested()) return;
+        lastPlacement.set(area);
+        lastWidth = host.getRootView().getWidth();
+        lastRotation = host.getDisplay().getRotation();
+    }
+    void forgetPlacement() { lastPlacement.setEmpty(); }
+    Rect lockBounds(View pill, int width, int height) {
+        if (host.getDisplay() == null) return null;
+        boolean same = lastWidth == width && lastRotation == host.getDisplay().getRotation()
+                && lastPlacement.height() == pill.getHeight() && lastPlacement.width() == pill.getWidth();
+        Rect area = same ? new Rect(lastPlacement) : screenBounds(pill, verticalOffset.getAsInt());
+        if (area.left < 0 || area.right > width || area.top < 0 || area.bottom > height
+                || !same && area.left == 0 && area.top == 0
+                || area.width() != pill.getWidth() || area.height() != pill.getHeight()) return null;
+        return area;
+    }
     boolean hasPendingPixels() { return host.isLayoutRequested() || host.isDirty() || dirty(host); }
+    boolean pending(View pill) { return dirty(pill); }
     private boolean dirty(View view) {
         if (view.getVisibility() != View.VISIBLE && !(view == host && independentHostPresentation)) return false;
         if (view.isLayoutRequested()) return true;
@@ -571,7 +617,16 @@ final class NativeCapsuleSource {
         }
     }
     boolean isForwardingTouch(){return touchDispatchDepth>0;}
-    void clearRecovery(){recovery.setEmpty();}
+    void releaseDesktop() {
+        content = false;
+        touchable.setEmpty();
+        recovery.setEmpty();
+        capsules.clear();
+        animationViews.clear();
+        animationRoots.clear();
+        animationsDirty = true;
+        cancelTouch();
+    }
 
     void cancelTouch() {
         handedOff = false;

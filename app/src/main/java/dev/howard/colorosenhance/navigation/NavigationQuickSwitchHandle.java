@@ -16,6 +16,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
+import dev.howard.colorosenhance.BuildConfig;
 
 /** A non-interactive navigation panel independent of the moving app and native navbar surfaces. */
 final class NavigationQuickSwitchHandle {
@@ -86,7 +87,7 @@ final class NavigationQuickSwitchHandle {
         params.gravity = Gravity.BOTTOM;
         params.setFitInsetsTypes(0);
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        params.setTitle("ColorOS Enhance quick switch handle");
+        params.setTitle(BuildConfig.MODULE_NAME + " quick switch handle");
         try {
             Context panelContext = panelContext(source);
             window = panelContext.getSystemService(WindowManager.class);

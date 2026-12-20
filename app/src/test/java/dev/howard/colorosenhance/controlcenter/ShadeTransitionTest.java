@@ -1,0 +1,228 @@
+package dev.howard.colorosenhance.controlcenter;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class ShadeTransitionTest {
+    @Test public void sameTransferInBothDirectionsAndOnBothSides() {
+        for (boolean qs : new boolean[]{true, false}) {
+            var motion = new ShadeTransition();
+            motion.panel(qs, .92f, true);
+            for (int j = 0; j <= 2000; j++) {
+                int i = 1000 - Math.abs(1000 - j);
+                motion.blur(i / 1000f);
+                double p = Math.min(1, i / 350.0);
+                int alpha = motion.alpha(255, true);
+                assertEquals(255 * p * (2 - p), alpha, .501);
+                assertFalse(motion.pending());
+                assertEquals(i / 1000f, motion.progress(), 0);
+            }
+        }
+    }
+
+    @Test public void firstValidImageAndCatchUpAreBoundedOnLateDelivery() {
+        var motion = new ShadeTransition();
+        motion.panel(false, .3f, true);
+        motion.blur(.045f);
+        assertEquals(20, motion.alpha(255, true));
+        assertTrue(motion.pending());
+        motion.blur(.16f);
+        assertEquals(55, motion.alpha(255, true));
+        for (int a : new int[]{75,95,115,135,155,175,180}) assertEquals(a, motion.alpha(255, true));
+        assertFalse(motion.pending());
+        motion.blur(0);
+        motion.blur(.16f);
+        assertEquals(41, motion.alpha(255, true));
+    }
+
+    @Test public void reversalStopsLateCatchUpEvenWhenTheSameFrameIsRedrawn() {
+        var motion = new ShadeTransition();
+        motion.panel(false, .7f, true);
+        motion.blur(.6f);
+        assertEquals(153, motion.alpha(255, true));
+        motion.blur(.4f);
+        assertEquals(153, motion.alpha(255, true));
+        assertFalse(motion.pending());
+        assertEquals(153, motion.alpha(255, true));
+        motion.blur(.42f);
+        assertEquals(173, motion.alpha(255, true));
+        assertTrue(motion.pending());
+        assertEquals(0, motion.alpha(0, true));
+        assertFalse(motion.pending());
+    }
+
+    @Test public void flatColorTracksThePreviousRecipeWithoutApplyingOpacityTwice() {
+        var motion = new ShadeTransition();
+        motion.panel(false, 1, true);
+        for (int i = 1; i <= 1000; i++) {
+            float p = i / 1000f;
+            motion.blur(p);
+            int alpha = motion.alpha(255, true);
+            int original = Math.round(255f * Math.min(1, p / .05f));
+            assertEquals(original * p, alpha * motion.colorWeight(255, alpha), .0001f);
+        }
+    }
+
+    @Test public void contrastEdgeMatchesTheRecipeByMidPullAndHoldsOnReversal() {
+        for (boolean qs : new boolean[]{false,true}) {
+            var motion = new ShadeTransition();
+            motion.panel(qs, .6f, true);
+            for (int n = 1; n <= 25; n++) {
+                float p = n * .02f;
+                motion.blur(p);
+                int alpha = motion.alpha(255, true);
+                if (n >= 18) {
+                    assertEquals(255, alpha);
+                    assertEquals(p, motion.colorWeight(255, alpha), 0);
+                }
+            }
+            motion.blur(.4f);
+            assertEquals(255, motion.alpha(255, true));
+            motion.blur(.2f);
+            assertEquals(208, motion.alpha(255, true));
+            assertFalse(motion.pending());
+        }
+    }
+
+    @Test public void lateImageKeepsColorWeightEvenWithPartialSourceOpacity() {
+        for (int source : new int[]{1, 30, 128, 200, 255}) {
+            var motion = new ShadeTransition();
+            motion.panel(true, 1, true);
+            for (float p : new float[]{.17231916f, .22f, .41f, .6f, .35f, .1f, .031f, .04f, 1f}) {
+                motion.blur(p);
+                int alpha = motion.alpha(source, true);
+                int recipe = Math.min(source, Math.round(255f * Math.min(1, p / .05f)));
+                assertTrue(alpha <= recipe);
+                assertEquals(recipe * p, alpha * motion.colorWeight(source, alpha), .0001f);
+                if (p == 1) assertEquals(source, alpha);
+            }
+        }
+    }
+
+    @Test public void lockedControlsKeepTheOriginalFirstFrameAndNeverScheduleCatchUp() {
+        var motion = new ShadeTransition();
+        motion.panel(true, .3f, true);
+        for (float p : new float[]{.025f, .05f, 1, .42f, .017f}) {
+            motion.blur(p);
+            int alpha = motion.alpha(255, false);
+            assertEquals(Math.min(255, Math.round(5100 * p)), alpha);
+            assertEquals(p, motion.colorWeight(255, alpha), 0);
+            assertFalse(motion.pending());
+        }
+    }
+
+    @Test public void releasingAtFullExpansionAndRegrabbingKeepsTheSystemCurve() {
+        for (boolean qs : new boolean[]{true, false}) {
+            var motion = new ShadeTransition();
+            motion.panel(qs, 1, true);
+            motion.blur(1);
+            assertEquals(255, motion.alpha(255, true));
+            assertFalse(motion.pending());
+            motion.panel(qs, 1, false);
+            motion.panel(qs, .65f, false);
+            motion.blur(.5f);
+            assertEquals(.5f, motion.progress(), 0);
+            assertEquals(255, motion.alpha(255, true));
+            motion.panel(qs, .65f, true);
+            assertEquals(.5f, motion.progress(), 0);
+            motion.blur(.025f);
+            assertEquals(35, motion.alpha(255, true));
+            motion.blur(.05f);
+            assertEquals(55, motion.alpha(255, true));
+        }
+    }
+
+    @Test public void opacityDoesNotReplaceToneOrRadiusProgress() {
+        var motion = new ShadeTransition();
+        motion.panel(true, .96f, true);
+        motion.blur(.025f);
+        assertEquals(20, motion.alpha(255, true));
+        motion.blur(.05f);
+        assertEquals(40, motion.alpha(255, true));
+        assertEquals(30, (int) (ShadeMaterial.request(motion.progress()) * 250));
+        float[] m = new float[20];
+        ShadeMaterial.interpolate(motion.progress(), m);
+        assertEquals(.96955f, m[0], .00001f);
+        assertEquals(.51f, m[4], .00001f);
+        assertEquals(1f, m[18], 0);
+    }
+
+    @Test public void outgoingPanelCannotStealOwnerOrCarryWeightIntoANewPull() {
+        for (boolean qs : new boolean[]{true, false}) {
+            var motion = new ShadeTransition();
+            motion.panel(qs, .9f, true);
+            motion.blur(.4f);
+            motion.panel(!qs, .15f, true);
+            motion.panel(qs, .6f, false);
+            motion.panel(qs, 0, false);
+            assertEquals(!qs, motion.controls());
+            assertEquals(.4f, motion.progress(), 0);
+            motion.panel(!qs, 0, false);
+            assertFalse(motion.active());
+            motion.blur(.9f);
+            assertEquals(0, motion.alpha(255, true));
+            motion.panel(qs, .1f, true);
+            assertEquals(0, motion.alpha(255, true));
+        }
+    }
+
+    @Test public void sourceAlphaAndInvalidInputsCannotRaiseOpacity() {
+        var motion = new ShadeTransition();
+        motion.panel(true, .9f, true);
+        for (float p : new float[]{Float.NaN, Float.NEGATIVE_INFINITY, -1, 0, Float.POSITIVE_INFINITY}) {
+            motion.blur(p);
+            assertEquals(0, motion.alpha(255, true));
+        }
+        for (int a = 0; a <= 255; a++) {
+            motion.blur(1.1f);
+            assertTrue(motion.alpha(a, true) <= a);
+            motion.blur(.025f);
+            assertEquals(Math.min(a, 35), motion.alpha(a, true));
+        }
+    }
+
+    @Test public void whiteGrayBlackAndSaturatedInputsMatchRecipe() {
+        float[] m = new float[20];
+        for (float p : new float[]{.05f, .1f, .25f, .5f, .75f, 1}) {
+            ShadeMaterial.interpolate(p, m);
+            for (int x : new int[]{0, 8, 16, 32, 128, 230, 255}) {
+                assertEquals(x + p * (10.2f - .641f * x), x * (m[0] + m[1] + m[2]) + m[4], .0001f);
+                assertEquals(x + p * (10.2f - .64f * x), x * (m[5] + m[6] + m[7]) + m[9], .0001f);
+                assertEquals(x + p * (10.2f - .641f * x), x * (m[10] + m[11] + m[12]) + m[14], .0001f);
+            }
+            assertEquals(30 + p * (.391 * 30 - .029 * 160 - .003 * 255 + 10.2 - 30),
+                    30 * m[0] + 160 * m[1] + 255 * m[2] + m[4], .0001);
+        }
+    }
+
+    @Test public void bothOrientationsStayCoveredAtEveryMirrorScale() {
+        for (int w : new int[]{1080, 1272, 1440}) for (int h : new int[]{2400, 2772, 3200}) {
+            for (int i = 0; i <= 1000; i++) {
+                float ratio = 1 - .06f * i / 1000;
+                float factor = ShadeMaterial.scale(w * ratio, h * ratio, w, h);
+                assertEquals(1, factor * ratio, .00001f);
+                assertEquals(factor, ShadeMaterial.scale(h * ratio, w * ratio, h, w), 0);
+            }
+        }
+        assertEquals(0, ShadeMaterial.scale(Float.NaN, 1200, 1000, 1200), 0);
+        assertEquals(0, ShadeMaterial.scale(700, 1400, 1272, 2772), 0);
+        assertEquals(0, ShadeMaterial.scale(1272, 2500, 1272, 2772), 0);
+        assertEquals(0, ShadeMaterial.scale(1272, 2772, 2772, 1272), 0);
+        assertEquals(1, ShadeMaterial.scale(2605.6797f, 1195.6802f, 2772, 1272) * .94f, .00001f);
+    }
+
+    @Test public void colorAndRadiusUseBlurWeightIndependentlyOfPanelFraction() {
+        float[] matrix = new float[20];
+        ShadeMaterial.interpolate(0, matrix);
+        for (int i = 0; i < 20; i++) assertEquals(i % 6 == 0 ? 1 : 0, matrix[i], 0);
+        ShadeMaterial.interpolate(1, matrix);
+        assertEquals(.391f, matrix[0], .00001f);
+        assertEquals(10.2f, matrix[4], .00001f);
+        assertEquals(1, matrix[18], 0);
+        assertEquals(0, ShadeMaterial.request(0), 0);
+        for (int i = 1; i <= 1000; i++) {
+            float p = i / 1000f;
+            assertEquals(Math.round(205 * (.1f + .9f * p)), (int) (250 * ShadeMaterial.request(p)));
+        }
+    }
+}

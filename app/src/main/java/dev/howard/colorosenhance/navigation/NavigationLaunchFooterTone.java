@@ -37,10 +37,22 @@ final class NavigationLaunchFooterTone {
             return sample != null && now - sample.sampledAt <= MAX_AGE_MS ? sample.light : null;
         }
 
+        boolean remember(Key key, boolean light, long now) {
+            if (key.taskId < 0 || key.activity == null) return false;
+            Boolean previous = get(key, now);
+            samples.put(key, new Sample(light, now));
+            return previous == null || previous != light;
+        }
+
+        void forgetConflict(Key key, boolean light) {
+            Sample old = samples.get(key);
+            if (old != null && old.light != light) samples.remove(key);
+        }
+
         boolean observe(Key key, Boolean previous, boolean light, long now) {
             // A single successful read can still be from the launch splash.
             if (!Boolean.valueOf(light).equals(previous)) return false;
-            if (key.taskId >= 0 && key.activity != null) samples.put(key, new Sample(light, now));
+            remember(key, light, now);
             return true;
         }
     }

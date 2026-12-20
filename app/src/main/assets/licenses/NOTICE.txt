@@ -1,4 +1,4 @@
-ColorOS Enhance
+ColorOS++
 Copyright (c) 2026 Howard
 Original module code: MIT License (project-mit.txt).
 

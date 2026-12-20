@@ -10,6 +10,13 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class NotificationSettingsTest {
+    @Test public void systemNotificationSearchOpensTheConversionRulesTab() {
+        var results = dev.howard.colorosenhance.SettingsSearch.search(
+                org.robolectric.RuntimeEnvironment.getApplication(), "允许转换系统通知");
+        assertEquals(1, results.size());
+        assertEquals("cloud_notifications", results.getFirst().route());
+        assertEquals(0, results.getFirst().tab());
+    }
     @Test public void nativeAndComposeOptionsRoundTripAllChoicesWithoutResettingOtherRules() {
         NotificationCloudRules value = NotificationCloudRules.DEFAULT;
         for (var option : NotificationSettingsOptions.ALL) {

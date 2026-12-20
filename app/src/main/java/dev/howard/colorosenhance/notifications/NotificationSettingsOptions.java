@@ -33,6 +33,8 @@ public final class NotificationSettingsOptions {
     private static Option mode(String key, String title) { return choice("通知种类", key, title, "不转换，保留原厂", "仅胶囊", "胶囊并自动展开"); }
     private static Option flag(String section, String key, String title, String summary) { return new Option(section, key, title, summary, List.of(), List.of()); }
     public static final List<Option> ALL = List.of(
+            flag("应用筛选", "systemNotifications", "允许转换系统通知",
+                    "按应用名单和渠道规则转换 Android 系统（android）和系统界面等通知。静默系统通知默认仅显示胶囊。来电、闹钟和紧急警报保留原样。"),
             flag("应用筛选", "denylist", "使用黑名单模式", "关闭时仅处理白名单；开启时不处理黑名单。两份名单分别保存。"),
             mode("ongoing", "持续／进度通知"), mode("ordinary", "普通通知"), mode("silent", "静默通知"), mode("calls", "第三方标准通话通知"),
             choice("原通知处理", "original", "转换成功后的原通知", "保留原通知", "收纳到“已转为流体云”", "隐藏显示，保留系统记录"),
@@ -61,6 +63,7 @@ public final class NotificationSettingsOptions {
             case "shadeCards" -> r.shadeCards(); case "keepAlertsOnLock" -> r.keepAlertsOnLock();
             case "swipeDismiss" -> r.swipeDismiss();
             case "history" -> r.history();
+            case "systemNotifications" -> r.systemNotifications();
             case "retainOnLock" -> r.retainOnLock(); case "lockCards" -> r.lockCards();
             default -> throw new IllegalArgumentException(key); };
     }

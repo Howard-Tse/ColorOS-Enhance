@@ -65,6 +65,29 @@ public class MediaWaveEnvelopeTest {
         assertEquals(9, envelope.snapshot().size());
     }
     private static final MediaWaveLevels SOUND=new MediaWaveLevels(.2f,.4f,.6f,.3f,.5f,.1f);
+    @Test public void groupWarmupHoldsWithoutFramesThenResumesOrSettlesOnTimeout() {
+        for (boolean spring : new boolean[]{false, true}) {
+            var options = MediaWaveOptions.from(java.util.Map.of("wave_spring",spring));
+            var envelope = new MediaWaveEnvelope();
+            envelope.configure(options);
+            envelope.sample(SOUND);
+            envelope.step(34);
+            var held = envelope.snapshot();
+            assertFalse(held.isSilent());
+            envelope.captureStarting();
+            assertFalse(envelope.moving());
+            assertFalse(envelope.sample(MediaWaveLevels.SILENT));
+            assertEquals(held, envelope.snapshot());
+            envelope.sample(SOUND);
+            assertTrue(envelope.moving());
+            assertEquals(held, envelope.snapshot());
+            envelope.captureStarting();
+            envelope.awaitCapture();
+            for (int i = 0; i < 80; i++) envelope.step(16);
+            assertFalse(envelope.moving());
+            assertTrue(envelope.snapshot().isSilent());
+        }
+    }
     @Test public void suspendedCaptureKeepsLastHeightsAndNewDataContinuesFromThem(){
         var envelope=new MediaWaveEnvelope();envelope.sample(SOUND);
         for(int i=0;i<40;i++)envelope.step(34);

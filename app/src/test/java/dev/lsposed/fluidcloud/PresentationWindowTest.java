@@ -43,6 +43,22 @@ public class PresentationWindowTest {
         surface=ReflectionHelpers.getField(window,"view");surface.measure(View.MeasureSpec.makeMeasureSpec(500,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1000,View.MeasureSpec.EXACTLY));surface.layout(0,0,500,1000);
     }
     @After public void cleanup(){window.dispose();activity.pause().stop().destroy();}
+    @Test public void lockHandoffRevokesDesktopContentAndTouchWithoutRemovingTheSource() {
+        show();
+        assertTrue(touch(MotionEvent.ACTION_DOWN,80,45));
+        allowed = false;
+        window.release();
+        assertEquals(MotionEvent.ACTION_CANCEL,host.action);
+        assertFalse(window.source.hasContent());
+        assertTrue(window.source.touchBounds().isEmpty());
+        assertFalse(window.source.hasVisibleCapsules());
+        assertFalse(touch(MotionEvent.ACTION_DOWN,80,45));
+        assertTrue(pill.isAttachedToWindow());
+        allowed = true;
+        show();
+        assertTrue(window.source.hasContent());
+        assertEquals(Color.GREEN,draw().getPixel(65,35));
+    }
     @Test public void waveformInvalidatesVisibleSurfaceInTheCurrentFrameOnlyOnce() {
         show();
         var pixels = org.robolectric.Shadows.shadowOf(surface);

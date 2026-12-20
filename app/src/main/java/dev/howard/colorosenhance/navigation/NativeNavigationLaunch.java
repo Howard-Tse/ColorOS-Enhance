@@ -45,6 +45,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
@@ -105,7 +106,7 @@ final class NativeNavigationLaunch {
     private final Runnable restoreTimeout = this::discardAwaitingRestore;
     private final Object switchFrameLock = new Object();
     private SwitchFrame quickSwitchFrame;
-    private final LruCache<String, Boolean> settledActivityTones = new LruCache<>(64);
+    private final NavigationLaunchFooterTone.WarmCache settledActivityTones = new NavigationLaunchFooterTone.WarmCache();
     private final LruCache<Integer, PreviewTone> previewTones = new LruCache<>(12);
     private final LruCache<String, PreviewTone> snapshotTones = new LruCache<>(12);
     private final NavigationLaunchFooterTone.WarmCache warmFooters = new NavigationLaunchFooterTone.WarmCache();
@@ -212,6 +213,7 @@ final class NativeNavigationLaunch {
     static final class CardAttachment {
         final CardAnchor anchor;
         final NavigationCardCrop.Registration registration;
+        private final Looper shell;
         final SurfaceControl flat;
         SurfaceControl flatBuffer;
         final boolean geometric;
@@ -222,6 +224,7 @@ final class NativeNavigationLaunch {
                        boolean geometric) {
             this.anchor = anchor;
             this.registration = registration;
+            shell = registration == null ? null : Looper.myLooper();
             this.flat = flat;
             this.geometric = geometric;
         }
@@ -239,6 +242,30 @@ final class NativeNavigationLaunch {
         }
 
         synchronized boolean isRetired() { return retired; }
+
+        void clearRegistration(Handler ui, Consumer<Throwable> report, Runnable release) {
+            if (shell == null) {
+                release.run();
+                return;
+            }
+            // Shell can still be parcelling both bundles when the UI abandons a launch.
+            // Keep the surfaces in the carrier alive until Shell has removed its keys.
+            Runnable clear = () -> {
+                try {
+                    registration.clear();
+                } catch (RuntimeException | LinkageError unavailable) {
+                    ui.post(() -> report.accept(unavailable));
+                } finally {
+                    if (ui.getLooper().isCurrentThread()) release.run();
+                    else ui.post(release);
+                }
+            };
+            if (shell.isCurrentThread()) clear.run();
+            else if (!new Handler(shell).post(clear)) {
+                // The Shell queue is shutting down. Never edit its bundles from the UI.
+                release.run();
+            }
+        }
 
         synchronized StagedHandle takeStagedHandle() {
             StagedHandle layer = stagedHandle;
@@ -820,9 +847,10 @@ final class NativeNavigationLaunch {
                                     }
                                     if (external) ui.post(() ->
                                             overview.adoptExternalOpening(token, target.order, target.taskId, target.activity));
-                                    if (target.opening && target.attachment != null && (quick || target.attachment.geometric)
+                                    boolean stageOpening = target.opening && target.attachment != null && (quick || target.attachment.geometric)
                                             && target.appJump == null && !external && !redirectCandidate
-                                            && appSwitchScope(target) == NativeNavigationOverview.AppSwitchScope.DISTINCT) {
+                                            && appSwitchScope(target) == NativeNavigationOverview.AppSwitchScope.DISTINCT;
+                                    if (stageOpening) {
                                         var start = (SurfaceControl.Transaction) args[2];
                                         stageCachedHandle(target, start, quick);
                                         if (quick) {
@@ -831,7 +859,11 @@ final class NativeNavigationLaunch {
                                             if (landing != null) quickLandings.put(token, landing);
                                         }
                                     }
-                                    if (kind == TO_FRONT && target.opening) {
+                                    if (stageOpening && !quick) {
+                                        // On a cold start the cached buffer can be absent. Prepare
+                                        // the live one while Launcher binds the crop.
+                                        ui.post(() -> requestStart(token, target));
+                                    } else if (kind == TO_FRONT && target.opening) {
                                         ui.post(() -> {
                                             if (!instant && quick && recentsOwner != null && overview.isDirectAppSwitch())
                                                 requestStart(recentsOwner, target);
@@ -1162,7 +1194,7 @@ final class NativeNavigationLaunch {
                                            NavigationTransitionEdge edge)
             throws ReflectiveOperationException {
         for (Target opening : queued) {
-            if (!opening.opening || opening.taskId != taskId || opening.attachment == null
+            if (!opening.opening || opening.taskId != taskId || opening.attachment == null || opening.attachment.isRetired()
                     || !opening.bounds.equals(bounds) || opening.edge != edge || !opening.leash.isValid()) continue;
             if (surface != opening.leash
                     && (sameSurface == null || !(boolean) sameSurface.invoke(surface, opening.leash))) continue;
@@ -1199,7 +1231,9 @@ final class NativeNavigationLaunch {
             if (geometry != null) geometry.track(surface, anchor.layer, flat, bounds, geometric ? kind : null, edge);
             // The preview can inherit the app's crop from the opening animation.
             // Keep the already-positioned layer on that exact task surface.
-            registration = cropTransport.attach(target, anchor.layer, flat, bounds, opening, geometric ? kind : null, edge);
+            // Without a Shell queue we cannot safely withdraw a published carrier.
+            if (Looper.myLooper() != null)
+                registration = cropTransport.attach(target, anchor.layer, flat, bounds, opening, geometric ? kind : null, edge);
             return new CardAttachment(anchor, registration, flat, geometric);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             if (registration != null) registration.clear();
@@ -1245,7 +1279,7 @@ final class NativeNavigationLaunch {
         if (geometry == null || next.attachment == null || next.attachment.registration == null) return false;
         Target source = null;
         for (Target candidate : queued) {
-            if (!openingRedirectMatches(candidate, next)) continue;
+            if (!openingRedirectMatches(candidate, next) || candidate.attachment.isRetired()) continue;
             if (source != null) return false;
             source = candidate;
         }
@@ -1451,6 +1485,8 @@ final class NativeNavigationLaunch {
             String start = "started " + (target.preview ? "back preview" : target.resuming ? "resuming"
                     : target.opening ? "opening" : "closing")
                     + " cropAnchor=" + (target.attachment != null)
+                    + " registered=" + (target.attachment != null && target.attachment.registration != null)
+                    + " staged=" + (staged != null)
                     + " widthDriven=" + (target.attachment != null && target.attachment.geometric)
                     + " continued=" + reuseBuffer
                     + " lightBackground=" + firstTone.light() + " toneSource=" + firstTone.source();
@@ -1509,8 +1545,7 @@ final class NativeNavigationLaunch {
             drawFrame(launch, 0f);
             discardAwaitingRestore();
             if (active != launch) return;
-            if (target.opening && !target.resuming && !fromQuickSwitch && !carryTone
-                    && tone.source() != ToneSource.PREVIOUS_SAMPLE)
+            if (target.opening && !fromQuickSwitch)
                 scheduleOpeningFooter(launch);
             animator.setDuration(target.opening ? OPEN_FADE_MS : CLOSE_FADE_MS);
             animator.setInterpolator(new LinearInterpolator());
@@ -1792,7 +1827,7 @@ final class NativeNavigationLaunch {
             throws ReflectiveOperationException {
         var staged = target.attachment == null ? null : target.attachment.stagedHandle;
         if (staged == null || finish == null || target.reorients || target.activity == null
-                || currentPreview(target) == null && settledTone(target.taskId, target.activity) == null) return null;
+                || currentPreview(target) == null && settledTone(target) == null) return null;
         synchronized (switchFrameLock) {
             var frame = quickSwitchFrame;
             var position = frame == null ? null : frame.landing;
@@ -1976,16 +2011,13 @@ final class NativeNavigationLaunch {
         return Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
     }
 
-    private static String toneKey(int taskId, ComponentName activity) {
-        return nightMode() + "/" + taskId + "/" + activity.flattenToShortString();
-    }
-
     void rememberSettledTone(int taskId, ComponentName activity, boolean light) {
         if (taskId < 0 || activity == null) return;
-        if (java.util.Objects.equals(settledActivityTones.put(toneKey(taskId, activity), light), light)) return;
         View view = overview.renderedHandle();
-        if (view == null) return;
+        if (view == null || view.getDisplay() == null) return;
         int night = nightMode();
+        var key = new NavigationLaunchFooterTone.WarmCache.Key(taskId, activity, night, night, view.getDisplay().getRotation());
+        if (!settledActivityTones.remember(key, light, SystemClock.uptimeMillis())) return;
         ui.post(() -> {
             if (night != nightMode() || !java.util.Objects.equals(settledTone(taskId, activity), light)) return;
             try {
@@ -2001,7 +2033,15 @@ final class NativeNavigationLaunch {
     }
 
     private Boolean settledTone(int taskId, ComponentName activity) {
-        return taskId < 0 || activity == null ? null : settledActivityTones.get(toneKey(taskId, activity));
+        View handle = overview.renderedHandle();
+        if (taskId < 0 || activity == null || handle == null || handle.getDisplay() == null) return null;
+        int night = nightMode();
+        return settledActivityTones.get(new NavigationLaunchFooterTone.WarmCache.Key(taskId, activity, night, night,
+                handle.getDisplay().getRotation()), SystemClock.uptimeMillis());
+    }
+
+    private Boolean settledTone(Target target) {
+        return settledActivityTones.get(footerKey(target, nightMode()), SystemClock.uptimeMillis());
     }
 
     void rememberPreviewTone(int taskId, ComponentName activity, int night, Boolean light) {
@@ -2045,17 +2085,18 @@ final class NativeNavigationLaunch {
 
     private void requestSnapshotTone(Target target) {
         if (snapshots == null || !target.opening || target.activity == null || target.taskId < 0
-                || settledTone(target.taskId, target.activity) != null || previewTone(target) != null
+                || settledTone(target) != null || previewTone(target) != null
                 || warmFooterTone(target) != null) return;
         String key = snapshotKey(target);
         if (snapshotTone(target) != null || !pendingSnapshots.add(key)) return;
+        int night = nightMode();
         CompletableFuture.supplyAsync(() -> snapshots.read(target.taskId, target.activity, target.taskNight, target.rotation))
                 .whenComplete((light, error) -> ui.post(() -> {
                     pendingSnapshots.remove(key);
-                    if (error != null || light == null || !enabled.getAsBoolean()) return;
-                    snapshotTones.put(key, new PreviewTone(light, SystemClock.uptimeMillis() + 1800, nightMode()));
+                    if (error != null || light == null || !enabled.getAsBoolean() || night != nightMode()) return;
+                    snapshotTones.put(key, new PreviewTone(light, SystemClock.uptimeMillis() + 1800, night));
                     Launch current = active;
-                    if (current != null && current.target == target
+                    if (current != null && current.destination() == target
                             && SystemClock.uptimeMillis() - current.startedAt <= EARLY_TONE_MS
                             && current.tone.source() != ToneSource.PREVIOUS_SAMPLE
                             && current.tone.source() != ToneSource.WINDOW_REQUEST
@@ -2079,11 +2120,13 @@ final class NativeNavigationLaunch {
                     .whenComplete((light, error) -> ui.post(() -> {
                         if (launch.destination() != destination || !mayUseOpeningFooter(launch)) return;
                         if (error == null && light != null) {
-                            boolean confirmed = warmFooters.observe(footerKey(destination, launch.openingNight),
-                                    launch.lastOpeningFooter, light, SystemClock.uptimeMillis());
+                            var key = footerKey(destination, launch.openingNight);
+                            long now = SystemClock.uptimeMillis();
+                            boolean confirmed = warmFooters.observe(key, launch.lastOpeningFooter, light, now);
                             launch.lastOpeningFooter = light;
+                            if (confirmed) settledActivityTones.forgetConflict(key, light);
                             trace("sampled opening footer lightBackground=" + light + " confirmed=" + confirmed);
-                            if (confirmed || launch.tone.source() != ToneSource.WARM_FOOTER)
+                            if (confirmed || launch.tone.acceptsFirstFooter(light))
                                 applyTone(launch, new OpeningTone(light, ToneSource.RENDERED_FOOTER));
                         } else trace("no reliable opening footer sample");
                     }));
@@ -2105,7 +2148,7 @@ final class NativeNavigationLaunch {
             Boolean preview = previewTone(target);
             if (preview != null) return new OpeningTone(preview, ToneSource.PREVIEW);
         }
-        Boolean settled = settledTone(target.taskId, target.activity);
+        Boolean settled = settledTone(target);
         if (settled != null) return new OpeningTone(settled, ToneSource.PREVIOUS_SAMPLE);
         if (!target.opening) {
             // A missing light-navigation flag does not describe the app's actual background.
@@ -2173,9 +2216,11 @@ final class NativeNavigationLaunch {
     }
 
     private void applyTone(Launch launch, OpeningTone tone) {
-        if (tone.light() == null || tone.equals(launch.tone)) return;
+        if (tone.light() == null) return;
+        boolean sameTarget = tone.light().equals(launch.tone.light());
         launch.tone = tone;
         float next = tone.intensity();
+        if (sameTarget && launch.toneFade != null && launch.toneFade.isRunning()) return;
         if (launch.toneFade != null) launch.toneFade.cancel();
         float from = launch.drawnTone;
         if (from == next) return;
@@ -2730,6 +2775,7 @@ final class NativeNavigationLaunch {
             retireAnchor(current.target);
             return;
         }
+        if (completed && current.target.opening) module.handleLanded(overview.renderedHandle());
         if (!completed && Float.isFinite(current.movingAlpha)) {
             interrupted = new Handoff(current.target.taskId, current.movingAlpha,
                     SystemClock.uptimeMillis() + INTERRUPTED_HANDOFF_MS);
@@ -2816,17 +2862,16 @@ final class NativeNavigationLaunch {
 
     private void retireAttachment(CardAttachment attachment) {
         if (attachment == null || !attachment.beginRetirement()) return;
-        try {
-            if (attachment.registration != null) attachment.registration.clear();
-        } catch (RuntimeException unavailable) { report(unavailable); }
         StagedHandle staged = attachment.takeStagedHandle();
         if (staged != null) removeLayer(staged.layer);
         if (attachment.flatBuffer != null) {
             removeLayer(attachment.flatBuffer);
             attachment.flatBuffer = null;
         }
-        if (attachment.flat != null && attachment.flat.isValid()) removeLayer(attachment.flat);
-        if (attachment.anchor.release()) removeCardAnchor(attachment.anchor);
+        attachment.clearRegistration(ui, this::report, () -> {
+            if (attachment.flat != null && attachment.flat.isValid()) removeLayer(attachment.flat);
+            if (attachment.anchor.release()) removeCardAnchor(attachment.anchor);
+        });
     }
 
     private void removeCardAnchor(CardAnchor anchor) {

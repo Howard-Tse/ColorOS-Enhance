@@ -8,7 +8,12 @@ import java.util.function.ToIntFunction;
 /** One serialized worker and effect, bounded user capture interval; no UI-thread audio calls. */
 final class MediaWaveCapture {
     record Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
-                   MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision) {
+                   MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision,
+                   MediaWaveTracks group) {
+        Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
+                MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision) {
+            this(uid,session,route,player,allowOutputMix,legacyPrivate,output,routedToA2dp,allowPlaybackCopy,revision,null);
+        }
         Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
                 MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy) {
             this(uid,session,route,player,allowOutputMix,legacyPrivate,output,routedToA2dp,allowPlaybackCopy,0);
@@ -21,7 +26,22 @@ final class MediaWaveCapture {
         Request {
             if(uid<0 || session<0 || session==0 && (!allowPlaybackCopy || legacyPrivate))
                 throw new IllegalArgumentException("A scoped media source is required");
-            if(legacyPrivate || session==0)allowOutputMix=false;
+            if (group != null && (legacyPrivate || !allowPlaybackCopy || group.blocker() != null
+                    || session != group.tracks().getFirst().session()))
+                throw new IllegalArgumentException("Invalid scoped playback group");
+            if(legacyPrivate || session==0 || group!=null)allowOutputMix=false;
+        }
+        String summary() {
+            return group == null ? "tracks=1 sessions=1 mode=single" : group.summary();
+        }
+        boolean sameCopyScope(Request next) {
+            if (next == null || group == null && next.group == null || uid != next.uid
+                    || session <= 0 || session != next.session || revision != next.revision
+                    || route != next.route || output == MediaWaveOutput.UNKNOWN || output != next.output
+                    || routedToA2dp != next.routedToA2dp || !allowPlaybackCopy || !next.allowPlaybackCopy
+                    || legacyPrivate || next.legacyPrivate) return false;
+            return (group == null ? java.util.List.of(session) : group.sessions())
+                    .equals(next.group == null ? java.util.List.of(next.session) : next.group.sessions());
         }
     }
     interface Scheduler {
@@ -30,6 +50,7 @@ final class MediaWaveCapture {
     }
     interface Source extends AutoCloseable {
         MediaWaveLevels read() throws Exception;
+        default boolean sessionCopy() { return false; }
         default int fftSize() { return MediaWaveSpectrum.SIZE; }
         /** No new audible-time frame yet; keep the last presentation, not a zero sample. */
         default boolean buffering(){return false;}
@@ -114,15 +135,23 @@ final class MediaWaveCapture {
     long generation(){return generation;}
     private void begin(long ticket,Request next){
         if(ticket!=generation)return;
+        // A change in track count alone need not tear down the same scoped AudioRecord.
+        // Invalidate queued samples, then recheck all native tracks before reusing it.
+        Source retained = null;
+        if (source != null && sourceTicket == ticket - 1 && requested.sameCopyScope(next)
+                && source.sessionCopy() && !next.equals(failed)) {
+            retained = source;
+            source = null;
+        }
         stop();requested=next;presenting=false;
         if(next==null)return;
         if(next.equals(failed)){notifyFallback(ticket,"unavailable");return;}
         if(!next.equals(budgetKey)){budgetKey=next;retries=0;}
-        acquire(ticket,next);
+        acquire(ticket,next,retained);
     }
-    private void acquire(long ticket,Request next){
-        if(ticket!=generation)return;
+    private void acquire(long ticket,Request next,Source retained){
         try{
+            if(ticket!=generation)return;
             Route route=backend.route(next);
             if(ticket!=generation)return;
             if(route==Route.EFFECT_CONFLICT || route==Route.SAFE_OUTPUT_MIX && !next.allowOutputMix()){
@@ -138,19 +167,23 @@ final class MediaWaveCapture {
             }
             if(!route.canOpen()){retry(ticket,next,"audio route not ready");return;}
             if(ticket!=generation)return;
-            source=backend.open(next);sourceTicket=ticket;
+            source=retained!=null ? retained : backend.open(next);
+            retained=null;
+            sourceTicket=ticket;
             if(source==null)throw new IllegalStateException("No visualizer");
             if(ticket!=generation){stop();return;}
             sample(ticket);
-        }catch(NotReady error){stop();retry(ticket,next,"audio engine not ready: "+error.getMessage());}
+        }catch(CopyFailed error){fail(ticket,error.getMessage());}
+        catch(NotReady error){stop();retry(ticket,next,"audio engine not ready: "+error.getMessage());}
         catch(Exception|LinkageError error){failure.accept(error);fail(ticket,"audio visualization unavailable");}
+        finally { if (retained != null) close(retained); }
     }
     private void retry(long ticket,Request next,String reason){
         if(ticket!=generation)return;
         if(retries>=RETRY_MS.length){fail(ticket,reason);return;}
         // No background polling after this short startup window. Every attempt must
         // positively pass the route check again before it may create a private effect.
-        int delay=RETRY_MS[retries++];pending=()->acquire(ticket,next);worker.post(pending,delay);
+        int delay=RETRY_MS[retries++];pending=()->acquire(ticket,next,null);worker.post(pending,delay);
     }
     private void sample(long ticket){
         if(ticket!=generation){if(sourceTicket==ticket)stop();return;}
@@ -186,9 +219,11 @@ final class MediaWaveCapture {
                 interrupted.accept(ticket);
             }
             stop();
-            if (ticket == generation && error instanceof CopyFailed && requested.session() > 0) {
+            if (error instanceof CopyFailed && requested.group() != null) {
+                fail(ticket, "group PCM unavailable: " + error.getMessage());
+            } else if (ticket == generation && error instanceof CopyFailed && requested.session() > 0) {
                 // A change of source is independent of the bounded startup retries.
-                pending = () -> acquire(ticket, requested);
+                pending = () -> acquire(ticket, requested, null);
                 worker.post(pending, 0);
             } else retry(ticket,requested,"audio data not ready: "+error.getMessage());
         }catch(Exception|LinkageError error){failure.accept(error);fail(ticket,"audio data unavailable");}
@@ -244,6 +279,9 @@ final class MediaWaveCapture {
         clearPresentation();
         if(pending!=null){worker.remove(pending);pending=null;}
         Source previous=source;source=null;
-        if(previous!=null)try{previous.close();}catch(RuntimeException|LinkageError ignored){/* Already failing closed. */}
+        if(previous!=null)close(previous);
+    }
+    private static void close(Source previous) {
+        try{previous.close();}catch(RuntimeException|LinkageError ignored){/* Already failing closed. */}
     }
 }

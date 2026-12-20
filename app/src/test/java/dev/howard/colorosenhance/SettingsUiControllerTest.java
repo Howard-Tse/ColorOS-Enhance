@@ -253,6 +253,18 @@ public class SettingsUiControllerTest {
         assertEquals("invalid",f.ui.reset("sim",f.ui.state("sim").revision()));
         assertEquals(0,f.store("sim").writes);assertEquals(0,f.store("aod").writes);
     }
+    @Test public void adbConfirmationDefaultsOffAndCanBeToggledWithoutSelectingAnInstaller(){
+        var f = new Fixture();
+        String key = "skip_adb_confirmation";
+        var option = item("installer", key);
+        assertFalse(option.checked(f.ui.state("installer").values()));
+        assertFalse(SettingsCoordinator.validValue("installer", key, "true"));
+        assertEquals("ok", f.ui.toggle("installer", key, true));
+        var enabled = f.ui.state("installer");
+        assertEquals(Map.of("target_package", "", key, true), enabled.values());
+        assertEquals("ok", f.ui.reset("installer", enabled.revision()));
+        assertFalse(option.checked(f.ui.state("installer").values()));
+    }
     @Test public void installerChoiceUsesTheCoordinatorMigrationAndResetDefaults(){
         var f=new Fixture();var initial=f.ui.state("installer");assertEquals("",initial.values().get("target_package"));
         assertEquals("ok",f.ui.put("installer","target_package","com.example.installer",initial.revision()));

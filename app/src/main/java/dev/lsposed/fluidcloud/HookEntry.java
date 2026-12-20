@@ -31,6 +31,8 @@ public final class HookEntry extends XposedModule {
     private volatile boolean keepCapsuleInForeground;
     MediaWaveFeature mediaWaves;
     NotificationCloudFeature notificationCloud;
+    volatile LockCapsuleOptions lockOptions = LockCapsuleOptions.OFF;
+    private LockCapsuleHost lockHost;
     private NotificationServerAlerts notificationAlerts;
     volatile CloudConfig config = CloudConfig.from(Map.of());
     private SharedPreferences preferences;
@@ -94,6 +96,15 @@ public final class HookEntry extends XposedModule {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             report(DiagnosticPoint.MEDIA_WAVE, DiagnosticPoint.State.UNSUPPORTED);
             error("Realtime media waveform unavailable; OEM animation retained", error);
+        }
+        try {
+            lockHost = new LockCapsuleHost(this, param.getClassLoader());
+            lockHost.install();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            lockHost = null;
+            report(DiagnosticPoint.LOCK_CAPSULE, DiagnosticPoint.State.UNSUPPORTED);
+            report(DiagnosticPoint.AOD_CAPSULE, DiagnosticPoint.State.UNSUPPORTED);
+            error("Keyguard capsule unavailable", unavailable);
         }
         try { notificationCloud = new NotificationCloudFeature(this, param.getClassLoader()); report(DiagnosticPoint.NOTIFICATION_CLOUD, DiagnosticPoint.State.INSTALLED); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
@@ -199,6 +210,7 @@ public final class HookEntry extends XposedModule {
             }
             finally {
                 if (shadeCard != null) shadeCard.afterSend(overridden, delivered);
+                if (lockHost != null) lockHost.mediaChanged(owner, action);
                 if (paused != null) try { paused.afterSend(owner, retained);
                     paused.trace(owner, "after", action); }
                 catch (RuntimeException | LinkageError error) {
@@ -294,6 +306,8 @@ public final class HookEntry extends XposedModule {
             mediaShadeEnabled = false;
             error("Configuration unavailable; native scene behavior retained", error);
         }
+        lockOptions = config.scenesEnabled() ? LockCapsuleOptions.from(values) : LockCapsuleOptions.OFF;
+        if (lockHost != null) lockHost.configure();
         // Keep notification restoration independent of optional rendering adapters.
         if (notificationCloud != null) notificationCloud.configurationChanged(values);
         if (notificationAlerts != null) notificationAlerts.update(values);
@@ -316,7 +330,19 @@ public final class HookEntry extends XposedModule {
     }
 
     Map<String, ?> cloudValues() { return preferences == null ? Map.of() : preferences.getAll(); }
+    void lockedContentChanged(boolean revoke) {
+        if (lockHost != null && lockOptions.enabled()) lockHost.changed(revoke);
+    }
+    boolean keepOnSleep() { return lockHost != null && lockHost.keepOnSleep(); }
+    NativeCapsuleSource nativeCapsules() { return adapter == null ? null : adapter.nativeCapsules(); }
     NativeCapsuleTasks capsuleTasks(View pill) { return extras == null ? null : extras.tasks(pill); }
+    boolean desktopPresenting() { return adapter != null && adapter.desktopPresenting(); }
+    void lockSourceTraversal(NativeCapsuleSource source) {
+        if (lockHost != null) lockHost.sourceTraversal(source);
+    }
+    void nativeCapsuleChanged(View view, boolean layout) {
+        if (lockHost != null) lockHost.nativeChanged(view, layout);
+    }
     boolean keepCapsuleInForeground() { return keepCapsuleInForeground; }
 
     boolean mediaShadeActive() { return mediaShade != null && mediaShade.active(); }

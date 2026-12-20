@@ -45,6 +45,24 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
                 || request.output() == MediaWaveOutput.SPEAKER || request.output() == MediaWaveOutput.WIRED;
     }
 
+    @Override public boolean sessionCopy() { return true; }
+
+    static Object mixingRule(MediaWaveCapture.Request request, int session) throws ReflectiveOperationException {
+        Class<?> ruleType = Class.forName(POLICY + "AudioMixingRule");
+        Class<?> ruleBuilder = Class.forName(POLICY + "AudioMixingRule$Builder");
+        Object rules = ruleBuilder.getConstructor().newInstance();
+        Method addRule = Reflect.method(ruleBuilder, "addMixRule", ruleBuilder, int.class, Object.class);
+        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_ATTRIBUTE_USAGE"),
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
+        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_UID"), request.uid());
+        // Positive rules within one dimension are alternatives. UID and usage still
+        // apply to every session, with one policy, AudioRecord and analysis window.
+        int matchSession = constant(ruleType, "RULE_MATCH_AUDIO_SESSION_ID");
+        if (request.group() == null) Reflect.call(addRule, rules, matchSession, session);
+        else for (int id : request.group().sessions()) Reflect.call(addRule, rules, matchSession, id);
+        return Reflect.call(Reflect.method(ruleBuilder, "build", ruleType), rules);
+    }
+
     static AndroidMediaWaveLoopback open(Context host, MediaWaveCapture.Request request, int session,
             Supplier<MediaWaveOptions> options, Consumer<String> onFailure) throws ReflectiveOperationException {
         if (session < 0 || !eligible(request)) return null;
@@ -55,22 +73,13 @@ final class AndroidMediaWaveLoopback implements MediaWaveCapture.Source {
         AudioManager manager = host.getSystemService(AudioManager.class);
         if (manager == null) return null;
 
-        Class<?> ruleType = Class.forName(POLICY + "AudioMixingRule");
-        Class<?> ruleBuilder = Class.forName(POLICY + "AudioMixingRule$Builder");
+        Object rule = mixingRule(request, session);
         Class<?> mixType = Class.forName(POLICY + "AudioMix");
         Class<?> mixBuilder = Class.forName(POLICY + "AudioMix$Builder");
         Class<?> policyType = Class.forName(POLICY + "AudioPolicy");
         Class<?> policyBuilder = Class.forName(POLICY + "AudioPolicy$Builder");
 
-        Object rules = ruleBuilder.getConstructor().newInstance();
-        Method addRule = Reflect.method(ruleBuilder, "addMixRule", ruleBuilder, int.class, Object.class);
-        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_ATTRIBUTE_USAGE"),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
-        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_UID"), request.uid());
-        Reflect.call(addRule, rules, constant(ruleType, "RULE_MATCH_AUDIO_SESSION_ID"), session);
-        Object rule = Reflect.call(Reflect.method(ruleBuilder, "build", ruleType), rules);
-
-        Object mixConfig = mixBuilder.getConstructor(ruleType).newInstance(rule);
+        Object mixConfig = mixBuilder.getConstructor(rule.getClass()).newInstance(rule);
         int duplicate = constant(mixType, "ROUTE_FLAG_RENDER") | constant(mixType, "ROUTE_FLAG_LOOP_BACK");
         Reflect.call(Reflect.method(mixBuilder, "setRouteFlags", mixBuilder, int.class), mixConfig, duplicate);
         Reflect.call(Reflect.method(mixBuilder, "setFormat", mixBuilder, AudioFormat.class), mixConfig,

@@ -151,7 +151,8 @@ public class SettingsCatalogCloudTest {
                 "skip_empty_capsule", "keep_capsule_selection", "block_capsule_click_top", "selected_card_first", "camera_card_expansion", "card_dim_enabled",
                 "card_corners_enabled", "card_continuous_corners", "card_side_margin_dp", "card_gap_dp",
                 "card_content_horizontal_dp", "card_content_vertical_dp", "unbind_status_bar", "capsule_lock_exit",
-                "capsule_on_top", "capsule_keep_during_launch", "fullscreen", "fullscreen_animation",
+                "capsule_on_top", "capsule_keep_during_launch", "capsule_keep_lock", "capsule_keep_aod",
+                "capsule_aod_refresh", "capsule_aod_interval", "capsule_aod_opacity", "fullscreen", "fullscreen_animation",
                 "recents", "recents_shrink", "shade_keep", "shade_collapse_on_open", "other_keep", "other_animation",
                 "landscape_follow_portrait", "landscape_fullscreen", "landscape_fullscreen_animation", "landscape_recents", "landscape_recents_shrink",
                 "landscape_shade_keep", "landscape_shade_collapse_on_open", "landscape_other_keep", "landscape_other_animation"),
@@ -161,6 +162,26 @@ public class SettingsCatalogCloudTest {
                         MediaWaveOptions.REST_ON_FAILURE_KEY, "capsule_avoid_protect", "capsule_avoid_sync",
                         "capsule_avoid_follow", "capsule_avoid_landscape_sync", "capsule_keep_during_launch"),
                 cloud.items().stream().filter(SettingsCatalog.Item::defaultFlag).map(SettingsCatalog.Item::key).toList());
+    }
+
+    @Test public void keyguardAndAmbientSettingsHaveIndependentGates() {
+        var off = Map.of("enabled", true);
+        var lock = Map.of("enabled", true, "unbind_status_bar", true, "capsule_keep_lock", true);
+        var aod = Map.of("enabled", true, "unbind_status_bar", true, "capsule_keep_aod", true);
+        for (String key : List.of("capsule_keep_lock", "capsule_keep_aod", "capsule_aod_refresh",
+                "capsule_aod_interval", "capsule_aod_opacity")) {
+            assertTrue(SettingsLayout.items(null, "cloud_scenes").contains(item(key)));
+            assertFalse(SettingsCatalog.controlEnabled("cloud", key, off));
+            assertTrue(SettingsCatalog.controlEnabled("cloud", key, aod));
+            assertTrue(item(key).visible(aod));
+            if (item(key).adjustable()) {
+                assertFalse(item(key).visible(lock));
+                assertTrue(SettingsCoordinator.validValue("cloud", key, item(key).valueDefault()));
+                assertFalse(SettingsCoordinator.validValue("cloud", key, item(key).max()+1));
+            }
+        }
+        assertFalse(item("capsule_aod_interval").visible(Map.of("capsule_keep_aod",true,"capsule_aod_refresh",0)));
+        assertEquals("10 秒", item("capsule_aod_interval").options().get(item("capsule_aod_interval").valueDefault()));
     }
 
     @Test public void persistentCapsuleControlsShareTheCapsulePageAndDisableSkipping() {

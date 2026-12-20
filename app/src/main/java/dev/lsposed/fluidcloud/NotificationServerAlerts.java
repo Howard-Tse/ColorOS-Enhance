@@ -153,16 +153,16 @@ final class NotificationServerAlerts {
         if (original == null || Notification.CATEGORY_CALL.equals(original.getNotification().category)) return false;
         NotificationChannel rowChannel = (NotificationChannel) Reflect.call(channel, item);
         int channelImportance = rowChannel == null ? android.app.NotificationManager.IMPORTANCE_UNSPECIFIED : rowChannel.getImportance();
-        if (locked && !visibleOnLock(item, original, rowChannel, state)) return false;
         int serial = state.clones().getOrDefault(original.getUser(), NotificationCloudRules.MAIN_APP);
-        boolean acceptedUser = android.os.Process.myUserHandle().equals(original.getUser()) || serial >= 0;
-        return NotificationCloudPolicy.evaluate(original, acceptedUser, serial,
+        if (!NotificationCloudPolicy.acceptsUser(original, serial, policy)
+                || locked && !visibleOnLock(item, original, rowChannel, state)) return false;
+        return NotificationCloudPolicy.evaluate(original, true, serial,
                 (int) Reflect.call(importance, item), channelImportance, false, policy) != NotificationCloudRules.Mode.NATIVE;
     }
 
     private boolean visibleOnLock(Object record, StatusBarNotification source, NotificationChannel rowChannel, Renderer state) {
         if (visibilityOverride == null || sensitiveContent == null || channelVisibility == null || rowChannel == null
-                || !android.os.Process.myUserHandle().equals(source.getUser())
+                || !android.os.Process.myUserHandle().equals(source.getUser()) && !NotificationCloudPolicy.forAllUsers(source)
                 || !Boolean.FALSE.equals(Reflect.call(sensitiveContent, record))) return false;
         return NotificationCloudPolicy.mayMuteWhileLocked(source.getNotification().visibility,
                 (int) Reflect.call(visibilityOverride, record), (int) Reflect.call(channelVisibility, rowChannel),

@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import android.content.Context;
+import dev.howard.colorosenhance.dock.DockOption;
 import dev.howard.colorosenhance.icons.IconStyleCatalog;
 import dev.howard.colorosenhance.icons.SpeedStyle;
 import dev.howard.colorosenhance.icons.StatusIconConfig;
@@ -53,6 +54,8 @@ public final class SettingsSearch {
         // Keep feature groups ahead of their options: PIN must first offer the SIM and slot pages.
         for(var page:pages.values())addMatch(results,new Result(page.route(),page.title(),page.summary()),needle);
         for(var action:ACTIONS)addMatch(results,action,needle);
+        for (var color : dev.howard.colorosenhance.dock.DockConfig.COLORS)
+            addMatch(results,new Result(SettingsLayout.DOCK_ADVANCED,color.title(),"桌面 Dock 栏 · 高级设置 · 颜色与外观",DockOption.THEME.tab()),needle);
         var navigation = SettingsCatalog.find(NavigationFollowModule.GROUP);
         var navigationTabs = SettingsPresentation.tabs(navigation.key());
         for (int index = 0; index < navigationTabs.size(); index++)
@@ -67,6 +70,7 @@ public final class SettingsSearch {
         for(var page:pages.values()){
             if(page.route().equals("home"))continue;
             for(var item:SettingsLayout.items(context,page.route())){
+                if (DockOption.GROUP.equals(page.group()) && DockOption.find(item.key()).retired()) continue;
                 if(!seen.add(new ItemKey(page.group(),item.key())))continue;
                 var group=SettingsCatalog.find(page.group());
                 var location=new LinkedHashSet<String>();

@@ -9,18 +9,20 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.function.BooleanSupplier;
 
-/** Keeps the scrim's sampled background at 1x while leaving its blur amount to ColorOS. */
+/** Shares panel identity between the independent zoom and material settings. */
 final class ControlCenterBackground {
     private static final DiagnosticPoint POINT = DiagnosticPoint.CONTROL_CENTER_BACKGROUND;
     private volatile float controls, notification;
     private boolean observed;
+    private ShadeBackdrop material;
 
-    void install(ControlCenterModule module, ClassLoader loader, BooleanSupplier enabled) {
+    void install(ControlCenterModule module, ClassLoader loader, BooleanSupplier enabled, BooleanSupplier styled) {
         var hooks = new ArrayList<HookHandle>();
         try {
             try {
-                installPanelProgress(module, loader, hooks);
+                installPanelProgress(module, loader, styled);
             } catch (ReflectiveOperationException | LinkageError missing) {
+                ShadeBackdrop.unavailable(missing);
                 installPagerProgress(module, loader, hooks);
             }
             BooleanSupplier suppress = () -> enabled.getAsBoolean() && hasExpandedPanel(controls, notification);
@@ -39,18 +41,25 @@ final class ControlCenterBackground {
         }
     }
 
-    private void installPanelProgress(ControlCenterModule module, ClassLoader loader, ArrayList<HookHandle> hooks)
+    void resetMaterial() {
+        if (material != null) material.reset();
+    }
+
+    private void installPanelProgress(ControlCenterModule module, ClassLoader loader, BooleanSupplier styled)
             throws ReflectiveOperationException {
         var shade = NativePanelExpansion.shade(loader);
-        hooks.add(module.hook(shade.callback()).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+        module.hook(shade.callback()).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object panelType = chain.getArg(4);
             float fraction = (float) chain.getArg(0);
-            if (Float.isFinite(fraction)) {
-                if (panelType == shade.quickSettingsPanel()) controls = fraction;
-                else if (panelType == shade.notificationPanel()) notification = fraction;
+            boolean qs = panelType == shade.quickSettingsPanel();
+            if (Float.isFinite(fraction) && (qs || panelType == shade.notificationPanel())) {
+                if (qs) controls = fraction;
+                else notification = fraction;
+                if (material != null) material.panel(qs, fraction, (boolean) chain.getArg(2));
             }
             return chain.proceed();
-        }));
+        });
+        material = ShadeBackdrop.install(module, loader, styled);
     }
 
     private void installPagerProgress(ControlCenterModule module, ClassLoader loader, ArrayList<HookHandle> hooks)

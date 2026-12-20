@@ -54,7 +54,8 @@ internal fun NavigationColorDialog(
     save: (String) -> Unit,
 ) {
     val darkBackground = option.key() == NavigationAppearance.DARK_BACKGROUND
-    val systemPreview = if (darkBackground) "#FFFFFF" else "#000000"
+    val dockColor = dev.howard.colorosenhance.dock.DockConfig.defaultColor(option.key())
+    val systemPreview = dockColor.ifEmpty { if (darkBackground) "#FFFFFF" else "#000000" }
     val defaultColor = remember(systemPreview) { HandleHsv.fromHex(systemPreview) }
     var input by remember(initial, option) { mutableStateOf(initial) }
     var color by remember(initial, option) {
@@ -74,7 +75,7 @@ internal fun NavigationColorDialog(
                 ),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.width(102.dp).height(4.dp)
+                Box(Modifier.width(102.dp).height(if (dockColor.isEmpty()) 4.dp else 24.dp)
                     .background(Color(color.argb()), RoundedCornerShape(50)))
             }
             HandleColorSliders(color, defaultColor) {
@@ -101,7 +102,7 @@ internal fun NavigationColorDialog(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TextButton("跟随系统", {
+                TextButton(if (dockColor.isEmpty()) "跟随系统" else "恢复默认", {
                     input = ""
                     color = defaultColor
                 }, Modifier.weight(1.5f), enabled = valid != "")

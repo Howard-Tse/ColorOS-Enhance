@@ -1,4 +1,5 @@
 <resources>
-    <string name="app_name">ColorOS 增强</string>
-    <string name="module_description">ColorOS 16 / 17 增强：状态栏图标与电池、全景息屏、流体云、双卡 SIM PIN 自动解锁与自选安装器。</string>
+    <string name="app_name">ColorOS++</string>
+    <string name="module_description">ColorOS++ 是适用于 ColorOS 16 / 17 的 LSPosed 模块。可自定义流体云、状态栏图标与电池、控制中心、导航手势和全景息屏，支持媒体实时律动、双卡 SIM PIN 自动解锁和自选安装器。</string>
+    <string name="notification_test_instructions">先把「%1$s」加入白名单并开启通知转换。测试通知不包含个人数据。\n本次打开的通知 ID 为 %2$d</string>
 </resources>

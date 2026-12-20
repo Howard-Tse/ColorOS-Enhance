@@ -19,7 +19,7 @@ final class SettingsEntrance {
         host.call(category, "setOrder", 75);
         host.call(category, "setPersistent", false);
         host.call(entry, "setKey", dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".entry");
-        host.call(entry, "setTitle", "ColorOS 增强");
+        host.call(entry, "setTitle", dev.howard.colorosenhance.BuildConfig.MODULE_NAME);
         host.call(entry, "setPersistent", false);
         host.listen(entry, "setOnPreferenceClickListener", args -> {
             Intent intent = SettingsRoutes.intent("home");

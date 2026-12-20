@@ -229,6 +229,34 @@ public class NavigationAppearanceTest {
         assertEquals(Boolean.TRUE, NavigationAppearance.renderedFooterTone(sample));
     }
 
+    @Test public void aNewWindowCanCorrectAnOldDarkPageButCannotOverrideTheRenderedFooter() {
+        var old = new NavigationAppearance.OpeningTone(false, NavigationAppearance.ToneSource.PREVIOUS_SAMPLE);
+        var fresh = new NavigationAppearance.OpeningTone(false, NavigationAppearance.ToneSource.RENDERED_FOOTER);
+        assertEquals(Boolean.TRUE, old.withWindowRequest(true).light());
+        assertSame(old, old.withWindowRequest(false));
+        assertSame(fresh, fresh.withWindowRequest(true));
+    }
+
+    @Test public void settledToneExpiresAndTwoNewSamplesDisplaceThePreviousPage() {
+        var cache = new NavigationLaunchFooterTone.WarmCache();
+        var key = new NavigationLaunchFooterTone.WarmCache.Key(1, new android.content.ComponentName("app", "Detail"), 16, 16, 0);
+        assertTrue(cache.remember(key, false, 100));
+        assertFalse(cache.remember(key, false, 500));
+        assertEquals(Boolean.FALSE, cache.get(key, 60100));
+        assertNull(cache.get(key, 60501));
+        assertTrue(cache.remember(key, false, 61000));
+        var old = new NavigationAppearance.OpeningTone(false, NavigationAppearance.ToneSource.PREVIOUS_SAMPLE);
+        assertFalse(old.acceptsFirstFooter(true));
+        assertTrue(old.acceptsFirstFooter(false));
+        var warm = new NavigationLaunchFooterTone.WarmCache();
+        assertFalse(warm.observe(key, null, true, 61050));
+        assertEquals(Boolean.FALSE, cache.get(key, 61050));
+        assertTrue(warm.observe(key, true, true, 61100));
+        cache.forgetConflict(key, true);
+        assertNull(cache.get(key, 61100));
+        assertEquals(Boolean.TRUE, warm.get(key, 61100));
+    }
+
     @Test public void consecutiveDarkFooterSamplesInformTheNextOpening() {
         var cache = new NavigationLaunchFooterTone.WarmCache();
         var activity = new android.content.ComponentName("com.android.settings", ".Settings");

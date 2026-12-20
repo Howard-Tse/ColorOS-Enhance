@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -219,6 +220,19 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         return Math.round(Math.max(48, maximum) * view.getResources().getDisplayMetrics().density);
     }
     @Override public boolean isConvertedCapsule(View view) { return projection(view) != null; }
+    @Override public Function<View, String> returningCaption(String key, long revision) {
+        var item = projections.get(key);
+        if (item == null || item.capsule() == null || item.version().latest() != revision) return null;
+        var version = item.version();
+        var rendered = (StatusBarNotification) Reflect.get(source, item.capsule());
+        if (rendered == null || rendered.getNotification().extras == null) return null;
+        String caption = rendered.getNotification().extras.getString(NativeNotificationCapsule.SHORT_CRITICAL_TEXT);
+        return view -> {
+            var current = projections.get(key);
+            return (current == null || current.version().equals(version)) && key.equals(displayedKey(view))
+                    ? caption : null;
+        };
+    }
     private List<String> statusKeys = List.of();
     @Override public boolean hasShadeCard(String key) {
         var projection = projections.get(key);
@@ -226,9 +240,13 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     }
 
     private Projection projection(View view) {
+        String key = displayedKey(view);
+        return key == null ? null : projections.get(key);
+    }
+    private String displayedKey(View view) {
         if (!feature.enabled() || !viewItem.getDeclaringClass().isInstance(view)) return null;
         Object shown = Reflect.call(viewItem, view);
-        return shown == null ? null : projections.get(Reflect.get(viewKey, shown));
+        return shown == null ? null : (String) Reflect.get(viewKey, shown);
     }
     @Override public boolean open(String key) { return NativeNotificationCloud.openWithActivityStarter(feature, host, key); }
     @Override public void closeCard(Runnable continuation) {

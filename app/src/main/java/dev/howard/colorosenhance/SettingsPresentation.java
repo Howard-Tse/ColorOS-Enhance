@@ -26,9 +26,14 @@ public final class SettingsPresentation {
     public static final List<String> NAVIGATION_LABEL_OPTIONS = List.of("图标和文字", "仅图标", "仅显示选中文字");
 
     private static final Map<String, String> SUMMARIES = Map.ofEntries(
+            Map.entry(dev.howard.colorosenhance.installer.InstallerPreferences.SKIP_ADB_CONFIRMATION,
+                    "已授权的电脑可直接安装应用。请只授权可信电脑。无需启用安装器替换。"),
+            Map.entry(dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE,
+                    "适用于控制中心、通知栏和状态栏。无需开启控制中心增强。更改后需重启系统界面。"),
             Map.entry(dev.howard.colorosenhance.navigation.NavigationLongPress.GOOGLE_SCREEN,
                     "保留默认助理。首次使用需勾选系统框架和系统界面，完整重启手机。"),
             Map.entry("notification_cloud_enabled", "按应用、渠道与通知种类转换。"),
+            Map.entry("systemNotifications", "按名单转换 Android 系统和系统界面等通知，静默系统通知默认仅显示胶囊。"),
             Map.entry("notification_popup_seconds", "自动展开的卡片停留多久。"),
             Map.entry("notification_capsule_min_dp", "0 dp 不设下限。受最大长度和可用空间限制，固定尺寸优先。"),
             Map.entry("notification_capsule_max_dp", "0 dp 使用系统上限。"),
@@ -69,6 +74,7 @@ public final class SettingsPresentation {
 
     public static List<String> tabs(String route) {
         return switch (route) {
+            case SettingsLayout.DOCK_ADVANCED -> List.of("布局", "玻璃", "动画", "场景");
             case "cloud_media" -> List.of("媒体卡片", "频段设置", "采样延迟");
             case "cloud_notifications" -> List.of("转换规则", "卡片显示", "原通知");
             case "cloud_capsule" -> List.of("外观", "文字滚动", "交互");
@@ -78,6 +84,7 @@ public final class SettingsPresentation {
     }
 
     public static int itemTab(String route, SettingsCatalog.Item item) {
+        if (SettingsLayout.DOCK_ADVANCED.equals(route)) return dev.howard.colorosenhance.dock.DockOption.find(item.key()).tab();
         if (NavigationFollowModule.GROUP.equals(route)) return switch (item.section()) {
             case SettingsCatalog.NAVIGATION_TRANSITION_SECTION, SettingsCatalog.NAVIGATION_TIMING_SECTION ->
                     NAVIGATION_TRANSITION_TAB;

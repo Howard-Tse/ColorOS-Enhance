@@ -293,7 +293,7 @@ final class MediaShadeCard {
         }
     }
 
-    private static boolean mediaService(Object id) {
+    static boolean mediaService(Object id) {
         return "268452006".equals(id) || "default_com.android.systemui_268452006".equals(id);
     }
 

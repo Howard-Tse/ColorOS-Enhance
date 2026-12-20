@@ -192,7 +192,7 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
         BackupScopeDialog(showExportScopes, "选择导出范围", "继续", dismiss = { showExportScopes = false },
             confirmEnabled = selectedScopes.isNotEmpty(), confirm = {
                 showExportScopes = false
-                try { export.launch("ColorOS-Enhance-settings-${LocalDate.now()}.json") }
+                try { export.launch("${BuildConfig.MODULE_NAME}-settings-${LocalDate.now()}.json") }
                 catch (_: RuntimeException) { model.pickerUnavailable() }
             }, header = {
                 SwitchPreference(selectedScopes.size == scopes.size, { checked ->

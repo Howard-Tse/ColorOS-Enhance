@@ -259,28 +259,31 @@ final class NativeNavigationAppearance {
                             float activity = Float.NaN;
                             if (style.opacityEnabled() && opacityEvents && main.getLooper().isCurrentThread()) {
                                 state = handles.computeIfAbsent(view, Handle::new);
-                                if (!state.initialized && view.isAttachedToWindow()) state.interact();
+                                if (!snapshotDraw && !state.initialized && view.isAttachedToWindow()) state.interact();
                                 activity = state.activity;
                             }
+                            boolean bright = active && (snapshotDraw || !Float.isFinite(activity)
+                                    || module.holdsActiveHandleOpacity(view));
                             float intensity = state == null ? Float.NaN : state.darkIntensity;
                             if (snapshotDraw && Float.isFinite(capture.tone)) intensity = capture.tone;
                             float renderedIntensity = Float.isFinite(nativeIntensity) ? nativeIntensity : intensity;
                             int stockColor = stock.getColor();
                             if (Float.isFinite(footerTone)) {
-                                int tinted = feedback.color(view, style, stockColor, active, activity, footerTone);
+                                int tinted = feedback.color(view, style, stockColor, bright, activity, footerTone);
                                 int alpha = style.opacityEnabled() || active ? Color.alpha(tinted) : Color.alpha(stockColor);
                                 if (style.opacityEnabled() && !active && !Float.isFinite(activity))
                                     alpha = Color.alpha(feedback.color(view, style, stockColor, false, activity, nativeIntensity));
                                 paint.setColor((alpha << 24) | (tinted & 0x00ffffff));
                                 renderedIntensity = footerTone;
                             } else if (activePaint) {
-                                if (feedback == null) paint.setColor(style.activeColor(stockColor, intensity));
+                                if (feedback == null) paint.setColor(bright ? style.activeColor(stockColor, intensity)
+                                        : style.opacityAt(stockColor, intensity, activity));
                                 else {
                                     float dark = feedback.nativeIntensity(view);
                                     if (!snapshotDraw) dark = module.handleToneIntensity(view, dark);
                                     else if (Float.isFinite(capture.tone)) dark = capture.tone;
                                     renderedIntensity = dark;
-                                    paint.setColor(feedback.color(view, style, stockColor, true, activity, dark));
+                                    paint.setColor(feedback.color(view, style, stockColor, bright, activity, dark));
                                 }
                             } else if (style.opacityEnabled()) {
                                 paint.setColor(feedback == null
@@ -382,6 +385,18 @@ final class NativeNavigationAppearance {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             // The idle task also checks for a detached window before animating.
         }
+    }
+
+    void landed(View view) {
+        if (failed || !style.opacityEnabled() || !opacityEvents || !view.isAttachedToWindow()) return;
+        // The moving snapshot is already at the active endpoint. Continue it
+        // without replaying a brighten animation from an old resting state.
+        var handle = handles.computeIfAbsent(view, Handle::new);
+        if (handle.fade != null) handle.fade.cancel();
+        handle.fade = null;
+        handle.activity = 1f;
+        handle.interact();
+        view.invalidate();
     }
 
     private void onInteraction(View view, int action) {

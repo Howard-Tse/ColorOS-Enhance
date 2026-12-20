@@ -21,7 +21,8 @@ final class ControlCenterSession {
     private final ControlCenterPanel panelHeight;
     private final ControlCenterFooter footer;
     private final ControlCenterTransition transition;
-    private final Supplier<ControlCenterConfig> config;
+    final Supplier<ControlCenterConfig> config;
+    FreeTilePanel free;
     private final Consumer<Throwable> failed;
     private final Consumer<String> report;
     private final ViewTreeObserver.OnGlobalLayoutListener changed=this::schedule;
@@ -29,12 +30,12 @@ final class ControlCenterSession {
     private final Runnable refresh=this::applySafely;
     private Object layout,layoutSettings;
     private List<?> originalLocs=List.of(),appliedLocs=List.of();
-    private int originalRows,appliedRows,originalPage;
+    private int originalRows,appliedRows,originalPage,lastOverflow,animationRowCount;
     private ControlCenterScroller scroller;
     private ControlCenterIconMotion iconMotion;
     private boolean iconMotionFailed;
     private boolean queued,closed,suspended,faulted,eligibleGesture;
-    boolean applying;
+    boolean applying,editorRows;
     private final ControlCenterPageFade pageFade;
     private List<?> lastSource=List.of();
     private Object[] lastItems={};
@@ -52,11 +53,22 @@ final class ControlCenterSession {
     }
     boolean wide(){return root.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;}
     boolean editing(){return suspended || Boolean.TRUE.equals(get(api.editing,component)) || Boolean.TRUE.equals(get(api.adding,component));}
+    boolean verticalEditor(){
+        return editorRows && !closed && !faulted && !suspended && !wide() && config.get().vertical(false)
+                && Boolean.TRUE.equals(get(api.editing,component)) && !Boolean.TRUE.equals(get(api.adding,component));
+    }
+    boolean flattened(){return scroller!=null && (!editing() || verticalEditor());}
+    int editorRowCount(Object manager){
+        return manager==layout && scroller!=null && verticalEditor() ? appliedRows : 0;
+    }
+    boolean dragScroll(int delta){
+        return scroller!=null && verticalEditor() && scroller.dragScroll(delta);
+    }
     void schedule(){if(iconMotion!=null)iconMotion.schedule();if(!closed&&!queued){queued=true;root.postOnAnimation(refresh);}}
     private void layoutChanged(View view,int l,int t,int r,int b,int oldL,int oldT,int oldR,int oldB){
         if(r-l!=oldR-oldL || b-t!=oldB-oldT){root.removeCallbacks(refresh);queued=false;schedule();}
     }
-    void settingsChanged(){schedule();tiles.invalidate();if(leftTiles!=null)leftTiles.invalidate();}
+    void settingsChanged(){schedule();tiles.invalidate();if(leftTiles!=null)leftTiles.invalidate();if(free!=null)free.settingsChanged();}
     private void applySafely(){
         queued=false;if(closed||faulted)return;
         try{apply();}catch(ReflectiveOperationException|RuntimeException|LinkageError error){
@@ -65,7 +77,7 @@ final class ControlCenterSession {
     }
     private void apply()throws ReflectiveOperationException {
         updateFades();
-        if(!config.get().vertical(wide()) || editing()){restore();return;}
+        if(!config.get().vertical(wide()) || editing() && !verticalEditor()){restore();return;}
         if(scroller!=null && root.getVisibility()!=View.VISIBLE)scroller.reset();
         if(root.getWidth()==0 || root.getHeight()==0)return;
         Object current=call(api.manager,tiles);
@@ -81,7 +93,8 @@ final class ControlCenterSession {
         Object adapter=call(api.adapter,tiles);if(adapter==null || originalRows<=0 || columns<=0 || cell<=0)return;
         List<?> items=(List<?>)call(api.data,adapter);if(items.size()!=originalLocs.size())return;
         int previousExtra=ControlCenterLayout.extraHeight(originalRows,appliedRows,cell);
-        if(scroller!=null && originalRows==lastRows && columns==lastColumns && cell==lastCell
+        int overflowRows=free==null?0:free.extraRows();
+        if(scroller!=null && overflowRows==lastOverflow && originalRows==lastRows && columns==lastColumns && cell==lastCell
                 && root.getWidth()==lastWidth && root.getHeight()==lastHeight && originalLocs.equals(lastSource)
                 && positions.equals(appliedLocs) && sameItems(items)
                 && panelHeight.matches(root.getHeight()+previousExtra) && footer.matches(previousExtra)
@@ -98,28 +111,30 @@ final class ControlCenterSession {
         }
         var plan=ControlCenterLayout.flatten(cells,originalRows,columns);
         if(plan==null || plan.rows()>32)throw new IllegalStateException("Unsupported native tile spans/animation row count");
+        int displayRows=Math.min(32, Math.max(plan.rows(),(items.size()+columns-1)/columns+overflowRows));
         List<Object> expanded=new ArrayList<>();
         for(var at:plan.positions())expanded.add(api.loc.newInstance(0,at.column(),at.row()));
-        int extra=ControlCenterLayout.extraHeight(originalRows,plan.rows(),cell);
+        int extra=ControlCenterLayout.extraHeight(originalRows,displayRows,cell);
         applying=true;
         try {
             if(scroller==null){
                 if(api.tileStopScroll!=null)call(api.tileStopScroll,tiles);
                 tiles.scrollTo(0,0);
                 scroller=new ControlCenterScroller(root,report,()->config.get().feedback(wide()));
-                if(api.seamless!=null && !iconMotionFailed)try{iconMotion=api.seamless.create(component,root);}
+                if(!editing() && api.seamless!=null && !iconMotionFailed)try{iconMotion=api.seamless.create(component,root);}
                 catch(RuntimeException|LinkageError unavailable){iconMotionFailed=true;failed.accept(unavailable);}
             }
             panelHeight.resize(root.getHeight()+extra);
             footer.resize(extra);
-            boolean changedRows=appliedRows!=plan.rows();appliedRows=plan.rows();
+            boolean changedRows=animationRowCount!=plan.rows();
+            appliedRows=displayRows;lastOverflow=overflowRows;animationRowCount=plan.rows();
             if(!expanded.equals(appliedLocs) || !positions.equals(expanded)){
                 appliedLocs=List.copyOf(expanded);call(api.setLocations,layout,expanded);
                 call(api.refreshPages,layout,1,false);call(api.scrollPage,layout,0);
             }
             if((int)call(api.pageCount,layout)!=1){call(api.refreshPages,layout,1,false);call(api.scrollPage,layout,0);}
             if(indicator!=null && indicator.getVisibility()!=View.GONE)indicator.setVisibility(View.GONE);
-            if(changedRows)call(api.animationRowsChanged,get(api.tileComponent,component),columns,appliedRows);
+            if(changedRows && !editing())call(api.animationRowsChanged,get(api.tileComponent,component),columns,plan.rows());
             lastSource=List.copyOf(originalLocs);lastItems=items.toArray();lastRows=originalRows;lastColumns=columns;lastCell=cell;
             lastWidth=root.getWidth();lastHeight=root.getHeight();
             updateScrollRange();
@@ -136,20 +151,21 @@ final class ControlCenterSession {
     }
     void nativeGrid(Object settings,int rows){if(!applying && settings==layoutSettings){originalRows=rows;schedule();}}
     void nativePages(Object manager){if(!applying && manager==layout)schedule();}
-    void suspend(){suspended=true;pageFade.close();restore();}
-    void resume(){suspended=false;schedule();}
+    void suspend(){suspended=true;pageFade.close();restore();if(free!=null)free.refresh();}
+    void resume(){suspended=false;schedule();if(free!=null)free.refresh();}
     void expandedChanged(){if(scroller!=null && root.getVisibility()!=View.VISIBLE)scroller.reset();if(iconMotion!=null)iconMotion.schedule();}
     void iconFraction(Object owner,float fraction){
         if(iconMotion!=null && api.seamless.owner(component)==owner)iconMotion.fraction(fraction);
     }
     void observe(MotionEvent event){
         if(event.getActionMasked()!=MotionEvent.ACTION_DOWN)return;
-        eligibleGesture=!faulted && scroller!=null && !editing() && !Boolean.TRUE.equals(get(api.closing,component)) && transition.ready();
+        eligibleGesture=!faulted && scroller!=null && !Boolean.TRUE.equals(get(api.closing,component))
+                && (verticalEditor() || !editing() && transition.ready());
         // Never switch from native expansion to content scrolling mid-gesture.
         if(eligibleGesture){
             // The pager may have attached the final row since the last layout callback.
             updateScrollRange();
-            scroller.begin(event,iconMotion);
+            scroller.begin(event,iconMotion,verticalEditor());
         }
     }
     boolean keepGesture(MotionEvent event){
@@ -161,13 +177,13 @@ final class ControlCenterSession {
     }
     boolean ownsTouch(){return eligibleGesture && scroller!=null && scroller.dragging();}
     boolean verticalTiles(){return !closed && !faulted && scroller!=null && config.get().vertical(wide()) && !editing();}
-    boolean blocksTileScrolling(View view){return verticalTiles() && (view==tiles || view==leftTiles);}
+    boolean blocksTileScrolling(View view){return (verticalTiles() || scroller!=null && verticalEditor()) && (view==tiles || view==leftTiles);}
     boolean scrollTouch(MotionEvent event){return scroller!=null && scroller.touch(event);}
-    int animationRows(Object manager,int fallback){return !closed && !faulted && scroller!=null && appliedRows>0 && !editing() && manager==layout?appliedRows:fallback;}
+    int animationRows(Object manager,int fallback){return !closed && !faulted && scroller!=null && animationRowCount>0 && !editing() && manager==layout?animationRowCount:fallback;}
     void finishGesture(MotionEvent event){
         if(!eligibleGesture || scroller==null || event.getActionMasked()!=MotionEvent.ACTION_UP && event.getActionMasked()!=MotionEvent.ACTION_CANCEL)return;
         boolean interactive=!editing() && !Boolean.TRUE.equals(get(api.closing,component)) && transition.ready();
-        scroller.end(event,interactive);if(interactive && scroller.captured())api.finishContentTouch(component);
+        scroller.end(event,interactive || verticalEditor());if(interactive && scroller.captured())api.finishContentTouch(component);
         eligibleGesture=false;
     }
     private void updateFades(){
@@ -193,9 +209,9 @@ final class ControlCenterSession {
         }finally{
             footer.restore();panelHeight.restore();scroller.close();scroller=null;
             if(iconMotion!=null){iconMotion.close();iconMotion=null;}
-            appliedLocs=List.of();appliedRows=0;lastItems=new Object[0];lastSource=List.of();
+            appliedLocs=List.of();appliedRows=animationRowCount=lastOverflow=0;lastItems=new Object[0];lastSource=List.of();
             try{if(!closed)call(api.animationRowsChanged,get(api.tileComponent,component),lastColumns,originalRows);}finally{applying=false;}
         }
     }
-    void close(){closed=true;root.removeCallbacks(refresh);root.removeOnLayoutChangeListener(resized);if(root.getViewTreeObserver().isAlive())root.getViewTreeObserver().removeOnGlobalLayoutListener(changed);pageFade.close();restore();}
+    void close(){closed=true;root.removeCallbacks(refresh);root.removeOnLayoutChangeListener(resized);if(root.getViewTreeObserver().isAlive())root.getViewTreeObserver().removeOnGlobalLayoutListener(changed);pageFade.close();if(free!=null)free.close();restore();}
 }

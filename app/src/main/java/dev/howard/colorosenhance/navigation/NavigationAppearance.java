@@ -141,9 +141,18 @@ public record NavigationAppearance(boolean enabled, int lengthPercent, int thick
     record OpeningTone(Boolean light, ToneSource source) {
         float intensity() { return light == null ? Float.NaN : light ? 1f : 0f; }
 
+        boolean acceptsFirstFooter(boolean sample) {
+            // A splash can have the opposite background to the final page.
+            return light == null || light == sample || switch (source) {
+                case WARM_FOOTER, PREVIOUS_SAMPLE, RENDERED_FOOTER, WINDOW_REQUEST -> false;
+                default -> true;
+            };
+        }
+
         OpeningTone withWindowRequest(boolean lightRequested) {
             return lightRequested && (source == ToneSource.UNKNOWN || source == ToneSource.THEME_HINT
-                    || source == ToneSource.TASK_HINT) ? new OpeningTone(true, ToneSource.WINDOW_REQUEST) : this;
+                    || source == ToneSource.TASK_HINT || source == ToneSource.PREVIOUS_SAMPLE
+                    || source == ToneSource.WARM_FOOTER) ? new OpeningTone(true, ToneSource.WINDOW_REQUEST) : this;
         }
     }
 

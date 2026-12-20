@@ -189,7 +189,9 @@ public final class StatusIconsModule extends XposedModule {
         }
         StatusIconConfig current = config;
         MobileDisplay display = config.enabled() ? MobileDisplay.from(values) : MobileDisplay.DEFAULT;
+        LockCarrierPolicy lockLayout = LockCarrierPolicy.from(values);
         main.post(()->{
+            visibility.lockOrder.configure(lockLayout);
             carrierNames.configure(display);
             if (styles != null) styles.configure(next, display.source(), current);
             visibility.refresh();

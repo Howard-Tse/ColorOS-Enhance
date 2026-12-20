@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Scrolls stock single-line labels in the text area or across a compatible capsule. */
 final class NativeCapsuleMarquee {
@@ -66,6 +67,8 @@ final class NativeCapsuleMarquee {
     private final Handler handler;
     private final CapsuleMarqueeCutout cutout = new CapsuleMarqueeCutout();
     private final CapsuleMarqueeTransition transition = new CapsuleMarqueeTransition();
+    private Function<View, String> floatingReturn;
+    private final Runnable endFloatingReturn = this::cancelFloatingReturn;
     private ViewGroup outgoing;
     private RenderNode outgoingStrip;
     private final WeakHashMap<TextView, Line> lines = new WeakHashMap<>();
@@ -191,10 +194,31 @@ final class NativeCapsuleMarquee {
         if (output != null) output.invalidate();
     }
 
+    Runnable beginFloatingReturn(Function<View, String> caption) {
+        if (!options.enabled() || !options.fullWidth()) return null;
+        cancelFloatingReturn();
+        floatingReturn = caption;
+        // Bound the lookup if the app stays in the background or the plugin
+        // never shows the compact view. No delay is added to either animation.
+        handler.postDelayed(endFloatingReturn, 1000);
+        return () -> {
+            if (floatingReturn == caption) cancelFloatingReturn();
+        };
+    }
+
+    void cancelFloatingReturn() {
+        floatingReturn = null;
+        handler.removeCallbacks(endFloatingReturn);
+    }
+
+    private String returningCaption(View capsule) {
+        return floatingReturn == null ? null : floatingReturn.apply(capsule);
+    }
+
     void resumeAfterCard(View root) {
         if (!options.enabled()) return;
         if (CAPSULE.equals(root.getClass().getName())) {
-            hidden(root);
+            if (TextUtils.isEmpty(returningCaption(root))) hidden(root);
             refresh(root);
         } else if (root instanceof ViewGroup group) {
             for (int index = 0; index < group.getChildCount(); index++) resumeAfterCard(group.getChildAt(index));
@@ -255,7 +279,7 @@ final class NativeCapsuleMarquee {
 
     boolean canFit(View capsule) {
         return drawing != null && module.notificationCloud != null
-                && module.notificationCloud.isConvertedCapsule(capsule);
+                && (module.notificationCloud.isConvertedCapsule(capsule) || !TextUtils.isEmpty(returningCaption(capsule)));
     }
 
     @android.annotation.SuppressLint("DiscouragedApi")
@@ -290,7 +314,7 @@ final class NativeCapsuleMarquee {
         View payload = CapsuleMarqueeContent.measuredPayload(capsule);
         if (payload == null) return 0;
         var content = CapsuleMarqueeContent.findNotification(payload, null, () -> {},
-                options.fullWidth() && ongoingKey == null);
+                options.fullWidth() && ongoingKey == null, returningCaption(capsule));
         if (content == null && options.fullWidth()) content = CapsuleMarqueeContent.find(capsule);
         if (content == null || content.label.length() > MAX_TEXT_LENGTH) return 0;
         TextView label = content.label;
@@ -389,9 +413,11 @@ final class NativeCapsuleMarquee {
                                  boolean nativeMotion) {
         Strip saved = previous(capsule, ongoingKey);
         boolean[] switching = {false};
+        String returning = returningCaption(capsule);
+        converted |= !TextUtils.isEmpty(returning);
         var content = converted
                 ? CapsuleMarqueeContent.findNotification(payload, reason -> decision(capsule, "notification: " + reason),
-                        () -> switching[0] = true, ongoingKey == null)
+                        () -> switching[0] = true, ongoingKey == null, returning)
                 : null;
         if (content == null && switching[0]) {
             var retained = retainedStrip(capsule, payload, saved, nativeMotion);
@@ -413,6 +439,12 @@ final class NativeCapsuleMarquee {
         }
         var bounds = bodyBounds(capsule);
         CapsuleMarqueeTransition.layout(capsule, nativeMotion ? payload : null, bounds);
+        if (!TextUtils.isEmpty(returning) && TextUtils.equals(returning, label.getText())) {
+            // The outer shell can still be as wide as the card. Use the measured
+            // compact viewport so a clipped tail has a mask on the first draw.
+            int width = capsule.getMeasuredWidth();
+            if (width > 0 && width < bounds.width()) bounds.inset((bounds.width() - width) / 2f, 0);
+        }
         if (bounds.isEmpty()) return leaveFullWidth(capsule, "body has no bounds");
         var original = CapsuleMarqueeContent.visibleTextBounds(label, capsule, bounds);
         var icon = resolveIcon(capsule, saved, content.icon, false);
@@ -628,6 +660,7 @@ final class NativeCapsuleMarquee {
             canvas.clipRect(textLeft, viewport.top, track.right(), viewport.bottom);
             if (fade) canvas.saveLayer(textLeft, viewport.top, track.right(), viewport.bottom, null);
             line.paint.setColor(label.getCurrentTextColor());
+            if (label.getAlpha() < 1f) line.paint.setAlpha(Math.round(line.paint.getAlpha() * label.getAlpha()));
             line.paint.drawableState = label.getDrawableState();
             CapsuleMarqueeIcon movingIcon = fixedIcon ? null : icon;
             float y = baseline - line.layout.getLineBaseline(0);
@@ -772,6 +805,7 @@ final class NativeCapsuleMarquee {
     }
 
     private void clear() {
+        cancelFloatingReturn();
         redraw.clear();
         for (ViewGroup capsule : fullWidthLines.keySet()) capsule.invalidate();
         fullWidthLines.clear();

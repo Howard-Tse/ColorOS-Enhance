@@ -1920,6 +1920,10 @@ final class NativeNavigationOverview {
     float beginLaunch(long order) { return beginLaunch(order, false); }
 
     float beginLaunch(long order, boolean opening) {
+        // Focus can move to the app before the desktop fade finishes.
+        // Never promote that residual alpha to a screen-bottom copy.
+        boolean hiddenSource = opening && hideHome.getAsBoolean() && (atHome || desktopDeparture || homeHandoff != null)
+                && !inOverview() && !carriedByApp && !imeVisible && !notificationFlag && !controlsFlag;
         if (returningToOriginalApp && order > nativeRecentsOrder) clearAppHandoff();
         if (opening && !supersededByHome(order)) {
             if (overviewReturningHome) overviewReturningHome = false;
@@ -1936,7 +1940,7 @@ final class NativeNavigationOverview {
         invalidateAppearance();
         ui.removeCallbacks(reveal);
         resumeNative();
-        animate(alpha, 0, null);
+        animate(hiddenSource ? 0f : alpha, 0, null);
         return alpha;
     }
 
@@ -2038,6 +2042,12 @@ final class NativeNavigationOverview {
                 && (launching || carriedByApp || SystemClock.uptimeMillis() < activeAppearanceUntil
                 || (handoffTone != null || floatingExchange != null) && (!imeVisible || gestureToneHeld)
                 && !notificationFlag && !controlsFlag);
+    }
+
+    boolean holdsActiveOpacity(View view) {
+        // Contrast may still be settling after the user's idle delay.
+        return view == handle.get() && (launching || carriedByApp
+                || SystemClock.uptimeMillis() < activeAppearanceUntil);
     }
 
     float currentGestureTone(View view) {
@@ -2160,9 +2170,9 @@ final class NativeNavigationOverview {
 
     private void keepActiveAppearance() {
         View view = handle.get();
-        if (view == null || !hasTransitionAppearanceEnabled() || brightenHandle == null) return;
-        try { brightenHandle.invoke(view); }
-        catch (ReflectiveOperationException | RuntimeException unavailable) { return; }
+        if (view == null || !hasTransitionAppearanceEnabled()) return;
+        if (brightenHandle != null) try { brightenHandle.invoke(view); }
+        catch (ReflectiveOperationException | RuntimeException unavailable) { /* The draw hook still owns the handoff. */ }
         activeAppearanceUntil = SystemClock.uptimeMillis() + ACTIVE_PAINT_HANDOFF_MS;
         ui.removeCallbacks(releaseActiveAppearance);
         ui.postDelayed(releaseActiveAppearance, ACTIVE_PAINT_HANDOFF_MS);

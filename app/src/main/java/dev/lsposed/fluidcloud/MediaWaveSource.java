@@ -55,16 +55,31 @@ final class MediaWaveSource {
                 && list.size() == 1);
     }
 
-    Object selected(Object owner) {
-        Object entries;
-        if (legacyUpdate != null) {
-            Object lazy = Reflect.get(lazyController, owner);
-            Object controller = lazy == null ? null : Reflect.call(lazyGet, lazy);
-            if (!sortedEntries.getDeclaringClass().isInstance(controller)) return null;
-            entries = Reflect.call(sortedEntries, controller);
-        } else {
-            entries = Reflect.get(mediaList, owner);
+    private Object entries(Object owner) {
+        if (legacyUpdate == null) return Reflect.get(mediaList, owner);
+        Object lazy = Reflect.get(lazyController, owner);
+        Object controller = lazy == null ? null : Reflect.call(lazyGet, lazy);
+        if (!sortedEntries.getDeclaringClass().isInstance(controller)) return null;
+        return Reflect.call(sortedEntries, controller);
+    }
+
+    boolean uniquePlayer(Object owner, Method packageName, String selectedPackage) {
+        if (owner == null || selectedPackage == null || !(entries(owner) instanceof List<?> list)) return false;
+        boolean found = false;
+        for (Object item : list) {
+            if (!data.isInstance(item)) return false;
+            Object name = Reflect.call(packageName, item);
+            if (!(name instanceof String)) return false;
+            if (selectedPackage.equals(name)) {
+                if (found) return false;
+                found = true;
+            }
         }
+        return found;
+    }
+
+    Object selected(Object owner) {
+        Object entries = entries(owner);
         if (!(entries instanceof List<?> list)) return null;
         if (legacyUpdate == null) {
             String id = (String) Reflect.get(lastPlayer, owner);

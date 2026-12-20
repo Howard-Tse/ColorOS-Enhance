@@ -1,7 +1,10 @@
 package dev.howard.colorosenhance.settings;
 
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
+import dev.howard.colorosenhance.dock.DockConfig;
 import dev.howard.colorosenhance.navigation.NavigationLongPress;
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import com.howard.simpinautounlock.ui.SlotPresentation;
 import android.content.Context;
@@ -161,7 +164,10 @@ final class NativeSettingsPage {
             if(group==null) throw new IllegalArgumentException("Unknown page");
             boolean navigationPage = NavigationFollowModule.GROUP.equals(pageRoute);
             if (pageRoute.equals(route) && !navigationPage) buildMaster(group);
-            if (!scenePage) buildSubpages(List.of());
+            if ("dock".equals(route))
+                jump(category("dock_preview", null), "preview_dock", "预览 Dock 与锁屏解锁动画",
+                        () -> dialogs.dockPreview(valueMap(route)));
+            if (!scenePage && !"dock".equals(pageRoute)) buildSubpages(List.of());
             if ("installer".equals(route))
                 choice(category("installer_target","安装器"), "target_package", "选择安装器", this::installerChoice,
                         () -> loadInstallers(true));
@@ -220,6 +226,14 @@ final class NativeSettingsPage {
                 jump(waveParameters, MediaWaveBands.KEY, SettingsCatalog.WAVE_BANDS_TITLE, this::editWaveBands);
                 jump(waveParameters, "reset_wave", SettingsCatalog.WAVE_RESET_TITLE, this::resetWave);
             }
+            if ("dock".equals(pageRoute)) buildSubpages(List.of());
+            if (SettingsLayout.DOCK_ADVANCED.equals(pageRoute)) {
+                Object groupColors = itemCategories.get("section_颜色与外观:1");
+                for (var option : DockConfig.COLORS)
+                    jump(groupColors, option.key(), option.title(), () -> editNavigationColor(option));
+                jump(itemCategories.get("section_桌面元素:3"), "dock_navigation", "前往导航栏设置桌面隐藏小横条",
+                        () -> open(NavigationFollowModule.GROUP));
+            }
             if (navigationPage) {
                 Object appearance = itemCategories.get("section_" + NavigationAppearance.SECTION + ":"
                         + SettingsPresentation.NAVIGATION_APPEARANCE_TAB);
@@ -240,8 +254,16 @@ final class NativeSettingsPage {
             if ("sim".equals(route)) buildSimCards();
             Object management=null;
             boolean groupReset=SettingsLayout.showGroupReset(pageRoute);
-            if(groupReset || Set.of("icons","icons_styles","installer").contains(pageRoute))
+            if(groupReset || Set.of("icons","icons_styles","installer",ControlCenterConfig.GROUP).contains(pageRoute))
                 management=category("management",null);
+            if (ControlCenterConfig.GROUP.equals(pageRoute)) {
+                jump(management, "align_free_tiles", FreeTileSnapshot.RESET_TITLE, () -> {
+                    if (!writable(route)) return;
+                    long revision = states.get(route).getLong("revision");
+                    dialogs.confirm(FreeTileSnapshot.RESET_TITLE, FreeTileSnapshot.RESET_MESSAGE,
+                            () -> putChoice(route, FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY, revision));
+                });
+            }
             if("installer".equals(route)) {
                 Object help=jump(management,"installer_help","使用说明",()->{});
                 host.call(help,"setSummary",SettingsCatalog.INSTALLER_HELP);
@@ -309,8 +331,10 @@ final class NativeSettingsPage {
         }
         for (var child : SettingsLayout.children(pageRoute)) {
             if (child.route().equals("cloud_notification_apps") || child.route().equals("icons_order")) continue;
-            if (pages == null) pages = category("pages", "功能分类");
-            jump(pages, "open_" + child.route(), child.title(), () -> open(child.route()));
+            boolean dockAdvanced = SettingsLayout.DOCK_ADVANCED.equals(child.route());
+            if (pages == null) pages = category("pages", dockAdvanced ? null : "功能分类");
+            Object link = jump(pages, "open_" + child.route(), child.title(), () -> open(child.route()));
+            if (dockAdvanced) host.call(link, "setSummary", child.summary());
         }
     }
     private Object category(String key,String title) throws ReflectiveOperationException {
@@ -768,7 +792,7 @@ final class NativeSettingsPage {
         put(group, key, value);
     }
     private void editNavigationColor(NavigationAppearance.ColorOption option) {
-        if (!writable(route) || !flag(route, NavigationAppearance.ENABLED, false)) return;
+        if (!writable(route) || (!"dock".equals(route) && !flag(route, NavigationAppearance.ENABLED, false))) return;
         long revision = states.get(route).getLong("revision");
         String value = NavigationAppearance.storedColor(valueMap(route), option.key());
         java.util.function.Consumer<String> save = color -> putChoice(route, option.key(), color, revision);
@@ -999,13 +1023,14 @@ final class NativeSettingsPage {
                 boolean writable=displayedWritable(route);
                 checked("enabled",flag(route,"enabled",false)); enabled("enabled",writable);
                 if ("sim".equals(route)) renderSim();
-                if (NavigationFollowModule.GROUP.equals(pageRoute)) {
-                    boolean appearance = flag(route, NavigationAppearance.ENABLED, false);
+                if (NavigationFollowModule.GROUP.equals(pageRoute) || SettingsLayout.DOCK_ADVANCED.equals(pageRoute)) {
+                    boolean dock = SettingsLayout.DOCK_ADVANCED.equals(pageRoute);
+                    boolean appearance = dock || flag(route, NavigationAppearance.ENABLED, false);
                     Map<String,Object> values = valueMap(route);
-                    for (var option : NavigationAppearance.COLORS) {
+                    for (var option : dock ? DockConfig.COLORS : NavigationAppearance.COLORS) {
                         visible(option.key(), appearance);
                         enabled(option.key(), writable && appearance);
-                        summary(controls.get(option.key()), NavigationAppearance.colorLabel(
+                        summary(controls.get(option.key()), DockConfig.colorLabel(option.key(),
                                 NavigationAppearance.storedColor(values, option.key())));
                     }
                 }

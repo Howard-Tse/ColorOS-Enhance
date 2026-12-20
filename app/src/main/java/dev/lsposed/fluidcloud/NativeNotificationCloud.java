@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /** Feed ordinary notifications into the OEM notification renderer, rather than cloning its window. */
 final class NativeNotificationCloud implements NotificationCloudRenderer {
@@ -496,6 +497,16 @@ final class NativeNotificationCloud implements NotificationCloudRenderer {
     }
     @Override public int capsuleWidthLimit(View view) { return capsule == null ? Integer.MAX_VALUE : capsule.widthLimit(view); }
     @Override public boolean isConvertedCapsule(View view) { return capsule != null && capsule.isConverted(view); }
+    @Override public Function<View, String> returningCaption(String key, long revision) {
+        var version = versions.get(key);
+        String caption = captions.get(key);
+        if (capsule == null || version == null || version.latest() != revision || caption == null) return null;
+        return view -> {
+            var current = versions.get(key);
+            return (current == null || current.equals(version)) && key.equals(capsule.displayedKey(view))
+                    ? caption : null;
+        };
+    }
     @Override public String ongoingCapsuleKey(View view) {
         String key = capsule == null ? null : capsule.convertedKey(view);
         return key == null ? null : NotificationCloudGrouping.ongoingSourceKey(coverage.get(key));

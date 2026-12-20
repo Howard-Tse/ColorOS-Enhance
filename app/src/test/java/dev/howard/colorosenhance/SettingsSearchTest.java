@@ -14,6 +14,12 @@ import org.robolectric.annotation.Config;
 public class SettingsSearchTest {
     private Context context(){return RuntimeEnvironment.getApplication();}
 
+    @Test public void adbConfirmationIsSearchableInApplicationInstallation() {
+        assertEquals("应用安装", SettingsLayout.page("installer").title());
+        assertTrue(SettingsSearch.search(context(), "adb安装").stream().anyMatch(result ->
+                result.route().equals("installer") && result.title().equals("跳过 ADB 安装确认")));
+    }
+
     @Test public void wakeContrastLivesInTheLockSectionAndCanBeFoundBySymptom() {
         var item = SettingsLayout.items(context(), "icons").stream()
                 .filter(option -> option.key().equals("wake_contrast")).findFirst().orElseThrow();

@@ -17,6 +17,22 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
 public class ControlCenterScrollTest {
+    @Test public void editorAutoScrollClampsToContentAndReleasesOnExit() {
+        var root = new FrameLayout(org.robolectric.RuntimeEnvironment.getApplication());
+        root.layout(0, 0, 480, 820);
+        var scroll = new ControlCenterScroller(root);
+        scroll.resize(350);
+        assertFalse(scroll.dragScroll(-50));
+        assertTrue(scroll.dragScroll(60));
+        assertEquals(60, root.getScrollY());
+        assertTrue(scroll.dragScroll(500));
+        assertEquals(350, root.getScrollY());
+        assertFalse(scroll.dragScroll(15));
+        assertTrue(scroll.dragScroll(-120));
+        assertEquals(230, root.getScrollY());
+        scroll.close();
+        assertEquals(0, root.getScrollY());
+    }
     @Test public void expansionNeverDetachesNativeViewsOrReplacesTheirLayoutParams(){
         var activity=Robolectric.buildActivity(Activity.class).setup().visible();
         try {
@@ -359,6 +375,30 @@ public class ControlCenterScrollTest {
                     assertEquals(nativeY-20*f,mirror.getTranslationY(),.001f);
                     assertEquals(1,mirror.getAlpha(),0);
                     assertArrayEquals(new float[]{-80,-20},regionOffsets(stretch),.001f);
+                }
+            }
+            stretch.clear();assertEquals(0,header.getTranslationY(),0);assertEquals(0,mirror.getTranslationY(),0);
+        }finally{owner.pause().stop().destroy();}
+    }
+    @Test public void topReboundUnwindsWithThePanelEvenWhenScrollHasAlreadyReachedZero()throws Exception {
+        var owner=Robolectric.buildActivity(Activity.class).setup();
+        try {
+            var root=new FrameLayout(owner.get());owner.get().setContentView(root);
+            var stretch=returningRegions(root,new ReturnChain());
+            var header=root.getChildAt(0);var mirror=root.getChildAt(1);
+            root.measure(exact(1000),exact(600));root.layout(0,0,1000,600);
+            header.layout(0,100,500,150);mirror.layout(0,100,500,150);
+            root.scrollTo(0,100);root.scrollTo(0,0);
+            stretch.pose(210,0);root.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(21,header.getTranslationY(),.001f);
+            stretch.freeze();
+            try(var motion=new ControlCenterIconMotion(root,header,mirror,1)){
+                motion.onDown();stretch.begin(0,100,motion);
+                for(float f:new float[]{.8f,.5f,.9f,0}){
+                    motion.fraction(f);root.getViewTreeObserver().dispatchOnPreDraw();
+                    assertEquals(21*f,header.getTranslationY(),.001f);
+                    assertEquals(84*f,mirror.getTranslationY(),.001f);
+                    assertEquals(1,mirror.getAlpha(),0);
                 }
             }
             stretch.clear();assertEquals(0,header.getTranslationY(),0);assertEquals(0,mirror.getTranslationY(),0);

@@ -10,6 +10,12 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
 public class SettingsRoutesTest {
+    @Test public void androidFrameworkHasAnEmbeddedNotificationSettingsPage() {
+        var page = SettingsRoutes.notificationApp("android", "Android 系统");
+        assertTrue(SettingsRoutes.accepts(SettingsRoutes.FRAGMENT, page));
+        assertEquals("android", SettingsRoutes.appPackage(page.getBundleExtra(":settings:show_fragment_args")));
+        assertThrows(IllegalArgumentException.class, () -> SettingsRoutes.notificationApp("invalid", null));
+    }
     @Test public void nativePageRoutesStayInsideSettingsAndCanBeRestored() {
         for (String route : dev.howard.colorosenhance.SettingsLayout.routes()) {
             Intent intent = SettingsRoutes.intent(route);

@@ -155,6 +155,7 @@ final class IconVisibility {
         float next=Math.max(0,Math.min(1,value));
         if(keyguardFraction==next)return;
         keyguardFraction=next;
+        dev.lsposed.fluidcloud.LockCapsuleHost.controlCenter(next);
         StatusIconConfig cfg = config.get();
         if(cfg.enabled() && cfg.keyguardFollow() && !cfg.shadeOnly().isEmpty()) {
             if (cfg.ordersKeyguard()) lockOrder.invalidate();

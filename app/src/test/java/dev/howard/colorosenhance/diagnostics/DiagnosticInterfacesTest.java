@@ -69,9 +69,17 @@ public final class DiagnosticInterfacesTest {
             zip.write(fixture("Lcom/android/server/wm/Transition;"));
             zip.closeEntry();
         }
+        var oplus = framework.toPath().resolve("oplus-services.jar");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(oplus))) {
+            zip.putNextEntry(new ZipEntry("classes2.dex"));
+            zip.write(fixture("Lcom/android/server/pm/OplusPackageInstallInterceptManager;"));
+            zip.closeEntry();
+        }
         var output = new StringWriter();
-        assertEquals(1, DiagnosticInterfaces.writeFramework(system, output));
+        assertEquals(2, DiagnosticInterfaces.writeFramework(system, output));
         String report = output.toString();
+        assertTrue(report.contains("[oplus-services.jar/classes2.dex]"));
+        assertTrue(report.contains("Lcom/android/server/pm/OplusPackageInstallInterceptManager;->bind()V"));
         assertTrue(report.contains("[services.jar/classes.dex]"));
         assertTrue(report.contains("Lcom/android/server/wm/Transition;->bind()V"));
         assertTrue(report.contains("[framework.jar] Archive unavailable"));

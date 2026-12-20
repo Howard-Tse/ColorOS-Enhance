@@ -39,6 +39,13 @@ public class MigrationProtocolTest {
         values.put("sim",Map.of());values.put("staging",Map.of());
         assertThrows(IllegalArgumentException.class,()->new MigrationProtocol.Snapshot(values,0,true,true,false));
     }
+    @Test public void oldPackageCannotAuthorizeAdbInstalls(){
+        String key = "skip_adb_confirmation";
+        assertFalse(MigrationProtocol.knownKey("installer", key));
+        var values = groups();
+        values.put("installer", Map.of(key, true));
+        assertThrows(IllegalArgumentException.class, () -> new MigrationProtocol.Snapshot(values,0,true,true,false));
+    }
     @Test public void wrongIdentitySchemaOrTypesAreRejected(){
         String text=MigrationProtocol.encode(sample());
         assertThrows(IllegalArgumentException.class,()->MigrationProtocol.decode(text.replace(MigrationProtocol.LEGACY,"com.example.other")));

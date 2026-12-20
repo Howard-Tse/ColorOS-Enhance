@@ -296,13 +296,22 @@ final class NotificationCloudActions {
         Object live = feature.liveEntry(key);
         if (live == null || feature.notification(live) != item.value()) return;
         boolean opened = false;
-        if (supportsFloating(item.value())) try {
-            feature.armOpen(key, item.value().getNotification().contentIntent);
-            opened = floating.open(item.value());
-        } catch (RuntimeException | LinkageError unavailable) {
-            feature.failure("ColorOS notification floating launch unavailable", unavailable);
+        Runnable cancelReturn = null;
+        if (supportsFloating(item.value())) {
+            try {
+                cancelReturn = feature.prepareFloatingReturn(key);
+            } catch (RuntimeException | LinkageError unavailable) {
+                feature.failure("Floating notification caption unavailable", unavailable);
+            }
+            try {
+                feature.armOpen(key, item.value().getNotification().contentIntent);
+                opened = floating.open(item.value());
+            } catch (RuntimeException | LinkageError unavailable) {
+                feature.failure("ColorOS notification floating launch unavailable", unavailable);
+            }
         }
         if (!opened) {
+            if (cancelReturn != null) cancelReturn.run();
             Toast.makeText(context, "无法以浮窗打开这条通知", Toast.LENGTH_SHORT).show();
             return;
         }

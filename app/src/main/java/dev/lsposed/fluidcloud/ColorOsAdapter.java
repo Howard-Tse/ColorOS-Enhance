@@ -192,6 +192,13 @@ final class ColorOsAdapter {
         Session previous=session;session=null;if(previous!=null)previous.close();
     }
     void configurationChanged(){if(session!=null)session.signal();}
+    NativeCapsuleSource nativeCapsules() {
+        return session == null || session.closed || disabled ? null : session.capsules;
+    }
+    boolean desktopPresenting() {
+        return session != null && (session.coordinator.ownsContent()
+                || session.window != null && session.window.hasLockHandoff());
+    }
     Boolean mediaWaveVisibility(View view){
         if(session==null || !under(view,session.host))return null;
         if(session.coordinator.ownsContent())return session.window!=null && session.window.contentVisible();
@@ -216,6 +223,7 @@ final class ColorOsAdapter {
     private final class Session implements CloudPresentationCoordinator.Port {
         final Object controller,state,manager;
         final ViewGroup host;
+        final NativeCapsuleSource capsules;
         final Context context;
         final NativeWindowState nativeWindow;
         final CapsuleViewScope scope;
@@ -249,6 +257,9 @@ final class ColorOsAdapter {
 
         Session(Object controller,ViewGroup host,Object manager)throws ReflectiveOperationException{
             this.controller=controller;this.host=host;this.manager=manager;context=host.getContext();
+            capsules = new NativeCapsuleSource(host, true);
+            capsules.independentHostPresentation = true;
+            capsules.verticalOffset = this::capsuleOverflowY;
             state=Reflect.get(stateField,manager);Object source=Reflect.get(windowField,manager);ClassLoader loader=manager.getClass().getClassLoader();
             nativeWindow=pipeline?NativeWindowState.repository(source,
                     Reflect.type(loader,"com.android.systemui.statusbar.window.data.repository.StatusBarWindowStatePerDisplayRepositoryImpl"),
@@ -275,6 +286,7 @@ final class ColorOsAdapter {
             try{
                 if(closed || !scope.nativeSource(target) || window!=null && window.isBusy())return;
                 boolean layout=change==NativeCapsuleSignals.Change.LAYOUT;
+                if (module.lockOptions.enabled() && target instanceof View v) module.nativeCapsuleChanged(v, layout);
                 if(window!=null){
                     if(change==NativeCapsuleSignals.Change.PIXELS)window.repaintPixels();
                     else window.sourceChanged(layout);
@@ -313,9 +325,21 @@ final class ColorOsAdapter {
             host.addOnAttachStateChangeListener(attachment);cleanup.add(()->host.removeOnAttachStateChangeListener(attachment));
             View.OnLayoutChangeListener layout=(v,l,t,r,b,ol,ot,or,ob)->{cameraDirty=true;environment.invalidate();signal();};
             host.addOnLayoutChangeListener(layout);cleanup.add(()->host.removeOnLayoutChangeListener(layout));
+            var tree = host.getViewTreeObserver();
+            android.view.ViewTreeObserver.OnPreDrawListener traversal = () -> {
+                if (!closed && module.lockOptions.enabled() && !coordinator.ownsContent())
+                    module.lockSourceTraversal(capsules);
+                return true;
+            };
+            tree.addOnPreDrawListener(traversal);
+            cleanup.add(() -> { if (tree.isAlive()) tree.removeOnPreDrawListener(traversal); });
             installPluginContracts(root(host).getClass().getClassLoader());scope.refresh((ViewGroup)Reflect.get(fakeHostField,controller));signal();
         }
         void installPluginContracts(ClassLoader loader)throws ReflectiveOperationException{
+            try { capsules.bindSelection(loader); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                module.info("Native capsule selection unavailable for keyguard");
+            }
             interaction=new NativeShadeInteraction(loader);
             int launchHooksStart=pluginHooks.size();
             try{
@@ -459,20 +483,27 @@ final class ColorOsAdapter {
         void keyguardLeaving(){
             if(!keyguardHandoff)return;
             keyguardHandoff=false;
+            capsules.forgetPlacement();
             stopLockExit("keyguard-dismissed");
             module.report(DiagnosticPoint.LOCKSCREEN,DiagnosticPoint.State.READY);
             refreshNow();
         }
         void sleepStarting(String signal) {
-            if (sleeping || closed || !module.config.lockExitEnabled()) return;
+            if (sleeping || closed || !module.config.lockExitEnabled() && !module.lockOptions.enabled()) return;
             sleeping = true;
             if (!keyguardHandoff) leaveUnlockedPresentation(true, signal);
         }
         private void leaveUnlockedPresentation(boolean animate, String signal) {
             environment.invalidate();
+            // The sub-panel (or elevated display overlay) forwards gestures and does
+            // not follow keyguard clipping. Retire its output, keep the session source.
+            if (module.lockOptions.enabled()) try { capsules.rememberPlacement(capsuleOverflowY()); }
+            catch (RuntimeException | LinkageError unavailable) { capsules.forgetPlacement(); }
             try {
-                if (animate && window != null) window.beginLockExit(this::lockExitVisible, signal);
+                if (animate && window != null && module.config.lockExitEnabled() && !module.keepOnSleep())
+                    window.beginLockExit(this::lockExitVisible, signal);
                 coordinator.returnToNative();
+                module.lockedContentChanged(false);
                 if (retention != null) retention.restore();
                 module.report(DiagnosticPoint.LOCKSCREEN, DiagnosticPoint.State.NATIVE);
             } catch (RuntimeException | LinkageError error) { windowFailure(error); }
@@ -609,15 +640,15 @@ final class ColorOsAdapter {
                 if(window==null){
                     content=new NativeContentConfig(host,()->nativeWindow.value()!=0,this::hookContent);
                     if(capsuleOnTop)try {
-                        window=new PresentationWindow(host,this::camera,this::allowed,coordinator::accepts,
+                        window=new PresentationWindow(capsules,this::camera,this::allowed,coordinator::accepts,
                                 this::signal,coordinator::invalidate,this::windowFailure,true);
                     }catch(RuntimeException|LinkageError error){
                         module.error("Elevated capsule window unavailable; retaining the normal layer",error);
                     }
-                    if(window==null)window=new PresentationWindow(host,this::camera,this::allowed,coordinator::accepts,
+                    if(window==null)window=new PresentationWindow(capsules,this::camera,this::allowed,coordinator::accepts,
                             this::signal,coordinator::invalidate,this::windowFailure,false);
                     window.corners=()->module.config.corners().capsule();
-                    window.verticalOffset=this::capsuleOverflowY;
+                    window.verticalOffset=capsules.verticalOffset;
                     window.prepareContent=()->{
                         if(content!=null && contentActive)content.update(true);
                         scope.refreshSources();
@@ -661,6 +692,7 @@ final class ColorOsAdapter {
         void refreshNow(){if(Looper.myLooper()!=Looper.getMainLooper()){signal();return;}if(closed)return;environment.invalidate();if(refreshing || window!=null && window.isBusy()){signal();return;}main.removeCallbacks(refresh);runRefresh();}
         void close(){
             if(closed)return;closed=true;main.removeCallbacks(refresh);shadeOpen.cancel();cardLaunch.cancel();if(shadeLaunch!=null)shadeLaunch.cancel();
+            module.lockedContentChanged(true);
             restoreNativeCapsuleState();
             try{coordinator.close();}catch(RuntimeException|LinkageError error){module.error("Presentation close",error);}
             try{stopWindow();}catch(RuntimeException|LinkageError error){module.error("Presentation window close",error);}

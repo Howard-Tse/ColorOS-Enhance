@@ -73,6 +73,25 @@ public class NativeCapsuleSourceTest {
                 View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
         root.layout(0, 0, 500, 1000);
     }
+    @Test public void keyguardUsesIndependentDesktopCoordinatesWithoutTouchOrAncestorMotion() {
+        source = new NativeCapsuleSource(host,true);
+        source.independentHostPresentation = true;
+        source.verticalOffset = () -> 4;
+        host.setTranslationY(-400);
+        host.setAlpha(0);
+        host.setVisibility(View.INVISIBLE);
+        var bounds = source.lockBounds(pill,500,160);
+        assertNotNull(bounds);
+        assertEquals(60,bounds.left);
+        assertEquals(34,bounds.top);
+        assertEquals(60,bounds.width());
+        assertEquals(30,bounds.height());
+        assertNull(source.lockBounds(pill,500,25));
+        assertTrue(source.touchBounds().isEmpty());
+        assertFalse(source.hasContent());
+        assertEquals(View.INVISIBLE,host.getVisibility());
+        assertSame(nativeRoot,pill.getParent());
+    }
     @Test public void activeProviderAnimationCanWakeItsNewOutputEvenWhenTheNativeHostIsHidden(){
         android.widget.ImageView image=new android.widget.ImageView(host.getContext());
         Animated drawable=new Animated();image.setImageDrawable(drawable);pill.addView(image,new FrameLayout.LayoutParams(20,20));layout();
@@ -155,7 +174,7 @@ public class NativeCapsuleSourceTest {
     @Test public void blankRecoveryDoesNotSurviveLayoutChangeOrRelease(){
         source.recoverBlank=()->true;source.refresh(window,region);pill.setVisibility(View.INVISIBLE);
         window.layout(0,0,600,1000);source.refresh(window,region);assertTrue(region.isEmpty());
-        pill.setVisibility(View.VISIBLE);source.refresh(window,region);source.clearRecovery();
+        pill.setVisibility(View.VISIBLE);source.refresh(window,region);source.releaseDesktop();
         pill.setVisibility(View.INVISIBLE);source.refresh(window,region);assertTrue(region.isEmpty());
     }
     @Test public void blankEntryKeepsSwipeBoundsAcrossNativeShrinkAndEmptyTransition(){

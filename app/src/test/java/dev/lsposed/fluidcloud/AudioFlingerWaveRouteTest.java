@@ -62,6 +62,66 @@ public class AudioFlingerWaveRouteTest {
     private static String mixer(String devices) {
         return HEADER.replace(STREAM,devices+"  Sample rate: 48000 Hz\n"+STREAM)+ROW+"  0 Effect Chains\n";
     }
+    private static final String SECOND = ROW.replace("1245 yes", "1246 yes").replace("1311 A", "1312 A");
+    private static final String OTHER_SESSION = SECOND.replace("3673", "3674");
+    private static final String EMPTY_EFFECTS = "  0 Effect Chains\n";
+    private static final String TWO = HEADER.replace("1 Tracks of which 1", "2 Tracks of which 2");
+
+    @Test public void groupRequiresDistinctNativeTracksMatchingEverySessionOnOneMixer() {
+        var shared = MediaWaveTracksTest.group(3673, 3673);
+        var merged = MediaWaveTracksTest.group(3673, 3674);
+        String sharedDump = TWO + ROW + SECOND + EMPTY_EFFECTS;
+        String mergedDump = TWO + OTHER_SESSION + ROW + EMPTY_EFFECTS;
+        assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assess(sharedDump, shared).route());
+        assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assess(mergedDump, merged).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(sharedDump, merged).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(mergedDump, shared).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(TWO+ROW+ROW+EMPTY_EFFECTS, shared).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(HEADER+ROW+EMPTY_EFFECTS, merged).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(
+                HEADER+ROW+EMPTY_EFFECTS+HEADER+OTHER_SESSION+EMPTY_EFFECTS, merged).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(
+                TWO+ROW+OTHER_SESSION.replace("10352","10353")+EMPTY_EFFECTS, merged).route());
+        assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assess(
+                TWO+ROW.replace("10352","10353")+ROW+OTHER_SESSION+EMPTY_EFFECTS, merged).route());
+        assertEquals(MediaWaveCapture.Route.WAIT, inspect(sharedDump, 10352, 3673));
+    }
+
+    @Test public void noUnsafeTrackOrUnverifiedSinkCanHideBehindASafeMember() {
+        var group = MediaWaveTracksTest.group(3673, 3674);
+        for (String bad : new String[] { OTHER_SESSION.replace("false false 10", "true false 10"),
+                OTHER_SESSION.replace("00000001", "08000000"), OTHER_SESSION.replace("1312 A", "1312 S"),
+                OTHER_SESSION.replace("1246 yes", "1246 no"), OTHER_SESSION.replace("3674", "0") }) {
+            assertFalse(AudioFlingerWaveRoute.assess(TWO+ROW+bad+EMPTY_EFFECTS,group).route().canOpen());
+        }
+        for (String type : new String[]{"OFFLOAD","DIRECT","MMAP_PLAYBACK","SPATIALIZER"}) {
+            assertEquals(MediaWaveCapture.Route.UNSAFE, AudioFlingerWaveRoute.assess(
+                    TWO.replace("MIXER", type)+ROW+OTHER_SESSION+EMPTY_EFFECTS, group).route());
+        }
+        var missing = new MediaWaveCapture.Request(10352,3673,1,0,false,false,MediaWaveOutput.UNKNOWN,
+                false,true,7,group.group());
+        String usb = mixer("  Output devices: 0x4000 (AUDIO_DEVICE_OUT_USB_DEVICE)\n").replace(ROW, ROW+OTHER_SESSION);
+        var approved = AudioFlingerWaveRoute.assess(usb, missing);
+        assertEquals(MediaWaveCapture.Route.SAFE,approved.route());
+        assertEquals(MediaWaveOutput.WIRED,approved.resolve(missing).output());
+        assertEquals(group.group(), approved.resolve(missing).group());
+        assertEquals(MediaWaveCapture.Route.WAIT,AudioFlingerWaveRoute.assess(usb,group).route());
+        assertEquals(MediaWaveCapture.Route.WAIT,AudioFlingerWaveRoute.assess(TWO+ROW+OTHER_SESSION+EMPTY_EFFECTS,missing).route());
+    }
+
+    @Test public void theSecondSessionsEffectsAreCheckedAndNeverEnableAnOutputMix() {
+        var normal = MediaWaveTracksTest.group(3673,3674);
+        var compatible = new MediaWaveCapture.Request(10352,3673,39,0,true,false,MediaWaveOutput.SPEAKER,
+                false,true,0,new MediaWaveTracks(normal.group().tracks(),true));
+        String dump = TWO+ROW+OTHER_SESSION+"  1 Effect Chains\n";
+        String session = dump + chain(3674, JDSP, true, false, 1);
+        assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT, AudioFlingerWaveRoute.assess(session,normal).route());
+        assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assess(session,compatible).route());
+        assertFalse(compatible.allowOutputMix());
+        assertEquals(MediaWaveCapture.Route.WAIT, AudioFlingerWaveRoute.assess(dump,compatible).route());
+        assertEquals(MediaWaveCapture.Route.EFFECT_BUSY, AudioFlingerWaveRoute.assess(
+                dump + chain(3674,VISUALIZER,true,false,1),compatible).route());
+    }
     @Test public void emptyPlaybackPortsUseOnlyTheMatchingTracksSingleMixerSink(){
         var request=new MediaWaveCapture.Request(10352,3673,1,22,false,false,MediaWaveOutput.UNKNOWN,false,true,7);
         String speaker=mixer("  Output devices: 0x2 (AUDIO_DEVICE_OUT_SPEAKER)\n");

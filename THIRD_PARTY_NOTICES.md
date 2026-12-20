@@ -1,6 +1,6 @@
 # Third-party notices
 
-ColorOS Enhance original code is MIT, Copyright (c) 2026 Howard. Third-party components retain their own licenses and notices.
+The original ColorOS++ code is licensed under the MIT License. Copyright (c) 2026 Howard. Third-party components retain their own licenses and notices.
 
 ## Status bar resources
 

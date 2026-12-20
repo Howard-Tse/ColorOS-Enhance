@@ -14,6 +14,7 @@ val debugSigning = Properties().apply {
 val robolectricSdk by configurations.creating
 val publicApplicationId = "io.github.howard_tse.colorosenhance"
 val legacyApplicationId = "dev.howard.colorosenhance"
+val moduleName = "ColorOS++"
 android {
     namespace = "dev.howard.colorosenhance"
     compileSdk = 37
@@ -22,12 +23,13 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 96
-        versionName = "1.34.2"
+        versionCode = 97
+        versionName = "1.34.3"
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
         buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")
+        buildConfigField("String", "MODULE_NAME", "\"$moduleName\"")
         manifestPlaceholders["publicApplicationId"] = publicApplicationId
-        manifestPlaceholders["moduleLabel"] = "ColorOS 增强"
+        manifestPlaceholders["moduleLabel"] = moduleName
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -63,7 +65,7 @@ android {
 dependencies {
     val xposedApi = "io.github.libxposed:api:102.0.0"
     compileOnly(xposedApi)
-    testRuntimeOnly(xposedApi)
+    testImplementation(xposedApi)
     implementation("io.github.libxposed:service:102.0.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("com.caverock:androidsvg-aar:1.4")

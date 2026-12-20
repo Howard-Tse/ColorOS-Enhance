@@ -20,6 +20,46 @@ import static org.junit.Assert.*;
 public class AndroidMediaWaveBackendTest {
     @org.junit.Before public void resetCapabilities() { Engine.maximum = 1024; }
 
+    @Test public void androidMixRulesRemainScopedToMediaUidAndExactAudioSessions() throws Exception {
+        checkRule(MediaWaveTracksTest.group(77,77), 77, List.of(77));
+        checkRule(MediaWaveTracksTest.group(88,77,77), 77, List.of(77,88));
+        checkRule(new MediaWaveCapture.Request(10352,77,39), 77, List.of(77));
+        checkRule(new MediaWaveCapture.Request(10352,0,39,4,false,false,
+                MediaWaveOutput.SPEAKER,false,true), 99, List.of(99));
+    }
+
+    private static void checkRule(MediaWaveCapture.Request request, int session, List<Integer> expected) throws Exception {
+        Object rule = AndroidMediaWaveLoopback.mixingRule(request, session);
+        Class<?> type = rule.getClass();
+        int matchMedia = type.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null);
+        int matchUid = type.getField("RULE_MATCH_UID").getInt(null);
+        int matchSession = type.getField("RULE_MATCH_AUDIO_SESSION_ID").getInt(null);
+        var criteria = (List<?>) type.getMethod("getCriteria").invoke(rule);
+        assertEquals(expected.size() + 2, criteria.size());
+        var sessions = new ArrayList<Integer>();
+        int media = 0, uid = 0;
+        for (Object entry : criteria) {
+            Class<?> item = entry.getClass();
+            int kind = (int) item.getMethod("getRule").invoke(entry);
+            if (kind == matchMedia) {
+                var attributes = (android.media.AudioAttributes) item.getMethod("getAudioAttributes").invoke(entry);
+                assertEquals(android.media.AudioAttributes.USAGE_MEDIA, attributes.getUsage());
+                media++;
+            } else {
+                int value = (int) item.getMethod("getIntProp").invoke(entry);
+                if (kind == matchSession) sessions.add(value);
+                else {
+                    assertEquals(matchUid, kind);
+                    assertEquals(request.uid(), value);
+                    uid++;
+                }
+            }
+        }
+        assertEquals(1, media);
+        assertEquals(1, uid);
+        assertEquals(expected, sessions.stream().sorted().toList());
+    }
+
     @Test public void shortPlatformWaveformUsesHannAndLiveReactivity() throws Exception {
         var visualizer = new Visualizer(12);
         Engine engine = Shadow.extract(visualizer);

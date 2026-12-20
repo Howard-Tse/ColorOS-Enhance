@@ -51,6 +51,7 @@ final class NotificationCloudFeature {
     private boolean scheduled, active, updatingNative;
     private volatile boolean configured;
     private boolean screenBlocked;
+    private String beforeLock;
     private boolean unlockedSnapshot;
     private boolean preparingUnlock;
     private boolean nativeKeyguardExit;
@@ -97,8 +98,17 @@ final class NotificationCloudFeature {
         Class<?> pipeline = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.NotifPipeline");
         Class<?> observerType = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.notifcollection.NotifCollectionListener");
         collectionObserver = Reflect.listener(observerType, (event, args) -> {
-            if (!configured && !active) return;
             String name = event.getName();
+            if (name.equals("onEntryRemoved")) module.lockedContentChanged(false);
+            if (name.equals("onEntryUpdated") && module.lockOptions.enabled() && screenBlocked && lockPolicy != null) {
+                StatusBarNotification updated = notification(args[0]);
+                boolean converted = store.get(updated.getKey()) != null;
+                // Apply privacy changes before the normal 60 ms collection debounce.
+                // Ordinary progress updates keep their current frame until the new one is ready.
+                if (!lockPolicy.allows(args[0], updated, converted && rules.lockCards()))
+                    module.lockedContentChanged(false);
+            }
+            if (!configured && !active) return;
             if ((name.equals("onEntryAdded") || name.equals("onEntryUpdated")) && enabled() && active && unlocked()) {
                 StatusBarNotification posted = notification(args[0]);
                 if (!posted.isOngoing()) incoming.add(posted);
@@ -170,6 +180,8 @@ final class NotificationCloudFeature {
             Method sleep = Reflect.method(Reflect.type(loader, "com.android.systemui.power.domain.interactor.PowerInteractor"),
                     "onStartedGoingToSleep", void.class, int.class);
             module.hook(sleep).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (module.lockOptions.enabled() && !screenBlocked && Looper.myLooper() == Looper.getMainLooper())
+                    rememberLockSource();
                 if (capsuleResume != null && enabled() && unlocked() && Looper.myLooper() == Looper.getMainLooper())
                     capsuleResume.beforeSleep();
                 return chain.proceed();
@@ -239,6 +251,7 @@ final class NotificationCloudFeature {
     }
 
     private void remove(StatusBarNotification item, int reason) {
+        module.lockedContentChanged(false);
         String key = item.getKey();
         if (rules.history() && reason >= 0) {
             long now = android.os.SystemClock.elapsedRealtime();
@@ -297,6 +310,8 @@ final class NotificationCloudFeature {
                         leaveKeyguard();
                         return;
                     } else {
+                        beforeLock = null;
+                        module.lockedContentChanged(true);
                         history.clear();
                         historySeedPending = true;
                         if (capsuleResume != null) capsuleResume.reset();
@@ -338,8 +353,17 @@ final class NotificationCloudFeature {
             autoHide.host(root);
         }
     }
+    private void rememberLockSource() {
+        var source = module.nativeCapsules();
+        var pill = source == null ? null : source.selected();
+        beforeLock = pill != null ? pill.key() : capsuleResume == null ? null : capsuleResume.displayedKey();
+        if (module.mediaWaves != null) module.mediaWaves.rememberTemplate(pill == null ? null : pill.view());
+    }
     private void enterKeyguard() {
         autoHide.lock();
+        var marquee = module.capsuleMarquee();
+        if (marquee != null) marquee.cancelFloatingReturn();
+        if (module.lockOptions.enabled() && !screenBlocked && beforeLock == null) rememberLockSource();
         incoming.clear();
         nativeKeyguardExit = false;
         if (capsuleResume != null) capsuleResume.cancelNativeExit();
@@ -355,6 +379,7 @@ final class NotificationCloudFeature {
     private void cancelUnlock() {
         nativeKeyguardExit = false;
         preparingUnlock = false;
+        module.lockedContentChanged(false);
         if (presentation != null) presentation.finishUnlock();
         if (capsuleResume != null) {
             capsuleResume.cancelNativeExit();
@@ -363,6 +388,7 @@ final class NotificationCloudFeature {
     }
     boolean nativeKeyguardExit() { return nativeKeyguardExit; }
     private void prepareUnlock() {
+        module.lockedContentChanged(true);
         if (aodLayout != null) aodLayout.clear();
         if (preparingUnlock || !enabled() || nativeCloud == null || collection == null) return;
         preparingUnlock = true;
@@ -370,6 +396,7 @@ final class NotificationCloudFeature {
         if (capsuleResume != null) capsuleResume.startUnlock();
     }
     private void leaveKeyguard() {
+        beforeLock = null;
         if (aodLayout != null) aodLayout.clear();
         screenBlocked = false;
         preparingUnlock = false;
@@ -380,6 +407,7 @@ final class NotificationCloudFeature {
         main.postAtFrontOfQueue(refreshTask);
     }
     void lockPolicyChanged() {
+        module.lockedContentChanged(true);
         if (!screenBlocked || !enabled() || !rules.retainOnLock()) return;
         main.removeCallbacks(refreshTask);
         scheduled = true;
@@ -443,7 +471,8 @@ final class NotificationCloudFeature {
     private boolean historyEnabled() { return enabled() && unlocked() && rules.history() && nativeCloud != null; }
 
     private static boolean sameHistoryScope(NotificationCloudRules current, NotificationCloudRules next) {
-        return current.denylist() == next.denylist() && current.allowed().equals(next.allowed())
+        return current.systemNotifications() == next.systemNotifications()
+                && current.denylist() == next.denylist() && current.allowed().equals(next.allowed())
                 && current.denied().equals(next.denied()) && current.clones().equals(next.clones())
                 && current.overrides().equals(next.overrides()) && current.ordinary() == next.ordinary()
                 && current.silent() == next.silent();
@@ -472,6 +501,7 @@ final class NotificationCloudFeature {
     boolean isConvertedCapsule(View view) { return nativeCloud != null && nativeCloud.isConvertedCapsule(view); }
     String ongoingCapsuleKey(View view) { return nativeCloud == null ? null : nativeCloud.ongoingCapsuleKey(view); }
     private void refresh() {
+        module.lockedContentChanged(false);
         KeyguardManager keyguard = context == null ? null : context.getSystemService(KeyguardManager.class);
         unlockedSnapshot = !screenBlocked && keyguard != null && !keyguard.isKeyguardLocked();
         boolean awake = unlocked();
@@ -657,6 +687,7 @@ final class NotificationCloudFeature {
         return true;
     }
     void readinessChanged() {
+        module.lockedContentChanged(false);
         // Synchronous readiness is picked up by refresh() with its collection snapshot.
         if (updatingNative) return;
         autoHide.refresh();
@@ -665,7 +696,7 @@ final class NotificationCloudFeature {
     }
     private NotificationCloudRules.Mode mode(Object entry, StatusBarNotification sbn) {
         int serial = cloneSerial(sbn);
-        if (serial == NotificationCloudRules.MAIN_APP && !android.os.Process.myUserHandle().equals(sbn.getUser()))
+        if (!NotificationCloudPolicy.acceptsUser(sbn, serial, rules))
             return NotificationCloudRules.Mode.NATIVE;
         if (!rules.accepts(sbn.getPackageName(), serial))
             return NotificationCloudRules.Mode.NATIVE;
@@ -678,8 +709,52 @@ final class NotificationCloudFeature {
                 rank.getImportance(), rank.getChannel() == null ? NotificationManager.IMPORTANCE_UNSPECIFIED : rank.getChannel().getImportance(), rank.isSuspended(), rules);
     }
     Map<UserHandle, Integer> cloneUsers() { return lockPolicy == null ? Map.of() : lockPolicy.cloneUsers(); }
+    int lockedUser() { return lockPolicy == null || preparingUnlock || nativeKeyguardExit ? -1 : lockPolicy.lockedUser(); }
+    boolean prefersNativeCapsule() { return capsuleResume != null && capsuleResume.prefersNative(); }
+    void selectedOnLock(String key) {
+        beforeLock = key;
+        if (capsuleResume != null) capsuleResume.selectedOnLock(key);
+    }
+    String displayedKey() {
+        var source = module.nativeCapsules();
+        String current = source == null ? null : source.selectedKey();
+        if (current == null && capsuleResume != null) current = capsuleResume.displayedKey();
+        return current != null ? current : beforeLock;
+    }
+    boolean allowedNativeNotification(String key) {
+        if (collection == null || lockPolicy == null) return false;
+        Object entry = Reflect.call(findEntry, collection, key);
+        return entry != null && !listenerRemoved(notification(entry)) && lockPolicy.allows(entry, notification(entry), false);
+    }
+    LockCapsuleContent lockedCapsule(String selected) {
+        if (!active || !enabled() || unlocked() || !rules.retainOnLock() || lockPolicy == null
+                || preparingUnlock || nativeKeyguardExit || collection == null || context == null) return null;
+        StatusBarNotification latest = null;
+        long revision = 0;
+        if (selected == null && capsuleResume != null) selected = capsuleResume.lockedSelection();
+        for (var item : store.entries()) {
+            if (!item.ready() || store.suppressed(item.key()) || autoHide.hidden(item.key()) || listenerRemoved(item.value())) continue;
+            Object entry = entries.get(item.key());
+            if (entry == null || Reflect.call(findEntry, collection, item.key()) != entry
+                    || notification(entry) != item.value() || !lockPolicy.allows(entry, item.value(), rules.lockCards())) continue;
+            if (latest == null || item.key().equals(selected) || item.value().getPostTime() > latest.getPostTime()) {
+                latest = item.value();
+                revision = item.revision();
+                if (item.key().equals(selected)) break;
+            }
+        }
+        if (latest == null) return null;
+        var appearance = capsuleAppearance(latest, rules);
+        var n = latest.getNotification();
+        var icon = capsuleIcon(latest, appearance.icon());
+        String label = NativeNotificationCapsule.captionText(latest, context, appearance.text());
+        int max = n.extras == null ? 0 : n.extras.getInt(Notification.EXTRA_PROGRESS_MAX);
+        int progress = max > 0 ? Math.clamp(n.extras.getInt(Notification.EXTRA_PROGRESS) * 100L / max, 0, 100) : -1;
+        return new LockCapsuleContent("notification:" + latest.getKey(), label,
+                icon != null ? icon : n.getSmallIcon(), progress, revision, null, progress < 0 && !latest.isOngoing());
+    }
     int cloneSerial(StatusBarNotification sbn) {
-        return lockPolicy == null || android.os.Process.myUserHandle().equals(sbn.getUser())
+        return lockPolicy == null || android.os.Process.myUserHandle().equals(sbn.getUser()) || NotificationCloudPolicy.forAllUsers(sbn)
                 ? NotificationCloudRules.MAIN_APP : lockPolicy.cloneSerial(sbn.getUser());
     }
     NotificationCloudRules.CapsuleAppearance capsuleAppearance(StatusBarNotification source, NotificationCloudRules rules) {
@@ -798,6 +873,28 @@ final class NotificationCloudFeature {
         armOpen(key, item.value().getNotification().contentIntent);
         return nativeCloud.open(key, anchor);
     }
+    Runnable prepareFloatingReturn(String key) {
+        var marquee = module.capsuleMarquee();
+        if (!capsuleMarquee || marquee == null || nativeCloud == null) return null;
+        var members = group(key);
+        if (members.isEmpty()) return null;
+        // The button may belong to an older page. The capsule always represents
+        // the latest live member, even if no compact view has been drawn yet.
+        var latest = NotificationCloudGrouping.latest(members);
+        String source = latest.key();
+        long revision = latest.revision();
+        var renderer = nativeCloud;
+        var caption = renderer.returningCaption(members.getFirst().key(), revision);
+        if (caption == null) return null;
+        return marquee.beginFloatingReturn(view -> {
+            if (!unlocked() || !enabled() || nativeCloud != renderer) return null;
+            var current = store.get(source);
+            // Dispatch can dismiss the row before the plugin finishes drawing
+            // its exit. Only the still visible original label is eligible.
+            return current == null || current.revision() == revision ? caption.apply(view) : null;
+        });
+    }
+
     void armOpen(String key, PendingIntent target) { openCleanup.arm(key, target); }
     void armGroupOpen(String key) {
         var page = expandedPage(key);

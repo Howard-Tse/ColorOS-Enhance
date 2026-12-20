@@ -18,6 +18,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import dev.howard.colorosenhance.BuildConfig;
 import java.util.function.Consumer;
 
 /** A small, non-focusable SystemUI window used only during explicit Activity selection. */
@@ -78,7 +79,7 @@ final class NavigationInsetActivityPicker {
                 var space = availableSpace();
                 layout.x = left < 0 ? Math.max(0, space.width() - layout.width - padding) : left;
                 layout.y = top < 0 ? padding : top;
-                layout.setTitle("ColorOS Enhance Activity picker");
+                layout.setTitle(BuildConfig.MODULE_NAME + " Activity picker");
                 enableDragging(root, title, layout);
                 window.addView(root, layout);
                 panel = root;

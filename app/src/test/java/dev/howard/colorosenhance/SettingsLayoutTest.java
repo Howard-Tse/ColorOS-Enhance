@@ -30,6 +30,24 @@ public class SettingsLayoutTest {
         }).collect(java.util.stream.Collectors.toSet());
         assertEquals(expected,new HashSet<>(listed));assertEquals(expected.size(),listed.size());
     }
+    @Test public void darkThemeSwitchIsSearchableAndIndependentOfTileLayout() {
+        var context = RuntimeEnvironment.getApplication();
+        String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
+        var theme = SettingsLayout.items(context, "control_center").stream()
+                .filter(item -> key.equals(item.key())).findFirst().orElseThrow();
+        assertEquals("面板外观", theme.section());
+        assertTrue(SettingsPresentation.summary(key, theme.description()).contains("重启系统界面"));
+        assertFalse(theme.checked(Map.of()));
+        assertFalse(theme.adjustable());
+        assertTrue(theme.visible(Map.of()));
+        assertTrue(SettingsCatalog.controlEnabled("control_center", key, Map.of("enabled", false)));
+        assertTrue(SettingsCoordinator.validValue("control_center", key, true));
+        assertFalse(SettingsCoordinator.validValue("control_center", key, "true"));
+        assertTrue(SettingsSearch.search(context, "第三方主题").stream()
+                .anyMatch(result -> result.route().equals("control_center") && result.title().equals(theme.title())));
+        assertEquals(ScopeRestarter.Action.SYSTEM_UI, ScopeRestarter.Action.forPage("control_center"));
+    }
+
     @Test public void sideBackAndPanelHandleAreOnTheirOwnRequestedPages() {
         var context = RuntimeEnvironment.getApplication();
         var sideBack = SettingsLayout.items(context, SettingsLayout.SIDE_BACK);

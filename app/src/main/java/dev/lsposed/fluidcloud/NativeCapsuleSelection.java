@@ -1,12 +1,13 @@
 package dev.lsposed.fluidcloud;
 
+import android.graphics.Canvas;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-/** Read-only access to the selected notification capsule and its visible content. */
+/** Read-only access to the selected plugin slot. Never draw the multi-task host on keyguard. */
 final class NativeCapsuleSelection {
     private final ViewGroup host;
     private final Field key;
@@ -63,15 +64,7 @@ final class NativeCapsuleSelection {
 
     private boolean usable(View pill) {
         return pill != null && pill.getParent() == container && pill.isAttachedToWindow()
-                && pill.isLaidOut() && drawable(pill);
-    }
-
-    private static boolean drawable(View view) {
-        if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0 || view.getTransitionAlpha() <= 0
-                || view.getWidth() <= 0 || view.getHeight() <= 0) return false;
-        if (!(view instanceof ViewGroup group)) return true;
-        for (int i=0; i<group.getChildCount(); i++) if (drawable(group.getChildAt(i))) return true;
-        return false;
+                && pill.isLaidOut() && LockCapsuleContent.drawable(pill);
     }
 
     record Pill(NativeCapsuleSelection selection, String key, View view) {
@@ -80,6 +73,12 @@ final class NativeCapsuleSelection {
                 return key.equals(selection.key()) && selection.usable(view)
                         && view == Reflect.call(selection.find, selection.container, key);
             } catch (RuntimeException | LinkageError unavailable) { return false; }
+        }
+
+        boolean draw(Canvas canvas) {
+            if (!current()) return false;
+            view.draw(canvas);
+            return current();
         }
     }
 }

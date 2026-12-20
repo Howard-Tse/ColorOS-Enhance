@@ -15,6 +15,26 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class NotificationCloudGroupingTest {
+    @Test public void allUsersUsbKeepsItsOriginalIdentityContentAndIconWithoutACloneBadge() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        var n = new Notification.Builder(context, "USB").setSmallIcon(android.R.drawable.stat_notify_more)
+                .setOngoing(true).setContentTitle("USB 已连接").setContentText("正在充电").build();
+        var all = (UserHandle) UserHandle.class.getField("ALL").get(null);
+        var usb = new StatusBarNotification("android", "android", 7, null, android.os.Process.SYSTEM_UID, 0, 0, n, all, 12);
+        var row = new NotificationCloudStore.Entry<>(usb.getKey(), "android", "USB", usb, 1, false);
+        var rendered = NotificationCloudActions.copyMember(List.of(row), null);
+        assertNotSame(usb, rendered);
+        assertEquals(usb.getKey(), rendered.getKey());
+        assertEquals(all, rendered.getUser());
+        var icons = new NotificationCloneBadge(context);
+        icons.decorate(rendered, -1);
+        assertEquals("USB 已连接", rendered.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
+        assertEquals("正在充电", NativeNotificationCapsule.captionText(rendered, context,
+                dev.howard.colorosenhance.notifications.NotificationCloudRules.CapsuleText.CONTENT));
+        assertNotNull(icons.selectCapsuleIcon(rendered,
+                dev.howard.colorosenhance.notifications.NotificationCloudRules.CapsuleIcon.SMALL, -1));
+        assertNull(n.extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON));
+    }
     private NotificationCloudStore.Entry<StatusBarNotification> item(String pkg, int id, String conversation) {
         return item(pkg, id, conversation, 12345);
     }

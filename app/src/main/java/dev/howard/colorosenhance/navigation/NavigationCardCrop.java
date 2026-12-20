@@ -53,7 +53,7 @@ final class NavigationCardCrop {
     private final HashMap<Integer, Anchor> taskOwners = new HashMap<>();
     private final AnimationTargets openingTargets = new AnimationTargets();
     private final AnimationTargets returnTargets = new AnimationTargets();
-    private final HashMap<Integer, PendingLeash> pendingWrapperLayers = new HashMap<>();
+    private final HashMap<Integer, PendingLeash> pendingLayers = new HashMap<>();
     private final ThreadLocal<HashMap<Integer, SurfaceControl>> recentsTargets = new ThreadLocal<>();
     private NavigationQuickSwitchPreview quickSwitchPreview;
 
@@ -67,14 +67,16 @@ final class NavigationCardCrop {
     }
 
     private static final class PendingLeash {
-        final WeakReference<SurfaceControl> surface;
-        final int wrapperLayer;
+        WeakReference<SurfaceControl> surface;
+        final int layer;
+        boolean wrapper;
         float scaleX = Float.NaN, scaleY = Float.NaN;
         RectF crop;
 
-        PendingLeash(SurfaceControl surface, int wrapperLayer) {
+        PendingLeash(SurfaceControl surface, int layer, boolean wrapper) {
             this.surface = new WeakReference<>(surface);
-            this.wrapperLayer = wrapperLayer;
+            this.layer = layer;
+            this.wrapper = wrapper;
         }
     }
 
@@ -222,7 +224,12 @@ final class NavigationCardCrop {
         Registration attach(Object target, SurfaceControl layer, SurfaceControl flat, Rect bounds,
                             boolean remoteOpening, Kind kind, NavigationTransitionEdge edge)
                 throws ReflectiveOperationException {
-            if (bounds.isEmpty() || !(extras.get(target) instanceof Bundle destination)) return null;
+            if (bounds.isEmpty()) return null;
+            Bundle destination = (Bundle) extras.get(target);
+            // A parallel launch may transport only the task. Resolve both
+            // destinations before publishing, so a failed lookup leaves no key.
+            Bundle remote = remoteOpening ? taskExtras(taskExtras, task.invoke(target)) : null;
+            if (destination == null && remote == null) return null;
             var carrier = new Bundle();
             carrier.putParcelable("layer", layer);
             carrier.putInt("width", bounds.width());
@@ -230,9 +237,7 @@ final class NavigationCardCrop {
             carrier.putInt("edgeRotation", edge.degrees);
             if (kind != null) carrier.putString("motion", kind.name());
             if (flat != null) carrier.putParcelable("flat", flat);
-            destination.putBundle(KEY, carrier);
-            // Continuous opening from a Home gesture may deliver only a RemoteAnimationTarget to Launcher.
-            Bundle remote = remoteOpening ? taskExtras(taskExtras, task.invoke(target)) : null;
+            if (destination != null) destination.putBundle(KEY, carrier);
             if (remote != null) remote.putBundle(KEY, carrier);
             return new Registration(destination, remote, carrier);
         }
@@ -253,7 +258,7 @@ final class NavigationCardCrop {
 
     record Registration(Bundle destination, Bundle remote, Bundle carrier) {
         void clear() {
-            if (destination.getBundle(KEY) == carrier) destination.remove(KEY);
+            if (destination != null && destination.getBundle(KEY) == carrier) destination.remove(KEY);
             if (remote != null && remote.getBundle(KEY) == carrier) remote.remove(KEY);
         }
     }
@@ -504,7 +509,7 @@ final class NavigationCardCrop {
         synchronized (sources) {
             Anchor anchor = cropAnchor(source);
             if (anchor == null) {
-                PendingLeash pending = pendingWrapperLeash(source);
+                PendingLeash pending = pendingLeash(source);
                 if (pending != null) {
                     pending.scaleX = scaleX;
                     pending.scaleY = scaleY;
@@ -562,6 +567,7 @@ final class NavigationCardCrop {
         if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG)
                 && (previous == null || Math.abs(previous.width() - width) >= .01f || previous.alpha() != alpha))
             Log.d(NativeNavigationLaunch.TRACE, "Card handle " + size.kind + " width=" + width
+                    + " cropBottom=" + size.bottom + " offset=" + offset.x() + "," + offset.y()
                     + " alpha=" + alpha + " overviewWidth=" + size.overviewWidth
                     + " curve=" + curve.fade().preset() + " strength=" + curve.fade().strength());
     }
@@ -723,7 +729,10 @@ final class NavigationCardCrop {
         if (incomingGesture) return true;
         if (incoming == Kind.QUICK_SWITCH) return false;
         boolean opening = incoming == Kind.OPEN_HOME || incoming == Kind.OPEN_RECENTS;
-        return !opening || !outgoingGesture && outgoing != Kind.CLOSE_HOME;
+        // Opening leashes are paired explicitly. A late fullscreen reset from
+        // a previous opening of this task must stay on the old carrier too.
+        return !opening || !outgoingGesture && outgoing != Kind.CLOSE_HOME
+                && outgoing != Kind.OPEN_HOME && outgoing != Kind.OPEN_RECENTS;
     }
 
     static boolean reversedClose(NavigationTransitionMotion.Frame atOpen, NavigationTransitionMotion.Frame last) {
@@ -930,7 +939,7 @@ final class NavigationCardCrop {
         synchronized (sources) {
             targets.anchors.put(taskId, anchor);
             PendingLeash pending = targets.leashes.remove(taskId);
-            forgetWrapperLayer(pending);
+            forgetPendingLayer(pending);
             SurfaceControl leash = pending == null ? null : pending.surface.get();
             if (leash != null && leash.isValid()) {
                 bindAnimationLeash(targets, leash, anchor);
@@ -960,32 +969,38 @@ final class NavigationCardCrop {
             }
             // Launcher can prepare the leash before it gets the card edge
             // for the same task from Shell.
-            int wrapperLayer = wrapper ? (int) layerId.invoke(leash) : -1;
+            int id = (int) layerId.invoke(leash);
             PendingLeash previous = targets.leashes.get(taskId);
-            if (previous != null && previous.wrapperLayer >= 0 && (!wrapper || previous.wrapperLayer == wrapperLayer)) {
+            if (previous != null) {
                 SurfaceControl current = previous.surface.get();
-                if (current != null && current.isValid()) return;
+                if (previous.wrapper && !wrapper && current != null && current.isValid()) return;
+                if (previous.layer == id) {
+                    // A different Java wrapper for the same surface must keep
+                    // the crop and scale that arrived before the Shell parcel.
+                    previous.wrapper |= wrapper;
+                    previous.surface = new WeakReference<>(leash);
+                    return;
+                }
             }
-            var pending = new PendingLeash(leash, wrapperLayer);
-            forgetWrapperLayer(targets.leashes.put(taskId, pending));
-            if (wrapperLayer >= 0) pendingWrapperLayers.put(wrapperLayer, pending);
+            var pending = new PendingLeash(leash, id, wrapper);
+            forgetPendingLayer(targets.leashes.put(taskId, pending));
+            pendingLayers.put(id, pending);
             ui.postDelayed(() -> {
                 synchronized (sources) {
                     targets.leashes.remove(taskId, pending);
-                    forgetWrapperLayer(pending);
+                    forgetPendingLayer(pending);
                 }
             }, TARGET_MATCH_MS);
         }
     }
 
-    private void forgetWrapperLayer(PendingLeash pending) {
-        if (pending != null && pending.wrapperLayer >= 0)
-            pendingWrapperLayers.remove(pending.wrapperLayer, pending);
+    private void forgetPendingLayer(PendingLeash pending) {
+        if (pending != null) pendingLayers.remove(pending.layer, pending);
     }
 
-    private PendingLeash pendingWrapperLeash(SurfaceControl source) throws ReflectiveOperationException {
-        return pendingWrapperLayers.isEmpty() || !module.transitionOptimizationsEnabled() || source == null
-                || !source.isValid() ? null : pendingWrapperLayers.get((int) layerId.invoke(source));
+    private PendingLeash pendingLeash(SurfaceControl source) throws ReflectiveOperationException {
+        return pendingLayers.isEmpty() || source == null || !source.isValid()
+                ? null : pendingLayers.get((int) layerId.invoke(source));
     }
 
     private void bindAnimationLeash(AnimationTargets targets, SurfaceControl leash, Anchor anchor)
@@ -1070,7 +1085,7 @@ final class NavigationCardCrop {
         synchronized (sources) {
             Anchor anchor = cropAnchor(source);
             if (anchor == null) {
-                PendingLeash pending = pendingWrapperLeash(source);
+                PendingLeash pending = pendingLeash(source);
                 if (pending != null) {
                     if (pending.crop == null) pending.crop = new RectF();
                     pending.crop.set(left, top, right, bottom);

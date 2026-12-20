@@ -30,6 +30,64 @@ import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 36, manifest = Config.NONE)
 public class NativeNavigationOverviewTest {
+    @Test public void oldIdleDeadlineCannotDimANewLandingAndToneDoesNotExtendOpacity() {
+        var owner = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup();
+        try {
+            View view = new View(owner.get());
+            owner.get().setContentView(view);
+            var appearance = new NativeNavigationAppearance(null);
+            var style = NavigationAppearance.from(java.util.Map.of(
+                    NavigationAppearance.OPACITY_ENABLED, true, NavigationAppearance.IDLE_DELAY, 5,
+                    NavigationAppearance.OPACITY_ANIMATION, false));
+            ReflectionHelpers.setField(appearance, "style", style);
+            ReflectionHelpers.setField(appearance, "opacityEvents", true);
+            appearance.landed(view);
+            java.util.Map<View, ?> handles = ReflectionHelpers.getField(appearance, "handles");
+            Object state = handles.get(view);
+            var main = shadowOf(Looper.getMainLooper());
+            main.idleFor(Duration.ofMillis(500));
+            assertEquals(0f, (float) ReflectionHelpers.getField(state, "activity"), 0f);
+            appearance.landed(view);
+            main.idleFor(Duration.ofMillis(450));
+            var overview = overview(false);
+            ReflectionHelpers.setField(overview, "handle", new WeakReference<>(view));
+            long order = overview.nextTransitionOrder();
+            overview.beginLaunch(order, true);
+            assertTrue(overview.holdsActiveOpacity(view));
+            assertTrue(overview.endLaunch(new Binder(), order, false, Float.NaN, 1f, 12, null));
+            appearance.landed(view);
+            main.idleFor(Duration.ofMillis(499));
+            assertEquals(1f, (float) ReflectionHelpers.getField(state, "activity"), 0f);
+            main.idleFor(Duration.ofMillis(1));
+            assertEquals(0f, (float) ReflectionHelpers.getField(state, "activity"), 0f);
+            assertFalse(overview.holdsActiveOpacity(view));
+            assertTrue(overview.hasActiveAppearance(view));
+        } finally { owner.pause().stop().destroy(); }
+    }
+
+    @Test public void landingRetainsActivePaintEvenWithoutTheOptionalBrightenCallback() {
+        var overview = overview(false);
+        View view = new View(RuntimeEnvironment.getApplication());
+        ReflectionHelpers.setField(overview, "handle", new WeakReference<>(view));
+        long order = overview.nextTransitionOrder();
+        overview.beginLaunch(order, true);
+        assertTrue(overview.hasActiveAppearance(view));
+        assertTrue(overview.endLaunch(new Binder(), order, false, Float.NaN, Float.NaN, 12, null));
+        assertTrue(overview.hasActiveAppearance(view));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertFalse(overview.hasActiveAppearance(view));
+    }
+
+    @Test public void aHiddenDesktopDoesNotTransferResidualOpacityToTheScreenBottom() {
+        for (boolean hidden : new boolean[]{true, false}) {
+            var overview = overview(hidden);
+            ReflectionHelpers.setField(overview, "desktopDeparture", true);
+            ReflectionHelpers.setField(overview, "alpha", .7f);
+            assertEquals(hidden ? 0f : .7f, overview.beginLaunch(overview.nextTransitionOrder(), true), 0f);
+            assertEquals(!hidden, overview.isRestingHandleVisible());
+        }
+    }
+
     @Test public void parallelOpeningFromAHomeIconDoesNotUseTheRecentsCardThreshold() {
         var overview = overview();
         var recents = new Binder();

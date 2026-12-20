@@ -21,14 +21,14 @@ final class AudioFlingerWaveRoute {
                 return request;
             return new MediaWaveCapture.Request(request.uid(), request.session(), request.route(), request.player(),
                     request.allowOutputMix(), request.legacyPrivate(), mixerDevice, mixerDevice == MediaWaveOutput.BLUETOOTH,
-                    request.allowPlaybackCopy(), request.revision());
+                    request.allowPlaybackCopy(), request.revision(), request.group());
         }
     }
     private static final Pattern RATE=Pattern.compile("^Sample rate: (\\d+) Hz$");
     private static final Pattern DEVICE=Pattern.compile("^Output devices:\\s+0x[0-9a-fA-F]+\\s+\\(AUDIO_DEVICE_OUT_([A-Z0-9_]+)\\)$");
     private static final Pattern OUTPUT=Pattern.compile("^Output thread .*type \\d+ \\(([A-Z_]+)\\):\\s*$");
     private static final Pattern STREAM=Pattern.compile("^AudioStreamOut:\\s+(\\S+)\\s+flags\\s+(0[xX][\\da-fA-F]+|0)\\s*(?:\\([^\\r\\n]*\\))?\\s*$");
-    private static final Pattern TRACK=Pattern.compile("^\\s*(?:(F\\d+)\\s+)?(?:([A-Za-z?]+)\\s+)?\\d+\\s+(yes|no)\\s+(\\d+)\\s*/\\s*(\\d+)\\s+(\\d+)(?:\\s+(.*))?$");
+    private static final Pattern TRACK=Pattern.compile("^\\s*(?:(F\\d+)\\s+)?(?:([A-Za-z?]+)\\s+)?(\\d+)\\s+(yes|no)\\s+(\\d+)\\s*/\\s*(\\d+)\\s+(\\d+)(?:\\s+(.*))?$");
     private static final Pattern DETAILS=Pattern.compile("^\\d+\\s+(\\S+)\\s+(0[xX][\\da-fA-F]+)\\s+([\\da-fA-F]{8})\\s+.*$");
     private static final Pattern PERFECT=Pattern.compile(".*\\s[A-Za-z]\\s+\\d+\\s+\\d+\\s+(true|false)\\s+(true|false)\\s+\\S+.*");
     // AudioStreamOut::flags is audio_output_flags_t.
@@ -82,18 +82,20 @@ final class AudioFlingerWaveRoute {
     static Assessment assess(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
                              boolean routedToA2dp){
         if (session <= 0) return new Assessment(MediaWaveCapture.Route.WAIT, "private session not ready");
-        return assessOutput(dump, uid, session, allowOutputMix, legacyPrivate, routedToA2dp, false);
+        return assessOutput(dump, uid, session, allowOutputMix, legacyPrivate, routedToA2dp, false, null);
     }
     static Assessment assessForScopedCopy(String dump, int uid, boolean routedToA2dp) {
-        return assessOutput(dump, uid, 0, false, false, routedToA2dp, false);
+        return assessOutput(dump, uid, 0, false, false, routedToA2dp, false, null);
     }
     static Assessment assess(String dump, MediaWaveCapture.Request request) {
         return assessOutput(dump, request.uid(), request.session(), request.allowOutputMix(), request.legacyPrivate(),
-                request.routedToA2dp(), request.output()==MediaWaveOutput.UNKNOWN);
+                request.routedToA2dp(), request.output()==MediaWaveOutput.UNKNOWN, request);
     }
     private static Assessment assessOutput(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
-                                           boolean routedToA2dp, boolean inferDevice) {
+                                           boolean routedToA2dp, boolean inferDevice, MediaWaveCapture.Request request) {
         if(dump==null || uid<0 || session<0 || dump.length()>262144)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
+        MediaWaveTracks group = request == null ? null : request.group();
+        var trackIds = group == null ? null : new java.util.HashSet<Integer>();
         Output current=null;boolean tracks=false;var candidates=new ArrayList<Candidate>();
         String[] lines=dump.split("\n");
         var outputs=new ArrayList<Output>();
@@ -144,13 +146,15 @@ final class AudioFlingerWaveRoute {
             Matcher row=TRACK.matcher(line);
             if(!row.matches())continue;
             try{
-                if(Integer.parseInt(row.group(5))!=uid)continue;
-                int trackSession = Integer.parseInt(row.group(6));
-                if(session != 0 && trackSession != session)continue;
+                if(Integer.parseInt(row.group(6))!=uid)continue;
+                int trackSession = Integer.parseInt(row.group(7));
+                if(group == null && session != 0 && trackSession != session)continue;
                 // Old inactive AudioTracks can outlive their replacements in the same
                 // session. Only the live output describes the route we may capture.
-                if(!row.group(3).equals("yes"))continue;
-                candidates.add(new Candidate(current,row.group(1),row.group(2),row.group(7),line,trackSession));
+                if(!row.group(4).equals("yes"))continue;
+                if (trackIds != null && !trackIds.add(Integer.parseInt(row.group(3))))
+                    return new Assessment(MediaWaveCapture.Route.WAIT,"duplicate native track");
+                candidates.add(new Candidate(current,row.group(1),row.group(2),row.group(8),line,trackSession));
             }catch(NumberFormatException invalid){return new Assessment(MediaWaveCapture.Route.WAIT,"track values not ready");}
         }
         // Finish each thread block before judging it: stream metadata must not leak
@@ -169,6 +173,7 @@ final class AudioFlingerWaveRoute {
             else safe=result;
         }
         if(waiting!=null)return waiting;
+        if (group != null) return verifyGroup(request, candidates, safe, lines);
         if(candidates.size()!=1)return new Assessment(MediaWaveCapture.Route.WAIT,candidates.isEmpty()?"live track not ready":"ambiguous live tracks");
         // The pre-compatibility path still requires a positively identified ordinary PCM track.
         // For a missing session, the verified mixer track supplies the exact session
@@ -197,6 +202,43 @@ final class AudioFlingerWaveRoute {
                     ? safe.result(MediaWaveCapture.Route.SAFE_RETAINED_VISUALIZER,"unowned stock visualizer retained on private session")
                     : safe.result(MediaWaveCapture.Route.WAIT,"retained visualizer mixer rate not ready");
         };
+    }
+    private static Assessment verifyGroup(MediaWaveCapture.Request request, ArrayList<Candidate> live,
+                                          Assessment safe, String[] lines) {
+        var group = request.group();
+        // Require the complete multiset, not just one row per session. A route change
+        // can reach the Java and native snapshots in either order.
+        if (live.size() != group.tracks().size())
+            return new Assessment(MediaWaveCapture.Route.WAIT, "group track count mismatch");
+        Output mixer = live.getFirst().output();
+        if (mixer.deviceFields > 1 || mixer.deviceFields == 1 && mixer.device == MediaWaveOutput.UNKNOWN
+                || mixer.device != MediaWaveOutput.UNKNOWN && request.output() != MediaWaveOutput.UNKNOWN
+                && mixer.device != request.output())
+            return new Assessment(MediaWaveCapture.Route.WAIT, "group sink mismatch");
+        if (!AndroidMediaWaveLoopback.eligible(safe.resolve(request)))
+            return new Assessment(MediaWaveCapture.Route.WAIT, "group PCM output unavailable");
+        live.sort(java.util.Comparator.comparingInt(Candidate::session));
+        int checked = -1;
+        for (int i = 0; i < live.size(); i++) {
+            Candidate track = live.get(i);
+            if (track.output() != mixer || track.session() != group.tracks().get(i).session())
+                return new Assessment(MediaWaveCapture.Route.WAIT, "group mixer or session mismatch");
+            if (checked == track.session()) continue;
+            checked = track.session();
+            var effects = AudioFlingerWaveEffects.inspect(lines, mixer.effectsStart, mixer.effectsEnd, checked);
+            switch (effects) {
+                case UNKNOWN -> { return safe.result(MediaWaveCapture.Route.WAIT, "group effect state unknown"); }
+                case STOCK_AUDIO_X_SUSPENDED, VISUALIZER_IN_USE -> {
+                    return safe.result(MediaWaveCapture.Route.EFFECT_BUSY, "group effect busy");
+                }
+                case GLOBAL, SESSION -> {
+                    if (!group.effectCompatibility())
+                        return safe.result(MediaWaveCapture.Route.EFFECT_CONFLICT, "group audio effect active");
+                }
+                case CLEAR, RETAINED_PRIVATE_VISUALIZER -> { /* Copy only, never attach an effect. */ }
+            }
+        }
+        return safe.result(MediaWaveCapture.Route.SAFE, "verified group PCM mixer");
     }
     private static AudioFlingerWaveEffects.Result outputMixStatus(String[] lines,ArrayList<Output> outputs,int orphanStart,int orphanEnd){
         // AudioPolicy chooses the mix output and can move the global chain between threads.

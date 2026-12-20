@@ -82,6 +82,12 @@ public final class StatusIconCatalog {
         result.add(new SettingsCatalog.Item("锁屏", StatusIconConfig.KEYGUARD_ORDER, "锁屏沿用自定义排序",
                 "按普通状态栏的左右位置和顺序排列锁屏系统图标。左侧图标排在运营商名称之后。",
                 true, null, 0, 0, 0, 1, 1, "", null, null));
+        result.add(new SettingsCatalog.Item("锁屏", LockCarrierPolicy.MODE, "锁屏运营商显示方式",
+                "智能避让在胶囊占位时先精简名称，再隐藏。飞行模式、无服务等提示优先保留。",
+                false, LockCarrierPolicy.MODE, 1, 0, LockCarrierPolicy.MODES.size()-1, 1, 1, "", null, null));
+        result.add(new SettingsCatalog.Item("锁屏", LockCarrierPolicy.PRIORITY, "运营商与图标显示优先级",
+                "左侧空间不足时，按所选优先级保留运营商名称或移到左侧的图标。",
+                false, LockCarrierPolicy.PRIORITY, 0, 0, LockCarrierPolicy.PRIORITIES.size()-1, 1, 1, "", null, null));
         result.add(new SettingsCatalog.Item("锁屏", StatusIconConfig.WAKE_CONTRAST, "锁屏渐亮补偿",
                 "跟随系统亮屏动画调整 iOS 27 信号、Wi-Fi 暗格和电池底色，减轻短暂发黑。无法获取动画进度时保持原样。",
                 false, null, 0, 0, 0, 1, 1, "", null, null));

@@ -1,5 +1,5 @@
 <resources>
-    <string name="sim_app_name">ColorOS 增强 · SIM PIN</string>
+    <string name="sim_app_name">ColorOS++ · SIM PIN</string>
     <string name="sim_module_description">分别配置两个物理卡槽的开机 SIM PIN 自动输入。</string>
     <string name="sim_settings_title">SIM PIN 自动解锁</string>
     <string name="sim_settings_subtitle">双卡独立配置，开机时自动验证。</string>
@@ -23,7 +23,7 @@
     <string name="sim_notice_clear_all_local_only">仅清除了本地暂存数据和暂存密钥；由于无法确认电话端可用，未确认电话端记录已清除。</string>
     <string name="sim_error_pin_format">PIN 必须是 4–8 位 ASCII 数字。</string>
     <string name="sim_error_pin_mismatch">两次输入的 PIN 不一致。</string>
-    <string name="sim_error_module_unavailable">模块通信不可用。请在 LSPosed 中启用 ColorOS 增强，确认已勾选电话作用域（com.android.phone），然后完整重启设备。</string>
+    <string name="sim_error_module_unavailable">模块通信不可用。请在 LSPosed 中启用 ColorOS++，确认已勾选电话作用域（com.android.phone），然后完整重启设备。</string>
     <string name="sim_error_invalid_request">请求被拒绝；请检查卡槽状态并重新输入。</string>
     <string name="sim_error_sim_unavailable">当前卡槽没有可用的 SIM 或无法读取其标识。</string>
     <string name="sim_error_storage">电话进程无法安全保存凭据。</string>

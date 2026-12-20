@@ -3,6 +3,7 @@ package dev.lsposed.fluidcloud;
 import android.app.Notification;
 import android.os.UserHandle;
 import android.service.notification.StatusBarNotification;
+import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -89,7 +90,8 @@ final class NotificationLockscreenPolicy {
         try {
             Object users = Reflect.get(manager, provider);
             if (users == null || !Boolean.TRUE.equals(Reflect.call(locked, provider))) return false;
-            boolean current = Reflect.call(userId, source.getUser()).equals(Reflect.call(currentUser, users));
+            boolean current = NotificationCloudPolicy.forAllUsers(source) && feature.rules().systemNotifications()
+                    || Reflect.call(userId, source.getUser()).equals(Reflect.call(currentUser, users));
             if ((!current && (cloneProfiles == null || !cloneProfiles.contains(users, source.getUser())))
                     || hidden(entry, showCard)) return false;
             Object privacy = Reflect.call(redaction, users, entry);
@@ -97,6 +99,12 @@ final class NotificationLockscreenPolicy {
         } catch (RuntimeException | LinkageError unavailable) {
             return false;
         }
+    }
+
+    int lockedUser() {
+        if (provider == null || !Boolean.TRUE.equals(Reflect.call(locked, provider))) return -1;
+        Object users = Reflect.get(manager, provider);
+        return users == null ? -1 : (int)Reflect.call(currentUser, users);
     }
 
     Boolean alertPrivateContentAllowed() {

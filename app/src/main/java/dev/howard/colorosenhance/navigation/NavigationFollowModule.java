@@ -71,6 +71,7 @@ public final class NavigationFollowModule extends XposedModule {
         if (launcher && !initialized && param.isFirstPackage() && LAUNCHER.equals(param.getPackageName())) {
             if (!ProcessCrashGuard.allowHooks(this, param)) return;
             initialized = true;
+            dev.howard.colorosenhance.dock.DockHooks.install(this, param.getClassLoader());
             install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_LAUNCHER);
             return;
         }
@@ -146,6 +147,14 @@ public final class NavigationFollowModule extends XposedModule {
 
     boolean hasActiveHandleAppearance(View view) {
         return overview != null && overview.hasActiveAppearance(view);
+    }
+
+    boolean holdsActiveHandleOpacity(View view) {
+        return overview != null && overview.holdsActiveOpacity(view);
+    }
+
+    void handleLanded(View view) {
+        if (appearance != null && view != null) appearance.landed(view);
     }
 
     float handleToneIntensity(View view, float nativeIntensity) {

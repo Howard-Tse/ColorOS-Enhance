@@ -42,6 +42,17 @@ final class NativeDialogs {
             });
         } catch(ReflectiveOperationException | RuntimeException failure) { failed(); }
     }
+    void dockPreview(Map<String, ?> values) {
+        clear();
+        try {
+            var preview = new dev.howard.colorosenhance.dock.DockPreview(context);
+            preview.bind(values);
+            LinearLayout content = container();
+            content.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    Math.round(132 * context.getResources().getDisplayMetrics().density)));
+            show("桌面 Dock 栏", "点按示意图预览锁屏与解锁，长按预览最近任务转场。", content, this::clear);
+        } catch (ReflectiveOperationException | RuntimeException failure) { failed(); }
+    }
     void handleColor(NavigationAppearance.ColorOption option, String current, Consumer<String> save) {
         clear();
         try {
@@ -50,7 +61,9 @@ final class NativeDialogs {
             input.setHint("#RRGGBB");
             input.setText(current);
             input.selectAll();
-            show(option.title(), NavigationAppearance.COLOR_HELP, container(input), () -> {
+            String hint=dev.howard.colorosenhance.dock.DockConfig.isColor(option.key())
+                    ? "输入六位十六进制色值，留空恢复默认颜色。" : NavigationAppearance.COLOR_HELP;
+            show(option.title(), hint, container(input), () -> {
                 String color = NavigationAppearance.normalizeColor(input.getText().toString());
                 if (color == null) { input.setError("请输入六位十六进制色值。"); return; }
                 clear();

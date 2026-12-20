@@ -6,6 +6,7 @@ import java.util.HashMap;
 /** Explicit empty selection distinguishes a fresh install/reset from the old fixed target. */
 public final class InstallerPreferences {
     public static final String TARGET_KEY="target_package";
+    public static final String SKIP_ADB_CONFIRMATION="skip_adb_confirmation";
     public static final String LEGACY_TARGET="com.rosan.installer.x.revived";
     public static void initialize(PreferenceSession.Store store) {
         var previous=store.read();

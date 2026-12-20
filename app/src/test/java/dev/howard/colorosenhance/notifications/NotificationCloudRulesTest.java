@@ -10,6 +10,25 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class NotificationCloudRulesTest {
+    @Test public void androidIsTheOnlySinglePartPackageAndSystemOptInSurvivesRuleEdits() {
+        assertTrue(NotificationCloudRules.validPackage("android"));
+        for (String invalid : new String[]{null, "", "Android", "android/", "android.", "other", "a..b"})
+            assertFalse(NotificationCloudRules.validPackage(invalid));
+        var option = NotificationSettingsOptions.ALL.stream().filter(row -> row.key().equals("systemNotifications"))
+                .findFirst().orElseThrow();
+        var legacy = NotificationCloudRules.parse("{\"schema\":1}");
+        assertEquals(0, option.selection(legacy));
+        assertFalse(NotificationCloudRules.parse("{\"schema\":1,\"systemNotifications\":\"true\"}").systemNotifications());
+        var edited = option.change(legacy, 1).editApp("android", true, false, null,
+                Map.of("android/USB", NotificationCloudRules.Mode.EXPAND));
+        var cloned = edited.editClone("test.app", 12, new NotificationCloudRules.CloneRule(true, edited.mainRule("test.app")));
+        var saved = NotificationCloudRules.parse(cloned.encode());
+        assertTrue(saved.systemNotifications());
+        var off = option.change(saved, 0);
+        assertFalse(off.systemNotifications());
+        assertTrue(off.allowed().contains("android"));
+        assertEquals(NotificationCloudRules.Mode.EXPAND, off.mainRule("android").channels().get("USB"));
+    }
     @Test public void defaultsAreEmptyAllowlistAndQuietNative() {
         var rules = NotificationCloudRules.DEFAULT;
         assertFalse(rules.accepts("test.app"));
@@ -24,7 +43,7 @@ public class NotificationCloudRulesTest {
                 Map.of("test.app", NotificationCloudRules.Mode.EXPAND, "test.app/quiet", NotificationCloudRules.Mode.NATIVE,
                         "other.app", NotificationCloudRules.Mode.EXPAND), Map.of(), NotificationCloudRules.CapsuleText.CONTENT,
                 NotificationCloudRules.AfterOpen.KEEP, true, false, false, false, Map.of(), true, false, false, true,
-                NotificationCloudRules.CapsuleIcon.AUTO, Map.of());
+                NotificationCloudRules.CapsuleIcon.AUTO, Map.of(), false);
         assertEquals(NotificationCloudRules.Mode.EXPAND, rules.mode("test.app", "news", NotificationCloudRules.Kind.SILENT));
         assertEquals(NotificationCloudRules.Mode.NATIVE, rules.mode("test.app", "quiet", NotificationCloudRules.Kind.ORDINARY));
         assertEquals(NotificationCloudRules.Mode.NATIVE, rules.mode("other.app", "news", NotificationCloudRules.Kind.ORDINARY));

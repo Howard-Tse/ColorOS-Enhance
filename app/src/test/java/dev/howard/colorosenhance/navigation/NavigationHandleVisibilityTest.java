@@ -216,6 +216,14 @@ public class NavigationHandleVisibilityTest {
         assertFalse(NavigationCardCrop.retainsMotion(opening, closing, almostHidden, 350));
     }
 
+    @Test public void previousOpeningCannotResetTheNewCardToFullscreen() {
+        var home = NavigationTransitionMotion.Kind.OPEN_HOME;
+        var recents = NavigationTransitionMotion.Kind.OPEN_RECENTS;
+        assertFalse(NavigationCardCrop.followsReplacementCrop(home, false, home, false));
+        assertFalse(NavigationCardCrop.followsReplacementCrop(home, false, recents, false));
+        assertFalse(NavigationCardCrop.followsReplacementCrop(recents, false, home, false));
+    }
+
     @Test
     public void anOldClosingLeashCannotHideTheHandleOnTheNextOpening() {
         var opening = NavigationTransitionMotion.Kind.OPEN_HOME;

@@ -32,6 +32,7 @@ final class DiagnosticInterfaces {
             "t7.f0", "s7.f0", "a8.f0", "z9.l", "y9.l", "ga.l"),
             List.of());
     private static final Target SYSTEM_FRAMEWORK = new Target("android", List.of(
+            "com.android.server.pm.OplusPackageInstallInterceptManager",
             "com.android.server.wm.Transition", "com.android.server.wm.TransitionController",
             "com.android.server.wm.DisplayContent", "com.android.server.wm.DisplayPolicy",
             "com.android.server.wm.WindowState", "com.android.server.wm.NavBarFadeAnimationController",
@@ -82,6 +83,23 @@ final class DiagnosticInterfaces {
                 "com.oplus.systemui.statusbar.phone.dynamic.DynamicIconAnimationController",
                 "com.oplus.systemui.statusbar.phone.dynamic.pipeline.ui.model.TipModel",
                 "com.oplus.systemui.separate.OplusSimpleQSFakeController",
+                PLUGIN + "qs.customize.view.viewholder.EditableMediaViewHolder",
+                PLUGIN + "qs.customize.view.animation.drag.DragEventProxy",
+                PLUGIN + "qs.customize.view.animation.drag.data.InputDragData",
+                PLUGIN + "qs.customize.view.animation.drag.helper.RecyclerViewDragHelper",
+                "com.oplusos.systemui.common.viewholder.GridData",
+                PLUGIN + "qs.customize.data.algorithm.DeformAlgHelper",
+                PLUGIN + "qs.customize.data.algorithm.DataConvertorKt",
+                PLUGIN + "qs.customize.data.model.SepTileEntity",
+                PLUGIN + "qs.customize.data.model.SepTileEntityCache",
+                PLUGIN + "qs.customize.data.repo.SepEditDBTileRepository",
+                "com.oplus.systemui.qs.media.OplusQsBaseMediaPanelView",
+                "com.oplus.systemui.qs.media.OplusLottieButton",
+                "com.oplus.systemui.qs.media.OplusQsPlayPauseButton",
+                PLUGIN + "qs.customize.view.viewholder.BaseEditableViewHolder",
+                PLUGIN + "qs.customize.view.animation.deform.MediaDeformationAnimationController",
+                "com.oplus.systemui.qs.media.SepQsLargeMediaPanelView",
+                "com.oplus.systemui.qs.media.OplusQsLargeMediaPanelView",
                 "com.oplus.systemui.separate.OplusSeparateNotificationAndQSExImpl",
                 "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl$PanelExpandedFraction",
                 "com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl$isNotificationIconContainerVisible$1",
@@ -130,6 +148,9 @@ final class DiagnosticInterfaces {
                 "com.oplus.settings.widget.preference.SettingsSimpleJumpPreference"),
                 List.of("com.oplus.settings.system.OplusSystem", "com.oplus.settings.widget.preference.SettingsTitle")),
         new Target("com.android.launcher", List.of("com.android.launcher.Launcher",
+                "com.android.launcher3.OplusHotseat", "com.android.launcher3.Hotseat",
+                "com.android.launcher3.OplusWorkspace", "com.android.launcher3.ShortcutAndWidgetContainer",
+                "com.android.launcher3.uioverrides.states.blurdrawable.MaterialBlurAnimHelper",
                 "com.android.launcher3.BaseQuickstepLauncher", "com.android.launcher3.Launcher",
                 "com.android.launcher3.QuickstepTransitionManager", "com.android.quickstep.SystemUiProxy"), List.of()),
         new Target("com.heytap.colorfulengine", List.of("com.oplus.vfxsdk.naive2.parse.COERenderer",
@@ -163,7 +184,7 @@ final class DiagnosticInterfaces {
         output.write("android\n");
         var found = new LinkedHashSet<String>();
         var framework = new File(system, "framework");
-        for (String name : List.of("services.jar", "framework.jar")) {
+        for (String name : List.of("services.jar", "framework.jar", "oplus-services.jar")) {
             writeApk(new File(framework, name), name, SYSTEM_FRAMEWORK, found, output);
         }
         return finishReport(SYSTEM_FRAMEWORK, found, output);

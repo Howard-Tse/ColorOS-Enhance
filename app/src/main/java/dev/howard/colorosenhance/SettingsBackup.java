@@ -3,6 +3,7 @@ package dev.howard.colorosenhance;
 import android.content.Context;
 import android.content.SharedPreferences;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
 import dev.howard.colorosenhance.icons.IconOrder;
 import dev.howard.colorosenhance.icons.StatusIconCatalog;
 import dev.howard.colorosenhance.icons.StatusIconConfig;
@@ -73,6 +74,7 @@ final class SettingsBackup {
             scopes.add(new Scope(group.key(), switch (group.key()) {
                 case "cloud" -> "流体云与通知全局规则";
                 case "battery" -> "电池内显文字与位置";
+                case ControlCenterConfig.GROUP -> "控制中心增强（含自由编辑的磁贴布局）";
                 case "icons" -> "状态栏图标（含电池样式、图片与部件）";
                 default -> group.title();
             }));
@@ -147,6 +149,8 @@ final class SettingsBackup {
                         if (cloud && NotificationCloudRules.KEY.equals(key)) continue;
                         if (NAV.equals(group) && NavigationInsetRules.KEY.equals(key)) continue;
                         Object value = stored.get(key);
+                        // A missing layout may still be waiting for migration from SystemUI.
+                        if (FreeTileSnapshot.KEY.equals(key) && value == null) continue;
                         if (value == null) values.put(key, JSONObject.NULL);
                         else if (IconStyles.KEY.equals(key) && value instanceof String text) {
                             try { values.put(key, IconStyleBackup.checked(text, skippedIcons)); }
@@ -377,6 +381,8 @@ final class SettingsBackup {
                     if (changes.isEmpty()) continue;
                     if ("installer".equals(group)) restoreExplicitDefault(changes, InstallerPreferences.TARGET_KEY, "");
                     if (NAV.equals(group)) restoreExplicitDefault(changes, MOVED_HANDLE, false);
+                    if (ControlCenterConfig.GROUP.equals(group))
+                        restoreExplicitDefault(changes, FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY);
                     var defaults = new LinkedHashSet<String>();
                     var values = new LinkedHashMap<String, Object>();
                     changes.forEach((key, value) -> { if (value == null) defaults.add(key); else values.put(key, value); });
@@ -581,13 +587,14 @@ final class SettingsBackup {
     }
 
     private static Object normalize(String group, String key, Object value) {
-        if (NAV.equals(group) && NavigationAppearance.isColor(key)) return NavigationAppearance.normalizeColor((String) value);
+        if (SettingsCoordinator.isColor(group,key)) return NavigationAppearance.normalizeColor((String) value);
         if ("cloud".equals(group) && MediaWaveBands.countForKey(key) > 0) return MediaWaveBands.parse((String) value).encode();
         return value;
     }
 
     private static JSONObject ruleJson(NotificationCloudRules rules) throws JSONException {
-        var json = new JSONObject(rules.encode()).put("capsuleIcon", rules.capsuleIcon().name());
+        var json = new JSONObject(rules.encode()).put("capsuleIcon", rules.capsuleIcon().name())
+                .put("systemNotifications", rules.systemNotifications());
         if (!json.has("appCapsule")) json.put("appCapsule", new JSONObject());
         return json;
     }
@@ -596,6 +603,7 @@ final class SettingsBackup {
         if (fields.toString().length() <= 16384) return NotificationCloudRules.parse(fields.toString());
         // The file spells out optional defaults so a selected scope can clear a saved override.
         var compact = new JSONObject(fields.toString());
+        if (Boolean.FALSE.equals(compact.opt("systemNotifications"))) compact.remove("systemNotifications");
         if ("AUTO".equals(compact.opt("capsuleIcon"))) compact.remove("capsuleIcon");
         if (compact.opt("appCapsule") instanceof JSONObject apps && apps.length() == 0) compact.remove("appCapsule");
         return NotificationCloudRules.parse(compact.toString());
@@ -612,9 +620,11 @@ final class SettingsBackup {
                 if (item.adjustable()) keys.add(item.valueKey());
             }
             switch (group.key()) {
+                case ControlCenterConfig.GROUP -> keys.add(FreeTileSnapshot.KEY);
                 case StatusIconConfig.GROUP -> {
                     keys.addAll(dev.howard.colorosenhance.icons.MobileDisplay.KEYS);
                     keys.addAll(List.of("bluetooth_mode", "force_hd_home", "keyguard_follow",
+                        dev.howard.colorosenhance.icons.LockCarrierPolicy.MODE, dev.howard.colorosenhance.icons.LockCarrierPolicy.PRIORITY,
                         "order_enabled", IconOrder.KEY, dev.howard.colorosenhance.icons.IconStyles.KEY,
                         StatusIconConfig.NOTIFICATION_OVERFLOW_COUNT, StatusIconConfig.KEYGUARD_ORDER,
                         StatusIconConfig.SHADE_ANIMATION, StatusIconConfig.WAKE_CONTRAST));
@@ -630,7 +640,11 @@ final class SettingsBackup {
                     NavigationAppearance.COLORS.forEach(option -> keys.add(option.key()));
                     keys.add(dev.howard.colorosenhance.navigation.NavigationInsetRules.KEY);
                 }
-                case "installer" -> keys.add(InstallerPreferences.TARGET_KEY);
+                case "installer" -> {
+                    keys.add(InstallerPreferences.TARGET_KEY);
+                    keys.remove(InstallerPreferences.SKIP_ADB_CONFIRMATION);
+                }
+                case "dock" -> dev.howard.colorosenhance.dock.DockConfig.COLORS.forEach(option -> keys.add(option.key()));
             }
             groups.put(group.key(), Collections.unmodifiableSet(keys));
         }

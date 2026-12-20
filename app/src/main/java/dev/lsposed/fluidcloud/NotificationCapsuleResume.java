@@ -281,6 +281,17 @@ final class NotificationCapsuleResume {
         sampleSelection();
         sampledBeforeSleep = true;
     }
+    String lockedSelection() { return saved; }
+    boolean prefersNative() { return nativeSelection != null; }
+
+    String displayedKey() {
+        try {
+            View view = findContainer(host.get());
+            if (view == null || !view.isAttachedToWindow()) return null;
+            String id = (String) Reflect.get(key, view);
+            return id == null || id.isBlank() ? null : id;
+        } catch (RuntimeException | LinkageError unavailable) { return null; }
+    }
 
     private void sampleSelection() {
         reset();
@@ -288,6 +299,15 @@ final class NotificationCapsuleResume {
         if (view == null || !normal(Reflect.get(state, view))) return;
         String current = (String) Reflect.get(key, view);
         if (current == null || current.isEmpty()) return;
+        rememberKey(current);
+    }
+
+    void selectedOnLock(String current) {
+        reset();
+        rememberKey(current);
+    }
+
+    private void rememberKey(String current) {
         if (feature.store.ready(current) && !feature.autoHide.retired(current)) saved = current;
         else if (feature.store.get(current) == null && feature.rules().retainOnLock() && !restoredCandidateHooks.isEmpty()) {
             var converted = new HashSet<String>();

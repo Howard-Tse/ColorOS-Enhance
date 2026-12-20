@@ -46,7 +46,16 @@ final class ControlCenterScroller {
         cancelMotion();stretch.clear();boundaryFeedback.clear();
         position=Math.max(0,Math.min(next,root.getScrollY()));render(position);
     }
-    void begin(MotionEvent event,ControlCenterIconMotion icons){
+    boolean dragScroll(int delta){
+        int position=Math.clamp(root.getScrollY()+delta,0,range);
+        if(position==root.getScrollY())return false;
+        cancelMotion();stretch.clear();
+        this.position=position;
+        root.scrollTo(0,position);
+        return true;
+    }
+    void begin(MotionEvent event,ControlCenterIconMotion icons){begin(event,icons,false);}
+    void begin(MotionEvent event,ControlCenterIconMotion icons,boolean editor){
         if(range==0)return;
         boolean moving=rebound!=null || !fling.finished() || outside() || stretch.hasOffsets();
         cancelMotion();recycleVelocity();dragging=false;captured=false;
@@ -58,7 +67,7 @@ final class ControlCenterScroller {
         stretch.begin(Math.max(0,Math.min(range,position)),range,icons);lastMovement=event.getEventTimeNanos();
         var insets=root.getRootWindowInsets();int bottom=insets==null?0:insets.getInsets(android.view.WindowInsets.Type.systemGestures()).bottom;
         bottomEdge=downY>=root.getHeight()-Math.max(bottom,22*root.getResources().getDisplayMetrics().density);
-        slider=protectedControl(root,downX,downY);velocity=VelocityTracker.obtain();velocity.addMovement(event);
+        slider=!editor && protectedControl(root,downX,downY);velocity=VelocityTracker.obtain();velocity.addMovement(event);
     }
     boolean intercept(MotionEvent event){
         if(range==0)return false;
@@ -140,13 +149,18 @@ final class ControlCenterScroller {
     private void recycleVelocity(){if(velocity!=null){velocity.recycle();velocity=null;}}
     void reset(){cancelMotion();stretch.clear();recycleVelocity();boundaryFeedback.clear();dragging=captured=false;position=0;root.scrollTo(0,0);}
     void close(){reset();stretch.dispose();}
-    private static boolean protectedControl(View view,float x,float y){
+    static boolean protectedControl(View view,float x,float y){
         if(view.getVisibility()!=View.VISIBLE)return false;
-        if(view instanceof SeekBar || view.getClass().getSimpleName().endsWith("ToggleSliderLayout"))return true;
+        if(view instanceof SeekBar || view.getClass().getSimpleName().endsWith("ToggleSliderLayout")
+                || view instanceof android.widget.AbsSeekBar && view.getClass().getName().equals("com.coui.appcompat.seekbar.COUISeekBar"))return true;
         if(view instanceof ViewGroup group)for(int i=group.getChildCount()-1;i>=0;i--){
             View child=group.getChildAt(i);float cx=x+group.getScrollX()-child.getLeft()-child.getTranslationX();
             float cy=y+group.getScrollY()-child.getTop()-child.getTranslationY();
-            if(cx>=0 && cy>=0 && cx<child.getWidth() && cy<child.getHeight() && protectedControl(child,cx,cy))return true;
+            boolean inside=cx>=0 && cy>=0 && cx<child.getWidth() && cy<child.getHeight();
+            // Free editing can place a native media or brightness holder outside its pager.
+            boolean overflow=child instanceof ViewGroup pager && !pager.getClipChildren()
+                    && child.getClass().getSimpleName().equals("ParallelCOUIRecyclerView");
+            if((inside || overflow) && protectedControl(child,cx,cy))return true;
         }
         return false;
     }

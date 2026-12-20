@@ -9,6 +9,8 @@ import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.navigation.NativeNavigationOcrHold;
 import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.howard.colorosenhance.dock.DockOption;
+import dev.howard.colorosenhance.installer.InstallerPreferences;
 
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
@@ -19,6 +21,8 @@ import dev.lsposed.fluidcloud.CapsuleAvoidance;
 import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.PersistentCapsuleOptions;
 import dev.lsposed.fluidcloud.CloudConfig;
+import dev.lsposed.fluidcloud.LockCapsuleOptions;
+import dev.howard.colorosenhance.icons.LockCarrierPolicy;
 import dev.lsposed.fluidcloud.CloudCorners;
 import dev.lsposed.fluidcloud.CardSpacing;
 import dev.lsposed.fluidcloud.MediaWaveBands;
@@ -53,9 +57,9 @@ public final class SettingsCatalog {
         return ranges + " Hz";
     }
 
-    public static final String INSTALLER_HELP = "选择已安装且能处理 APK 的应用，接管普通应用打开 APK 的请求。请先在所选应用中完成安装方式与权限配置。\n\n"
-            + "首次使用或更新此功能后，确认 LSPosed 作用域包含“系统框架”，并完整重启手机。加载后开关对后续请求生效；“一键重启作用域”不能加载此功能。\n\n"
-            + "未选择应用、目标被卸载或停用、无法处理当前 APK 请求时，保留系统流程。ADB、卸载、安装会话确认和跨用户请求保持原流程。";
+    public static final String INSTALLER_HELP = "首次使用或更新后，请在 LSPosed 勾选“系统框架”并完整重启手机。之后开关对下一次安装生效。\n\n"
+            + "安装器替换只接管普通应用打开 APK 的请求。请先在所选应用中配置安装方式与权限。未选择或目标不可用时保留系统流程。\n\n"
+            + "ADB 安装确认可单独设置。开启后，已获调试授权的电脑可直接安装应用，请只授权可信电脑。关闭后恢复原厂行为。卸载和普通应用的安装确认不受影响。";
     public record Visibility(String key, boolean value) { }
     public record SceneSummary(String keepKey, String animationKey) { }
     public record Item(String section, String key, String title, String description, boolean defaultFlag,
@@ -64,7 +68,13 @@ public final class SettingsCatalog {
         public boolean adjustable() { return valueKey != null; }
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
         public List<String> options() {
+            if (ControlCenterConfig.MEDIA_STYLE.equals(key)) return List.of("封面渐变", "左侧大封面", "全幅封面");
+            if (key.startsWith("dock_") && DockOption.find(key)!=null) return DockOption.find(key).choices;
             if (NotificationAutoHideOptions.ACTION.equals(key)) return NotificationAutoHideOptions.ACTIONS;
+            if (LockCapsuleOptions.MODE.equals(key)) return LockCapsuleOptions.MODES;
+            if (LockCapsuleOptions.INTERVAL.equals(key)) return LockCapsuleOptions.INTERVALS;
+            if (LockCarrierPolicy.MODE.equals(key)) return LockCarrierPolicy.MODES;
+            if (LockCarrierPolicy.PRIORITY.equals(key)) return LockCarrierPolicy.PRIORITIES;
             if (CapsuleAvoidance.MODE.equals(key)) return CapsuleAvoidance.LABELS;
             if (NavigationLongPress.ACTION.equals(key)) return NavigationLongPress.LABELS;
             if (NavigationFollowModule.BACK_MATERIAL.equals(key)) return List.of("默认", "模糊", "系统材质", "完全隐藏");
@@ -85,7 +95,9 @@ public final class SettingsCatalog {
             return values.get(key) instanceof Boolean enabled ? enabled : defaultFlag;
         }
         public boolean visible(Map<String, ?> values) {
+            if (key.startsWith("dock_") && DockOption.find(key)!=null) return DockOption.find(key).visible(values);
             if (key.startsWith(NotificationAutoHideOptions.PREFIX)) return NotificationAutoHideOptions.visible(key, values);
+            if (LockCapsuleOptions.INTERVAL.equals(key) && Integer.valueOf(0).equals(values.get(LockCapsuleOptions.MODE))) return false;
             if (key.startsWith(CapsuleAvoidance.PREFIX)) return CapsuleAvoidance.visible(key, values);
             if (NavigationLongPress.GOOGLE_SCREEN.equals(key))
                 return NavigationLongPress.action(values) == NavigationLongPress.GOOGLE_SEARCH;
@@ -120,6 +132,8 @@ public final class SettingsCatalog {
             "设置指定应用的留白和取色补底。页面留白可按 Activity 或控件单独调整。";
 
     public static String masterTitle(Group group) {
+        if ("installer".equals(group.key())) return "启用安装器替换";
+        if (DockOption.GROUP.equals(group.key())) return "启用 iOS 27 风格 Dock 栏";
         if (dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP.equals(group.key())) return "上滑时跟随应用";
         return "启用" + group.title() + (List.of("aod", "cloud", "battery", "icons", "control_center").contains(group.key()) ? "增强" : "");
     }
@@ -344,11 +358,25 @@ public final class SettingsCatalog {
         items.add(flag("场景控制","unbind_status_bar","流体云与状态栏解绑",
                 "开启后重启系统界面。可在下方为竖屏或横屏选择「保持显示」或「动画补全」。未配置的场景仍跟随系统。动态胶囊可能增加耗电。"));
         items.add(flag("场景控制","capsule_lock_exit","锁屏时收缩胶囊",
-                "锁屏时让可见的流体云胶囊收缩并渐隐。可独立于「流体云与状态栏解绑」开启。"));
+                "锁屏时让可见的流体云胶囊收缩并渐隐。可独立开启，目标场景开启「保持显示」时跳过收缩。"));
         items.add(flag("场景控制","capsule_on_top","流体云胶囊置顶",
                 "提高胶囊窗口层级，胶囊可显示在展开卡片上方。修改后重启系统界面。"));
         items.add(flag("场景控制","capsule_keep_during_launch","应用转场时保持胶囊显示",
                 "跳过同方向应用转场中的胶囊淡出，例如从控制中心打开设置。首次使用需重启手机。之后修改在下次转场生效，显隐仍遵循场景设置。",true));
+        items.add(flag("锁屏与息屏", LockCapsuleOptions.LOCK, "锁屏时保持显示",
+                "保留系统允许展示的顶部胶囊，自动避让运营商和图标。左右滑动切换可见任务，点击和长按不展开。通知转换需另开「锁屏时保留通知转流体云」。"));
+        items.add(flag("锁屏与息屏", LockCapsuleOptions.AOD, "息屏时保持显示",
+                "在支持的全景息屏上保留胶囊，停止滚动，实时律动平稳回落。不响应触摸，不唤醒设备。"));
+        var ambient = new Visibility(LockCapsuleOptions.AOD, true);
+        items.add(new Item("锁屏与息屏", LockCapsuleOptions.MODE, "息屏刷新策略",
+                "智能刷新会立即显示切歌等重要变化。定时刷新合并变化，暂停刷新仍会移除失效内容。", false,
+                LockCapsuleOptions.MODE, 1, 0, LockCapsuleOptions.MODES.size()-1, 1, 1, "", ambient, null));
+        items.add(new Item("锁屏与息屏", LockCapsuleOptions.INTERVAL, "息屏刷新间隔",
+                "只在内容变化时刷新，系统休眠期间可能延后。", false,
+                LockCapsuleOptions.INTERVAL, 1, 0, LockCapsuleOptions.INTERVALS.size()-1, 1, 1, "", ambient, null));
+        items.add(new Item("锁屏与息屏", LockCapsuleOptions.OPACITY, "息屏胶囊不透明度",
+                "在系统息屏亮度下调整胶囊的不透明度。", false,
+                LockCapsuleOptions.OPACITY, 70, 10, 100, 5, 1, "%", ambient, null));
         addOrientationScenes(items, "竖屏", "");
         items.add(flag("横屏配置", "landscape_follow_portrait", "横屏与竖屏一致",
                 "开启后横屏沿用竖屏的全部场景设置；关闭后单独配置横屏，已保存的横屏选项会保留。"));
@@ -579,10 +607,28 @@ public final class SettingsCatalog {
                             false, NavigationBottomInset.SIZE, 0, 0, NavigationBottomInset.MAX_DP, 1, 1, "dp",
                             new Visibility(NavigationBottomInset.ENABLED, true), null)
                 )),
-        new Group(ControlCenterConfig.GROUP, "控制中心", "磁贴布局、背景动画与小横条", List.of(
+        new Group(DockOption.GROUP, "桌面 Dock 栏", "iOS 27 液态玻璃、图标布局与锁屏解锁动画。需勾选系统桌面作用域。", DockOption.items()),
+        new Group(ControlCenterConfig.GROUP, "控制中心", "磁贴布局、背景动画与深色模式主题", List.of(
+            flag("面板外观", ControlCenterConfig.KEEP_THEME_IN_DARK_MODE, "深色模式下保留第三方主题",
+                    "让控制中心、通知栏和状态栏继续使用主题素材，包括电池和设备卡片。无需开启控制中心增强。更改后需重启系统界面。"),
             flag("面板外观", ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "禁止下拉面板背景缩放",
                     "打开或切换通知中心、控制中心时，背景保持原大小，仍会模糊。"),
-            flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","把下方分页磁贴接成连续行，上下滑动整个控制中心；滚动到底后再次上滑，或从屏幕底部上滑可收起。进入编辑时暂时恢复原厂布局。"),
+            flag("面板外观", ControlCenterConfig.IOS_SHADE_BACKGROUND, "iOS 27 风格下拉背景",
+                    "桌面和应用内横竖屏下拉时，通知中心和控制中心共用全屏模糊背景。锁屏时仅用于系统允许下拉的控制中心。无需开启控制中心增强。"),
+            flag("磁贴布局", ControlCenterConfig.MEDIA_RESIZE, "媒体控件支持 4×2",
+                    "编辑控制中心时，将媒体卡放到左侧，拖动右下角手柄切换 2×2 和 4×2。放大需要右侧有两列空间。尺寸由系统保存，想恢复小卡请先缩回再关闭。"),
+            new Item("磁贴布局", ControlCenterConfig.MEDIA_STYLE, "4×2 媒体样式",
+                    "可选封面渐变、左侧大封面或全幅封面。未播放时保留所选布局，换歌时封面背景会淡入淡出。",
+                    false, ControlCenterConfig.MEDIA_STYLE, ControlCenterConfig.GRADIENT,
+                    ControlCenterConfig.GRADIENT, ControlCenterConfig.FULL_ART, 1, 1, "",
+                    new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
+            new Item("磁贴布局", ControlCenterConfig.MEDIA_SYSTEM_BACKGROUND, "使用系统背景材质",
+                    "4×2 媒体卡沿用控制中心的背景材质，保留控件布局。全幅封面模式下隐藏封面底图，关闭后恢复。",
+                    false, null, 0, 0, 0, 1, 1, "",
+                    new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
+            flag("磁贴布局", ControlCenterConfig.FREE_EDIT, "自由编辑磁贴",
+                    "竖屏长按可跨区拖动。下方媒体卡放大时，其他磁贴自动让位。自定义位置和媒体卡尺寸随控制中心设置备份。关闭后显示系统排列，页面底部可对齐到原厂布局。"),
+            flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","将下方磁贴连成可上下滚动的列表，编辑时也保持展开。浏览时滚到底后再次上滑，或从屏幕底部上滑可收起。"),
             flag("磁贴布局","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),
             flag("滑动触感","edge_haptics","滚动到边界时震动","仅磁贴纵向展开时生效。拖动或惯性滑动到顶部、底部时使用系统列表触感；回弹不重复震动，跟随系统触感设置。"),
             new Item("分页过渡","fade_landscape","横屏分页边缘渐隐","在原厂左右翻页时，让分页外侧的越界磁贴渐变淡出；静止时不遮挡正常磁贴，外侧范围按相邻控件间距限制。",false,
@@ -605,8 +651,10 @@ public final class SettingsCatalog {
         new Group("sim", "SIM PIN 自动解锁", "双卡独立配置，开机时自动输入 PIN", List.of(
             flag("开机显示","suppress_pin_flash","暂缓 PIN 页面闪现","仅在已发起自动验证后最多等待 5 秒，失败或超时恢复手动输入。",true)
         )),
-        new Group("installer", "安装器替换", "使用选定应用打开 APK 安装请求", List.of(
-            flag("跳转行为","skip_confirmation","跳过打开确认","仅跳过 APK 转交所选安装器时的“想要打开”提示，仍需在安装器中确认安装。")
+        new Group("installer", "应用安装", "使用选定应用打开 APK 安装请求", List.of(
+            flag("跳转行为","skip_confirmation","跳过打开确认","仅跳过 APK 转交所选安装器时的“想要打开”提示，仍需在安装器中确认安装。"),
+            flag("ADB 安装", InstallerPreferences.SKIP_ADB_CONFIRMATION, "跳过 ADB 安装确认",
+                    "已授权的电脑可通过 ADB 直接安装应用。以 Shell 身份发起同类安装的本机工具也可能免确认。无需启用安装器替换。首次使用需勾选系统框架并完整重启手机。此开关不随备份恢复。")
         ))
     );
     public static Group find(String key) {

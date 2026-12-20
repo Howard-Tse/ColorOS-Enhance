@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance
 
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
+import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot
 import dev.howard.colorosenhance.icons.IconStyleCatalog
 
 import android.content.Context
@@ -59,9 +61,12 @@ import dev.howard.colorosenhance.icons.StatusIconCatalog
 import dev.howard.colorosenhance.icons.StatusIconConfig
 import dev.howard.colorosenhance.icons.MobileDisplay
 import dev.howard.colorosenhance.installer.InstallerChoices
+import dev.howard.colorosenhance.installer.InstallerPreferences
 import dev.howard.colorosenhance.navigation.NavigationAppearance
 import dev.howard.colorosenhance.navigation.NavigationLongPress
 import dev.howard.colorosenhance.navigation.NavigationColorDialog
+import dev.howard.colorosenhance.dock.DockConfig
+import dev.howard.colorosenhance.dock.DockPreview
 import dev.howard.colorosenhance.navigation.NavigationFollowModule
 import dev.howard.colorosenhance.ui.WaveBandAxisView
 import dev.lsposed.fluidcloud.MediaWaveBands
@@ -82,7 +87,7 @@ object MiuixSettings {
 internal sealed interface SettingsModal {
     data class Carrier(val key: String, val title: String, val revision: Long, val value: String) : SettingsModal
     data class Number(val group: String, val item: SettingsCatalog.Item, val revision: Long, val value: Int) : SettingsModal
-    data class HandleColor(val option: NavigationAppearance.ColorOption, val revision: Long, val value: String) : SettingsModal
+    data class HandleColor(val group: String, val option: NavigationAppearance.ColorOption, val revision: Long, val value: String) : SettingsModal
     data class Bands(val revision: Long, val bands: MediaWaveBands) : SettingsModal
     data class Confirm(val title: String, val message: String, val confirm: () -> Unit) : SettingsModal
     data class Notifications(val revision: Long, val rules: dev.howard.colorosenhance.notifications.NotificationCloudRules) : SettingsModal
@@ -148,7 +153,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
     val title = remember(notificationApp, page, iconSlot) {
         if (iconSlot != null) IconStyleCatalog.title(iconSlot)
         else notificationApp?.let { dev.howard.colorosenhance.notifications.NotificationAppLabels.label(activity, it) }
-            ?: page?.title() ?: "ColorOS 增强"
+            ?: page?.title() ?: BuildConfig.MODULE_NAME
     }
     fun open(target: String, tab: Int = 0) {
         activity.openPage(target, tab, null)
@@ -172,7 +177,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                     modifier = Modifier.fillMaxSize().then(recording),
                     containerColor = SettingsColors.surface,
                     topBar = {
-                        SettingsToolbar(if (root && rootTab == 0) "ColorOS 增强" else if (root) rootTabs[rootTab].first else title,
+                        SettingsToolbar(if (root && rootTab == 0) BuildConfig.MODULE_NAME else if (root) rootTabs[rootTab].first else title,
                             onBack = if (root) null else activity::finish,
                             contentGutter = if (route == "icons_order" || route == "cloud_notification_apps")
                                 SettingsAppListGutter else SettingsPageGutter) {
@@ -276,7 +281,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
             is SettingsModal.Number -> NumberDialog(current, controller, { modal = null }, ::feedback)
             is SettingsModal.Carrier -> CarrierDialog(current, controller, { modal = null }, ::feedback)
             is SettingsModal.HandleColor -> NavigationColorDialog(current.option, current.value, { modal = null }) {
-                feedback(controller.put(NavigationFollowModule.GROUP, current.option.key(), it, current.revision))
+                feedback(controller.put(current.group, current.option.key(), it, current.revision))
             }
             is SettingsModal.Bands -> WaveBandsDialog(current, controller, { modal = null }, ::feedback)
             is SettingsModal.Confirm -> WindowDialog(show = true, title = current.title, summary = current.message, onDismissRequest = { modal = null }) {
@@ -327,9 +332,12 @@ private fun Overview(app: EnhanceApplication, controller: SettingsUiController, 
     val colors = SettingsColors
     val context = LocalContext.current
     val connected = app.frameworkService() != null
-    val states = remember(update) { SettingsCatalog.GROUPS.map { controller.state(it.key()) } }
-    val enabled = states.count { it.writable() && it.values()["enabled"] == true }
-    val uncertain = states.count { it.revision() >= 0 && !it.writable() }
+    val states = remember(update) { SettingsCatalog.GROUPS.associate { it.key() to controller.state(it.key()) } }
+    val enabled = states.count { (group, state) ->
+        state.writable() && (state.values()["enabled"] == true ||
+            group == "installer" && state.values()[InstallerPreferences.SKIP_ADB_CONFIRMATION] == true)
+    }
+    val uncertain = states.values.count { it.revision() >= 0 && !it.writable() }
     LazyColumn(modifier, state = rememberLazyListState(), contentPadding = rootPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item("overview") {
             Card(Modifier.fillMaxWidth()) {
@@ -454,8 +462,8 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                     summary = "隐藏后仍可从系统设置或 LSPosed 打开。", modifier = Modifier.testTag("launcher_visible"))
                 SwitchPreference(integration.values()["show_entry"] as? Boolean ?: true,
                     { onStatus(controller.toggle("integration", "show_entry", it)) }, "在系统设置中显示入口",
-                    summary = "设置 → 系统与更新 → ColorOS 增强", enabled = integration.writable())
-                NavigationRow("打开系统设置", "在「系统与更新」中进入 ColorOS 增强", {
+                    summary = "设置 → 系统与更新 → ${BuildConfig.MODULE_NAME}", enabled = integration.writable())
+                NavigationRow("打开系统设置", "在「系统与更新」中进入 ${BuildConfig.MODULE_NAME}", {
                     try { activity.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
                     catch (_: RuntimeException) { toast(activity, "暂时无法打开系统设置，请从系统设置中进入。") }
                 })
@@ -489,7 +497,7 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
                 if (message.isNotBlank()) Text(message, Modifier.padding(16.dp), fontSize = 13.sp)
             }
         }
-        item("restart_help") { Text("SIM PIN 开机验证和安装器替换首次加载需要整机重启，作用域重启不能代替。", Modifier.padding(horizontal = 10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary) }
+        item("restart_help") { Text("SIM PIN 开机验证、安装器替换和跳过 ADB 安装确认首次加载时需要完整重启手机。", Modifier.padding(horizontal = 10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary) }
         item("backup") {
             Card(Modifier.fillMaxWidth()) {
                 NavigationRow("设置备份与恢复", "导入或导出设置文件",
@@ -504,7 +512,7 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
         } }
         item("about") {
             Card(Modifier.fillMaxWidth()) {
-                BasicComponent(title = "ColorOS 增强", summary = "${BuildConfig.VERSION_NAME} · ColorOS 16 / 17")
+                BasicComponent(title = BuildConfig.MODULE_NAME, summary = "${BuildConfig.VERSION_NAME} · 适用于 ColorOS 16 / 17 的 LSPosed 模块")
                 NavigationRow("检查更新", "当前版本 ${BuildConfig.VERSION_NAME} · 手动检查与版本选项", { dev.howard.colorosenhance.updates.UpdateLinks.check(activity) })
                 NavigationRow("GitHub 仓库", "源码、使用说明与问题反馈", { dev.howard.colorosenhance.updates.UpdateLinks.repository(activity) })
                 NavigationRow("酷安反馈", null, { dev.howard.colorosenhance.updates.UpdateLinks.coolapkFeedback(activity) })
@@ -525,6 +533,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
     val sceneSetup = visibleItems.filter(SettingsLayout::isSceneSetupItem)
     val scenePage = page.route() == "cloud_scenes"
     val navigationPage = page.route() == NavigationFollowModule.GROUP
+    val dockPage = page.route() == "dock"
     val tabs = SettingsPresentation.tabs(page.route())
     var selectedTab by rememberSaveable(page.route()) { mutableIntStateOf(initialTab.takeIf { it in tabs.indices } ?: 0) }
     val pinned = visibleItems.firstOrNull { SettingsPresentation.pinned(it.key()) }
@@ -546,7 +555,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
             Text(if (state.revision() < 0) "配置服务未连接，当前仅供查看。" else "保存状态未确认，已暂停修改。请重新连接配置服务后重试。",
                 Modifier.padding(horizontal = 10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary)
         }
-        if (sceneSetup.isNotEmpty() || children.isNotEmpty()) item("subpages") {
+        if (!dockPage && (sceneSetup.isNotEmpty() || children.isNotEmpty())) item("subpages") {
             Card(Modifier.fillMaxWidth()) {
                 sceneSetup.forEach { item ->
                     key(item.key()) { SettingItem(page.group(), item, state, controller, onModal, onStatus) }
@@ -609,13 +618,22 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
         if (pinned != null) item("feature_switch") {
             Card(Modifier.fillMaxWidth()) { SettingItem(page.group(), pinned, state, controller, onModal, onStatus) }
         }
-        if (tabs.isNotEmpty()) stickyHeader(key = "feature_tabs") {
-            SettingsTabHeader(tabs, selectedTab) {
-                if (selectedTab != it) {
-                    selectedTab = it
-                    val index = listState.layoutInfo.visibleItemsInfo.firstOrNull { item -> item.key == "feature_tabs" }?.index
-                    if (index != null && listState.firstVisibleItemIndex >= index)
-                        coroutine.launch { listState.scrollToItem(index) }
+        if (dockPage || tabs.isNotEmpty()) stickyHeader(key = "feature_tabs") {
+            Column(Modifier.fillMaxWidth().background(SettingsColors.surface)) {
+                if (page.group() == "dock") {
+                    AndroidView(factory = { DockPreview(it) }, update = { it.bind(state.values()) },
+                        modifier = Modifier.fillMaxWidth().height(132.dp))
+                    if (state.values()["dock_preset"] != 3)
+                        Text("点按预览锁屏与解锁，长按预览最近任务", Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
+                            fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary)
+                }
+                if (tabs.isNotEmpty()) SettingsTabHeader(tabs, selectedTab) {
+                    if (selectedTab != it) {
+                        selectedTab = it
+                        val index = listState.layoutInfo.visibleItemsInfo.firstOrNull { item -> item.key == "feature_tabs" }?.index
+                        if (index != null && listState.firstVisibleItemIndex >= index)
+                            coroutine.launch { listState.scrollToItem(index) }
+                    }
                 }
             }
         }
@@ -642,19 +660,38 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                                 } else null)
                         }
                     }
+                    if (page.route() == SettingsLayout.DOCK_ADVANCED && tab == 3) {
+                        Card(Modifier.fillMaxWidth()) {
+                            NavigationRow("桌面隐藏小横条", "前往导航栏的显示设置。",
+                                { activity.openPage(NavigationFollowModule.GROUP, SettingsPresentation.NAVIGATION_VISIBILITY_TAB, null) })
+                        }
+                    }
                     if (page.route() == "cloud_notifications")
                         NotificationCategory(activity, tab, state, controller, open, onModal, onStatus)
                 }
+            }
+        }
+        if (dockPage) item("dock_advanced") {
+            val advanced = SettingsLayout.page(SettingsLayout.DOCK_ADVANCED)
+            Card(Modifier.fillMaxWidth()) {
+                NavigationRow(advanced.title(), advanced.summary(), { open(advanced.route()) })
             }
         }
         if (page.route() == "sim") item("sim_management") {
             SimSettingsContent(activity.application as EnhanceApplication)
         }
         if (page.route() == "installer") item("installer_help") {
-            BasicComponent(title = "安装器使用说明", summary = "首次使用需重启手机。", tip = SettingsCatalog.INSTALLER_HELP)
+            BasicComponent(title = "应用安装使用说明", summary = "首次使用需勾选系统框架并完整重启手机。", tip = SettingsCatalog.INSTALLER_HELP)
         }
         if (scenePage) item("scene_help") {
             Text("保持显示优先于动画补全。锁屏、息屏、隐私状态与迷你胶囊保持系统处理。", Modifier.padding(10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary)
+        }
+        if (page.route() == ControlCenterConfig.GROUP) item("align_free_tiles") {
+            TextButton(FreeTileSnapshot.RESET_TITLE, {
+                onModal(SettingsModal.Confirm(FreeTileSnapshot.RESET_TITLE, FreeTileSnapshot.RESET_MESSAGE) {
+                    onStatus(controller.put(page.group(), FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY, state.revision()))
+                })
+            }, Modifier.fillMaxWidth(), enabled = state.writable())
         }
         if (SettingsLayout.showGroupReset(page.route())) item("reset") {
             Spacer(Modifier.height(10.dp))
@@ -688,14 +725,19 @@ private fun FeatureSection(page: SettingsLayout.Page, items: List<SettingsCatalo
             BasicComponent("按应用与页面设置留白", SettingsCatalog.NAVIGATION_INSET_RULES_HELP,
                 onClick = openInsetRules)
         }
-        if (page.route() == NavigationFollowModule.GROUP && items.any { it.key() == NavigationAppearance.ENABLED } &&
-            state.values()[NavigationAppearance.ENABLED] == true) {
-            for (option in NavigationAppearance.COLORS) {
+        val colors = when {
+            page.route() == SettingsLayout.DOCK_ADVANCED && items.any { it.key() == "dock_theme" } -> DockConfig.COLORS
+            page.route() == NavigationFollowModule.GROUP && items.any { it.key() == NavigationAppearance.ENABLED } &&
+                state.values()[NavigationAppearance.ENABLED] == true -> NavigationAppearance.COLORS
+            else -> emptyList()
+        }
+        if (colors.isNotEmpty()) {
+            for (option in colors) {
                 val current = NavigationAppearance.storedColor(state.values(), option.key())
-                BasicComponent(title = option.title(), summary = NavigationAppearance.colorLabel(current),
+                BasicComponent(title = option.title(), summary = DockConfig.colorLabel(option.key(), current),
                     enabled = state.writable(), modifier = Modifier.testTag(option.key()), onClick = {
                         val latest = controller.state(page.group())
-                        onModal(SettingsModal.HandleColor(option, latest.revision(),
+                        onModal(SettingsModal.HandleColor(page.group(), option, latest.revision(),
                             NavigationAppearance.storedColor(latest.values(), option.key())))
                     })
             }

@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance.diagnostics
 
 import dev.howard.colorosenhance.SettingsCatalog
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
 import dev.howard.colorosenhance.icons.*
 import dev.howard.colorosenhance.navigation.*
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
@@ -24,6 +25,8 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         val master = v["enabled"] == true
         return when (point) {
             DiagnosticPoint.SETTINGS -> v[point.key] != false
+            DiagnosticPoint.DOCK, DiagnosticPoint.DOCK_MATERIAL, DiagnosticPoint.DOCK_MOTION ->
+                master && dev.howard.colorosenhance.dock.DockOption.PRESET.read(v) != 3
             DiagnosticPoint.NAVIGATION_APPEARANCE -> v[point.key] == true || v[NavigationAppearance.OPACITY_ENABLED] == true
             DiagnosticPoint.NAVIGATION_BACK_MATERIAL -> (v[point.key] as? Int ?: 0) != 0
             DiagnosticPoint.NAVIGATION_OCR_ACTION -> NavigationLongPress.action(v) != NavigationLongPress.STOCK
@@ -31,7 +34,9 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
             DiagnosticPoint.NOTIFICATION_ALERTS -> master && v[point.key] == true &&
                 NotificationCloudRules.from(v).let { it.muteAlerts(true) || it.muteAlerts(false) }
             DiagnosticPoint.NAVIGATION_BACKGROUND, DiagnosticPoint.NAVIGATION_INSET,
-            DiagnosticPoint.NAVIGATION_OCR_HOLD, DiagnosticPoint.CONTROL_CENTER_BACKGROUND -> v[point.key] == true
+            DiagnosticPoint.NAVIGATION_OCR_HOLD, DiagnosticPoint.CONTROL_CENTER_BACKGROUND,
+            DiagnosticPoint.NOTIFICATION_SHADE_MATERIAL, DiagnosticPoint.QS_SHADE_MATERIAL,
+            DiagnosticPoint.SYSTEM_UI_THEME, DiagnosticPoint.ADB_INSTALL_CONFIRM -> v[point.key] == true
             DiagnosticPoint.ICON_STYLE -> master && hasStyles
             DiagnosticPoint.ICON_RADIO -> master && (mobile.source() != 0 || styles.flags().any { it != IconStyles.Flag.NUMBER } ||
                 styles.hasLettering() || listOf("wifi","network","mobile","stacked_mobile").any(styles::changed))
@@ -60,7 +65,11 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         val v = values[group] ?: return null
         val key = item.key()
         // Navigation's master only controls app-following and its dependent transitions.
-        val independent = group == "navigation" || group == "control_center" && key == "disable_background_zoom"
+        val independent = group == "navigation" ||
+            group == DiagnosticPoint.ADB_INSTALL_CONFIRM.group && key == DiagnosticPoint.ADB_INSTALL_CONFIRM.key ||
+            group == ControlCenterConfig.GROUP &&
+            (key == ControlCenterConfig.DISABLE_BACKGROUND_ZOOM || key == ControlCenterConfig.IOS_SHADE_BACKGROUND ||
+                key == ControlCenterConfig.KEEP_THEME_IN_DARK_MODE)
         if (!independent && v["enabled"] != true || !SettingsCatalog.controlEnabled(group, key, v) || !item.visible(v)) return false
         if (group == "icons" && key.startsWith(StatusIconConfig.PREFIX))
             return display.display(key.removePrefix(StatusIconConfig.PREFIX)) != 0
@@ -114,7 +123,7 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
             add("通知胶囊 · 下限 ${v["notification_capsule_min_dp"] as? Int ?: 120} dp，上限 ${v["notification_capsule_max_dp"] as? Int ?: 0} dp，固定尺寸 ${CapsuleSize.fixedEnabled(v)}")
             add("滚动 · ${m.mode()}，跟随图标 ${m.followIcon()}，挖孔避让 ${m.avoidCutout()}，宽度 ${m.cutoutWidthDp()} dp")
             val r = NotificationCloudRules.from(v)
-            add("通知规则 · 应用名单 ${r.allowed().size + r.denied().size}，覆盖 ${r.overrides().size}，分身 ${r.clones().size}")
+            add("通知规则 · 应用名单 ${r.allowed().size + r.denied().size}，覆盖 ${r.overrides().size}，分身 ${r.clones().size}，允许转换系统通知 ${r.systemNotifications()}")
         }
     }
 }

@@ -17,6 +17,23 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=36,application=EnhanceApplication.class)
 public class SettingsShellTest {
+    @Test public void moduleNameMatchesTheInstalledAppAndEmbeddedSettings(){
+        var app=RuntimeEnvironment.getApplication();
+        var info=app.getApplicationInfo();
+        var manager=app.getPackageManager();
+        assertEquals("io.github.howard_tse.colorosenhance",info.packageName);
+        String name=info.loadLabel(manager).toString();
+        assertEquals("ColorOS++",name);
+        assertEquals(name,app.getString(R.string.app_name));
+        assertEquals(name,SettingsRoutes.title("home"));
+        assertTrue(info.loadDescription(manager).toString().startsWith(name));
+        assertTrue(app.getString(R.string.navigation_inset_accessibility_title).startsWith(name));
+        assertTrue(app.getString(R.string.sim_app_name).startsWith(name));
+        assertTrue(app.getString(R.string.sim_error_module_unavailable).contains(name));
+        String instructions=app.getString(R.string.notification_test_instructions,name,42);
+        assertTrue(instructions.contains(name));
+        assertTrue(instructions.contains("42"));
+    }
     @Test public void retiredAndUnknownSavedRoutesRestoreToHome(){
         for(String route:new String[]{null,"memory","unknown","../cloud","cloud/settings"})
             assertEquals("home",MainActivity.normalizeRoute(route));

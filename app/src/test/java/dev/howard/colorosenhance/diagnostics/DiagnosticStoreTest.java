@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -20,6 +21,49 @@ public final class DiagnosticStoreTest {
         var db = DiagnosticStore.get(RuntimeEnvironment.getApplication()).getWritableDatabase();
         for (String table : List.of("events", "latest", "crash_events", "crash_latest", "feature_events", "feature_latest"))
             db.delete(table, null, null);
+    }
+
+    @Test public void latestSkipsUnrecognizedRowsWithoutDeletingThemOrLosingCrashStatus() {
+        DiagnosticStore store = DiagnosticStore.get(RuntimeEnvironment.getApplication());
+        var db = store.getWritableDatabase();
+        db.execSQL("INSERT INTO latest VALUES ('OTHER_BUILD', 'ACTIVE', 1, 1, 1)");
+        db.execSQL("INSERT INTO feature_latest VALUES ('ICON_STYLE', 'NEW_STATE', 2, 1, 1)");
+        db.execSQL("INSERT INTO crash_latest VALUES ('OTHER_HOST', 'READY', 3, 1, 1)");
+        var battery = new DiagnosticStore.Signal(DiagnosticPoint.BATTERY, DiagnosticPoint.State.ACTIVE, 4);
+        var guard = new DiagnosticStore.Signal(DiagnosticPoint.CRASH_SYSTEM_UI, DiagnosticPoint.State.SAFE_MODE, 5);
+        store.record(List.of(battery, guard), 2, 5);
+
+        assertEquals(Map.of(battery.point(), new DiagnosticStore.Latest(battery, 2, store.appUpdated()),
+                guard.point(), new DiagnosticStore.Latest(guard, 2, store.appUpdated())), store.latest());
+        try (var rows = db.rawQuery("SELECT point FROM latest WHERE point = 'OTHER_BUILD' UNION ALL "
+                + "SELECT point FROM feature_latest WHERE state = 'NEW_STATE' UNION ALL "
+                + "SELECT point FROM crash_latest WHERE point = 'OTHER_HOST'", null)) {
+            assertEquals(3, rows.getCount());
+        }
+    }
+
+    @Test public void latestDetailsUsesNewestRecognizedStateWhenNewerRowsAreUnknown() {
+        DiagnosticStore store = DiagnosticStore.get(RuntimeEnvironment.getApplication());
+        var db = store.getWritableDatabase();
+        var detail = new DiagnosticStore.Signal(DiagnosticPoint.ICON_STYLE, DiagnosticPoint.State.ACTIVE, 2, "current");
+        store.record(List.of(new DiagnosticStore.Signal(detail.point(), detail.state(), 1, "older"), detail), 1, 4);
+        db.execSQL("INSERT INTO feature_events (point,state,time,detail) VALUES ('ICON_STYLE','NEW_STATE',3,'unknown')");
+        db.execSQL("INSERT INTO events (point,state,time,detail) VALUES ('OTHER_BUILD','ACTIVE',4,'unknown')");
+
+        assertEquals(Map.of(detail.point(), detail), store.latestDetails());
+    }
+
+    @Test public void recentExportsRecognizedEventsInOrderAcrossIncompatibleRows() {
+        DiagnosticStore store = DiagnosticStore.get(RuntimeEnvironment.getApplication());
+        var db = store.getWritableDatabase();
+        var first = new DiagnosticStore.Signal(DiagnosticPoint.SETTINGS, DiagnosticPoint.State.ACTIVE, 1, "first");
+        var last = new DiagnosticStore.Signal(DiagnosticPoint.CRASH_LAUNCHER, DiagnosticPoint.State.READY, 5);
+        store.record(List.of(first, last), 1, 5);
+        db.execSQL("INSERT INTO events (point,state,time) VALUES ('SETTINGS','NEW_STATE',2)");
+        db.execSQL("INSERT INTO feature_events (point,state,time,detail) VALUES ('OTHER_BUILD','READY',3,'unknown')");
+        db.execSQL("INSERT INTO crash_events (point,state,time) VALUES ('CRASH_SYSTEM_UI','NEW_STATE',4)");
+
+        assertEquals(List.of(first, last), store.recent(5, 5));
     }
 
     @Test public void keepsHomePanelAndLockReportsIndependentAcrossHistoryTrim() {

@@ -6,6 +6,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
+import dev.howard.colorosenhance.R;
 import dev.howard.colorosenhance.SettingsPageHost;
 
 public final class NotificationTestActivity extends AppCompatActivity {
@@ -14,8 +15,10 @@ public final class NotificationTestActivity extends AppCompatActivity {
         super.onCreate(state);
         var body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL);
         int padding = Math.round(24 * getResources().getDisplayMetrics().density); body.setPadding(padding, padding, padding, padding);
-        TextView label = new TextView(this); label.setText("先把 ColorOS 增强加入白名单并开启通知转换。测试通知不包含个人数据。\n"
-                + "打开目标：" + getIntent().getIntExtra("notification_id", -1)); body.addView(label);
+        TextView label = new TextView(this);
+        label.setText(getString(R.string.notification_test_instructions, getString(R.string.app_name),
+                getIntent().getIntExtra("notification_id", -1)));
+        body.addView(label);
         button(body, "发送进度通知", () -> NotificationTestReceiver.post(this, NotificationTestReceiver.ID, 35, false, true));
         button(body, "发送普通通知", () -> NotificationTestReceiver.post(this, NotificationTestReceiver.ID + 1, 0, false, false));
         button(body, "发送静默通知", () -> NotificationTestReceiver.post(this, NotificationTestReceiver.ID + 2, 0, true, false));

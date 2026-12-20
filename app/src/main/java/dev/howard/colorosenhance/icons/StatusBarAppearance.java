@@ -5,14 +5,14 @@ import java.util.Map;
 public record StatusBarAppearance(int clockWeight, int clockSize, int clockX, int clockY, int clockGap,
                                   int iconGap, int notificationGap, int notificationSize) {
     public enum Setting {
-        CLOCK_WEIGHT("clock_weight", 0, 0, 900, 50, ""),
-        CLOCK_SIZE("clock_size_percent", 100, 75, 135, 1, "%"),
-        CLOCK_X("clock_offset_x_dp", 0, -6, 8, 1, "dp"),
-        CLOCK_Y("clock_offset_y_dp", 0, -5, 5, 1, "dp"),
-        CLOCK_GAP("clock_gap_dp", 0, -8, 12, 1, "dp"),
-        ICON_GAP("status_icon_gap_dp", 0, -5, 10, 1, "dp"),
-        NOTIFICATION_GAP("notification_area_gap_dp", 0, -6, 12, 1, "dp"),
-        NOTIFICATION_SIZE("notification_icon_size_percent", 100, 65, 125, 1, "%");
+        CLOCK_WEIGHT("clock_weight", 0, 0, 1000, 50, ""),
+        CLOCK_SIZE("clock_size_percent", 100, 50, 150, 1, "%"),
+        CLOCK_X("clock_offset_x_dp", 0, -32, 32, 1, "dp"),
+        CLOCK_Y("clock_offset_y_dp", 0, -16, 16, 1, "dp"),
+        CLOCK_GAP("clock_gap_dp", 0, -24, 24, 1, "dp"),
+        ICON_GAP("status_icon_gap_dp", 0, -16, 16, 1, "dp"),
+        NOTIFICATION_GAP("notification_area_gap_dp", 0, -24, 24, 1, "dp"),
+        NOTIFICATION_SIZE("notification_icon_size_percent", 100, 50, 150, 1, "%");
 
         public final String key, unit;
         public final int stock, min, max, step;

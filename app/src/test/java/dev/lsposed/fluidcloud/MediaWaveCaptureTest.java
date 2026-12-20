@@ -15,11 +15,12 @@ public class MediaWaveCaptureTest {
         public void post(Runnable action,long delay){tasks.add(action);delays.add(delay);}
         public void remove(Runnable action){int i=tasks.indexOf(action);if(i>=0){tasks.remove(i);delays.remove(i);}}
         void next(){delays.removeFirst();tasks.removeFirst().run();}
+        void immediate(){assertEquals(0L,delays.removeLast().longValue());tasks.removeLast().run();}
     }
     private static final class Backend implements MediaWaveCapture.Backend {
         boolean safe=true,readable=true,unsafe,effectConflict,effectBusy,outputMix;int checks,opens,closes,reads,notReady,transientReads,warmupReads;Runnable duringCheck=()->{},duringOpen=()->{};
         final List<String> events=new ArrayList<>();
-        boolean failCopy;
+        boolean failCopy, sessionCopy;
         public boolean safe(MediaWaveCapture.Request request){checks++;duringCheck.run();return safe;}
         public MediaWaveCapture.Route route(MediaWaveCapture.Request request)throws Exception{
             if(effectConflict){checks++;return MediaWaveCapture.Route.EFFECT_CONFLICT;}
@@ -33,6 +34,7 @@ public class MediaWaveCaptureTest {
             opens++;events.add("open"+request.session());duringOpen.run();
             return new MediaWaveCapture.Source(){
                 private boolean filling;
+                public boolean sessionCopy(){return sessionCopy;}
                 public MediaWaveLevels read()throws Exception{
                     reads++;
                     if(failCopy){failCopy=false;throw new MediaWaveCapture.CopyFailed("PCM read status=-3");}
@@ -49,6 +51,119 @@ public class MediaWaveCaptureTest {
     private static final class Fixture {
         final Clock clock=new Clock();final Backend backend=new Backend();int outputs,fallbacks;
         final MediaWaveCapture capture=new MediaWaveCapture(clock,backend,(ticket,levels)->outputs++,(ticket,reason)->fallbacks++);
+    }
+    private static final MediaWaveCapture.Request SINGLE = new MediaWaveCapture.Request(
+            10352,77,39,1,true,false,MediaWaveOutput.SPEAKER,false,true);
+
+    @Test public void steadySingleTrackDoesNotPollRoutesOrAddWorkAtAnyInterval() {
+        for (int interval : new int[]{20,80,1000}) {
+            var f = new Fixture();
+            f.backend.sessionCopy = true;
+            f.capture.interval(interval);
+            f.capture.request(SINGLE);
+            for (int i=0; i<1000; i++) {
+                f.clock.next();
+                assertEquals(List.of((long)interval),f.clock.delays);
+                f.clock.time += interval;
+            }
+            assertEquals(1, f.backend.checks);
+            assertEquals(1, f.backend.opens);
+            assertEquals(1000, f.backend.reads);
+            assertEquals(1000, f.outputs);
+            f.capture.request(null);
+            f.clock.immediate();
+            assertEquals(1, f.backend.closes);
+            assertTrue(f.clock.tasks.isEmpty());
+        }
+    }
+
+    @Test public void trackCountChangesRecheckButReuseTheSameScopedCopy() {
+        var f = new Fixture();
+        f.backend.sessionCopy = true;
+        for (var request : List.of(SINGLE, MediaWaveTracksTest.group(77,77), SINGLE)) {
+            f.capture.request(request);
+            f.clock.immediate();
+            assertEquals(1, f.clock.tasks.size());
+        }
+        assertEquals(3, f.backend.checks);
+        assertEquals(3, f.outputs);
+        assertEquals(List.of("open77"), f.backend.events);
+        f.capture.request(MediaWaveTracksTest.group(77,88));
+        f.clock.immediate();
+        f.capture.request(SINGLE);
+        f.clock.immediate();
+        assertEquals(List.of("open77","close","open77","close","open77"), f.backend.events);
+    }
+
+    @Test public void privateEffectsAndUnverifiedCopiesAreNeverCarriedIntoAGroup() {
+        var f = new Fixture();
+        f.capture.request(SINGLE);
+        f.clock.next();
+        f.capture.request(MediaWaveTracksTest.group(77,77));
+        f.clock.immediate();
+        assertEquals(List.of("open77","close","open77"), f.backend.events);
+        f.backend.sessionCopy = true;
+        f.backend.unsafe = true;
+        f.capture.request(SINGLE);
+        f.clock.immediate();
+        assertEquals(2, f.backend.closes);
+        assertEquals(2, f.outputs);
+        assertEquals(List.of(180L), f.clock.delays);
+        f.capture.request(null);
+        f.clock.immediate();
+        assertTrue(f.clock.tasks.isEmpty());
+    }
+
+    @Test public void cancellationDuringGroupRecheckClosesTheHeldSourceAndDropsOldLevels() {
+        var f = new Fixture();
+        f.backend.sessionCopy = true;
+        f.capture.request(SINGLE);
+        f.clock.next();
+        f.backend.duringCheck = () -> f.capture.request(null);
+        f.capture.request(MediaWaveTracksTest.group(77,77));
+        f.clock.immediate();
+        f.clock.next();
+        assertEquals(1, f.outputs);
+        assertEquals(List.of("open77","close"),f.backend.events);
+        assertTrue(f.clock.tasks.isEmpty());
+    }
+
+    @Test public void aQueuedHideOrAnOutputChangeForcesFreshAcquisitionEvenWithTheSameSession() {
+        for (boolean hide : new boolean[]{true, false}) {
+            var f = new Fixture();
+            f.backend.sessionCopy = true;
+            f.capture.request(MediaWaveTracksTest.group(77,77));
+            f.clock.next();
+            if (hide) f.capture.request(null);
+            f.capture.request(hide ? SINGLE : new MediaWaveCapture.Request(
+                    10352,77,45,1,false,false,MediaWaveOutput.WIRED,false,true));
+            f.clock.immediate();
+            if (hide) f.clock.next();
+            assertEquals(List.of("open77","close","open77"), f.backend.events);
+            assertEquals(2, f.outputs);
+            assertEquals(1, f.clock.tasks.size());
+        }
+    }
+
+    @Test public void groupCopyFailureDoesNotFallThroughToAnEffectOrRetryIndefinitely() {
+        var f = new Fixture();
+        f.backend.failCopy = true;
+        f.capture.request(MediaWaveTracksTest.group(77,88));
+        f.clock.next();
+        assertTrue(f.clock.tasks.isEmpty());
+        assertEquals(1, f.fallbacks);
+        assertEquals(0, f.outputs);
+        assertEquals(List.of("open77","close"), f.backend.events);
+        f.capture.request(SINGLE);
+        f.clock.next();
+        assertEquals(1, f.outputs);
+        assertEquals(2, f.backend.opens);
+        f.backend.outputMix = true;
+        f.capture.request(MediaWaveTracksTest.group(77,99));
+        f.clock.immediate();
+        assertEquals(2, f.fallbacks);
+        assertEquals(2, f.backend.opens);
+        assertTrue(f.clock.tasks.isEmpty());
     }
     @Test public void failedCopyClosesThenRechecksEvenAfterTheStartupBudgetWasUsed(){
         var f=new Fixture();

@@ -15,6 +15,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DiagnosticSettingsTest {
+    @Test fun bothShadeMaterialsAreIndependentOfTheTileAndZoomSwitches() {
+        for (point in listOf(DiagnosticPoint.NOTIFICATION_SHADE_MATERIAL, DiagnosticPoint.QS_SHADE_MATERIAL)) {
+            for (enabled in listOf(false, true)) {
+                val settings = DiagnosticSettings(mapOf(point.group to mapOf("enabled" to !enabled,
+                    DiagnosticPoint.CONTROL_CENTER_BACKGROUND.key to !enabled, point.key to enabled)))
+                assertEquals(enabled, settings.configured(point))
+                assertEquals(enabled, settings.item(point.group, item(point.group, point.key)))
+                assertEquals(!enabled, settings.configured(DiagnosticPoint.CONTROL_CENTER_BACKGROUND))
+            }
+        }
+    }
+
+    @Test fun darkThemeStatusFollowsOnlyItsOwnSwitch() {
+        val point = DiagnosticPoint.SYSTEM_UI_THEME
+        for (keep in listOf(true, false)) {
+            val settings = DiagnosticSettings(mapOf(point.group to mapOf("enabled" to !keep, point.key to keep)))
+            assertEquals(keep, settings.configured(point))
+            assertEquals(keep, settings.item(point.group, item(point.group, point.key)))
+            assertEquals(!keep, settings.configured(DiagnosticPoint.CONTROL_CENTER))
+        }
+    }
+
+    @Test fun stockDockKeepsSavedSettingsWithoutClaimingActiveHooks() {
+        fun config(preset: Int) = DiagnosticSettings(mapOf("dock" to mapOf("enabled" to true, "dock_preset" to preset)))
+        for (point in listOf(DiagnosticPoint.DOCK, DiagnosticPoint.DOCK_MOTION, DiagnosticPoint.DOCK_MATERIAL)) {
+            assertEquals(true, config(0).configured(point))
+            assertEquals(false, config(3).configured(point))
+        }
+    }
+
     @Test fun loadFullStatusWhileDisconnected() {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as EnhanceApplication
         val snapshot = status(app, SettingsCoordinator({ null }, {}))
@@ -72,6 +102,18 @@ class DiagnosticSettingsTest {
         assertEquals(StatusLamp.MIXED, StatusLamp.summarize(true, listOf(StatusLamp.WAIT,StatusLamp.ON)))
         assertEquals(StatusLamp.ON, StatusLamp.summarize(true, listOf(StatusLamp.OFF,StatusLamp.ON)))
         assertEquals(StatusLamp.UNKNOWN, StatusLamp.summarize(null, emptyList()))
+    }
+    @Test fun adbConfirmationDoesNotDependOnTheInstallerReplacementSwitch() {
+        val key = "skip_adb_confirmation"
+        assertTrue(DiagnosticPoint.ADB_INSTALL_CONFIRM.extended())
+        assertEquals(DiagnosticPoint.Scope.SYSTEM, DiagnosticPoint.ADB_INSTALL_CONFIRM.scope)
+        val cfg = DiagnosticSettings(mapOf("installer" to mapOf("enabled" to false, key to true, "skip_confirmation" to true)))
+        assertEquals(true, cfg.configured(DiagnosticPoint.ADB_INSTALL_CONFIRM))
+        assertEquals(true, cfg.item("installer", item("installer", key)))
+        assertEquals(false, cfg.configured(DiagnosticPoint.INSTALLER_CONFIRM))
+        assertEquals(false, cfg.configured(DiagnosticPoint.INSTALLER))
+        assertEquals(false, DiagnosticSettings(mapOf("installer" to mapOf("enabled" to true)))
+            .configured(DiagnosticPoint.ADB_INSTALL_CONFIRM))
     }
     @Test fun independentSwitchesSurviveDisabledTransition() {
         val keys = listOf("hide_handle_on_home", "hide_navigation_handle",

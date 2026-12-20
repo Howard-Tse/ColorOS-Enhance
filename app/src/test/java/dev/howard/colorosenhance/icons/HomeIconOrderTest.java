@@ -238,6 +238,29 @@ public class HomeIconOrderTest {
         }
     }
 
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void largeClockOffsetsStayRelativeToTheNativePositionWhenReversed() throws Exception {
+        try (var f = new Fixture()) {
+            f.clock.setTranslationX(3);
+            f.clock.setTranslationY(4);
+            float density = f.clock.getResources().getDisplayMetrics().density;
+            f.prefs.putAll(Map.of("enabled", true, "clock_weight", 1000, "clock_size_percent", 150));
+            for (int direction : new int[]{1, -1}) {
+                f.prefs.put("clock_offset_x_dp", direction * 32);
+                f.prefs.put("clock_offset_y_dp", direction * 16);
+                f.adapter.refresh();
+                f.root.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(3 + direction * 32 * density, f.clock.getTranslationX(), .01f);
+                assertEquals(4 + direction * 16 * density, f.clock.getTranslationY(), .01f);
+                assertEquals(1000, f.clock.getTypeface().getWeight());
+            }
+            f.prefs.put("enabled", false);
+            f.adapter.refresh();
+            assertEquals(3, f.clock.getTranslationX(), .01f);
+            assertEquals(4, f.clock.getTranslationY(), .01f);
+        }
+    }
+
     @Test public void customGapsAndNotificationSizeFollowTheHomeOrderAndMirror() throws Exception {
         try (var f = new Fixture()) {
             var visibility = new IconVisibility(() -> StatusIconConfig.from(f.prefs));

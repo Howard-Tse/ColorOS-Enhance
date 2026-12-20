@@ -297,7 +297,7 @@ final class CloudExtras {
                 cycle.trace=module::info;
                 try { tasks = new NativeCapsuleTasks(lookup, cycle, legacy); }
                 catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-                    module.info("Notification capsule switching unavailable");
+                    module.info("Keyguard capsule switch contract unavailable");
                 }
                 for(Method event:new Method[]{cycle.slide,cycle.show})hooks.add(module.hook(event)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{

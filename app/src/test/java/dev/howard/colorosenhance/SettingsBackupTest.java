@@ -24,6 +24,33 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void darkThemeSwitchRoundTripsIndependentlyOfTileLayout() {
+        String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
+        for (boolean keep : List.of(true, false)) {
+            var group = Map.of("enabled", !keep, key, keep);
+            var restored = SettingsBackup.decode(SettingsBackup.encode(Map.of("control_center", group),
+                    Set.of("control_center"), List.of()));
+            assertTrue(restored.issues().isEmpty());
+            var values = restored.groups().get("control_center");
+            assertEquals(keep, values.get(key));
+            assertEquals(!keep, values.get("enabled"));
+        }
+    }
+
+    @Test public void mediaResizeBacksUpTheSwitchWithoutCopyingSystemTilePositions() {
+        var group = Map.of("enabled", true, "media_resize", true, "media_style", 2,
+                "media_system_background", true, "vertical_portrait", false, "free_edit", true);
+        var restored = SettingsBackup.decode(SettingsBackup.encode(Map.of("control_center", group),
+                Set.of("control_center"), List.of()));
+        assertTrue(restored.issues().isEmpty());
+        assertTrue(dev.howard.colorosenhance.controlcenter.ControlCenterConfig
+                .from(restored.groups().get("control_center")).wideMedia());
+        assertEquals(2,restored.groups().get("control_center").get("media_style"));
+        assertEquals(true,restored.groups().get("control_center").get("media_system_background"));
+        assertTrue(dev.howard.colorosenhance.controlcenter.ControlCenterConfig
+                .from(restored.groups().get("control_center")).freeTiles(false));
+    }
+
     @Test public void notificationHidePolicyRoundTripsWithoutAnAppList() {
         var cloud = Map.of(NotificationAutoHideOptions.ENABLED, true, NotificationAutoHideOptions.ACTION, 2,
                 NotificationAutoHideOptions.SCROLL, true, NotificationAutoHideOptions.AFTER, 0,
@@ -74,6 +101,30 @@ public class SettingsBackupTest {
         icons.forEach((key, value) -> assertEquals(value, restored.get("icons").get(key)));
         assertEquals(130, restored.get("cloud").get("notification_capsule_min_dp"));
     }
+    @Test public void lockAndAodSettingsRoundTripIndependentlyOfCardSettings() {
+        var icons = Map.of("lock_carrier_mode", 3, "lock_carrier_priority", 1);
+        var cloud = Map.of("capsule_keep_lock", false, "capsule_keep_aod", true,
+                "capsule_aod_refresh", 2, "capsule_aod_interval", 4, "capsule_aod_opacity", 65);
+        var plan = SettingsBackup.decode(SettingsBackup.encode(Map.of("icons",icons,"cloud",cloud),
+                Set.of("icons","cloud"),List.of()));
+        assertTrue(plan.issues().isEmpty());
+        icons.forEach((key,value) -> assertEquals(value, plan.groups().get("icons").get(key)));
+        cloud.forEach((key,value) -> assertEquals(value, plan.groups().get("cloud").get(key)));
+    }
+
+    @Test public void clockAndIconLayoutRoundTripsAtBothEndsOfTheExtendedRanges() {
+        for (var icons : List.of(
+                Map.of("clock_weight", 0, "clock_size_percent", 50, "clock_offset_x_dp", -32,
+                        "clock_offset_y_dp", -16, "clock_gap_dp", -24, "status_icon_gap_dp", -16,
+                        "notification_area_gap_dp", -24, "notification_icon_size_percent", 50),
+                Map.of("clock_weight", 1000, "clock_size_percent", 150, "clock_offset_x_dp", 32,
+                        "clock_offset_y_dp", 16, "clock_gap_dp", 24, "status_icon_gap_dp", 16,
+                        "notification_area_gap_dp", 24, "notification_icon_size_percent", 150))) {
+            var plan = SettingsBackup.decode(SettingsBackup.encode(Map.of("icons", icons), Set.of("icons"), List.of()));
+            assertTrue(plan.issues().isEmpty());
+            icons.forEach((key, value) -> assertEquals(key, value, plan.groups().get("icons").get(key)));
+        }
+    }
 
     @Test public void statusIconStylesRoundTripWithTheExistingOrder() {
         var preset = dev.howard.colorosenhance.icons.IconStyles.STOCK.preset(true)
@@ -86,6 +137,16 @@ public class SettingsBackupTest {
         assertEquals(preset, dev.howard.colorosenhance.icons.IconStyles.from(restored));
         assertEquals("v1|volume|wifi", restored.get("order_layout"));
         assertEquals(true, restored.get("wake_contrast"));
+    }
+    @Test public void installerBackupCannotEnableAdbConfirmationSkipping() throws Exception {
+        String key = "skip_adb_confirmation";
+        var group = Map.of(key, true, "skip_confirmation", true, "enabled", false);
+        var backup = SettingsBackup.encode(Map.of("installer", group), Set.of("installer"), List.of());
+        assertFalse(backup.contains(key));
+        assertEquals(true, SettingsBackup.decode(backup).groups().get("installer").get("skip_confirmation"));
+        var imported = SettingsBackup.decode(file(99, 9000, new JSONObject().put("installer", new JSONObject(group))));
+        assertFalse(imported.groups().get("installer").containsKey(key));
+        assertFalse(imported.issues().isEmpty());
     }
     @Test public void googleSearchChoiceIsPortableButScreenConsentIsNot() throws Exception {
         var group = Map.of("ocr_handle_action", 3, "ocr_handle_google_screen", true);
@@ -180,6 +241,29 @@ public class SettingsBackupTest {
         var rules = (String) plan.groups().get("cloud").get(NotificationCloudRules.KEY);
         assertFalse(rules.contains("futureSetting"));
         assertFalse(NotificationCloudRules.parse(rules).keepAlerts());
+    }
+
+    @Test public void systemNotificationSwitchIsGlobalAndAndroidChannelsArePerApp() throws Exception {
+        var enabled = NotificationCloudRules.DEFAULT.with("systemNotifications", true)
+                .with("allowed", new org.json.JSONArray().put("android"))
+                .with("overrides", new JSONObject().put("android/USB", "CAPSULE"));
+        var snapshot = Map.of("cloud", Map.of(NotificationCloudRules.KEY, enabled.encode()));
+        for (var scope : List.of(Set.of("cloud"), Set.of(SettingsBackup.NOTIFICATION_APPS),
+                Set.of("cloud", SettingsBackup.NOTIFICATION_APPS))) {
+            var plan = SettingsBackup.decode(SettingsBackup.encode(snapshot, scope, List.of()));
+            assertTrue(plan.issues().isEmpty());
+            var changes = new LinkedHashMap<>(plan.groups().get("cloud"));
+            SettingsBackup.reconcile("cloud", Map.of(), changes, new ArrayList<>());
+            var restored = NotificationCloudRules.from(changes);
+            assertEquals(scope.contains("cloud"), restored.systemNotifications());
+            assertEquals(scope.contains(SettingsBackup.NOTIFICATION_APPS), restored.allowed().contains("android"));
+            assertEquals(scope.contains(SettingsBackup.NOTIFICATION_APPS), restored.overrides().containsKey("android/USB"));
+        }
+        var disabled = Map.of("cloud", Map.of(NotificationCloudRules.KEY, NotificationCloudRules.DEFAULT.encode()));
+        var plan = SettingsBackup.decode(SettingsBackup.encode(disabled, Set.of("cloud"), List.of()));
+        var changes = new LinkedHashMap<>(plan.groups().get("cloud"));
+        SettingsBackup.reconcile("cloud", Map.of(NotificationCloudRules.KEY, enabled.encode()), changes, new ArrayList<>());
+        assertEquals(enabled.with("systemNotifications", false), NotificationCloudRules.from(changes));
     }
 
     @Test public void notificationAppScopeCanBeExportedIndependentlyFromGlobalRules() throws Exception {

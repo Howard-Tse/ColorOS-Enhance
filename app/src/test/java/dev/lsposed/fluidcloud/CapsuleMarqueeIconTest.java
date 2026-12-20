@@ -234,6 +234,100 @@ public class CapsuleMarqueeIconTest {
         assertEquals(WIDTH + 2 * (needed - 64), marquee.measureStrip(capsule, WIDTH, HEIGHT, null));
     }
 
+    @Test public void floatingReturnChecksTheCurrentCaptionAndNeverLeasesTheNextNotification() {
+        label.setText("The current item");
+        layout();
+        label.setAlpha(.6f);
+        Runnable old = marquee.beginFloatingReturn(ignored -> "An earlier notification");
+        assertNull(marquee.layoutStrip(capsule, payload, true, null));
+        marquee.beginFloatingReturn(ignored -> "The current item");
+        old.run();
+        assertNotNull(marquee.layoutStrip(capsule, payload, true, null));
+        label.setText("Replacement");
+        layout();
+        assertNull(marquee.layoutStrip(capsule, payload, true, null));
+        marquee.beginFloatingReturn(ignored -> "Replacement");
+        assertNotNull(marquee.layoutStrip(capsule, payload, true, null));
+        marquee.cancelFloatingReturn();
+        assertNull(marquee.layoutStrip(capsule, payload, true, null));
+        marquee.beginFloatingReturn(ignored -> "Replacement");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1001));
+        assertNull(marquee.layoutStrip(capsule, payload, true, null));
+    }
+
+    @Test public void removedRowCanFinishItsVisibleReturnButCannotDrawAReplacement() {
+        label.setText("Visible until the end of the native exit animation");
+        layout();
+        Bitmap original = draw(null);
+        String expected = label.getText().toString();
+        marquee.beginFloatingReturn(view -> view == capsule ? expected : null);
+        label.setClipBounds(new android.graphics.Rect(0, 0, 42, HEIGHT));
+        // The source row has already been dismissed. The native view is still on screen.
+        var returning = marquee.layoutStrip(capsule, payload, false, null);
+        assertNotNull(returning);
+        Bitmap frame = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+        returning.accept(new Canvas(frame));
+        assertTrue(original.sameAs(frame));
+        label.setText("Next message");
+        layout();
+        assertNull(marquee.layoutStrip(capsule, payload, false, null));
+        label.setText(expected);
+        layout();
+        label.setVisibility(View.INVISIBLE);
+        assertNull(marquee.layoutStrip(capsule, payload, false, null));
+    }
+
+    @Test public void widerReturningShellKeepsTheSameClippedTailAsTheCompactLayout() {
+        // The detached test shell has no window position. Keep the display
+        // cutout out of this comparison as we change its local origin.
+        ReflectionHelpers.setField(marquee, "options", new CapsuleMarqueeOptions(true, 35, 800, 2,
+                false, false, CapsuleMarqueeOptions.Mode.FIXED_ICON, true, false, 0));
+        label.setText("MMMMMMMMMMMMMMMMMMMMMMMMMMMM");
+        layout();
+        Bitmap compact = draw(null);
+        marquee.hidden(capsule);
+        marquee.beginFloatingReturn(ignored -> label.getText().toString());
+        int extra = 200;
+        capsule.layout(0, 0, WIDTH + 2 * extra, HEIGHT);
+        capsule.getBackground().setBounds(0, 0, capsule.getWidth(), HEIGHT);
+        assertEquals(WIDTH, capsule.getMeasuredWidth());
+        var pixels = marquee.layoutStrip(capsule, payload, true, null);
+        assertNotNull(pixels);
+        var card = Bitmap.createBitmap(capsule.getWidth(), HEIGHT, Bitmap.Config.ARGB_8888);
+        pixels.accept(new Canvas(card));
+        // Translating the circular icon can change edge antialiasing. Compare
+        // its centre and every pixel of the text and fade independently.
+        int left = (int) (CapsuleMarqueeTrack.inset(1) + CapsuleMarqueeTrack.iconExtent(ICON, 1));
+        assertEquals(Color.RED, card.getPixel(extra + 17, HEIGHT / 2));
+        assertTrue(Bitmap.createBitmap(compact, left, 0, WIDTH - left, HEIGHT)
+                .sameAs(Bitmap.createBitmap(card, extra + left, 0, WIDTH - left, HEIGHT)));
+        assertEquals(0, card.getPixel(extra + WIDTH - 1, HEIGHT / 2));
+    }
+
+    @Test public void returningNotificationKeepsItsCompactStripAndFadedEdgeDuringTitleMotion() {
+        for (var mode : List.of(CapsuleMarqueeOptions.Mode.FIXED_ICON, CapsuleMarqueeOptions.Mode.SCROLL_ICON)) {
+            mode(mode);
+            label.setText("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
+            layout();
+            Bitmap expected = draw(null);
+            marquee.hidden(capsule);
+            String current = label.getText().toString();
+            Runnable cancel = marquee.beginFloatingReturn(view -> view == capsule ? current : null);
+            label.setClipBounds(new android.graphics.Rect(0, 0, 42, HEIGHT));
+            Bitmap first = draw(null);
+            assertTrue(expected.sameAs(first));
+            label.setAlpha(.6f);
+            Bitmap fading = draw(null);
+            assertEquals(first.getPixel(17, HEIGHT / 2), fading.getPixel(17, HEIGHT / 2));
+            assertFalse(first.sameAs(fading));
+            cancel.run();
+            assertNull(marquee.layoutStrip(capsule, payload, true, null));
+            label.setAlpha(1f);
+            label.setClipBounds(null);
+            marquee.hidden(capsule);
+        }
+    }
+
     @Test public void ordinaryNotificationKeepsItsSlotDuringAFadeAndMeasuresTheNewText() {
         for (var mode : List.of(CapsuleMarqueeOptions.Mode.FIXED_ICON, CapsuleMarqueeOptions.Mode.SCROLL_ICON)) {
             mode(mode);

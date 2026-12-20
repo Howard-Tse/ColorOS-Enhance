@@ -89,6 +89,6 @@ public final class SettingsRoutes {
         var page=dev.howard.colorosenhance.SettingsLayout.page(route);
         if(page!=null)return page.title();
         SettingsCatalog.Group group = SettingsCatalog.find(route);
-        return group != null ? group.title() : "ColorOS 增强";
+        return group != null ? group.title() : dev.howard.colorosenhance.BuildConfig.MODULE_NAME;
     }
 }

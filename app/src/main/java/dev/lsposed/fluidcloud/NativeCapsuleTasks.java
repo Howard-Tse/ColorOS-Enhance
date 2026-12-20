@@ -1,12 +1,14 @@
 package dev.lsposed.fluidcloud;
 
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.function.Predicate;
 
-/** Select another native task or the blank slot when a notification yields. */
+/** Keyguard uses the filtered slide only. Notification timeouts may also request the stock blank slot. */
 final class NativeCapsuleTasks {
+    record Task(String key, String service) { }
     private final NativeCapsuleCycle cycle;
-    private final Field owner, state, selected, id;
+    private final Field owner, state, selected, id, service;
     private final Object normal;
 
     NativeCapsuleTasks(NativeCapsuleAppearance.Lookup lookup, NativeCapsuleCycle cycle, boolean legacy) throws ReflectiveOperationException {
@@ -22,6 +24,14 @@ final class NativeCapsuleTasks {
                 : ColorOs16Plugin.capsule(type) ? "h4.a" : legacy ? "v4.a"
                 : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
         id = Reflect.field(item, "a", String.class);
+        service = Reflect.field(item, "v", String.class);
+    }
+
+    private Task task(Object item) {
+        if (!id.getDeclaringClass().isInstance(item)) return null;
+        String name = (String) Reflect.get(id,item);
+        String type = (String) Reflect.get(service,item);
+        return name == null || name.isBlank() || type == null || type.isBlank() ? null : new Task(name,type);
     }
 
     String swipeTarget(Object helper, int index) {
@@ -56,5 +66,62 @@ final class NativeCapsuleTasks {
         }
         Reflect.call(cycle.slide, helper, from, next, 0, 0);
         return tasks.get(next).equals(Reflect.get(selected, model));
+    }
+
+    Task current(NativeCapsuleSelection.Pill pill) {
+        try {
+            Object model = Reflect.get(owner,pill.view().getParent());
+            if (model == null || !pill.key().equals(Reflect.get(selected,model))) return null;
+            for (Object item : cycle.candidates(model)) {
+                Task task = task(item);
+                if (task != null && pill.key().equals(task.key())) return task;
+            }
+        } catch (RuntimeException | LinkageError unavailable) { /* Unsupported candidate layout. */ }
+        return null;
+    }
+
+    static int target(List<Task> tasks, int from, int gesture, Predicate<Task> allowed) {
+        if (from < 0 || from >= tasks.size() || tasks.get(from) == null || !allowed.test(tasks.get(from))) return -1;
+        int index = from;
+        for (int i=1; i<tasks.size(); i++) {
+            index = NativeCapsuleCycle.target(tasks.size(),index,gesture);
+            if (index < 0) return -1;
+            Task candidate = tasks.get(index);
+            if (candidate != null && !candidate.key().equals(tasks.get(from).key()) && allowed.test(candidate)) return index;
+        }
+        return -1;
+    }
+
+    boolean hasAlternative(NativeCapsuleSelection.Pill pill, Predicate<Task> allowed) {
+        Object container = pill.view().getParent();
+        Object model = Reflect.get(owner,container);
+        if (model == null || !pill.key().equals(Reflect.get(selected,model))) return false;
+        for (Object item : cycle.candidates(model)) {
+            Task task = task(item);
+            if (task != null && !pill.key().equals(task.key()) && allowed.test(task)) return true;
+        }
+        return false;
+    }
+
+    Task slide(NativeCapsuleSelection.Pill pill, int gesture, Predicate<Task> allowed) {
+        if (!pill.current()) return null;
+        Object container = pill.view().getParent();
+        if (Reflect.get(state,container) != normal) return null;
+        Object model = Reflect.get(owner,container);
+        if (model == null || !pill.key().equals(Reflect.get(selected,model))) return null;
+        Object helper = cycle.helper(model);
+        if (helper == null) return null;
+        List<Task> tasks = cycle.candidates(model).stream().map(this::task).toList();
+        int from = -1;
+        for (int i=0; i<tasks.size(); i++) if (tasks.get(i) != null && pill.key().equals(tasks.get(i).key())) {
+            if (from >= 0) return null;
+            from = i;
+        }
+        int to = target(tasks,from,gesture,allowed);
+        if (to < 0 || !pill.current() || Reflect.get(owner,container) != model
+                || !pill.key().equals(Reflect.get(selected,model))
+                || !tasks.equals(cycle.candidates(model).stream().map(this::task).toList())) return null;
+        Reflect.call(cycle.slide, helper, from, to, gesture, gesture);
+        return tasks.get(to).key().equals(Reflect.get(selected,model)) ? tasks.get(to) : null;
     }
 }

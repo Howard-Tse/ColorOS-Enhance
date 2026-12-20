@@ -47,8 +47,22 @@ public class MediaWaveSourceTest {
         assertSame(music, source.selected(sender));
     }
 
+    @Test public void aSecondPlayerOfTheSameAppMakesGroupOwnershipAmbiguous() throws Exception {
+        var source = new MediaWaveSource(name -> name.endsWith(".MediaLiveAlertController")
+                ? LiveAlertController.class : legacyTypes(name));
+        var sender = new LiveAlertController();
+        var method = Media.class.getMethod("getPackageName");
+        sender.mediaDataList = List.of(new Media("music-1"), new Media("video"));
+        assertTrue(source.uniquePlayer(sender, method, "music"));
+        assertFalse(source.uniquePlayer(sender, method, "other"));
+        sender.mediaDataList = List.of(new Media("music-1"), new Media("music-2"));
+        assertFalse(source.uniquePlayer(sender, method, "music"));
+        assertFalse(source.uniquePlayer(null, method, "music"));
+    }
+
     record Media(String id) {
         public String getPlayerId() { return id; }
+        public String getPackageName() { return id.split("-")[0]; }
     }
 
     interface Lazy { Object get(); }

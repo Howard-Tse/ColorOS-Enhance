@@ -20,6 +20,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ImageSpan;
 import android.util.TypedValue;
+import dev.howard.colorosenhance.notifications.NotificationCloudPolicy;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules.CapsuleIcon;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
@@ -54,7 +55,7 @@ final class NotificationCloneBadge {
             Notification notification = source.getNotification();
             UserHandle user = source.getUser();
             Context scoped = context;
-            if (!android.os.Process.myUserHandle().equals(user)) {
+            if (!android.os.Process.myUserHandle().equals(user) && !NotificationCloudPolicy.forAllUsers(source)) {
                 if (contextForUser == null) return null;
                 scoped = (Context) Reflect.call(contextForUser, context, user, 0);
             }

@@ -49,6 +49,9 @@
         <receiver android:name=".notifications.NotificationTestReceiver" android:exported="false" />
         <provider android:name=".notifications.NotificationMetadataProvider" android:authorities="${applicationId}.notification_metadata"
             android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <provider android:name=".controlcenter.FreeTileProvider"
+            android:authorities="${applicationId}.free_tiles" android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS" />
         <provider android:name=".navigation.NavigationInsetMarkerProvider"
             android:authorities="${applicationId}.navigation_inset_marker" android:exported="true"
             android:permission="android.permission.WRITE_SECURE_SETTINGS" />

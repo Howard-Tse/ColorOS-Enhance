@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
@@ -376,6 +377,102 @@ final class NativeMediaWave implements AutoCloseable {
     static boolean capsule(ImageView view){
         return view != null && view.isAttachedToWindow() && containingCapsule(view) != null;
     }
+    // The wallpaper and status-bar roots can both be moving. Map the waveform
+    // into its own pill, retaining the ImageView scale, padding and native tint.
+    LockSlot lockSlot(View pill, String player, boolean singleMediaPlayer) {
+        if (pill == null || player == null) return null;
+        for (var entry : models.entrySet()) {
+            ImageView wave = entry.getKey();
+            if (wave == null || containingCapsule(wave) != pill || wave.getDrawable() == null
+                    || !LockCapsuleContent.drawable(wave)) continue;
+            var style = assetStyle(wave, entry.getValue());
+            if (style == null || wave.getDrawable().getBounds().isEmpty()) continue;
+            var slot = new LockSlot(wave,style,pill,player,singleMediaPlayer);
+            if (slot.valid() && !slot.area.isEmpty()
+                    && new RectF(0,0,pill.getWidth(),pill.getHeight()).contains(slot.area)) return slot;
+        }
+        return null;
+    }
+
+    final class LockSlot {
+        final RectF area;
+        final String player;
+        private final View pill;
+        private final boolean singleMediaPlayer;
+        private final Matrix matrix = new Matrix();
+        private final Binding binding;
+        private MediaWaveLevels levels;
+        private AmbientVoicePrint stock;
+        private long start;
+
+        LockSlot(ImageView wave, MediaWaveStyle style, View pill, String player, boolean singleMediaPlayer) {
+            this.pill = pill;
+            this.player = player;
+            this.singleMediaPlayer = singleMediaPlayer;
+            binding = new Binding(wave,wave.getDrawable(),false,style);
+            wave.transformMatrixToGlobal(matrix);
+            pill.transformMatrixToLocal(matrix);
+            matrix.preTranslate(wave.getPaddingLeft(),wave.getPaddingTop());
+            matrix.preConcat(wave.getImageMatrix());
+            area = new RectF(binding.original.getBounds());
+            matrix.mapRect(area);
+        }
+
+        boolean valid() {
+            if (binding.view.getDrawable() != binding.original || containingCapsule(binding.view) != pill) return false;
+            var reference = covers.get(pill);
+            ImageView cover = reference == null ? null : reference.get();
+            var left = cover == null || containingCapsule(cover) != pill ? null : presentations.get(cover);
+            var right = presentations.get(binding.view);
+            return NativeMediaWaveIdentity.owns(right,left,id -> id == null ? singleMediaPlayer : player.equals(id));
+        }
+
+        void prepare(boolean ambient) {
+            if (!ambient) return;
+            if (!module.config.realtimeMediaWave()) {
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) start = feature.startStockSettling();
+                stock = new AmbientVoicePrint(binding.style,binding.original,start != 0);
+                levels = binding.rest;
+                return;
+            }
+            levels = feature.stillFor(player,feature.appearance().count());
+            if (levels == null) levels = binding.rest;
+            if (!levels.isSilent() && android.animation.ValueAnimator.areAnimatorsEnabled()) start = feature.startSettling();
+        }
+        boolean live() { return levels == null && feature.ownsPlayer(player); }
+        boolean needsFrame(MediaWaveEnvelope envelope, boolean settled) { return binding.redraw.needed(envelope,settled); }
+        boolean draw(Canvas canvas) {
+            float gain = levels == null ? 1 : start == 0 ? 0
+                    : MediaWaveBars.settleGain(android.os.SystemClock.elapsedRealtime()-start);
+            int save = canvas.save();
+            try {
+                canvas.clipRect(area);
+                canvas.concat(matrix);
+                if (stock != null) stock.draw(canvas,binding.original,gain);
+                else binding.draw(canvas,binding.original,player,levels,gain);
+            } finally { canvas.restoreToCount(save); }
+            return start != 0 && gain > 0;
+        }
+    }
+
+    LockMediaTemplate lockTemplate(View pill) {
+        if (pill == null) return null;
+        for (var entry : models.entrySet()) {
+            ImageView wave = entry.getKey();
+            if (wave == null || containingCapsule(wave) != pill || wave.getDrawable() == null) continue;
+            var style = assetStyle(wave,entry.getValue());
+            if (style == null) continue;
+            Rect bounds = wave.getDrawable().getBounds();
+            float highest = 0;
+            for (var bar : style.bars()) highest = Math.max(highest,bar.max());
+            float density = wave.getResources().getDisplayMetrics().density;
+            var look = feature.appearance();
+            float fit = Math.min(1, Math.max(1,bounds.width()-2*density)
+                    / MediaWaveBars.width(look,look.count(),density));
+            return LockMediaTemplate.measure(pill,wave,bounds,highest*bounds.height()/style.height(),fit);
+        }
+        return null;
+    }
     private void rememberCover(ImageView view, NativeMediaWaveIdentity.Presentation presentation) {
         if (presentation == null || !presentation.coverSection()) return;
         View capsule = containingCapsule(view);
@@ -541,6 +638,10 @@ final class NativeMediaWave implements AutoCloseable {
         }
 
         void draw(Canvas canvas,Drawable drawable){
+            draw(canvas,drawable,null,null,1f);
+        }
+        void draw(Canvas canvas, Drawable drawable, String lockPlayer, MediaWaveLevels snapshot, float gain) {
+            boolean locked = lockPlayer != null;
             Rect bounds=drawable.getBounds();if(bounds.isEmpty())return;
             var look = feature.appearance();
             var bars = presentations.get(view);
@@ -549,21 +650,22 @@ final class NativeMediaWave implements AutoCloseable {
             String player = presented == null ? null : presented.player();
             boolean artworkChangedPlayer = !java.util.Objects.equals(displayedPlayer, player);
             displayedPlayer = player;
-            MediaWaveLevels frozen=tail.frame(view);
-            if (frozen != null && !java.util.Objects.equals(retiredPlayer, player)) frozen = null;
+            MediaWaveLevels frozen=locked ? snapshot : tail.frame(view);
+            if (!locked && frozen != null && !java.util.Objects.equals(retiredPlayer, player)) frozen = null;
             int count = frozen == null ? look.count() : frozen.size();
             var base = style.bars().get(0);
-            boolean currentPlayer = NativeMediaWaveIdentity.owns(bars, coverModel, feature::ownsPlayer);
+            boolean currentPlayer = locked ? feature.ownsPlayer(lockPlayer)
+                    : NativeMediaWaveIdentity.owns(bars, coverModel, feature::ownsPlayer);
             float density = view.getResources().getDisplayMetrics().density;
-            float breath = look.spring() ? 1.145f : 1f;
+            float breath = MediaWaveBars.breath(look);
             float barWidth = density * look.widthTenths() / 10;
             float gap = density * look.gapTenths() / 10;
-            float fullWidth = count * barWidth * breath + (count - 1) * gap;
+            float fullWidth = MediaWaveBars.width(look, count, density);
             float fit = Math.min(1, Math.max(1, bounds.width() - 2 * density) / fullWidth);
             float tall = maximumHeight * bounds.height() / style.height();
             float artworkWidth = (count * barWidth + (count - 1) * gap) * fit;
             float side = MediaWaveArtwork.textureSide(artworkWidth, tall);
-            BitmapShader cover = coverShader(bounds, side, presented, frozen != null, currentPlayer, artworkChangedPlayer);
+            BitmapShader cover = coverShader(bounds, side, presented, !locked && frozen != null, currentPlayer, artworkChangedPlayer);
             paint.setShader(cover);
             int color;
             if (cover == null) {
@@ -576,27 +678,15 @@ final class NativeMediaWave implements AutoCloseable {
             }
             paint.setColor(color);
             paint.setAlpha(cover == null ? base.alpha(color, drawable.getAlpha()) : drawable.getAlpha());
-            barWidth *= fit;
-            float step = barWidth * breath + gap * fit;
-            float first = bounds.exactCenterX() - step * (count - 1) / 2;
-            float shortBar = Math.min(tall, barWidth);
-            for (int i=0;i<count;i++) {
-                float level = frozen != null ? frozen.at(i) : currentPlayer ? feature.level(i) : 0;
-                redraw.record(i, level);
-                float width = barWidth * (1 + (breath - 1) * level);
-                float height = shortBar + (tall - shortBar) * level;
-                float x = first + i * step, y = bounds.exactCenterY();
-                float radius = Math.min(width, height) / 2;
-                canvas.drawRoundRect(x - width/2, y - height/2, x + width/2, y + height/2, radius, radius, paint);
-            }
             // A drawable can be scaled up by the ImageView. Bound the change in
             // view pixels for both bar height and the spring's width expansion.
             float scale = Math.max(1f, Math.max((float) view.getHeight() / bounds.height(),
                     (float) view.getWidth() / bounds.width()));
-            redraw.finish(count, (tall - shortBar) * scale, (breath - 1) * barWidth * scale);
+            MediaWaveBars.paint(canvas, paint, redraw, count, bounds.exactCenterX(), bounds.exactCenterY(),
+                    tall, barWidth * fit, gap * fit, breath, scale, frozen, currentPlayer ? feature : null, gain);
             paintedLive = currentPlayer && frozen == null;
             if (cover != null) paint.setShader(null);
-            feature.waveformDrawn(frozen!=null);
+            if (!locked) feature.waveformDrawn(frozen!=null);
         }
 
         private BitmapShader coverShader(Rect bounds, float side, NativeMediaWaveIdentity.Presentation presentation,

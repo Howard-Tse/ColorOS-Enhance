@@ -1,6 +1,7 @@
 package dev.howard.colorosenhance;
 
 import android.content.Context;
+import dev.howard.colorosenhance.dock.DockOption;
 import dev.howard.colorosenhance.icons.StatusIconConfig;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import java.util.List;
@@ -9,8 +10,10 @@ import java.util.Set;
 /** Presentation routes only. Existing preference namespaces and keys are never renamed. */
 public final class SettingsLayout {
     public static final String SIDE_BACK = "side_back";
+    public static final String DOCK_ADVANCED = "dock_advanced";
     public record Page(String route,String group,String title,String summary,String parent) { }
     private static final List<Page> PAGES=List.of(
+            new Page(DOCK_ADVANCED, DockOption.GROUP, "高级设置", "Dock 布局、玻璃光影、动画与显示场景", DockOption.GROUP),
             new Page("cloud_notifications","cloud","通知转流体云","应用与渠道、通知种类、收纳和卡片交互","cloud"),
             new Page("cloud_notification_apps","cloud","逐应用设置","名单、浮窗打开与渠道规则","cloud_notifications"),
             new Page("cloud_media","cloud","媒体与实时律动","媒体常驻、逐柱频段与采样参数","cloud"),
@@ -24,7 +27,7 @@ public final class SettingsLayout {
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
             new Page(SIDE_BACK, NavigationFollowModule.GROUP, "侧滑返回", "指示器的材质与显示", "home")
     );
-    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","navigation",SIDE_BACK,"aod");
+    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","dock","navigation",SIDE_BACK,"aod");
     public static final List<String> HOME_GROUPS=List.of("cloud","control_center","icons","aod","battery","navigation");
     public static final List<String> SYSTEM_GROUPS=List.of("installer","sim");
     private SettingsLayout() { }
@@ -65,13 +68,15 @@ public final class SettingsLayout {
     private static boolean belongs(String route,SettingsCatalog.Item item){
         String section=item.section();
         return switch(route){
+            case DockOption.GROUP -> DockOption.find(item.key()).commonSection() != null;
+            case DOCK_ADVANCED -> DockOption.find(item.key()).commonSection() == null;
             case "cloud", "cloud_notification_apps" -> false;
             case "cloud_notifications" -> section.equals("通知转流体云")
                     || item.key().startsWith(dev.lsposed.fluidcloud.NotificationAutoHideOptions.PREFIX);
             case "cloud_media" -> section.equals("媒体")||section.equals("媒体实时律动参数");
             case "cloud_capsule" -> section.startsWith("小胶囊")||section.equals("点击交互");
             case "cloud_cards" -> section.equals("展开卡片");
-            case "cloud_scenes" -> section.equals("场景控制")||item.key().equals("landscape_follow_portrait");
+            case "cloud_scenes" -> section.equals("场景控制")||section.equals("锁屏与息屏")||item.key().equals("landscape_follow_portrait");
             case "cloud_portrait" -> section.startsWith("竖屏");
             case "cloud_landscape" -> section.startsWith("横屏")&&!item.key().equals("landscape_follow_portrait");
             case "icons" -> !item.key().startsWith(StatusIconConfig.PREFIX)
