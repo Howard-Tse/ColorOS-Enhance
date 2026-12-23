@@ -123,6 +123,15 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         p.content.requestLayout();
     }
 
+    void registerTrack(MediaWaves waves, ViewGroup panel) {
+        waves.register(p.seek,panel,this);
+    }
+
+    boolean ownsTrack(AbsSeekBar bar) {
+        return !closed && styled && !placedIdle && p.seek == bar
+                && (transitioning || p.timeline.getVisibility() == View.VISIBLE);
+    }
+
     void seekDown(ViewGroup panel, AbsSeekBar seek) throws ReflectiveOperationException {
         if (closed || !styled || transitioning || seek != p.seek) return;
         if (seekGesture == null) seekGesture = new MediaSeekGesture(panel.getClass(), seek);
@@ -349,42 +358,48 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
                 missingSince = 0;
             }
         }
-        syncText(active && !systemBackground);
-        int tint = systemBackground ? (idle() ? idleTitle : p.title).getCurrentTextColor() : 0xffffffff;
-        symbols.sync(active, tint);
         boolean nativeNote = p.overlay != null && p.overlay.getVisibility() == View.VISIBLE;
+        if (active) {
+            updateArtwork();
+            syncBackdrop(nativeNote);
+        }
+        boolean custom = surface != null;
+        syncText(custom);
+        int tint = custom ? 0xffffffff : (idle() ? idleTitle : p.title).getCurrentTextColor();
+        symbols.sync(active, tint);
         syncPlaceholder(active && style != FULL_ART && !nativeNote && idleTitle != null
                 && (p.cover.getVisibility() == View.INVISIBLE || placedIdle && p.cover.getDrawable() == null), tint);
         if (!active) return;
-        updateArtwork();
-        if (systemBackground) {
-            // Leave the OEM blur, edge lighting and theme drawable attached to the original view.
-            moveSurface(null);
-            backdrop.update(null, GRADIENT);
-        } else {
-            var image = nativeNote || p.cover.getVisibility() != View.VISIBLE ? null : MediaBackdrop.bitmap(artwork);
-            boolean animate = p.content.isAttachedToWindow() && p.content.isShown()
-                    && !p.cover.isPressed() && !placedIdle;
-            // ColorOS can retry artwork loading after 200 ms. Bridge that gap before fading to neutral.
-            if (image == null && !placedIdle && backdrop.hasCover() && p.content.isShown()) {
-                if (missingSince == 0) {
-                    missingSince = android.os.SystemClock.uptimeMillis();
-                    p.content.postInvalidateDelayed(330);
-                }
-                if (android.os.SystemClock.uptimeMillis() - missingSince >= 320) backdrop.update(null, style, animate);
-            } else {
-                missingSince = 0;
-                backdrop.update(image, style, animate);
-            }
-            moveSurface(style == FULL_ART && p.cover.getVisibility() == View.VISIBLE
-                    ? p.cover : bg == null ? p.content : bg);
-        }
         boolean hide = style == FULL_ART;
         if (hide != hiddenCover || (hide && p.cover.getImageAlpha()!=0)) {
             finishFade();
             p.cover.setImageAlpha(hide ? 0 : coverAlpha);
             hiddenCover = hide;
         }
+    }
+
+    private void syncBackdrop(boolean nativeNote) {
+        // The idle tip can appear before the previous bitmap is cleared. Pausing a track
+        // keeps its title and artwork, so it should not switch the material.
+        boolean useArt = !systemBackground && !placedIdle;
+        boolean visibleCover = p.cover.getVisibility() == View.VISIBLE;
+        var image = useArt && visibleCover && !nativeNote ? MediaBackdrop.bitmap(artwork) : null;
+        // Hidden layout passes can bind a new cover before the first visible frame.
+        boolean animate = useArt && p.content.isAttachedToWindow() && !transitioning;
+        if (animate && image == null && backdrop.hasCover()) {
+            // ColorOS retries artwork after 200 ms. Keep the old cover only during that gap.
+            long now = android.os.SystemClock.uptimeMillis();
+            if (missingSince == 0) {
+                missingSince = now;
+                p.content.postInvalidateDelayed(330);
+            }
+            if (now - missingSince >= 320) backdrop.update(null, style);
+        } else {
+            missingSince = 0;
+            backdrop.update(image, style, animate);
+        }
+        if (!backdrop.hasCover()) moveSurface(null);
+        else moveSurface(style == FULL_ART && visibleCover ? p.cover : bg == null ? p.content : bg);
     }
 
     // Resolve the OEM vector against SystemUI's own theme and resource loader.

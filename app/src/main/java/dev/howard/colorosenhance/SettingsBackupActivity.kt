@@ -3,6 +3,7 @@ package dev.howard.colorosenhance
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,12 +20,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.howard.simpinautounlock.management.SimManagementController.ClearResult
 import dev.howard.colorosenhance.SettingsBackup.ImportMode
+import dev.howard.colorosenhance.settings.SettingsRoutes
 import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -35,7 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 
-/** The same file picker and result screen serve both settings frontends. */
+/** Both frontends open the same protected activity. An intent can only open a review screen. */
 class SettingsBackupActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +88,20 @@ internal class SettingsBackupModel(application: android.app.Application) : Andro
         mutableState.value = State(message = "无法打开系统文件选择器。")
     }
 
+    fun reset(clearPins: Boolean) {
+        if (mutableState.value.message != null) return
+        mutableState.value = State(running = true, message = "正在恢复默认设置…")
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try { SettingsReset.apply(app) }
+                catch (_: RuntimeException) { SettingsReset.Result.UNCERTAIN }
+            }
+            finishReset(result, clearPins, { done -> app.simManagement().clearAllForReset(done) }) {
+                mutableState.value = State(message = it)
+            }
+        }
+    }
+
     private fun run(working: String, failure: String, action: () -> State) {
         if (mutableState.value.running) return
         mutableState.value = State(running = true, message = working)
@@ -105,6 +123,35 @@ internal class SettingsBackupModel(application: android.app.Application) : Andro
     }
 }
 
+internal fun finishReset(result: SettingsReset.Result, clearPins: Boolean,
+                         clear: ((ClearResult) -> Unit) -> Unit, report: (String) -> Unit) {
+    when (result) {
+        SettingsReset.Result.UNAVAILABLE -> return report("无法读取全部设置，未执行重置。请确认 LSPosed 配置服务已连接，且旧版迁移已完成。")
+        SettingsReset.Result.ROLLED_BACK -> return report("保存失败，已恢复原设置。未清除 SIM PIN 凭据。")
+        SettingsReset.Result.UNCERTAIN -> return report("部分设置的写入结果无法确认，请重新打开应用核对。未清除 SIM PIN 凭据。")
+        SettingsReset.Result.SAVED -> Unit
+    }
+    val saved = "模块设置已恢复默认，LSPosed 作用域保持不变。"
+    val restart = "部分更改需重启手机后生效。"
+    if (!clearPins) return report("$saved\n已关闭 SIM 自动解锁，保留了 PIN 凭据和暂存配置。\n$restart")
+    fun onCleared(status: ClearResult) {
+        val message = when (status) {
+            ClearResult.CLEARED -> "已清除两个卡槽的 SIM PIN 凭据和暂存配置。"
+            ClearResult.BUSY -> "卡槽正在处理其他操作，未清除 SIM PIN 凭据。"
+            ClearResult.PHONE_UNCONFIRMED -> "已清除暂存配置，无法确认电话端的 SIM PIN 凭据已清除。"
+            ClearResult.PENDING_UNCONFIRMED -> "已清除电话端的 SIM PIN 凭据，无法确认暂存配置已清除。"
+            ClearResult.BOTH_UNCONFIRMED -> "无法确认 SIM PIN 凭据和暂存配置已清除。"
+        }
+        val retry = if (status == ClearResult.CLEARED) "" else "\n请到「SIM PIN 自动解锁」核对并重试清除。"
+        report("$saved\n$message$retry\n$restart")
+    }
+    try {
+        clear(::onCleared)
+    } catch (_: RuntimeException) {
+        onCleared(ClearResult.BOTH_UNCONFIRMED)
+    }
+}
+
 @Composable
 private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackupModel) {
     val app = activity.application as EnhanceApplication
@@ -119,6 +166,12 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
         }
+    }
+    if (activity.intent.action == SettingsRoutes.RESET_ACTION) {
+        SettingsTheme(app.settingsStyle(), dark, app.usesSystemAccent(), app.settingsAccent()) {
+            ResetScreen(activity, state, model::reset)
+        }
+        return
     }
     val scopes = remember { SettingsBackup.exportScopes() }
     val normalScopes = remember(scopes) {
@@ -201,6 +254,46 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
             }) {
             BackupScopeSwitches(scopes, selectedScopes) { selectedScopes = it }
         }
+    }
+}
+
+@Composable
+private fun ResetScreen(activity: SettingsBackupActivity, state: SettingsBackupModel.State, reset: (Boolean) -> Unit) {
+    var clearPins by rememberSaveable { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    BackHandler(enabled = state.running) {}
+    Scaffold(containerColor = SettingsColors.surface,
+        topBar = { SettingsToolbar(SettingsRoutes.RESET_TITLE, if (state.running) null else activity::finish) },
+        contentWindowInsets = settingsPageSideInsets()) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+            .navigationBarsPadding().padding(horizontal = SettingsPageGutter, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (state.message != null) {
+                Card(Modifier.fillMaxWidth()) { BasicComponent(state.message) }
+                if (!state.running) TextButton("完成", activity::finish, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+            } else {
+                Card(Modifier.fillMaxWidth()) {
+                    BasicComponent("恢复模块设置", "关闭所有增强功能，清除自定义图标、磁贴布局和逐应用规则。应用外观、底部导航、入口显示和更新偏好也会恢复默认。")
+                    BasicComponent("保留 LSPosed 作用域", "模块启用状态和已勾选的作用域保持不变。不会删除已导出的备份文件。")
+                }
+                Card(Modifier.fillMaxWidth()) {
+                    SwitchPreference(clearPins, { clearPins = it }, "同时清除 SIM PIN 凭据",
+                        modifier = Modifier.testTag("reset_clear_pins"),
+                        summary = if (clearPins) "删除两个卡槽已保存的 PIN 和暂存配置。设置备份不包含 PIN，清除后无法从备份找回。"
+                            else "仅关闭自动解锁，保留两个卡槽已保存的 PIN 和暂存配置。")
+                }
+                TextButton("先备份设置", { SettingsRoutes.openBackup(activity) }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                TextButton(SettingsRoutes.RESET_TITLE, { confirm = true },
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reset_review"))
+            }
+        }
+    }
+    BackupScopeDialog(confirm && state.message == null, "确认恢复默认设置？",
+        if (clearPins) "恢复并清除" else "确认恢复", dismiss = { confirm = false },
+        confirm = { confirm = false; reset(clearPins) }) {
+        Text(if (clearPins) "将重置全部模块设置，并永久删除两个卡槽的 SIM PIN 凭据和暂存配置。此操作无法撤销。"
+            else "将重置全部模块设置，保留 SIM PIN 凭据和暂存配置。此操作无法撤销。")
+        Text("LSPosed 作用域保持不变。")
     }
 }
 

@@ -228,6 +228,55 @@ public class DockDepthLayerTest {
         }
     }
 
+    @Test @Config(qualifiers="sw711dp-w784dp-h711dp-notlong-land-mdpi")
+    public void foldReleasesLandscapeLayerOnTheCoverAndRebuildsOnTheInnerScreen() {
+        var layer=new DockDepthLayer(DockDevice.FOLD);
+        layer.installed();
+        var ctx=RuntimeEnvironment.getApplication();
+        var display=ctx.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
+        var seat=new View(ctx) {
+            @Override public android.view.Display getDisplay() {return display;}
+        };
+        SurfaceControl parent=surface();
+        try (var tx=new SurfaceControl.Transaction()) {
+            seat.layout(0,0,784,711);
+            assertTrue(layer.prepare(seat,parent,true));
+            var inner=layer.target(tx,parent,1);
+            assertEquals(new Rect(0,0,784,711),handle(inner).crop);
+            seat.layout(0,0,910,402);
+            assertFalse(layer.prepare(seat,parent,true));
+            assertFalse(inner.isValid());
+            assertNull(layer.target(tx,parent,1));
+            seat.layout(0,0,784,711);
+            assertTrue(layer.prepare(seat,parent,true));
+            assertNotSame(inner,layer.target(tx,parent,1));
+        } finally {layer.release(seat);}
+    }
+
+    @Test public void tabletRebuildsTheBackgroundWithWindowCoordinatesAcrossRotation() {
+        var layer=new DockDepthLayer(DockDevice.TABLET);
+        layer.installed();
+        View seat=window();
+        SurfaceControl root=surface();
+        try (var tx=new SurfaceControl.Transaction()) {
+            assertTrue(layer.prepare(seat,root,true));
+            SurfaceControl vertical=layer.target(tx,root,1);
+            seat.layout(0,0,2400,1080);
+            assertFalse(layer.prepare(seat,root,false));
+            assertFalse(vertical.isValid());
+            assertTrue(layer.prepare(seat,root,true));
+            SurfaceControl horizontal=layer.target(tx,root,1);
+            assertEquals(new Rect(0,0,2400,1080),handle(horizontal).crop);
+            assertEquals(-2,handle(horizontal).z);
+            assertTrue(layer.prepare(seat,root,false));
+            assertSame(horizontal,layer.target(tx,root,0));
+            seat.layout(0,0,1080,2400);
+            assertTrue(layer.prepare(seat,root,true));
+            assertFalse(horizontal.isValid());
+            assertEquals(new Rect(0,0,1080,2400),handle(layer.target(tx,root,1)).crop);
+        } finally {layer.release(seat);}
+    }
+
     @Test public void detachFailureStillDropsOnlyTheOldHandleExactlyOnce() {
         var layer=new DockDepthLayer();
         layer.installed();

@@ -32,7 +32,7 @@ public final class ScopeRestarter {
             return switch (feature) {
                 case "cloud", "battery", "icons", "control_center" -> SYSTEM_UI;
                 case "navigation" -> NAVIGATION;
-                case "dock" -> LAUNCHER;
+                case "dock", "desktop_glass" -> LAUNCHER;
                 case "aod" -> AOD;
                 case "sim" -> PHONE;
                 case "integration" -> SETTINGS;

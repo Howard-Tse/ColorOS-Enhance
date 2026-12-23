@@ -29,11 +29,6 @@ final class FreeMediaSize {
             Object span = width == 4 ? large : small;
             if (!span.equals(call(current, frame))) call(change, frame, span);
         }
-
-        boolean handle(float x, float y, int cell) {
-            float dx = view.getRight() - x, dy = view.getBottom() - y;
-            return dx >= 0 && dy >= 0 && dx < cell * .62f && dy < cell * .62f;
-        }
     }
 
     Card find(java.util.List<FreeTileGrid.Item> items, int count) {

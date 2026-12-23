@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.function.Predicate;
 
 /** Extends the beam image layer of the native flashlight animation. */
 final class NativeFlashlightBeam {
@@ -63,7 +62,6 @@ final class NativeFlashlightBeam {
 
     private static final class Binding {
         final WeakReference<View> content;
-        WeakReference<ImageView> image = new WeakReference<>(null);
         WeakReference<Drawable> watched = new WeakReference<>(null);
         Binding(View content) { this.content = new WeakReference<>(content); }
     }
@@ -104,17 +102,13 @@ final class NativeFlashlightBeam {
 
     boolean isBound(View card) { return cards.containsKey(card); }
 
-    Frame prepare(View card, boolean cameraInset, Predicate<View> centered) {
+    Frame prepare(View card) {
         Binding binding = cards.get(card);
         if (binding == null) return null;
         View content = binding.content.get();
-        if (content == null || content.getParent() != card || !card.isAttachedToWindow()
-                || !cameraInset && !containsCentered(content, centered)) return clear(binding);
-        ImageView image = binding.image.get();
-        if (artwork(image) == null) {
-            image = findImage(content);
-            binding.image = new WeakReference<>(image);
-        }
+        if (content == null || content.getParent() != card || !card.isAttachedToWindow()) return clear(binding);
+        // A template can replace the animation view while retaining the same content root.
+        ImageView image = findImage(content);
         Drawable art = artwork(image);
         if (art == null || unsupported.contains(art.getClass())) return clear(binding);
         Animation animation = animations.get(art.getClass());
@@ -302,13 +296,6 @@ final class NativeFlashlightBeam {
         return canvas.clipPath(outline) && canvas.clipRect(target);
     }
 
-    private static boolean containsCentered(View view, Predicate<View> centered) {
-        if (centered.test(view)) return true;
-        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++)
-            if (containsCentered(group.getChildAt(i), centered)) return true;
-        return false;
-    }
-
     private static Drawable artwork(ImageView image) {
         if (image == null || image.getHeight() == 0 || !ART_VIEW.equals(image.getClass().getName())
                 || Math.abs(image.getWidth() / (float) image.getHeight() - ART_ASPECT) > .04f) return null;
@@ -317,6 +304,7 @@ final class NativeFlashlightBeam {
     }
 
     private static ImageView findImage(View view) {
+        if (view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0f) return null;
         if (view instanceof ImageView image && artwork(image) != null) return image;
         if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
             ImageView image = findImage(group.getChildAt(i));

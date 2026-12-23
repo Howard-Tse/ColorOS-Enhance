@@ -35,6 +35,11 @@ public record DockGeometry(float x, float y, float width, float height, float ra
     }
 
     static DockGeometry fit(DockConfig c,float w,float h,float density,int count,float screenRadius,int systemIcon) {
+        return fit(c,w,h,density,count,screenRadius,systemIcon,false);
+    }
+
+    static DockGeometry fit(DockConfig c,float w,float h,float density,int count,float screenRadius,int systemIcon,
+                            boolean adaptiveLayout) {
         if (!(w>0 && h>0 && density>0) || count<0) throw new IllegalArgumentException("Dock bounds");
         int n=Math.max(1,count);
         boolean free=c.on(FREE);
@@ -75,6 +80,16 @@ public record DockGeometry(float x, float y, float width, float height, float ra
             default -> w-2*p.edge*u;
         };
         boolean autoSize=c.get(SIZE)==100 && !manualGap && !manualPad;
+        boolean adaptive=adaptiveLayout && !stock && n>1;
+        if (adaptive) {
+            // The adaptive width includes the requested gap, which can outgrow the display
+            // even after Launcher has reduced its glyphs. Keep the normal screen insets.
+            float available=w-2*p.edge*u;
+            if (c.get(WIDTH_MODE)==1) width=Math.min(width,available);
+            // HotseatResizeHelper's dense grid has 8 units of glyph, 10 of pitch and
+            // 12 of height. Limit a tall plate without changing the user's saved values.
+            if (c.get(LABEL)==0) height=Math.min(height,1.2f*available/n);
+        }
         if (autoSize && c.get(WIDTH_MODE)==1) width=Math.min(w,width);
         width=free ? Math.max(1,width) : Math.clamp(width,Math.min(w,n*44f*density),w);
         float x=(w-width)/2+c.dp(X)*density;
@@ -92,9 +107,15 @@ public record DockGeometry(float x, float y, float width, float height, float ra
         }
         float r=c.get(SHAPE)==2?maxR:Math.min(maxR,c.on(RADIUS_CUSTOM)?c.dp(RADIUS)*density:radius);
         if (!manualPad && n>4) sidePad=r*.28f;
+        if (adaptive) sidePad=Math.min(sidePad,width/(n+2));
         if (!free) sidePad=Math.min(sidePad,Math.max(0,(width-n*44*density)/2));
         float room=Math.max(1,width-2*sidePad);
-        if (!free || autoSize && n>4) {
+        if (adaptive) {
+            // Prefer the measured native size. Only shrink it when even the minimum
+            // gaps do not fit, e.g. before the post-rotation rebind.
+            float minGap=Math.min(5*density,room/n*.12f);
+            size=Math.min(size,Math.max(1,(float)Math.floor((room-minGap*(n-1))/n)));
+        } else if (!free || autoSize && n>4) {
             float minGap=Math.min(5*density,room/n*.12f);
             if (systemIcon<=0 || c.get(SIZE)!=100)
                 size=Math.min(Math.min(size,height*.94f),(room-minGap*(n-1))/n);
@@ -104,6 +125,7 @@ public record DockGeometry(float x, float y, float width, float height, float ra
             step=Math.max(free?1:size,(room-size)/(n-1));
         else if (n>1 && (!free || !manualGap && !manualPad))
             step=Math.max(size,Math.min(step,(room-size)/(n-1)));
+        if (adaptive) step=Math.min(step,(room-size)/(n-1));
         float start=switch (c.get(ICON_LAYOUT)) {
             case 2 -> x+sidePad+size/2;
             case 3 -> x+width-sidePad-size/2-step*(n-1);

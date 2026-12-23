@@ -244,7 +244,11 @@ final class NativeCameraCard {
                 beforeDraw(card, true);
                 if (!pending && card.isLayoutRequested()) changed = true;
             }
-            if (body != null && body.getLayoutParams() instanceof FrameLayout.LayoutParams p && before != p.topMargin) changed = true;
+            if (body != null && body.getLayoutParams() instanceof FrameLayout.LayoutParams p && before != p.topMargin) {
+                // A recycled holder can change slots without running its measure hook.
+                if (spacing.expandsVertically()) spacing.template(body, inset);
+                changed = true;
+            }
         }
         // RecyclerView can move an unchanged holder without measuring it. Do not
         // submit the old header on a later item while its new layout is pending.
@@ -269,6 +273,7 @@ final class NativeCameraCard {
         }
         int index = enabled ? itemPosition(container, card) : -1;
         adjustContent(card, enabled && position != null && index == 0 ? position.inset() : 0);
+        measureSpacing(card);
     }
     int intrinsicHeight(View card, int nativeHeight, boolean enabled) {
         if (!enabled || nativeHeight <= 0) return nativeHeight;
@@ -587,9 +592,8 @@ final class NativeCameraCard {
         if (inset == 0) margins.remove(child);
         else margins.put(child, new Margin(nativeTop, top));
     }
-    void measureSpacing(View card) {
-        if (spacing.hasPadding() && containerType.isInstance(card.getParent()))
-            spacing.template((View) Reflect.get(content, card));
+    private void measureSpacing(View card) {
+        if (spacing.hasPadding()) spacing.template((View) Reflect.get(content, card), cameraContentInset(card));
     }
     void afterLayout(View card, boolean enabled) {
         ViewParent parent = card.getParent();

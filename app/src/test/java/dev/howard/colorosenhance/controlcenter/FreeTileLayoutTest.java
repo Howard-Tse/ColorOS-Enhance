@@ -20,33 +20,33 @@ public class FreeTileLayoutTest {
     }
 
     @Test public void lowerResizeShiftsFollowingIconsInReadingOrderAndShrinksBack() {
-        var normal = new FreeTileLayout(3, 7, 25);
-        var wide = new FreeTileLayout(3, 8, 29);
+        var normal = new FreeTileLayout(3 + Math.max(7, (25 + 3) / 4));
+        var wide = new FreeTileLayout(3 + Math.max(8, (29 + 3) / 4));
         var moved = normal.move(withSliders(25), 0, 12);
-        var resized = wide.resize(moved, 0, 4);
+        var resized = wide.resize(moved, 0, 4, 2);
         assertTrue(wide.valid(resized));
         assertEquals(new Tile("media", 12, 4, 2), resized.get(0));
         assertEquals(moved.subList(1, 3), resized.subList(1, 3));
         assertEquals(20, resized.get(5).cell());
         assertEquals(21, resized.get(6).cell());
         assertEquals(40, resized.get(27).cell());
-        assertEquals(moved, normal.resize(resized, 0, 2));
-        assertNull(normal.resize(moved, 0, 4));
-        assertNull(wide.resize(moved, 3, 4));
+        assertEquals(moved, wide.resize(resized, 0, 2, 2));
+        assertNull(normal.resize(moved, 0, 4, 2));
+        assertNull(wide.resize(moved, 3, 3, 2));
     }
 
     @Test public void lowerRightOrMiddleCardUsesWholeRowAndDisplacesWithoutLosingTiles() {
         for (int count = 12; count <= 41; count++) {
-            var normal = new FreeTileLayout(3, 3, count);
-            var wide = new FreeTileLayout(3, 3, count + 4);
+            var normal = new FreeTileLayout(3 + Math.max(3, (count + 3) / 4));
+            var wide = new FreeTileLayout(3 + Math.max(3, (count + 4 + 3) / 4));
             for (int column = 0; column <= 2; column++) {
                 var moved = normal.move(withSliders(count), 0, 12 + column);
-                var result = wide.resize(moved, 0, 4);
+                var result = wide.resize(moved, 0, 4, 2);
                 assertTrue(wide.valid(result));
                 assertEquals(new Tile("media", 12, 4, 2), result.get(0));
                 assertEquals(moved.size(), result.size());
                 for (int i = 1; i < moved.size(); i++) assertEquals(moved.get(i).id(), result.get(i).id());
-                assertTrue(normal.valid(normal.resize(result, 0, 2)));
+                assertTrue(normal.valid(wide.resize(result, 0, 2, 2)));
             }
         }
     }
@@ -72,13 +72,15 @@ public class FreeTileLayoutTest {
             var config = ControlCenterConfig.from(Map.of("enabled", master, "free_edit", enabled));
             assertEquals(master && enabled, config.freeTiles(false));
             assertFalse(config.freeTiles(true));
+            assertEquals(master && enabled, config.vertical(false));
+            assertFalse(config.vertical(true));
             assertFalse(config.wideMedia());
         }
         assertFalse(ControlCenterConfig.from(Map.of("enabled", true)).freeTiles(false));
     }
 
     @Test public void wideCardAndEightIconsExchangeInReadingOrderAndReverseExactly() {
-        var layout = new FreeTileLayout(3, 4, 25);
+        var layout = new FreeTileLayout(3 + Math.max(4, (25 + 3) / 4));
         var base = nativeLayout(25);
         var moved = layout.move(base, 2, 16);
         assertTrue(layout.valid(moved));
@@ -89,7 +91,7 @@ public class FreeTileLayoutTest {
     }
 
     @Test public void oneCellCanOccupyEitherHalfOfFormerDoubleSlot() {
-        var layout = new FreeTileLayout(3, 4, 16);
+        var layout = new FreeTileLayout(3 + Math.max(4, (16 + 3) / 4));
         var moved = layout.move(nativeLayout(16), 3, 1);
         assertTrue(layout.valid(moved));
         assertEquals(new Tile("small0", 1, 1, 1), moved.get(3));
@@ -102,7 +104,7 @@ public class FreeTileLayoutTest {
         var nativeTiles = new ArrayList<>(List.of(new Tile("media", 0, 2, 2),
                 new Tile("brightness", 2, 2, 2), new Tile("device", 8, 4, 1)));
         nativeTiles.addAll(nativeLayout(12).subList(3, 15));
-        var layout = new FreeTileLayout(3, 3, 12);
+        var layout = new FreeTileLayout(3 + Math.max(3, (12 + 3) / 4));
         for (int index = 0; index < 3; index++) {
             var moved = layout.move(nativeTiles, index, 12);
             assertTrue(layout.valid(moved));
@@ -111,20 +113,21 @@ public class FreeTileLayoutTest {
         }
     }
 
-    @Test public void noWrappingAcrossEdgesSplitOrPageAndNoLossOnRejectedMove() {
-        var layout = new FreeTileLayout(3, 3, 13);
+    @Test public void fullCardCanStraddleBothFormerBreaksButNeverWrapScreenEdges() {
+        var layout = new FreeTileLayout(3 + Math.max(3, (13 + 3) / 4));
         var base = nativeLayout(13);
-        for (int at : new int[]{-1, 1, 8, 13, 20, 24, 28, Integer.MAX_VALUE}) assertNull(layout.move(base, 2, at));
-        assertEquals(16, layout.target(base.get(2), 3, 5));
-        assertEquals(-1, layout.target(base.get(2), 0, 6));
-        assertEquals(4, layout.target(base.get(2), 1, 2));
+        for (int at : new int[]{-1, 1, 13, 24, 28, Integer.MAX_VALUE}) assertNull(layout.move(base, 2, at));
+        assertEquals(20, layout.target(base.get(2), 3, 5));
+        assertEquals(20, layout.target(base.get(2), 0, 6));
+        assertEquals(8, layout.target(base.get(2), 1, 2));
+        for (int at : new int[]{8,20}) assertEquals(at, layout.move(base, 2, at).get(2).cell());
         assertSame(base, layout.move(base, 2, 4));
         assertNull(layout.move(base, -1, 0));
         assertNull(layout.move(base, base.size(), 0));
     }
 
     @Test public void restoreFollowsIdsWhenAdapterOrderChangesAndIgnoresStaleEntries() {
-        var layout = new FreeTileLayout(3, 5, 16);
+        var layout = new FreeTileLayout(3 + Math.max(5, (16 + 3) / 4));
         var base = nativeLayout(16);
         var moved = layout.move(base, 2, 20);
         var positions = new HashMap<String, Object>();
@@ -143,7 +146,7 @@ public class FreeTileLayoutTest {
     }
 
     @Test public void unexpectedNativeGeometryIsRejectedBeforeProjection() {
-        var layout = new FreeTileLayout(3, 5, 16);
+        var layout = new FreeTileLayout(3 + Math.max(5, (16 + 3) / 4));
         var wifi = new Tile("wifi", 0, 2, 1);
         for (Tile invalid : List.of(new Tile("wifi", 4, 1, 1), new Tile("bt", 1, 2, 1),
                 new Tile("bt", 3, 2, 1), new Tile("bt", 4, 0, 1), new Tile("bt", 4, 3, 1),
@@ -154,7 +157,7 @@ public class FreeTileLayoutTest {
     @Test public void randomizedMovesNeverChangeContentOrOverlap() {
         var random = new Random(601);
         for (int pageRows = 2; pageRows <= 7; pageRows++) {
-            var layout = new FreeTileLayout(3, pageRows, 27);
+            var layout = new FreeTileLayout(3 + Math.max(pageRows, (27 + 3) / 4));
             var start = nativeLayout(27);
             var current = start;
             for (int count = 0; count < 300; count++) {

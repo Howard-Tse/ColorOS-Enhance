@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 
-/** Adjusts stock layout inputs before measurement. The camera inset and material layers have separate owners. */
+/** Adjusts stock layout inputs before measurement, accounting for space already reserved by the camera. */
 final class NativeCardSpacing implements View.OnAttachStateChangeListener {
     private CardSpacing options = CardSpacing.OEM;
     private final WeakHashMap<View, Padding> padding = new WeakHashMap<>();
@@ -30,6 +30,15 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
 
     private record Width(WeakReference<ViewGroup.LayoutParams> params, int stock, int applied) { }
     private record Padding(Rect stock, Rect applied, boolean relative) { }
+    record Vertical(int top, int bottom) {
+        static Vertical remaining(int perEdge, int cameraInset) {
+            if (perEdge <= 0 || cameraInset <= 0) return new Vertical(perEdge, perEdge);
+            // Reserve max(cameraInset, 2 * perEdge) in total. Keep the content centered
+            // where possible, then give the camera priority over the lower gap.
+            int top = Math.max(0, perEdge - cameraInset);
+            return new Vertical(top, Math.max(0, 2 * perEdge - cameraInset - top));
+        }
+    }
     private record TemplateIds(int rows, int header, int album, int icon, int pager) {
         TemplateIds(Resources r) {
             this(id(r, "section_root_container"), id(r, "header_container"), id(r, "img_album_art"),
@@ -42,6 +51,7 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
     }
 
     boolean hasPadding() { return options.hasPadding(); }
+    boolean expandsVertically() { return options.vertical() > 0; }
     boolean adjustsCard() { return options.side() != 0 || hasPadding(); }
     boolean configure(CardSpacing next) {
         if (options.equals(next)) return false;
@@ -80,7 +90,7 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
         View body = (View) Reflect.call(instantView, container);
         if (body != null && body.getParent() == container) {
             adjustWidth(body, false);
-            template(body);
+            template(body, 0);
         }
     }
 
@@ -149,12 +159,13 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
         return Math.round(dp * v.getResources().getDisplayMetrics().density);
     }
 
-    void template(View body) {
+    void template(View body, int cameraInset) {
         if (!hasPadding() || !(body instanceof ViewGroup group)) return;
-        int x = pixels(body, options.horizontal()), y = pixels(body, options.vertical());
+        int x = pixels(body, options.horizontal());
+        Vertical y = Vertical.remaining(pixels(body, options.vertical()), cameraInset);
         View anchor = group.findViewWithTag("expandedView");
         if (anchor instanceof ViewGroup && anchor.getParent() instanceof FrameLayout) {
-            inset(anchor, x, y, y);
+            inset(anchor, x, y.top(), y.bottom());
             return;
         }
         TemplateIds names = ids.computeIfAbsent(body.getResources(), TemplateIds::new);
@@ -164,14 +175,14 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
             // Also covers firmware where the media page has no named measurement override.
             View header = find(group, names.header);
             if (header != null && header.getParent() instanceof LinearLayout column
-                    && column.getParent() instanceof FrameLayout mediaPage) mediaMeasure(mediaPage);
+                    && column.getParent() instanceof FrameLayout mediaPage) mediaMeasure(mediaPage, cameraInset);
             return;
         }
         if (find(group, names.pager) != null) return;
         if (find(group, names.rows) instanceof LinearLayout rows) sectionRows(rows, x, y);
     }
 
-    void sectionRows(LinearLayout rows, int x, int y) {
+    void sectionRows(LinearLayout rows, int x, Vertical y) {
         int first = -1, last = -1;
         for (int i = 0; i < rows.getChildCount(); i++) {
             View row = rows.getChildAt(i);
@@ -183,16 +194,17 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
         for (int i = 0; i < rows.getChildCount(); i++) {
             View row = rows.getChildAt(i);
             if (row.getVisibility() == View.VISIBLE && row instanceof ViewGroup group && group.getChildCount() > 0)
-                inset(row, x, i == first ? y : 0, i == last ? y : 0);
+                inset(row, x, i == first ? y.top() : 0, i == last ? y.bottom() : 0);
             else if (padding.containsKey(row)) release(row);
         }
     }
 
-    void mediaMeasure(ViewGroup page) {
+    void mediaMeasure(ViewGroup page, int cameraInset) {
         TemplateIds names = ids.computeIfAbsent(page.getResources(), TemplateIds::new);
         View header = find(page, names.header);
         if (header == null || !(header.getParent() instanceof LinearLayout column) || column.getParent() != page) return;
-        int x = pixels(page, options.horizontal()), y = pixels(page, options.vertical());
+        int x = pixels(page, options.horizontal());
+        Vertical y = Vertical.remaining(pixels(page, options.vertical()), cameraInset);
         // In this template the side gutters are margins inside the column. A bounded
         // expansion of the column consumes those gutters without resizing its glass sibling.
         int allowance = 0;
@@ -201,9 +213,9 @@ final class NativeCardSpacing implements View.OnAttachStateChangeListener {
                 && album.getLayoutParams() instanceof ViewGroup.MarginLayoutParams left
                 && icon.getLayoutParams() instanceof ViewGroup.MarginLayoutParams right)
             allowance = Math.max(0, Math.min(left.getMarginStart(), right.getMarginEnd()));
-        inset(column, Math.max(-allowance, x), Math.max(0, y), Math.max(0, y), allowance);
+        inset(column, Math.max(-allowance, x), Math.max(0, y.top()), Math.max(0, y.bottom()), allowance);
         // The native vertical padding lives on the outer rows, not the column.
-        if (y < 0) sectionRows(column, 0, y);
+        if (y.top() < 0) sectionRows(column, 0, y);
     }
 
     private static View find(View root, int id) { return id == 0 ? null : root.findViewById(id); }

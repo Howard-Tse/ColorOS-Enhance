@@ -70,7 +70,7 @@ public final class SettingsSearch {
         for(var page:pages.values()){
             if(page.route().equals("home"))continue;
             for(var item:SettingsLayout.items(context,page.route())){
-                if (DockOption.GROUP.equals(page.group()) && DockOption.find(item.key()).retired()) continue;
+                if (DockOption.GROUP.equals(page.group()) && !DockOption.find(item.key()).available()) continue;
                 if(!seen.add(new ItemKey(page.group(),item.key())))continue;
                 var group=SettingsCatalog.find(page.group());
                 var location=new LinkedHashSet<String>();

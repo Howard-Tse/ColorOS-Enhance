@@ -17,16 +17,32 @@ import java.util.IdentityHashMap;
 
 /** Never replace shortcuts or change their model/grid coordinates. Only undo properties we still own. */
 final class DockIcons {
+    record Layout(int count,boolean adaptive) {}
+    // One-based gaps in physical order. OplusHotseat supports up to two separators.
+    record Dividers(int first,int second) {
+        static final Dividers NONE=new Dividers(0,0);
+    }
+    private Dividers dividers=Dividers.NONE;
+    Dividers dividers() {return dividers;}
+
     private final IdentityHashMap<View,Slot> slots=new IdentityHashMap<>();
     private final ArrayList<View> ordered=new ArrayList<>();
     private final ViewGroup row;
+    private final DockDevice device;
+    private final Class<?> divider;
     private final Method bounds, label, dot, iconVisible;
     private final Method getSize, getIcon, setIcon;
     private final Field textAlpha;
     private boolean clips, padding, active;
 
     DockIcons(ViewGroup row,Class<?> bubble) {
+        this(row,bubble,DockDevice.PHONE,null);
+    }
+
+    DockIcons(ViewGroup row,Class<?> bubble,DockDevice device,Class<?> divider) {
         this.row=row;
+        this.device=device;
+        this.divider=divider;
         bounds=find(bubble,"getIconBounds",Rect.class);
         getSize=find(bubble,"getIconSize");
         getIcon=find(bubble,"getIcon");
@@ -45,6 +61,28 @@ final class DockIcons {
     static Method find(Class<?> type,String name,Class<?>... args) {
         try { return type==null?null:type.getMethod(name,args); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return null; }
+    }
+
+    private boolean isDivider(View child) {
+        return divider!=null && divider.isInstance(child);
+    }
+
+    // A foldable can rebind the same row on both displays. The divider class
+    // is in the APK on both, but the views themselves belong to the expanded row.
+    Layout measure() {
+        int count=row.getChildCount();
+        boolean tablet=device.profile(row)==DockDevice.TABLET;
+        if (!tablet && divider==null) return new Layout(count,false);
+        int icons=0,hiddenDividers=0;
+        boolean adaptive=tablet;
+        for (int i=0;i<count;i++) {
+            View child=row.getChildAt(i);
+            if (isDivider(child)) {
+                if (child.getVisibility()==View.GONE) hiddenDividers++;
+                else adaptive=true;
+            } else if (child.getVisibility()!=View.GONE) icons++;
+        }
+        return new Layout(adaptive?icons:count-hiddenDividers,adaptive);
     }
 
     // Never feed our own previous percentage back into the next layout.
@@ -70,6 +108,7 @@ final class DockIcons {
         for (Slot slot:slots.values()) slot.restore();
         slots.clear();
         ordered.clear();
+        dividers=Dividers.NONE;
         if (active) {
             row.setClipChildren(clips);
             row.setClipToPadding(padding);
@@ -78,6 +117,10 @@ final class DockIcons {
     }
 
     void apply(DockGeometry g,DockConfig c,float dp) {
+        apply(g,c,dp,measure());
+    }
+
+    void apply(DockGeometry g,DockConfig c,float dp,Layout layout) {
         if (!active) {
             active=true;
             clips=row.getClipChildren();
@@ -96,11 +139,24 @@ final class DockIcons {
             e.getValue().restore();
             return true;
         });
+        // Compact to physical app order so launch targets and the glass mask share the same indices.
+        int index=0,firstDivider=0,secondDivider=0;
+        float first=g.first()-row.getLeft(), cy=g.centerY()-row.getTop();
         for (int i=0;i<ordered.size();i++) {
             View v=ordered.get(i);
             Slot slot=slots.computeIfAbsent(v,Slot::new);
-            slot.place(c,g.first()+i*g.spacing()-row.getLeft(),g.centerY()-row.getTop(),g.icon(),dp);
+            if (isDivider(v)) {
+                if (firstDivider==0) firstDivider=index;
+                else secondDivider=index;
+                slot.placeDivider(c,first+(index-.5f)*g.spacing(),cy,dp);
+            } else {
+                if (i!=index) ordered.set(index,v);
+                slot.place(c,g.first()+index*g.spacing()-row.getLeft(),cy,g.icon(),dp,layout.adaptive());
+                index++;
+            }
         }
+        while (ordered.size()>index) ordered.remove(ordered.size()-1);
+        dividers=firstDivider==0?Dividers.NONE:new Dividers(firstDivider,secondDivider);
     }
 
     // The closing animation requests untransformed bounds in DragLayer space.
@@ -142,15 +198,20 @@ final class DockIcons {
     // A child can be repositioned or reset after Hotseat.onLayout and the last
     // spring callback. Check actual properties, without requesting a traversal.
     boolean displaced() {
+        boolean adaptive=device.profile(row)==DockDevice.TABLET || dividers!=Dividers.NONE;
+        int visible=0;
         for (int i=0;i<row.getChildCount();i++) {
             View v=row.getChildAt(i);
-            if (v.getVisibility()!=View.VISIBLE || v.getWidth()==0 || v.getHeight()==0) continue;
+            if (v.getVisibility()==View.GONE || v.getWidth()==0 || v.getHeight()==0) continue;
+            visible++;
+            if (v.getVisibility()!=View.VISIBLE) continue;
             Slot slot=slots.get(v);
             if (slot==null || slot.left!=v.getLeft() || slot.top!=v.getTop() ||
+                    (adaptive && (slot.width!=v.getWidth() || slot.height!=v.getHeight())) ||
                     slot.lastX!=v.getTranslationX() || slot.lastY!=v.getTranslationY() ||
                     slot.lastSX!=v.getScaleX() || slot.lastSY!=v.getScaleY()) return true;
         }
-        return false;
+        return adaptive && visible!=slots.size();
     }
 
     private final class Slot extends ViewOutlineProvider {
@@ -158,7 +219,7 @@ final class DockIcons {
         final Rect icon=new Rect();
         final Method setSize;
         int originalSize,writtenSize;
-        int left,top;
+        int left,top,width,height;
         float x,y,sx,sy,elevation,alpha;
         float lastX,lastY,lastSX,lastSY,lastElevation,lastAlpha=Float.NaN;
         float radius;
@@ -202,9 +263,28 @@ final class DockIcons {
             } catch (ReflectiveOperationException | RuntimeException ignored) {return false;}
         }
 
-        void place(DockConfig c,float cx,float cy,float size,float dp) {
+        // The launcher centers a thin, animated stroke in this container. Own only its position.
+        void placeDivider(DockConfig c,float cx,float cy,float dp) {
             left=v.getLeft();
             top=v.getTop();
+            width=v.getWidth();
+            height=v.getHeight();
+            if (v.getTranslationX()!=lastX) x=v.getTranslationX();
+            if (v.getTranslationY()!=lastY) y=v.getTranslationY();
+            lastSX=v.getScaleX();
+            lastSY=v.getScaleY();
+            boolean stock=c.get(ICON_LAYOUT)==1;
+            lastX=stock?x:cx-left-v.getPivotX()-(width*.5f-v.getPivotX())*lastSX;
+            lastY=stock?y+c.dp(ICON_Y)*dp:cy-top-v.getPivotY()-(height*.5f-v.getPivotY())*lastSY;
+            v.setTranslationX(lastX);
+            v.setTranslationY(lastY);
+        }
+
+        void place(DockConfig c,float cx,float cy,float size,float dp,boolean adaptive) {
+            left=v.getLeft();
+            top=v.getTop();
+            width=v.getWidth();
+            height=v.getHeight();
             if (v.getTranslationX()!=lastX) x=v.getTranslationX();
             if (v.getTranslationY()!=lastY) y=v.getTranslationY();
             if (v.getScaleX()!=lastSX) sx=v.getScaleX();
@@ -244,6 +324,8 @@ final class DockIcons {
             }
             boolean stock=c.get(ICON_LAYOUT)==1;
             float scale=nativeSize?1:stock?c.ratio(SIZE):size/icon.width();
+            // Fit a stale native drawable during rotation without overwriting Launcher’s size.
+            if (adaptive && nativeSize && !stock && size<icon.width()) scale=size/icon.width();
             lastSX=stock?sx*scale:scale;
             lastSY=stock?sy*scale:scale;
             lastX=stock?x:cx-v.getLeft()-v.getPivotX()-(icon.exactCenterX()-v.getPivotX())*lastSX;
@@ -273,6 +355,7 @@ final class DockIcons {
             if (writtenSize!=0) resize(0);
             if(v.getTranslationX()==lastX) v.setTranslationX(x);
             if(v.getTranslationY()==lastY) v.setTranslationY(y);
+            if (isDivider(v)) return;
             if(v.getScaleX()==lastSX) v.setScaleX(sx);
             if(v.getScaleY()==lastSY) v.setScaleY(sy);
             if(v.getElevation()==lastElevation) v.setElevation(elevation);

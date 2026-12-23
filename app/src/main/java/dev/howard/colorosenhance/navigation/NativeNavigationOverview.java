@@ -96,7 +96,9 @@ final class NativeNavigationOverview {
     private Phase phase = Phase.IDLE;
     private NavigationHomeTask homeTask;
     private boolean atHome;
-    private boolean keyguardObserved, unlocking, desktopDeparture, launching;
+    private boolean keyguardObserved, unlocking, launching;
+    private record DesktopDeparture(IBinder token, long order, int taskId) { }
+    private volatile DesktopDeparture desktopDeparture;
     private long launchOrder, lastLaunchGestureAt;
     private volatile long homeCommitOrder;
     private boolean sleepingFromHiddenHome, screenOnObserverRegistered;
@@ -512,13 +514,13 @@ final class NativeNavigationOverview {
     }
 
     private void updateHomeFocus(boolean home, boolean trackDesktopDeparture) {
-        if (trackDesktopDeparture && atHome && !home && !appHandoff && hideHome.getAsBoolean()
+        if (trackDesktopDeparture && (atHome || desktopDeparture != null) && !home && !appHandoff && hideHome.getAsBoolean()
                 && optimizeTransitions.getAsBoolean() && launch != null
                 && !locked && !unlocking && !launching && !carriedByApp) {
-            desktopDeparture = true;
-            ui.removeCallbacks(releaseDesktopDeparture);
-            ui.postDelayed(releaseDesktopDeparture, APP_START_GRACE_MS);
-        } else if (home) clearDesktopDeparture();
+            int task = focusedWindow == null ? -1 : focusedWindow.taskId();
+            if (desktopDeparture == null || desktopDeparture.taskId != task)
+                holdDesktopDeparture(new DesktopDeparture(null, 0, task));
+        } else if (home && !atHome) clearDesktopDeparture();
         atHome = home;
         if (!home && appHandoff && (!returningToOriginalApp || isNativeNavigationRestored()))
             settleAppHandoff();
@@ -844,13 +846,68 @@ final class NativeNavigationOverview {
         }
     }
 
+    boolean expectsDesktopOpening(int taskId, boolean leavingHome) {
+        var pending = desktopDeparture;
+        var focus = focusedWindow;
+        return hideHome.getAsBoolean() && taskId >= 0 && (leavingHome || focus != null && focus.home()
+                || pending != null && pending.taskId == taskId);
+    }
+
+    void requestDesktopOpening(IBinder token, long order, int taskId) {
+        if (!hideHome.getAsBoolean() || !optimizeTransitions.getAsBoolean() || locked || unlocking
+                || launching || carriedByApp || inOverview() || externalOpening != null
+                || hasNewerNavigationOwner(order) || taskId < 0 || supersededByDesktopOpening(order)) return;
+        holdDesktopDeparture(new DesktopDeparture(token, order, taskId));
+        if (!imeVisible && panelAlpha() == 0f) animate(0f, 0, null);
+    }
+
+    boolean supersededByDesktopOpening(long order) {
+        var pending = desktopDeparture;
+        return launchOrder > order || pending != null && pending.order > order;
+    }
+
+    private void holdDesktopDeparture(DesktopDeparture pending) {
+        // A matching Shell request can span a cold start. Only use the short
+        // focus grace when no request has identified the opening task.
+        desktopDeparture = pending;
+        ui.removeCallbacks(releaseDesktopDeparture);
+        ui.postDelayed(releaseDesktopDeparture, pending.token == null ? APP_START_GRACE_MS : FINISH_OPENING_REQUEST_MS);
+    }
+
+    void mergeDesktopOpening(IBinder merged, IBinder playing) {
+        var pending = desktopDeparture;
+        if (pending != null && merged.equals(pending.token))
+            desktopDeparture = new DesktopDeparture(playing, pending.order, pending.taskId);
+    }
+
+    void finishDesktopOpening(IBinder token, boolean completed) {
+        var pending = desktopDeparture;
+        if (pending == null || !token.equals(pending.token)) return;
+        if (completed) releaseDesktopDeparture();
+        else {
+            clearDesktopDeparture();
+            updateIdleAlpha();
+        }
+    }
+
     private void clearDesktopDeparture() {
-        desktopDeparture = false;
+        desktopDeparture = null;
         ui.removeCallbacks(releaseDesktopDeparture);
     }
 
     private void releaseDesktopDeparture() {
+        var pending = desktopDeparture;
         clearDesktopDeparture();
+        // Shell can finish without a usable moving layer. The native handle
+        // then needs the same interaction and idle deadline as a normal landing.
+        if (pending != null && isAppFocus(focusedWindow) && focusedWindow.taskId() == pending.taskId
+                && !launching && !carriedByApp && !locked && !unlocking && !inOverview()
+                && externalOpening == null && !notificationFlag && !controlsFlag
+                && launch != null && optimizeTransitions.getAsBoolean()) {
+            if (homeHandoff != null) endHomeHandoff();
+            keepActiveAppearance();
+            launch.landHandle();
+        }
         updateIdleAlpha();
     }
 
@@ -879,7 +936,7 @@ final class NativeNavigationOverview {
             if (externalOpening != null && externalOpening.request.sameAction(request.action())) return;
             externalOpening = new ExternalOpening(request, null, Long.MIN_VALUE);
             ui.removeCallbacks(expireExternalOpening);
-            ui.postDelayed(expireExternalOpening, FINISH_EXTERNAL_OPENING_MS);
+            ui.postDelayed(expireExternalOpening, FINISH_OPENING_REQUEST_MS);
             if (!locked && !unlocking) animate(0f, 0, null);
             traceHandoff("holding hidden handle before external launch");
         });
@@ -951,7 +1008,7 @@ final class NativeNavigationOverview {
         }
     }
 
-    private static final long FINISH_EXTERNAL_OPENING_MS = 4500;
+    private static final long FINISH_OPENING_REQUEST_MS = 4500;
 
     private void onUi(Runnable work) {
         if (Looper.myLooper() == ui.getLooper()) work.run();
@@ -1330,7 +1387,7 @@ final class NativeNavigationOverview {
         boolean recentsFromApp = nativeRecentsFromApp != null && !supersededByHome(nativeRecentsOrder);
         boolean hideDesktop = hideHome.getAsBoolean();
         boolean hidden = externalOpening != null || NavigationHandleVisibility.hideAtRest(
-                hideDesktop && !recentsFromApp && !appHandoff && (atHome || desktopDeparture),
+                hideDesktop && !recentsFromApp && !appHandoff && (atHome || desktopDeparture != null),
                 hideDesktop && (homeHandoff != null || overviewReturningHome), overviewOwnsRestingHandle(),
                 enabled.getAsBoolean() && iosStyle.getAsBoolean(), carriedByApp, targetAlpha == 0f);
         float panel = hideControlCenter.getAsBoolean() ? 0f : panelAlpha();
@@ -1344,7 +1401,7 @@ final class NativeNavigationOverview {
         if (phase != Phase.IDLE || launching || target == targetAlpha) return;
         long duration = FADE_IN_MS;
         if (locked || unlocking) duration = 0;
-        else if (hideHome.getAsBoolean() && (atHome || desktopDeparture) && !overviewRequested
+        else if (hideHome.getAsBoolean() && (atHome || desktopDeparture != null) && !overviewRequested
                 && !carriedByApp && !imeVisible) {
             duration = NavigationHandleVisibility.panelFadeDuration(alpha, target);
         }
@@ -1771,7 +1828,7 @@ final class NativeNavigationOverview {
     private boolean canPairApplicationWindows() {
         return optimizeTransitions.getAsBoolean() && canKeepLaunch() && !atHome && !carriedByApp
                 && !overviewRequested && phase == Phase.IDLE && nativeRecentsFromApp == null
-                && !notificationFlag && !controlsFlag && !desktopDeparture && homeHandoff == null
+                && !notificationFlag && !controlsFlag && desktopDeparture == null && homeHandoff == null
                 && !appHandoff && floatingExchange == null;
     }
 
@@ -1803,6 +1860,11 @@ final class NativeNavigationOverview {
     AppSwitchScope appSwitchScope(int destinationTask, ComponentName destination,
                                 int sourceTask, ComponentName source) {
         if (destination == null) return AppSwitchScope.DISTINCT;
+        // The splash activity may already have handed focus to the main
+        // activity before Shell delivers the original desktop opening.
+        var desktop = desktopDeparture;
+        if (source == null && sourceTask < 0 && destinationTask >= 0 && desktop != null && desktop.taskId == destinationTask)
+            return AppSwitchScope.DISTINCT;
         var focus = focusedWindow;
         var departure = appDeparture;
         boolean destinationFocused = matchesAppFocus(focus, destinationTask, destination);
@@ -1922,7 +1984,7 @@ final class NativeNavigationOverview {
     float beginLaunch(long order, boolean opening) {
         // Focus can move to the app before the desktop fade finishes.
         // Never promote that residual alpha to a screen-bottom copy.
-        boolean hiddenSource = opening && hideHome.getAsBoolean() && (atHome || desktopDeparture || homeHandoff != null)
+        boolean hiddenSource = opening && hideHome.getAsBoolean() && (atHome || desktopDeparture != null || homeHandoff != null)
                 && !inOverview() && !carriedByApp && !imeVisible && !notificationFlag && !controlsFlag;
         if (returningToOriginalApp && order > nativeRecentsOrder) clearAppHandoff();
         if (opening && !supersededByHome(order)) {
@@ -1930,6 +1992,7 @@ final class NativeNavigationOverview {
             if (inOverview()) overviewSelectionOrder = order;
         }
         launching = true;
+        clearDesktopDeparture();
         launchOrder = order;
         lastLaunchGestureAt = 0;
         if (waitsForExternalFrame(order)) clearExternalOpening();

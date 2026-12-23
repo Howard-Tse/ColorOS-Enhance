@@ -31,6 +31,7 @@ public final class BehindLayer implements AutoCloseable {
     public boolean visible() { return visible && parent.isValid() && layer.isValid(); }
     public boolean registered() { return shader!=null; }
     public boolean tracking() { return anchor!=null; }
+    public boolean positioned() { return anchor!=null && anchor.positioned(); }
     public boolean trackingFailed() { return anchor!=null && anchor.failed(); }
 
     public String stopTracking() {
@@ -120,6 +121,12 @@ public final class BehindLayer implements AutoCloseable {
             tx.apply();
         }
         visible=true;
+    }
+
+    /** Append geometry only. The caller owns and submits the animation transaction. */
+    public void moveWith(SurfaceControl.Transaction tx,Bounds p) {
+        if (!visible() || anchor!=null) return;
+        tx.setPosition(layer,p.x,p.y).setScale(layer,p.sx,p.sy);
     }
 
     public void hide() {

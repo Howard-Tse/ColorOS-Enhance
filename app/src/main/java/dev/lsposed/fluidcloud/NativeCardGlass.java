@@ -221,13 +221,12 @@ final class NativeCardGlass {
 
     NativeFlashlightBeam.Frame prepareBeam(View owner, boolean fromCamera) {
         if (flashlight == null || !flashlight.isBound(owner)) return null;
-        if (!cameraCards.containerType.isInstance(owner.getParent())) {
-            flashlight.reset(owner);
-            return null;
-        }
         try {
-            return flashlight.prepare(owner, fromCamera && cameraCards.cameraContentInset(owner) > 0,
-                    currentStyle.get().enabled() ? this::isCentered : view -> false);
+            if (!cameraCards.containerType.isInstance(owner.getParent()) || !canExtendBeam(owner, fromCamera)) {
+                flashlight.reset(owner);
+                return null;
+            }
+            return flashlight.prepare(owner);
         } catch (RuntimeException | LinkageError failure) {
             disableFlashlight(failure);
             return null;
@@ -243,10 +242,11 @@ final class NativeCardGlass {
         }
     }
 
-    private boolean isCentered(View view) {
-        AnchorGravity gravity = centered.get(view);
-        return gravity != null && view.getLayoutParams() == gravity.params()
-                && gravity.params().gravity == gravity.applied();
+    boolean canExtendBeam(View owner, boolean fromCamera) {
+        // Padding can satisfy the radius on the first measure without a centering pass.
+        // Leave stock cards alone and let the actual artwork/outline gap decide the length.
+        return cameraCards.spacing.expandsVertically() || currentStyle.get().enabled()
+                || fromCamera && cameraCards.cameraContentInset(owner) > 0;
     }
 
     private void disableFlashlight(Throwable failure) {

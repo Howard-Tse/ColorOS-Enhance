@@ -68,12 +68,17 @@ public class DockCompositorTest {
 
     private static Bitmap draw(Bitmap input,Map<String,?> options,float alpha,int count,DockGeometry g,float dp,
                                float coverage,GlassMaterial.Occlusion front,float rowBlur) throws Exception {
+        return draw(input,options,alpha,count,g,dp,coverage,front,rowBlur,DockIcons.Dividers.NONE);
+    }
+
+    private static Bitmap draw(Bitmap input,Map<String,?> options,float alpha,int count,DockGeometry g,float dp,
+                               float coverage,GlassMaterial.Occlusion front,float rowBlur,DockIcons.Dividers dividers) throws Exception {
         int w=input.getWidth(),h=input.getHeight();
         var c=new DockConfig(options);
         var src=new RuntimeShader(GlassShaders.BEHIND);
         var fields=Pattern.compile("uniform (float2|float|half4|shader) (\\w+);").matcher(GlassShaders.BEHIND);
         var material=DockCompositor.material(c,dp,DockTone.resolve(c,false,0));
-        var data=ByteBuffer.wrap(DockCompositor.uniforms(material,c,dp,g,w,h,alpha,count,coverage,front,rowBlur)).order(ByteOrder.nativeOrder());
+        var data=ByteBuffer.wrap(DockCompositor.uniforms(material,c,dp,g,w,h,alpha,count,coverage,front,rowBlur,dividers)).order(ByteOrder.nativeOrder());
         int children=0;
         while (fields.find()) {
             String name=fields.group(2);
@@ -100,6 +105,53 @@ public class DockCompositorTest {
         node.endRecording();
         var render=android.graphics.HardwareRenderer.class.getMethod("createHardwareBitmap",RenderNode.class,int.class,int.class);
         return ((Bitmap)render.invoke(null,node,w,h)).copy(Bitmap.Config.ARGB_8888,false);
+    }
+
+    private static int boundary(Bitmap output,int y) {
+        for (int x=output.getWidth()/2;x<output.getWidth()-output.getHeight();x++)
+            if (Color.red(output.getPixel(x,y))>=128) return x;
+        throw new AssertionError("missing diagonal at "+y);
+    }
+
+    @Test public void tabletWallpaperKeepsTheSameCenterAndBendsAtOppositeRims() throws Exception {
+        for (int w:new int[]{2040,2908}) {
+            int h=w==2040?256:228;
+            var g=new DockGeometry(0,0,w,h,h*.5f,144,100,h*.5f,(w-200)/9f);
+            var input=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            input.eraseColor(Color.DKGRAY);
+            var canvas=new android.graphics.Canvas(input);
+            var white=new Paint();
+            white.setColor(Color.LTGRAY);
+            int center=w/2+485;
+            for (int y=0;y<h;y++) {
+                int x=center+Math.round((y-h*.5f)*.6f);
+                canvas.drawRect(x,y,w,y+1,white);
+            }
+            var output=draw(input,Map.of(),1,0,g,2.5f);
+            float magnify=new DockConfig(Map.of()).magnification();
+            float mid=w*.5f+(center-w*.5f)*magnify;
+            for (int y:new int[]{h/2-45,h/2,h/2+45})
+                assertEquals(mid+(y-h*.5f)*.6f,boundary(output,y),2);
+            assertTrue(boundary(output,4)>mid-(h*.5f-4)*.6f+16);
+            assertTrue(boundary(output,h-5)<mid+(h*.5f-5)*.6f-16);
+        }
+    }
+
+    @Test public void tabletFallbackKeepsBothDividersSharpAndTheEmptyGapTransparent() throws Exception {
+        var input=Bitmap.createBitmap(800,188,Bitmap.Config.ARGB_8888);
+        input.eraseColor(Color.GRAY);
+        for (int cx:new int[]{200,600}) for (int x=cx-2;x<cx+2;x++)
+            for (int y=60;y<128;y++) input.setPixel(x,y,Color.WHITE);
+        var g=new DockGeometry(0,0,800,188,90,120,100,94,200);
+        var options=Map.of(BRIGHT.key,120,MAGNIFY.key,50,REFRACT.key,100);
+        var output=draw(input,options,1,4,g,2,1,GlassMaterial.Occlusion.NONE,0,new DockIcons.Dividers(1,3));
+        var unprotected=draw(input,options,1,4,g,2);
+        assertNotEquals(input.getPixel(600,94),unprotected.getPixel(600,94));
+        var glass=draw(input,options,1,0,g,2);
+        for (int cx:new int[]{200,600}) for (int x=cx-15;x<=cx+15;x++)
+            assertEquals(input.getPixel(x,94),output.getPixel(x,94));
+        assertEquals(glass.getPixel(400,94),output.getPixel(400,94));
+        assertNotEquals(input.getPixel(400,94),output.getPixel(400,94));
     }
 
     @Test public void movingIconCrossesTheRimWithoutASecondImageOrHighlight() throws Exception {

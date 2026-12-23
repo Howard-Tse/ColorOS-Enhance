@@ -108,8 +108,8 @@ final class DockSampler implements Choreographer.FrameCallback {
         }
     }
 
-    static Rect region(Rect box,int width,int height,int margin) {
-        if (width<16 || height<=width || box.isEmpty() || margin<0) return null;
+    static Rect region(Rect box,int width,int height,int margin,DockDevice device) {
+        if (width<16 || !device.supportsWindow(width,height) || box.isEmpty() || margin<0) return null;
         Rect area=new Rect(box);
         if (!area.intersect(0,0,width,height)) return null;
         area.inset(-margin,-margin);

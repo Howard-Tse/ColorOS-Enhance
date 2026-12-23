@@ -20,6 +20,7 @@ final class DockLiveWallpaper {
     static final long FADE_MS=120;
     private static final long FIRST_CHECK_MS=760;
     private final View seat;
+    private final DockDevice device;
     private final Class<?> helper;
     private final DockGlass glass;
     private final Runnable start=this::open;
@@ -45,6 +46,11 @@ final class DockLiveWallpaper {
     private Bitmap frame, first;
 
     DockLiveWallpaper(View seat,Class<?> helper,DockGlass glass) {
+        this(seat,helper,glass,DockDevice.CURRENT);
+    }
+
+    DockLiveWallpaper(View seat,Class<?> helper,DockGlass glass,DockDevice device) {
+        this.device=device;
         this.seat=seat;
         this.helper=helper;
         this.glass=glass;
@@ -77,7 +83,7 @@ final class DockLiveWallpaper {
         // Reserve motion and filter margins. Keep one stable crop through small gesture changes.
         if (requested!=null && requested.right<=root.getWidth() && requested.bottom<=root.getHeight()
                 && requested.contains(box)) return;
-        requested=DockSampler.region(box,root.getWidth(),root.getHeight(),Math.round(36*dp));
+        requested=DockSampler.region(box,root.getWidth(),root.getHeight(),Math.round(36*dp),device.profile(seat));
         if (sampler!=null) {
             if (requested==null) fallback("region");
             else sampler.move(requested);
@@ -86,9 +92,12 @@ final class DockLiveWallpaper {
     long age(long now) { return frame==null ? -1 : Math.max(0,now-last); }
 
     private boolean visible() {
+        Display display=seat.getDisplay();
+        DockDevice screen=device.profile(seat);
         return seat.isAttachedToWindow() && seat.hasWindowFocus() && seat.isShown() &&
-                seat.getWindowVisibility()==View.VISIBLE && seat.getDisplay()!=null &&
-                seat.getDisplay().getRotation()==Surface.ROTATION_0;
+                seat.getWindowVisibility()==View.VISIBLE && display!=null &&
+                (screen!=DockDevice.TABLET || display.getDisplayId()==Display.DEFAULT_DISPLAY) &&
+                screen.supportsRotation(display.getRotation());
     }
 
     void request(boolean enabled,int pixels,boolean keep) {
@@ -241,13 +250,22 @@ final class DockLiveWallpaper {
         }
     }
 
+    static boolean fits(Bitmap bitmap,int width,int height) {
+        return width>0 && height>0 &&
+                Math.abs((double)bitmap.getWidth()*height/(bitmap.getHeight()*(double)width)-1)<=.05;
+    }
+
     void accept(Bitmap bitmap,Rect crop,int rotation,int width,int height,long now) {
         if (crop==null || crop.isEmpty()) area.set(0,0,width,height);
         else area.set(crop);
-        if (rotation!=Surface.ROTATION_0 || bitmap==null || bitmap.isRecycled() ||
-                area.isEmpty() || width>height || area.left<0 || area.top<0 ||
+        // Only use frames already in the current window's coordinate system.
+        DockDevice screen=device.profile(seat);
+        boolean aligned=rotation==Surface.ROTATION_0 || screen==DockDevice.TABLET &&
+                seat.getDisplay()!=null && rotation==seat.getDisplay().getRotation();
+        if (!aligned || bitmap==null || bitmap.isRecycled() ||
+                area.isEmpty() || (width>height && screen!=DockDevice.TABLET) || area.left<0 || area.top<0 ||
                 area.right>width || area.bottom>height ||
-                Math.abs((double)bitmap.getWidth()*area.height()/(bitmap.getHeight()*(double)area.width())-1)>.05) {
+                !fits(bitmap,area.width(),area.height())) {
             if (status!=Status.BAD_FRAME) {
                 clear();
                 status=Status.BAD_FRAME;
@@ -420,6 +438,7 @@ final class DockLiveWallpaper {
 
     void stop() {
         rejectLocal=false;
+        if (device!=DockDevice.PHONE) requested=null;
         close();
     }
 

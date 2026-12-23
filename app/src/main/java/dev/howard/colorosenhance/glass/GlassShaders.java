@@ -299,6 +299,7 @@ public final class GlassShaders {
             uniform float cellStep;
             uniform float halfSize;
             uniform float sidePadding;
+            uniform float2 dividerGaps;
             uniform float2 frontMin;
             uniform float2 frontMax;
             uniform float visibility;
@@ -339,9 +340,14 @@ public final class GlassShaders {
                     // The reflection mask stays continuous across the whole row.
                     float guard=halfSize+sidePadding;
                     if (cellStep>2.*guard && along>0. && along<rowSpan) {
-                        float phase=fract(along/cellStep);
-                        float gap=min(phase,1.-phase)*cellStep-guard;
-                        rowClear=max(rowClear,min(gap,p.y+.5*halfSize));
+                        // A native separator is already in the input on the foreground fallback.
+                        float cell=along/cellStep;
+                        float slot=floor(cell)+1.;
+                        if (slot!=dividerGaps.x && slot!=dividerGaps.y) {
+                            float phase=fract(cell);
+                            float gap=min(phase,1.-phase)*cellStep-guard;
+                            rowClear=max(rowClear,min(gap,p.y+.5*halfSize));
+                        }
                     }
                     clearance=clearance<0.?rowClear:min(clearance,rowClear);
                     float feather=max(1.,min(halfSize*.15,extent.y*.12));

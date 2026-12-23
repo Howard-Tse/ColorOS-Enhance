@@ -6,6 +6,8 @@ import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
+import dev.howard.colorosenhance.navigation.BackGestureHeight;
+import dev.howard.colorosenhance.navigation.BackGesturePreview;
 import com.howard.simpinautounlock.ui.SlotPresentation;
 import android.content.Context;
 import android.content.Intent;
@@ -146,6 +148,8 @@ final class NativeSettingsPage {
                     value->put("integration","show_entry",value));
             jump(integration, "settings_backup", "设置备份与恢复",
                     () -> SettingsRoutes.openBackup(context));
+            jump(integration, "settings_reset", SettingsRoutes.RESET_TITLE,
+                    () -> SettingsRoutes.openReset(context));
             var restartScopes = ScopeRestarter.Action.STANDARD;
             jump(integration,"restart_scopes",restartScopes.menuTitle(),()->dialogs.confirm(restartScopes.menuTitle(),restartScopes.confirmation(),()->{
                 Bundle request=command("restart_scopes"); request.putBoolean("confirmed",true); managementAction(request);
@@ -433,6 +437,7 @@ final class NativeSettingsPage {
         backend.connect();
     }
     void stop() {
+        if (SettingsLayout.SIDE_BACK.equals(pageRoute)) BackGesturePreview.dismiss(hostList);
         finishPageEnter();
         active=false; installerLoading=false; installerChoices=null; generation++; refreshQueued=false; freshGroups.clear(); busy.clear(); numberPreviews.clear(); visibleBusy.clear(); busyTickets.clear(); reading.clear(); readAgain.clear();
         clearInputs(); removeRestartMenu(); if(backend!=null) backend.close(); backend=null; render();
@@ -440,6 +445,7 @@ final class NativeSettingsPage {
         if(embedded!=null)embedded.pause();
     }
     void releaseView(){
+        if (SettingsLayout.SIDE_BACK.equals(pageRoute)) BackGesturePreview.dismiss(hostList);
         finishPageEnter();
         removeRestartMenu();
         if(pageInsets!=null){pageInsets.close();pageInsets=null;}
@@ -483,6 +489,7 @@ final class NativeSettingsPage {
         NativeNumberRow.State current=numberState(item);
         if(!current.writable() || !writable(route))return;
         if(current.revision()!=revision){message(explain("conflict"));render();return;}
+        if (BackGestureHeight.KEY.equals(item.key())) BackGesturePreview.show(hostList, value);
         numberPreviews.put(item.valueKey(),value);
         put(route,item.valueKey(),value);
     }
@@ -1055,7 +1062,9 @@ final class NativeSettingsPage {
                     enabled(item.key(),writable && masterEnabled);
                     var options = item.options();
                     if (!options.isEmpty()) {
-                        summary(controls.get(item.key()), options.get(item.selectedOption(values)));
+                        String selected = options.get(item.selectedOption(values));
+                        if (NavigationFollowModule.BACK_MATERIAL.equals(item.key())) selected += "\n" + SettingsCatalog.SIDE_BACK_HINT;
+                        summary(controls.get(item.key()), selected);
                         if (NavigationLongPress.ACTION.equals(item.key())) {
                             String help = NavigationLongPress.help(item.selectedOption(values));
                             visible("assistant_settings", help != null);

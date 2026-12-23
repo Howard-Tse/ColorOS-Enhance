@@ -21,6 +21,107 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=36, application=Application.class)
 public class FreeTileGridTest {
+    @Test public void compactRowsAreNotStandaloneCellsAndRebindByIdentity() {
+        panel.addView(top);panel.addView(bottom);
+        top.layout(0,0,480,200);bottom.layout(0,200,480,1000);
+        add(top,40,0,new Tile("a",0,2,1));
+        add(top,240,0,new Tile("b",2,2,2));
+        add(bottom,40,0,new Tile("c",8,1,1));
+        add(bottom,140,0,new Tile("d",9,1,1));
+        var binding = new FreeTileSizes.Binding(List.of(11,21,22),v->{});
+        var grid = new FreeTileGrid(items,tiles,2,2,3,Map.of(),null,Map.of(0,binding,2,binding,3,binding));
+        var next=grid.board.create(grid.layout,12).place(grid.layout,"a",2).place(grid.layout,"c",0);
+        var values=grid.capture(next);
+        assertNotNull(FreeTileSnapshot.encode(values));
+        assertFalse(values.containsKey("c"));
+        var again=grid.withPositions(values);
+        assertTrue(again.grouped(0));
+        assertEquals(again.owner(0),again.owner(2));
+        assertEquals("group_0",again.owner(2).id());
+        assertEquals("d",again.owner(3).id());
+        assertEquals(values,again.capture(again.saved));
+        var changed=again.resize(3,21);
+        assertNotNull(changed);
+        var reopened=again.withPositions(again.capture(changed));
+        assertEquals(2,reopened.owner(3).width());
+        assertTrue(reopened.grouped(2));
+        assertEquals(tiles,reopened.withPositions(Map.of()).saved);
+    }
+
+    @Test public void repeatedPickerUpdatesPreviewRowsWithoutConsumingOrOverwritingThem() {
+        panel.addView(top);panel.addView(bottom);
+        top.layout(0,0,480,200);bottom.layout(0,200,480,1000);
+        add(top,40,0,new Tile("a",0,2,1));
+        add(bottom,40,0,new Tile("b",8,1,1));
+        var binding=new FreeTileSizes.Binding(List.of(11,21,22),v->{});
+        var grid=new FreeTileGrid(items,tiles,1,2,3,Map.of(),null,Map.of(0,binding,1,binding));
+        var group=grid.board.create(grid.layout,12).place(grid.layout,"a",1);
+        var values=grid.capture(group);
+        var pending=new FreeTileChanges();
+        pending.remember(grid.withPositions(values));
+        pending.reserve("c",2);
+        pending.reserve("d",0);
+        assertEquals(group,pending.applyRows(grid.withPositions(values),false).board);
+        add(bottom,140,0,new Tile("d",9,1,1));
+        var partial=new FreeTileGrid(items,tiles,1,2,3,values,null,Map.of(0,binding,1,binding,2,binding));
+        var preview=pending.applyRows(pending.reconcile(partial,false),false);
+        assertEquals("d",preview.board.at(0));
+        assertNull(preview.board.at(2));
+        add(bottom,240,0,new Tile("c",10,1,1));
+        var complete=new FreeTileGrid(items,tiles,1,2,3,values,null,Map.of(0,binding,1,binding,2,binding,3,binding));
+        var saved=pending.applyRows(pending.reconcile(complete),true);
+        assertEquals("d",saved.board.at(0));
+        assertEquals("a",saved.board.at(1));
+        assertEquals("c",saved.board.at(2));
+        assertEquals(saved.board,complete.withPositions(saved.capture(saved.saved)).board);
+        assertSame(complete,pending.applyRows(complete,true));
+    }
+
+    @Test public void marqueeWaitsAndFadesOnlyWhereTextIsClipped() {
+        assertEquals(FreeTileRow.RADIUS,FreeTileRow.center(0),.001f);
+        assertEquals(.5f,FreeTileRow.center(1),.001f);
+        assertEquals(FreeTileRow.RADIUS,1-FreeTileRow.center(2),.001f);
+        assertEquals(0,FreeTileMarquee.position(1,3),.001f);
+        assertEquals(0,FreeTileMarquee.position(2.4f,3),.001f);
+        assertEquals(1,FreeTileMarquee.position(3.4f,3),.001f);
+        assertEquals(3,FreeTileMarquee.position(5.4f,3),.001f);
+        assertEquals(3,FreeTileMarquee.position(7.8f,3),.001f);
+        assertEquals(1,FreeTileMarquee.position(9.8f,3),.001f);
+        assertEquals(0,FreeTileMarquee.position(10.8f,3),.001f);
+        assertEquals(1,FreeTileMarquee.edge(0,20),0);
+        assertEquals(.5f,FreeTileMarquee.edge(10,20),0);
+        assertEquals(0,FreeTileMarquee.edge(21,20),0);
+    }
+
+    @Test public void marqueeSleepsAtBothEndsAndOnlyWakesAtThirtyHertzWhileMoving() {
+        assertEquals(2433,FreeTileMarquee.delay(0,3,1));
+        assertEquals(1233,FreeTileMarquee.delay(1.2f,3,1));
+        assertEquals(33,FreeTileMarquee.delay(2.7f,3,1));
+        assertEquals(2433,FreeTileMarquee.delay(5.4f,3,1));
+        assertEquals(1233,FreeTileMarquee.delay(5.4f,3,.5f));
+        assertEquals(33,FreeTileMarquee.delay(9,3,1));
+    }
+    private static final class QSPersonalBorderDrawable extends android.graphics.drawable.GradientDrawable {}
+
+    @Test public void thePersonalBorderStaysHiddenThroughExitAndLateAnimationFrames() {
+        var outline = new QSPersonalBorderDrawable();
+        outline.setAlpha(255);
+        FreeTilePanel.setBorder(outline,false);
+        assertEquals(0,outline.getAlpha());
+        outline.setAlpha(0);
+        FreeTilePanel.setBorder(outline,false);
+        assertEquals(0,outline.getAlpha());
+        outline.setAlpha(128);
+        FreeTilePanel.setBorder(outline,false);
+        assertEquals(0,outline.getAlpha());
+        FreeTilePanel.setBorder(outline,true);
+        assertEquals(255,outline.getAlpha());
+        var theme = new android.graphics.drawable.GradientDrawable();
+        theme.setAlpha(173);
+        FreeTilePanel.setBorder(theme,false);
+        assertEquals(173,theme.getAlpha());
+    }
+
     static final class ParallelCOUIRecyclerView extends FrameLayout {
         ParallelCOUIRecyclerView() { super(RuntimeEnvironment.getApplication()); }
     }
@@ -28,7 +129,6 @@ public class FreeTileGridTest {
     private final ParallelCOUIRecyclerView top = new ParallelCOUIRecyclerView(), bottom = new ParallelCOUIRecyclerView();
     private final List<FreeTileGrid.Item> items = new ArrayList<>();
     private final List<Tile> tiles = new ArrayList<>();
-    private int scroll;
 
     static final class MediaFrame {
         int width = 1;
@@ -51,35 +151,35 @@ public class FreeTileGridTest {
         var media = items.get(0).view();
         var card = new FreeMediaSize.Card(0, media, frame, 1, 2,
                 MediaFrame.class.getDeclaredMethod("getCurSize"), MediaFrame.class.getDeclaredMethod("setCurSize", int.class));
-        var moved = new FreeTileLayout(3, 7, 25).move(tiles, 0, 12);
+        var moved = new FreeTileLayout(10).move(tiles, 0, 12);
         var storage = new HashMap<String, Integer>();
         for (Tile tile : moved) storage.put(tile.id(), tile.cell());
-        var grid = new FreeTileGrid(items, tiles, 3, 3, 4, 7, () -> 0, storage, card, true);
-        grid.apply(grid.saved, 0);
-        assertFalse(card.handle(60, 351, 100));
-        assertTrue(card.handle(222, 490, 100));
-        var wide = grid.resize(4);
-        grid.apply(wide, 0);
+        var grid = new FreeTileGrid(items, tiles, 3, 3, 7, storage, card, Map.of());
+        grid.apply(grid.saved);
+        assertEquals(List.of(22,42), grid.choices(0));
+        assertNull(grid.resize(1,42));
+        var wide = grid.resize(0,42);
+        grid.apply(wide);
         assertEquals(400, media.getWidth());
         assertEquals(2, frame.width);
         assertEquals(200, grid.items.get(0).nativeRect().width());
-        assertEquals(700, items.get(27).view().getTop());
-        grid.apply(grid.saved, 0);
+        assertEquals(690, items.get(27).view().getTop());
+        grid.apply(grid.saved);
         assertEquals(200, media.getWidth());
         assertEquals(1, frame.width);
         for (Tile tile : wide) storage.put(tile.id(), tile.cell());
         storage.put(FreeTileGrid.WIDTH + "media", 4);
-        var reopened = new FreeTileGrid(items, tiles, 3, 3, 4, 7, () -> 0, storage, card, true);
+        var reopened = new FreeTileGrid(items, tiles, 3, 3, 7, storage, card, Map.of());
         assertEquals(wide, reopened.saved);
-        assertEquals(1, reopened.extraRows());
-        assertEquals(8, reopened.pageRows);
-        reopened.apply(reopened.saved, 0);
+        assertEquals(1, reopened.extraRows(reopened.saved,false));
+        assertEquals(2, reopened.extraRows(reopened.saved,true));
+        reopened.apply(reopened.saved);
         assertEquals(400, media.getWidth());
-        assertEquals(460, top.getTop() + media.getTop());
-        assertEquals(700, items.get(27).view().getTop());
+        assertEquals(450, top.getTop() + media.getTop());
+        assertEquals(690, items.get(27).view().getTop());
         assertTrue(reopened.hit(top, 383, 493));
-        assertEquals(moved, reopened.resize(2));
-        reopened.apply(reopened.original, 0);
+        assertEquals(moved, reopened.resize(0,22));
+        reopened.apply(reopened.original);
         assertEquals(1, frame.width);
         assertEquals(200, media.getWidth());
         assertEquals(0, media.getTop());
@@ -87,11 +187,93 @@ public class FreeTileGridTest {
     }
 
     static class Pull16 { void updateState(float alpha, float scale, int row, int node) {} }
+
+    @Test public void ordinaryAndDeviceResizeRoundTripWithoutChangingOwners() {
+        grid(6,Map.of());
+        var rendered = new HashMap<Integer,Integer>();
+        var bindings = Map.of(0,new FreeTileSizes.Binding(List.of(11,21,22),v -> rendered.put(0,v)),
+                1,new FreeTileSizes.Binding(List.of(21,41),v -> rendered.put(1,v)),
+                6,new FreeTileSizes.Binding(List.of(11,21,22),v -> rendered.put(6,v)));
+        var first = new FreeTileGrid(items,tiles,3,3,6,Map.of(),null,bindings);
+        assertTrue(first.snapshot(first.saved).isEmpty());
+        assertEquals(Integer.valueOf(21),first.capture(first.saved).get(FreeTileSizes.SPAN+"wifi"));
+        assertEquals(Integer.valueOf(11),first.capture(first.saved).get(FreeTileSizes.SPAN+"other3"));
+        first.apply(first.saved);
+        assertEquals(Map.of(0,21,1,21,6,11),rendered);
+        var big = first.resize(6,22);
+        first.apply(big);
+        var icon = items.get(6).view();
+        assertSame(bottom,icon.getParent());
+        assertEquals(200,icon.getHeight());
+        assertEquals(200,icon.getWidth());
+        assertEquals(240,icon.getLeft());
+        first.apply(first.saved);
+        assertEquals(100,icon.getHeight());
+        assertEquals(340,icon.getLeft());
+        var second = new FreeTileGrid(items,tiles,3,3,6,first.snapshot(big),null,bindings);
+        assertEquals(big,second.saved);
+        var resized = second.resize(1,41);
+        var third = new FreeTileGrid(items,tiles,3,3,6,second.snapshot(resized),null,bindings);
+        assertEquals(resized,third.saved);
+        var finalPlan = third.resize(0,11);
+        third.apply(finalPlan);
+        assertEquals(Map.of(0,11,1,41,6,22),rendered);
+        assertEquals(400,items.get(1).view().getWidth());
+        assertEquals(100,items.get(0).view().getWidth());
+        assertTrue(third.layout.valid(finalPlan));
+        assertNull(third.resize(0,12));
+        assertNull(third.resize(1,22));
+        assertNull(third.resize(6,42));
+        assertFalse(third.snapshot(finalPlan).containsKey(FreeTileGrid.WIDTH+"media"));
+    }
+
+    @Test public void movingAgainMidAnimationKeepsCurrentPoseThenReturnsExactly() throws Exception {
+        var base = grid(6,Map.of());
+        var binding = new FreeTileSizes.Binding(List.of(11,21,22),v -> {});
+        var grid = new FreeTileGrid(items,tiles,3,3,6,Map.of(),null,Map.of(3,binding));
+        grid.apply(base.saved);
+        var motion = new FreeTileReflow();
+        var field = FreeTileReflow.class.getDeclaredField("animation");
+        field.setAccessible(true);
+        var icon = items.get(3).view();
+        var neighbour = items.get(4).view();
+        int initial = neighbour.getLeft();
+        motion.move(grid,grid.resize(3,21),-1);
+        var animator = (android.animation.ValueAnimator)field.get(motion);
+        assertNotNull(animator);
+        animator.setCurrentFraction(.2f);
+        float size = icon.getWidth()*icon.getScaleX();
+        float x = neighbour.getX();
+        assertTrue(size > 100 && size < 200);
+        assertTrue(x > initial && x < initial+100);
+        motion.move(grid,grid.saved,-1);
+        animator = (android.animation.ValueAnimator)field.get(motion);
+        animator.setCurrentFraction(0);
+        assertEquals(size,icon.getWidth()*icon.getScaleX(),.01f);
+        assertEquals(x,neighbour.getX(),.01f);
+        animator.end();
+        assertEquals(1f,icon.getScaleX(),.001f);
+        assertEquals(100,icon.getWidth());
+        assertEquals(initial,neighbour.getX(),.001f);
+        motion.move(grid,grid.resize(3,22),-1);
+        motion.stop();
+        assertEquals(0f,neighbour.getTranslationX(),.001f);
+        assertEquals(1f,icon.getScaleY(),.001f);
+    }
     static class Pull17 { void updateState(int row, int node, float alpha, float scale, float progress) {} }
+    static class PullEarly { void updateState(int row,float alpha,float scale,float progress,int node) {} }
+    static class Both extends Pull17 { void updateState(int row,float alpha,float scale,float progress,int node) {} }
+    static class Wrong { int updateState(int row,float alpha,float scale,float progress,int node) { return 0; } }
 
     @Test public void rowArgumentDependsOnTheFirmwareContract() throws Exception {
+        assertEquals(2,ControlCenterFreeEdit.rowArgument(ControlCenterFreeEdit.stateMethod(Pull16.class)));
+        assertEquals(0,ControlCenterFreeEdit.rowArgument(ControlCenterFreeEdit.stateMethod(Pull17.class)));
+        assertEquals(0,ControlCenterFreeEdit.rowArgument(ControlCenterFreeEdit.stateMethod(PullEarly.class)));
         assertEquals(int.class, ControlCenterFreeEdit.stateMethod(Pull16.class).getParameterTypes()[2]);
         assertEquals(int.class, ControlCenterFreeEdit.stateMethod(Pull17.class).getParameterTypes()[0]);
+        assertEquals(int.class, ControlCenterFreeEdit.stateMethod(PullEarly.class).getParameterTypes()[4]);
+        assertEquals(Pull17.class,ControlCenterFreeEdit.stateMethod(Both.class).getDeclaringClass());
+        assertThrows(NoSuchMethodException.class,()->ControlCenterFreeEdit.stateMethod(Wrong.class));
         assertThrows(NoSuchMethodException.class, () -> ControlCenterFreeEdit.stateMethod(Object.class));
     }
 
@@ -100,18 +282,18 @@ public class FreeTileGridTest {
         var moved = base.layout.move(tiles, 2, 12);
         var storage = new HashMap<String, Integer>();
         for (Tile tile : moved) storage.put(tile.id(), tile.cell());
-        var grid = new FreeTileGrid(items, tiles, 3, 3, 3, 6, () -> 0, storage);
-        grid.apply(grid.saved, 0);
+        var grid = new FreeTileGrid(items, tiles, 3, 3, 6, storage, null, Map.of());
+        grid.apply(grid.saved);
         var motion = new FreeTileMotion();
         View media = items.get(2).view(), first = items.get(3).view(), second = items.get(7).view();
         media.setTranslationY(10);
         media.setScaleX(.9f);
         media.setTransitionAlpha(.8f);
-        motion.sample(grid, top, 1, 0, true);
+        motion.sample(grid, top, 1, true);
         first.setTranslationY(30);
         first.setScaleX(.7f);
         first.setTransitionAlpha(.4f);
-        motion.sample(grid, bottom, 0, 0, true);
+        motion.sample(grid, bottom, 0, true);
         motion.draw(grid);
         assertEquals(30, media.getTranslationY(), .001f);
         assertEquals(10, first.getTranslationY(), .001f);
@@ -131,8 +313,91 @@ public class FreeTileGridTest {
         var grid = grid(6, Map.of());
         assertEquals(20, grid.target(tiles.get(2), 240, 760));
         var moved = grid.layout.move(tiles, 2, 20);
-        grid.apply(moved, 0);
-        assertEquals(660, items.get(2).view().getTop() + top.getTop());
+        grid.apply(moved);
+        assertEquals(650, items.get(2).view().getTop() + top.getTop());
+    }
+
+    @Test public void emptySlotsFollowVisualCellsAndScrollingCancelsTheTap() {
+        var base = grid(6,Map.of("other0",36));
+        var slots = new FreeTileSlots(panel);
+        slots.show(base);
+        assertEquals(12,slots.hit(90,500));
+        assertEquals(-1,slots.hit(190,500));
+        assertEquals(-1,slots.hit(90,1100));
+        assertEquals(40,slots.hit(90,1200));
+        var down = android.view.MotionEvent.obtain(1,1,0,90,500,0);
+        var up = android.view.MotionEvent.obtain(1,10,1,90,500,0);
+        assertTrue(slots.begin(down,90,500));
+        assertEquals(-1,slots.update(up,true));
+        assertTrue(slots.begin(down,90,500));
+        assertEquals(12,slots.update(up,false));
+        slots.clear();
+        assertEquals(-1,slots.hit(90,500));
+        down.recycle();
+        up.recycle();
+    }
+
+    @Test public void pickerKeepsBothPagersAndTheCrossAreaLayoutThroughFadeFrames() {
+        var base = grid(4,Map.of());
+        var plan = base.layout.move(base.saved,2,12);
+        base.apply(plan);
+        var media = items.get(2).view();
+        var small = items.get(3).view();
+        int smallRow = bottom.getTop()+small.getTop();
+        assertTrue(smallRow < bottom.getTop());
+        small.setAlpha(.65f);
+        for (int visibility : new int[]{View.INVISIBLE,View.VISIBLE,View.GONE}) {
+            bottom.setVisibility(visibility);
+            top.setTransitionAlpha(.2f);
+            bottom.setAlpha(.4f);
+            FreeTilePanel.showPager(top);
+            FreeTilePanel.showPager(bottom);
+            assertEquals(View.VISIBLE,bottom.getVisibility());
+            assertEquals(1f,top.getTransitionAlpha(),0);
+            assertEquals(1f,bottom.getAlpha(),0);
+            assertEquals(.65f,small.getAlpha(),.001f);
+            assertEquals(400,media.getWidth());
+            assertEquals(450,top.getTop()+media.getTop());
+            assertEquals(smallRow,bottom.getTop()+small.getTop());
+        }
+    }
+
+    @Test public void pickerPreviewDoesNotConsumeTheRequestedCellBeforeTheDraftIsComplete() {
+        var complete = grid(6,Map.of());
+        var partial = new FreeTileGrid(items.subList(0,26),tiles.subList(0,26),3,3,6,Map.of(),null,Map.of());
+        var edits = new FreeTileChanges();
+        edits.remember(partial);
+        edits.anchor(39);
+        assertSame(partial,edits.reconcile(partial,false));
+        edits.expect("other23");
+        var preview = edits.reconcile(complete,false);
+        assertEquals(39,preview.saved.get(26).cell());
+        assertEquals(preview.saved,edits.reconcile(complete,false).saved);
+        assertSame(partial,edits.reconcile(partial,false));
+        assertEquals(preview.saved,edits.reconcile(complete).saved);
+    }
+
+    @Test public void removalPreservesHolesAndReaddingTargetsTheChosenCell() {
+        var first = grid(6, Map.of());
+        var edits = new FreeTileChanges();
+        edits.remember(first);
+        var fewerItems = new ArrayList<>(items);
+        var fewerTiles = new ArrayList<>(tiles);
+        fewerItems.remove(4);
+        fewerTiles.remove(4);
+        for (int i=4;i<fewerTiles.size();i++) fewerTiles.set(i,fewerTiles.get(i).at(9+i));
+        var removed = edits.reconcile(new FreeTileGrid(fewerItems,fewerTiles,3,3,6,Map.of(),null,Map.of()));
+        assertEquals(14,removed.saved.get(4).cell());
+        assertEquals(35,removed.saved.get(removed.saved.size()-1).cell());
+        edits.remember(removed);
+        edits.anchor(36);
+        edits.expect("other1");
+        var restored = edits.reconcile(first);
+        assertEquals(36,restored.saved.get(4).cell());
+        assertEquals(14,restored.saved.get(5).cell());
+        assertEquals(restored.saved,first.withPositions(restored.capture(restored.saved)).saved);
+        edits.reset();
+        assertFalse(edits.ready());
     }
 
     private void add(FrameLayout owner, int x, int y, Tile tile) {
@@ -156,7 +421,7 @@ public class FreeTileGridTest {
         for (int i = 0; i < 24; i++)
             add(bottom, 40 + i % 4 * 100 + i / (pageRows * 4) * 480, i / 4 % pageRows * 100,
                     new Tile("other" + i, 12 + i, 1, 1));
-        return new FreeTileGrid(items, tiles, 3, 3, 3, pageRows, () -> scroll, saved);
+        return new FreeTileGrid(items, tiles, 3, 3, pageRows, saved, null, Map.of());
     }
 
     @Test public void dropAndCancellationKeepViewsInOriginalAdapters() {
@@ -164,10 +429,10 @@ public class FreeTileGridTest {
         int target = grid.target(tiles.get(2), 234, 564);
         assertEquals(12, target);
         var plan = grid.layout.move(tiles, 2, target);
-        grid.apply(plan, 0);
+        grid.apply(plan);
         var media = items.get(2).view();
         assertSame(top, media.getParent());
-        assertEquals(460, media.getTop() + top.getTop());
+        assertEquals(450, media.getTop() + top.getTop());
         assertEquals(400, media.getWidth());
         assertEquals(200, media.getHeight());
         for (int n = 0; n < 8; n++) {
@@ -176,26 +441,24 @@ public class FreeTileGridTest {
             assertEquals(250 + n / 4 * 100, bottom.getTop() + small.getTop());
             assertEquals(40 + n % 4 * 100, small.getLeft());
         }
-        grid.apply(grid.saved, 0);
-        for (var item : items) {
-            assertEquals(item.nativeRect().left, item.view().getLeft());
-            assertEquals(item.nativeRect().top, item.view().getTop());
+        grid.apply(grid.saved);
+        for (int i=0; i<items.size(); i++) {
+            var item = items.get(i);
+            assertEquals(40 + tiles.get(i).cell()%4*100, item.view().getLeft());
+            assertEquals(150 + tiles.get(i).cell()/4*100, item.owner().getTop()+item.view().getTop());
         }
     }
 
-    @Test public void pagingFollowsLowerAreaAndUpperIconsStayPinned() {
+    @Test public void formerPageOffsetsAndGapAreNotPartOfThePhysicalGrid() {
         var grid = grid(3, Map.of());
-        scroll = 480;
-        assertEquals(24, grid.target(tiles.get(2), 240, 560));
+        assertEquals(24, grid.target(tiles.get(2), 240, 850));
         var moved = grid.layout.move(tiles, 2, 24);
-        grid.apply(moved, 0);
-        assertEquals(520, items.get(2).view().getLeft());
-        assertEquals(40, items.get(15).view().getLeft());
-        grid.apply(moved, scroll);
+        grid.apply(moved);
         assertEquals(40, items.get(2).view().getLeft());
         assertEquals(40, items.get(15).view().getLeft());
         assertEquals(250, items.get(15).view().getTop() + bottom.getTop());
-        assertEquals(-440, items.get(3).view().getLeft());
+        assertEquals(40, items.get(3).view().getLeft());
+        assertEquals(450, items.get(3).view().getTop() + bottom.getTop());
     }
 
     @Test public void aReboundHolderMatchesByIdAndTouchFollowsTheVisibleTile() {
@@ -204,7 +467,7 @@ public class FreeTileGridTest {
         assertEquals(-1, grid.indexOf("removed"));
         assertFalse(grid.hit(top, 80, 340));
         assertFalse(grid.hit(bottom, 80, -160));
-        grid.apply(grid.layout.move(tiles, 2, 12), 0);
+        grid.apply(grid.layout.move(tiles, 2, 12));
         assertTrue(grid.hit(top, 80, 340));
         assertTrue(grid.hit(bottom, 80, -160));
         assertFalse(grid.hit(top, 80, 150));
@@ -220,12 +483,12 @@ public class FreeTileGridTest {
         nativeTiles.add(new Tile("bt", 2, 2, 1));
         nativeTiles.add(new Tile("media", 4, 4, 2));
         for (int i = 0; i < 24; i++) nativeTiles.add(new Tile("other" + i, 12 + i, 1, 1));
-        var arrangement = new FreeTileLayout(3, 3, 24).move(nativeTiles, 2, 24);
+        var arrangement = new FreeTileLayout(9).move(nativeTiles, 2, 24);
         var storage = new HashMap<String, Integer>();
         for (Tile tile : arrangement) storage.put(tile.id(), tile.cell());
         var grid = grid(6, storage);
-        grid.apply(grid.saved, 0);
-        assertEquals(760, items.get(2).view().getTop() + top.getTop());
+        grid.apply(grid.saved);
+        assertEquals(750, items.get(2).view().getTop() + top.getTop());
         assertEquals(40, items.get(2).view().getLeft());
         assertEquals(250, items.get(15).view().getTop() + bottom.getTop());
         assertEquals(24, grid.target(tiles.get(2), 240, 860));
@@ -239,7 +502,7 @@ public class FreeTileGridTest {
         seek.layout(10, 70, 390, 110);
         top.setClipChildren(false);
         assertTrue(ControlCenterScroller.protectedControl(panel, 140, 340));
-        grid.apply(grid.layout.move(tiles, 2, 12), 0);
+        grid.apply(grid.layout.move(tiles, 2, 12));
         assertFalse(ControlCenterScroller.protectedControl(panel, 140, 340));
         assertTrue(ControlCenterScroller.protectedControl(panel, 140, 550));
         assertFalse(ControlCenterScroller.protectedControl(panel, 140, 580));

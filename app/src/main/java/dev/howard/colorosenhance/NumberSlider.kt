@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
@@ -23,6 +24,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.howard.colorosenhance.settings.NativeNumberInput
+import dev.howard.colorosenhance.navigation.BackGestureHeight
+import dev.howard.colorosenhance.navigation.BackGesturePreview
 import java.math.BigDecimal
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -157,7 +160,14 @@ internal fun NumberSlider(
     var draft by remember(tag, scale, enabled) { mutableStateOf<Int?>(null) }
     val displayed = draft ?: value
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    fun apply(target: Int): Boolean = enabled && draft == null && commit(scale.align(target))
+    val edges = if (tag == BackGestureHeight.KEY) LocalView.current else null
+    if (edges != null) DisposableEffect(edges) { onDispose { BackGesturePreview.dismiss(edges) } }
+    fun apply(target: Int): Boolean {
+        val next = scale.align(target)
+        if (!enabled || draft != null || !commit(next)) return false
+        if (edges != null) BackGesturePreview.show(edges, next)
+        return true
+    }
     NumberSliderLayout(title, scale, displayed, enabled, { apply(it) }, modifier, openInput,
         summary = summary, tip = tip, switch = switch, extra = extra) {
         val bounds = scale.range.first.toFloat()..scale.range.last.toFloat()
@@ -178,12 +188,14 @@ internal fun NumberSlider(
                     if (draft == null) startDrag()
                     val next = scale.align(it.roundToInt())
                     draft = next
+                    if (edges != null) BackGesturePreview.show(edges, next)
                     preview(next)
                 }
             }, Modifier.fillMaxWidth().clearAndSetSemantics { }, enabled, bounds, scale.steps) {
                 val target = draft
                 draft = null
                 if (enabled && target != null) {
+                    if (edges != null) BackGesturePreview.show(edges, target)
                     if (finishDrag != null) finishDrag(target) else commit(target)
                 }
             }

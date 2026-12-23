@@ -58,6 +58,56 @@ public class DockLiveWallpaperTest {
         assertEquals(OFF,stream.status());
     }
 
+    @Test @Config(qualifiers="sw640dp-w706dp-h640dp-notlong-land-mdpi")
+    public void foldOnlyAcceptsMatchingInnerFramesAndDropsTheCropOnClose() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var display=ctx.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
+        var seat=new View(ctx) {
+            @Override public android.view.Display getDisplay() {return display;}
+        };
+        seat.layout(0,0,1412,1280);
+        var live=new DockLiveWallpaper(seat,null,glass,DockDevice.FOLD);
+        var config=new DockConfig(Map.of(INDEPENDENT.key,true));
+        var bar=DockGeometry.fit(config,1412,1280,2,12);
+        live.configure(config);
+        live.region(bar,0,0,1,1,2);
+        assertNotNull(ReflectionHelpers.getField(live,"requested"));
+        var paper=Bitmap.createBitmap(706,640,Bitmap.Config.ARGB_8888);
+        live.accept(paper,null,0,1412,1280,0);
+        live.accept(paper,null,0,1412,1280,20);
+        assertSame(paper,live.current(bar,0,0,21));
+        var stale=Bitmap.createBitmap(640,706,Bitmap.Config.ARGB_8888);
+        live.accept(stale,null,0,1412,1280,30);
+        assertEquals(BAD_FRAME,live.status());
+        seat.layout(0,0,910,402);
+        live.stop();
+        assertNull(ReflectionHelpers.getField(live,"requested"));
+        live.accept(Bitmap.createBitmap(455,201,Bitmap.Config.ARGB_8888),null,0,910,402,40);
+        assertEquals(BAD_FRAME,live.status());
+        live.stop();
+    }
+
+    @Test public void landscapeOnlyUsesWindowAlignedFramesOnTablets() {
+        var tablet=new DockLiveWallpaper(new View(RuntimeEnvironment.getApplication()),null,glass,DockDevice.TABLET);
+        var phone=stream();
+        Bitmap paper=Bitmap.createBitmap(640,452,Bitmap.Config.ARGB_8888);
+        Bitmap old=Bitmap.createBitmap(452,640,Bitmap.Config.ARGB_8888);
+        var bar=DockGeometry.fit(new DockConfig(Map.of()),1280,905,1,10);
+        for (var live:new DockLiveWallpaper[]{tablet,phone}) {
+            live.accept(paper,null,0,1280,905,0);
+            live.accept(paper,null,0,1280,905,20);
+        }
+        assertEquals(BAD_FRAME,phone.status());
+        assertSame(paper,tablet.current(bar,0,0,21));
+        tablet.accept(old,null,0,1280,905,40);
+        assertEquals(BAD_FRAME,tablet.status());
+        assertNull(tablet.current(bar,0,0,41));
+        tablet.stop();
+        phone.stop();
+        assertFalse(paper.isRecycled());
+        assertFalse(old.isRecycled());
+    }
+
     @Test public void idleFrameRequiresActiveOwnerAndResumesOnFirstNewDelivery() throws Exception {
         var stream=stream();
         var factory=new DockPostEffect(DockPostEffectTest.Helper.class,null,null,2,(b,a,r)->{});

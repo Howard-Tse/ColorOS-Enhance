@@ -25,9 +25,9 @@ public final class SettingsLayout {
             new Page("icons_appearance","icons","时钟与图标布局","调整时钟字体、位置与图标间距","icons"),
             new Page("icons_styles","icons","图标样式与网络整合","iOS 27 图标、按状态导入图片、大小和间距、双卡信号、网络文字、电池内显与下拉显示规则","icons"),
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
-            new Page(SIDE_BACK, NavigationFollowModule.GROUP, "侧滑返回", "指示器的材质与显示", "home")
+            new Page(SIDE_BACK, NavigationFollowModule.GROUP, "侧滑返回", "触发高度、指示器材质与显示", "home")
     );
-    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","dock","navigation",SIDE_BACK,"aod");
+    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","dock","desktop_glass","navigation",SIDE_BACK,"aod");
     public static final List<String> HOME_GROUPS=List.of("cloud","control_center","icons","aod","battery","navigation");
     public static final List<String> SYSTEM_GROUPS=List.of("installer","sim");
     private SettingsLayout() { }

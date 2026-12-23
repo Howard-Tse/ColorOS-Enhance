@@ -19,6 +19,7 @@ import dev.howard.colorosenhance.R;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /** Application-owned SIM operations. Only immutable, credential-free state leaves this class. */
 public final class SimManagementController {
@@ -28,6 +29,7 @@ public final class SimManagementController {
         public Snapshot { slots = List.copyOf(slots); }
     }
     public interface Observer { void onChanged(Snapshot snapshot); }
+    public enum ClearResult { CLEARED, BUSY, PHONE_UNCONFIRMED, PENDING_UNCONFIRMED, BOTH_UNCONFIRMED }
 
     interface Bridge {
         void query(int slotId, PhoneBridgeClient.Callback callback);
@@ -101,7 +103,11 @@ public final class SimManagementController {
         onMain(() -> toggleOnMain(slotId, enabled));
     }
     public void clear(int slotId) { onMain(() -> clearOnMain(slotId)); }
-    public void clearAll() { onMain(this::clearAllOnMain); }
+    public void clearAll() { onMain(() -> clearAllOnMain(null)); }
+    public void clearAllForReset(Consumer<ClearResult> completion) {
+        Objects.requireNonNull(completion);
+        onMain(() -> clearAllOnMain(completion));
+    }
 
     private void saveOnMain(int slotId, String pin, String confirmation) {
         if (!acceptSlot(slotId) || slots[slotId].busy()) return;
@@ -185,8 +191,11 @@ public final class SimManagementController {
         })));
     }
 
-    private void clearAllOnMain() {
-        if (slots[0].busy() || slots[1].busy()) return;
+    private void clearAllOnMain(Consumer<ClearResult> completion) {
+        if (slots[0].busy() || slots[1].busy()) {
+            if (completion != null) completion.accept(ClearResult.BUSY);
+            return;
+        }
         SlotCallbackGate.ActionToken first = callbacks.beginAction(0);
         SlotCallbackGate.ActionToken second = callbacks.beginAction(1);
         setBusy(0, true);
@@ -198,11 +207,13 @@ public final class SimManagementController {
         boolean localCleared;
         try {
             pendingRepository.clearAll();
-            localCleared = true;
+            localCleared = completion == null || !(pendingRepository instanceof MigratingPendingPinRepository migrating)
+                    || migrating.remoteAttached();
         } catch (RuntimeException failure) {
             localCleared = false;
         }
-        if (!phoneKnownAvailable) {
+        // Reset can be the first SIM operation in this process. Ask the phone directly in that case.
+        if (!phoneKnownAvailable && completion == null) {
             if (localCleared) {
                 renderKnownPending(0, PendingPinState.EMPTY);
                 renderKnownPending(1, PendingPinState.EMPTY);
@@ -217,6 +228,12 @@ public final class SimManagementController {
         bridge.clearAll(result -> onMain(() -> callbacks.runIfCurrent(first, second, () -> {
             handleClearAllResult(cleared, result);
             finishAll();
+            if (completion != null) {
+                boolean phoneCleared = result.resultCode() == ConfigContract.RESULT_OK;
+                completion.accept(phoneCleared
+                        ? (cleared ? ClearResult.CLEARED : ClearResult.PENDING_UNCONFIRMED)
+                        : (cleared ? ClearResult.PHONE_UNCONFIRMED : ClearResult.BOTH_UNCONFIRMED));
+            }
         })));
     }
 

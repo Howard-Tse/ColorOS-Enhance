@@ -6,7 +6,7 @@ import android.view.ViewGroup;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.IntSupplier;
+import java.util.HashMap;
 
 import static dev.howard.colorosenhance.controlcenter.FreeTileLayout.Tile;
 import static dev.howard.colorosenhance.controlcenter.NativeControlCenter.*;
@@ -18,16 +18,34 @@ final class FreeTileGrid {
     final List<Tile> original;
     final FreeTileLayout layout;
     final List<Tile> saved;
-    final int topRows, pageRows, topCount, cell, upperHeight, lowerHeight;
-    final int left, upperStart, lowerStart;
+    final FreeTileBoard board;
+    final FreeTileHosts hosts;
+    // Only populated by the live panel, never copied to a saved layout or drag draft.
+    Map<String,FreeTileSurface> surfaces=Map.of();
+    FreeTileSurface surface(FreeTileHosts.Host host) {
+        return host.group()?surfaces.get(host.tile.id()):null;
+    }
+    View memberFrame(int index) {
+        var host=hosts.owner(index);
+        var surface=surface(host);
+        if (surface==null) return items.get(index).view;
+        int slot=board.members().get(original.get(index).id()).slot()%3;
+        return ((FreeTileRows)surface.content).frame(slot);
+    }
+    final int topRows, pageRows, topCount, cell, lowerHeight;
+    final int left, upperStart;
+    final int innerSide, innerTop;
+    final View pair;
+    final String sliderId;
+    final boolean horizontal;
     final FreeMediaSize.Card card;
-    final int nativeRows;
-    final boolean vertical;
+    final Map<Integer,FreeTileSizes.Binding> sizes;
     static final String WIDTH = "media_width_";
-    private final ViewGroup bottom;
-    private final IntSupplier scroll;
 
-    private record Area(ViewGroup view, Object manager, List<?> data, List<?> locs, int rows, int cols) {
+    private Page upper,lower;
+
+    record Area(ViewGroup view, Object manager, Object adapter, List<?> data, List<?> locs,
+                int rows, int cols, int cellHeight) {
         static Area read(NativeControlCenter api, ViewGroup view) {
             Object manager = call(api.manager, view), adapter = call(api.adapter, view);
             if (adapter == null || !api.layoutType.isInstance(manager)) return null;
@@ -36,12 +54,55 @@ final class FreeTileGrid {
             var locations = (List<?>) call(api.locations, config);
             if (data.isEmpty() || data.size() != locations.size() || data.size() > 512
                     || view.getChildCount() < data.size() || view.getWidth() <= 0) return null;
-            return new Area(view, manager, data, locations, (int) get(api.rows, config), (int) get(api.columns, config));
+            return new Area(view, manager, adapter, data, locations, (int) get(api.rows, config),
+                    (int) get(api.columns, config), (int) get(api.cellHeight, config));
         }
     }
 
+    // Snapshot identities separately from the mutable adapter lists. A rebind, even at the same
+    // position with the same tile ID, must rediscover the native capabilities.
+    static final class Page {
+        private final Object manager, adapter;
+        private final int rows,cols,cellHeight,left,top,width,height;
+        private final Rect padding;
+        private final Object[] models,locations;
+        private final View[] children;
+
+        Page(Area area) {
+            manager=area.manager; adapter=area.adapter;
+            rows=area.rows; cols=area.cols; cellHeight=area.cellHeight;
+            ViewGroup v=area.view;
+            left=v.getLeft(); top=v.getTop(); width=v.getWidth(); height=v.getHeight();
+            padding=new Rect(v.getPaddingLeft(),v.getPaddingTop(),v.getPaddingRight(),v.getPaddingBottom());
+            models=area.data.toArray();
+            locations=area.locs.toArray();
+            children=new View[v.getChildCount()];
+            for (int i=0;i<children.length;i++) children[i]=v.getChildAt(i);
+        }
+
+        boolean matches(Area area) {
+            if (area==null || area.manager!=manager || area.adapter!=adapter || rows!=area.rows
+                    || cols!=area.cols || cellHeight!=area.cellHeight || area.data.size()!=models.length
+                    || area.locs.size()!=locations.length) return false;
+            ViewGroup v=area.view;
+            if (left!=v.getLeft() || top!=v.getTop() || width!=v.getWidth() || height!=v.getHeight()
+                    || children.length!=v.getChildCount() || padding.left!=v.getPaddingLeft()
+                    || padding.right!=v.getPaddingRight() || padding.top!=v.getPaddingTop()
+                    || padding.bottom!=v.getPaddingBottom()) return false;
+            for (int i=0;i<models.length;i++)
+                if (models[i]!=area.data.get(i) || locations[i]!=area.locs.get(i)) return false;
+            for (int i=0;i<children.length;i++) if (children[i]!=v.getChildAt(i)) return false;
+            return true;
+        }
+    }
+
+    boolean matches(NativeControlCenter api, ViewGroup top, ViewGroup bottom) {
+        return upper!=null && lower!=null && top.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
+                && upper.matches(Area.read(api,top)) && lower.matches(Area.read(api,bottom));
+    }
+
     static FreeTileGrid read(NativeControlCenter api, ControlCenterFreeEdit edit, ViewGroup top,
-                             ViewGroup bottom, Map<String, ?> saved, FreeMediaSize media, boolean vertical) {
+                             ViewGroup bottom, Map<String, ?> saved, FreeMediaSize media) {
         Area a = Area.read(api, top), b = Area.read(api, bottom);
         if (a == null || b == null || a.cols != 2 || b.cols != 4 || a.rows < 1 || a.rows > 32
                 || b.rows < 1 || b.rows > 64 || top.getLayoutDirection() != View.LAYOUT_DIRECTION_LTR
@@ -52,72 +113,149 @@ final class FreeTileGrid {
         if (occupied < 1 || occupied > a.rows) return null;
         int lower = collect(api, edit, b, occupied, items, tiles);
         if (lower < 1) return null;
-        Object state = get(edit.state, b.manager);
-        boolean singlePage = (int) call(api.locPage, b.locs.get(b.locs.size() - 1)) == 0;
         FreeMediaSize.Card card = media == null ? null : media.find(items, a.data.size());
-        for (int i = 0; i < a.data.size(); i++) {
-            Item item = items.get(i);
-            if (item.nativeRect.width() != item.view.getWidth() && (card == null || card.index() != i)) return null;
+        var sizes = new HashMap<Integer,FreeTileSizes.Binding>();
+        if (edit.sizes != null) for (int i = 0; i < items.size(); i++) {
+            boolean upper = i < a.data.size();
+            var model = upper ? a.data.get(i) : b.data.get(i - a.data.size());
+            var tile = tiles.get(i);
+            var binding = edit.sizes.find(items.get(i), model, upper,
+                    FreeTileSizes.code(tile.width(), tile.height()));
+            if (binding != null) sizes.put(i, binding);
         }
-        var grid = new FreeTileGrid(items, tiles, a.data.size(), occupied, b.rows,
-                singlePage ? Math.max(b.rows, lower) : b.rows, () -> (int) get(edit.scrollX, state), saved,
-                card, singlePage && vertical);
-        if (grid.saved == null || grid.cell <= 0 || grid.upperHeight <= 0 || grid.lowerHeight <= 0) return null;
+        var grid = new FreeTileGrid(items, tiles, a.data.size(), occupied, Math.max(lower, b.rows), saved, card, sizes);
+        if (grid.saved == null || grid.cell <= 0 || grid.lowerHeight <= 0) return null;
+        grid.upper=new Page(a);
+        grid.lower=new Page(b);
         return grid;
     }
 
-    FreeTileGrid(List<Item> items, List<Tile> tiles, int topCount, int topRows, int nativeRows,
-                 int pageRows, IntSupplier scroll, Map<String, ?> plan) {
-        this(items, tiles, topCount, topRows, nativeRows, pageRows, scroll, plan, null, pageRows > nativeRows);
-    }
-
-    FreeTileGrid(List<Item> items, List<Tile> tiles, int topCount, int topRows, int nativeRows,
-                 int pageRows, IntSupplier scroll, Map<String, ?> plan, FreeMediaSize.Card card, boolean vertical) {
+    FreeTileGrid(List<Item> items, List<Tile> tiles, int topCount, int topRows, int pageRows,
+                 Map<String, ?> plan, FreeMediaSize.Card card, Map<Integer,FreeTileSizes.Binding> sizes) {
         this.items = List.copyOf(items);
         this.original = List.copyOf(tiles);
         this.topCount = topCount;
         this.topRows = topRows;
-        this.scroll = scroll;
-        var top = items.get(0).owner;
-        bottom = items.get(topCount).owner;
+        this.pageRows = pageRows;
         this.card = card;
-        this.nativeRows = nativeRows;
-        this.vertical = vertical;
-        int extra = 0;
-        if (card != null) {
-            Tile old = tiles.get(card.index());
-            if (plan.get(WIDTH + old.id()) instanceof Integer width && (width == 2 || width == 4)
-                    && width != old.width() && old.height() == 2) {
-                tiles = new ArrayList<>(tiles);
-                tiles.set(card.index(), new Tile(old.id(), old.cell() / 4 * 4, width, 2));
-                extra = Math.max(0, width - old.width()) * 2;
-            }
-        }
-        int count = items.size() - topCount + extra;
-        this.pageRows = vertical ? Math.max(pageRows, (count + 3) / 4) : pageRows;
-        layout = new FreeTileLayout(topRows, vertical ? this.pageRows : nativeRows, count);
+        this.sizes = Map.copyOf(sizes);
+        var top = items.get(0).owner;
+        var bottom = items.get(topCount).owner;
         var first = items.get(0).nativeRect;
         var small = items.get(topCount).nativeRect;
         cell = small.width();
-        upperHeight = first.height() / original.get(0).height();
         lowerHeight = small.height();
         left = bottom.getLeft() + small.left;
-        upperStart = top.getTop() + first.top - original.get(0).cell() / 4 * upperHeight;
-        lowerStart = bottom.getTop() + small.top;
-        saved = layout.restore(tiles, plan, original);
+        upperStart = top.getTop() + first.top - original.get(0).cell() / 4 * lowerHeight;
+        // The native 2x2 container reserves its spare height below the material.
+        int side=Math.round(Math.min(cell,lowerHeight)*1.816f), inset=0;
+        View sliders=null;
+        String slider=null;
+        for (int i=0;i<topCount;i++) {
+            if (original.get(i).area()!=4 || original.get(i).width()!=2) continue;
+            View frame=items.get(i).view();
+            View pair=FreeTileRow.find(frame,"OplusQsBrightnessVolumeLayout");
+            if (pair==null || pair.getWidth()!=pair.getHeight() || pair.getWidth()<=cell
+                    || pair.getWidth()>2*Math.min(cell,lowerHeight)) continue;
+            sliders=pair;
+            slider=original.get(i).id();
+            side=pair.getWidth();
+            for (View v=pair;v!=frame && v.getParent() instanceof View parent;v=parent) inset+=v.getTop();
+            inset=Math.clamp(inset,0,lowerHeight*2-side);
+            break;
+        }
+        innerSide=side;innerTop=inset;
+        pair=sliders;
+        sliderId=slider;
+        horizontal=slider!=null && Integer.valueOf(1).equals(plan.get(FreeTileSnapshot.HORIZONTAL+slider));
+        layout = new FreeTileLayout(FreeTileLayout.MAX_ROWS);
+        var sized = new ArrayList<>(original);
+        for (int i = 0; i < original.size(); i++) {
+            Tile tile = original.get(i);
+            boolean media = card != null && card.index() == i;
+            Object override = plan.get((media ? WIDTH : FreeTileSizes.SPAN) + tile.id());
+            if (!(override instanceof Integer value)) continue;
+            int code = media ? FreeTileSizes.code(value,2) : value;
+            if (choices(i).contains(code)) sized.set(i, new Tile(tile.id(), tile.cell(), code/10, code%10));
+        }
+        board = FreeTileBoard.restore(layout,sized,original,plan,this::compatible);
+        saved = board==null?null:board.tiles();
+        hosts=new FreeTileHosts(original,board,horizontal?sliderId:null);
     }
 
-    List<Tile> resize(int width) {
-        if (card == null) return null;
-        int i = card.index();
-        int count = items.size() - topCount + Math.max(0, width - original.get(i).width()) * 2;
-        int rows = vertical ? Math.max(nativeRows, (count + 3) / 4) : nativeRows;
-        if (vertical && rows > 32) return null;
-        return new FreeTileLayout(topRows, rows, count).resize(saved, i, width);
+    boolean compatible(int i) {
+        var binding = sizes.get(i);
+        return binding!=null && binding.sizes().contains(21) && !binding.sizes().contains(41)
+                && FreeTileRow.ordinary(items.get(i).view());
     }
 
-    int extraRows() {
-        return card != null && saved.get(card.index()).width() > original.get(card.index()).width() ? 1 : 0;
+    boolean supportsGroups() {
+        for (int i:sizes.keySet()) if (compatible(i)) return true;
+        return false;
+    }
+
+    Tile owner(int i) {
+        return hosts.owner(i).tile;
+    }
+
+    boolean grouped(int i) { return hosts.owner(i).group(); }
+
+    List<Integer> choices(int i) {
+        if (card != null && card.index() == i) return List.of(22,42);
+        var binding = sizes.get(i);
+        return binding == null ? List.of() : binding.sizes();
+    }
+
+    FreeTileGrid withPositions(Map<String,?> values) {
+        var copy=new FreeTileGrid(items,original,topCount,topRows,pageRows,values,card,sizes);
+        copy.upper=upper;
+        copy.lower=lower;
+        return copy;
+    }
+
+    List<Tile> resize(int index, int code) {
+        if (!choices(index).contains(code)) return null;
+        return layout.resize(saved, board.index(original.get(index).id()), code/10, code%10);
+    }
+
+    Map<String,Integer> snapshot(List<Tile> plan) {
+        if (!horizontal && plan.equals(original)) return Map.of();
+        return capture(plan);
+    }
+
+    Map<String,Integer> direction(boolean wide) {
+        if (sliderId==null) return snapshot(saved);
+        var values=new HashMap<>(capture(saved));
+        String key=FreeTileSnapshot.HORIZONTAL+sliderId;
+        if (wide) values.put(key,1);
+        else values.remove(key);
+        return Map.copyOf(values);
+    }
+
+    // A native add may move an ordinary holder from a two-column adapter to the
+    // single-cell adapter. Store its visual span even when it matched the old default.
+    Map<String,Integer> capture(List<Tile> plan) {
+        return capture(board.withTiles(plan));
+    }
+
+    Map<String,Integer> capture(FreeTileBoard state) {
+        var values = new HashMap<String,Integer>();
+        state.writeMembers(values);
+        for (var tile : state.tiles()) {
+            int i=indexOf(tile.id());
+            values.put(tile.id(), tile.cell());
+            if (tile.id().equals(sliderId)) {
+                if (horizontal) values.put(FreeTileSnapshot.HORIZONTAL+sliderId,1);
+            } else if (card != null && card.index() == i) values.put(WIDTH + tile.id(), tile.width());
+            else if (sizes.containsKey(i))
+                values.put(FreeTileSizes.SPAN + tile.id(), FreeTileSizes.code(tile.width(), tile.height()));
+        }
+        return Map.copyOf(values);
+    }
+
+    int extraRows(List<Tile> plan, boolean editing) {
+        int total = FreeTileLayout.height(plan) + (editing ? 1 : 0);
+        return Math.max(0, total - topRows - (items.size() - topCount + 3) / 4);
     }
 
     private static int collect(NativeControlCenter api, ControlCenterFreeEdit edit, Area area,
@@ -146,8 +284,7 @@ final class FreeTileGrid {
                 if (w != 1 || h != 1 || row * 4 + col != i) return -1;
             }
             var rect = (Rect) call(edit.rect, area.manager, loc, size);
-            if (rect.isEmpty() || offset != 0 && rect.width() != views[i].getWidth()
-                    || rect.height() != views[i].getHeight()) return -1;
+            if (rect.isEmpty()) return -1;
             items.add(new Item(views[i], area.view, rect));
             original.add(new Tile(Long.toHexString((long) call(edit.uniqueId, data)), (offset + row) * 4 + col, w, h));
             rows = Math.max(rows, row + h);
@@ -155,12 +292,9 @@ final class FreeTileGrid {
         return rows;
     }
 
-    int scrollX() { return scroll.getAsInt(); }
-
     // DiffUtil can keep a bound holder after its adapter has replaced the GridData instance.
     int indexOf(String id) {
-        for (int i = 0; i < original.size(); i++) if (original.get(i).id().equals(id)) return i;
-        return -1;
+        return hosts.indexOf(id);
     }
 
     boolean hit(ViewGroup owner, float x, float y) {
@@ -174,70 +308,108 @@ final class FreeTileGrid {
     }
 
     int target(Tile tile, float x, float y) {
-        if (x < left - cell / 2f || x > left + 4.5f * cell || y < upperStart - upperHeight / 2f) return -1;
+        if (x < left - cell / 2f || x > left + 4.5f * cell || y < upperStart - lowerHeight / 2f) return -1;
         int column = Math.round((x - left) / cell - tile.width() / 2f);
-        int row;
-        if (y < lowerStart) {
-            row = Math.clamp(Math.round((y - upperStart) / upperHeight - tile.height() / 2f), 0, topRows - 1);
-        } else {
-            int page = Math.max(0, Math.round((float) scrollX() / bottom.getWidth()));
-            int local = Math.max(0, Math.round((y - lowerStart) / lowerHeight - tile.height() / 2f));
-            if (local >= pageRows) return -1;
-            row = topRows + page * pageRows + local;
-        }
-        return layout.target(tile, column, row);
+        int row = Math.round((y - upperStart) / lowerHeight - tile.height() / 2f);
+        if (row > Math.max(topRows + pageRows, FreeTileLayout.height(saved) + 1)) return -1;
+        return layout.target(tile, column, Math.max(0, row));
     }
 
-    void apply(List<Tile> plan, int scrollX) {
-        if (card != null) applySize(plan.get(card.index()).width(), false);
+    void apply(List<Tile> plan) {
+        apply(plan,false);
+    }
+
+    // A native layout pass can put individual holders back at their adapter
+    // coordinates without changing any of the models. Repair only those views.
+    // The caller rebinds card decorations only if a compact row was affected.
+    boolean repair() { return apply(saved,true); }
+
+    private boolean apply(List<Tile> plan,boolean repair) {
+        boolean refreshGroups=false;
+        FreeTileBoard projected=plan==saved?board:board.withTiles(plan);
         for (int i = 0; i < items.size(); i++) {
             Item item = items.get(i);
             if (item.view.getParent() != item.owner) continue;
-            int cellIndex = plan.get(i).cell();
-            if (cellIndex == original.get(i).cell()) {
-                reset(item, scrollX);
-                continue;
+            String id = original.get(i).id();
+            Tile tile = projected==board?owner(i):projected.owner(id);
+            if (tile==null) continue;
+            int x = left + tile.cell()%4 * cell-item.owner.getLeft();
+            int y = upperStart + tile.cell()/4 * lowerHeight-item.owner.getTop();
+            var member=projected.members().get(id);
+            if (member!=null) {
+                if (surfaces.containsKey(tile.id())) continue;
+                var row=FreeTileRow.get(item.view);
+                int slot=member.slot();
+                // repair() follows a successful Page.matches(), so both the slot
+                // and the native drawing order are unchanged in that case.
+                boolean placed=row!=null && !item.view.isLayoutRequested()
+                        && row.placed(x,y+innerTop,cell,innerSide);
+                if (repair && placed) continue;
+                boolean backing=firstDrawn(i);
+                if (placed && row.matches(tile.id(),slot%3,backing,innerTop)) continue;
+                refreshGroups=true;
+                FreeTileSquare.release(item.view);
+                sizes.get(i).render().accept(21);
+                if (FreeTileRow.apply(item.view,x,y,
+                        cell,innerTop,innerSide,slot%3,backing,tile.id())) continue;
+                // A theme or holder changed while opening the shade. Restore the
+                // adapter projection instead of hiding the missing member.
+                throw new IllegalStateException("Incompatible compact tile");
             }
-            int row = cellIndex / 4, x = left + cellIndex % 4 * cell;
-            int y = upperStart + row * upperHeight;
-            if (row >= topRows) {
-                int relative = row - topRows;
-                if (!vertical) x += relative / pageRows * bottom.getWidth() - scrollX;
-                y = lowerStart + (vertical ? relative : relative % pageRows) * lowerHeight;
-            }
-            place(item.view, x - item.owner.getLeft(), y - item.owner.getTop());
+            if (!repair || item.view.isLayoutRequested() || item.view.getWidth()!=cell*tile.width()
+                    || item.view.getHeight()!=lowerHeight*tile.height()) size(i,tile,false);
+            place(item.view,x,y);
         }
+        if (!surfaces.isEmpty() && !repair) for (var tile:plan) {
+            var surface=surfaces.get(tile.id());
+            if (surface!=null) surface.place(this,tile);
+        }
+        return refreshGroups;
+    }
+
+    private boolean firstDrawn(int i) {
+        var current=items.get(i);
+        var host=hosts.owner(i);
+        for (int slot=0;slot<host.size();slot++) {
+            int other=host.index(slot);
+            if (other<0 || other==i) continue;
+            var candidate=items.get(other);
+            if (current.owner==candidate.owner) {
+                if (current.owner.indexOfChild(candidate.view)<current.owner.indexOfChild(current.view)) return false;
+            } else if (current.owner.getParent() instanceof ViewGroup parent
+                    && parent.indexOfChild(candidate.owner)<parent.indexOfChild(current.owner)) return false;
+        }
+        return true;
     }
 
     void restore(ControlCenterFreeEdit edit) {
-        int x = scrollX();
         for (int i = 0; i < items.size(); i++) {
             Item item = items.get(i);
-            if (item.view.getParent() == item.owner && (int) call(edit.position, item.owner, item.view)
-                    == (i < topCount ? i : i - topCount)) {
-                if (card != null && i == card.index()) applySize(original.get(i).width(), true);
-                reset(item, x);
-            }
+            if (item.view.getParent() != item.owner || (int) call(edit.position, item.owner, item.view)
+                    != (i < topCount ? i : i - topCount)) continue;
+            size(i,original.get(i),true);
+            place(item.view,item.nativeRect.left,item.nativeRect.top);
         }
     }
 
-    private void applySize(int width, boolean restoring) {
-        View view = card.view();
-        if (view.getParent() != items.get(card.index()).owner) return;
-        int nativeWidth = original.get(card.index()).width();
-        int pixels = items.get(card.index()).nativeRect.width() * width / nativeWidth;
-        // Leave the upper holder's ongoing OEM deformation alone unless we own its size.
-        if (width == nativeWidth && view.getWidth() == pixels
-                && (!restoring || saved.get(card.index()).width() == nativeWidth)) return;
-        card.show(width);
-        if (view.getWidth() == pixels) return;
-        view.measure(View.MeasureSpec.makeMeasureSpec(pixels, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(view.getHeight(), View.MeasureSpec.EXACTLY));
-        view.layout(view.getLeft(), view.getTop(), view.getLeft() + pixels, view.getBottom());
-    }
-
-    private void reset(Item item, int scrollX) {
-        place(item.view, item.nativeRect.left - (item.owner == bottom ? scrollX : 0), item.nativeRect.top);
+    private void size(int i, Tile tile, boolean restore) {
+        var item = items.get(i);
+        View view = item.view;
+        var binding = sizes.get(i);
+        boolean labelChanged = FreeTileRow.release(view);
+        if (card != null && card.index() == i) card.show(tile.width());
+        else if (binding != null) {
+            int code = FreeTileSizes.code(tile.width(),tile.height());
+            if (restore || code != 22) FreeTileSquare.release(view);
+            binding.render().accept(code);
+            if (!restore && code == 22) labelChanged |= FreeTileSquare.apply(view);
+        }
+        int width = restore ? item.nativeRect.width() : cell * tile.width();
+        int height = restore ? item.nativeRect.height() : lowerHeight * tile.height();
+        if (!labelChanged && view.getWidth() == width && view.getHeight() == height) return;
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        view.layout(view.getLeft(), view.getTop(), view.getLeft()+width, view.getTop()+height);
     }
 
     private static void place(View view, int x, int y) {

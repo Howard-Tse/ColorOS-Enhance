@@ -102,9 +102,12 @@ final class CameraCardExpansion {
                         if (nativeCard.spacing.hasPadding()) {
                             ViewGroup page = (ViewGroup) chain.getThisObject();
                             for (View node = page; node != null; node = node.getParent() instanceof View parent ? parent : null) {
-                                if (nativeCard.cardType.isInstance(node) && nativeCard.containerType.isInstance(node.getParent())
-                                        || instant != null && instant.isExpandedBody(node)) {
-                                    nativeCard.spacing.mediaMeasure(page);
+                                if (nativeCard.cardType.isInstance(node) && nativeCard.containerType.isInstance(node.getParent())) {
+                                    nativeCard.spacing.mediaMeasure(page, nativeCard.cameraContentInset(node));
+                                    break;
+                                }
+                                if (instant != null && instant.isExpandedBody(node)) {
+                                    nativeCard.spacing.mediaMeasure(page, instant.cameraInset(node));
                                     break;
                                 }
                             }
@@ -279,10 +282,7 @@ final class CameraCardExpansion {
     private void prepareCardMeasurement(NativeCameraCard cards, Object child) {
         if (!failed && cards.cardType.isInstance(child) && Looper.myLooper() == Looper.getMainLooper()) {
             View card = (View) child;
-            safe(() -> {
-                cards.beforeMeasure(card, enabled());
-                cards.measureSpacing(card);
-            });
+            safe(() -> cards.beforeMeasure(card, enabled()));
         }
     }
 

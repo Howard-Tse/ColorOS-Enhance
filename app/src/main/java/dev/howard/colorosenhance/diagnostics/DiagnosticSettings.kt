@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance.diagnostics
 
+import dev.howard.colorosenhance.BuildConfig
 import dev.howard.colorosenhance.SettingsCatalog
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
 import dev.howard.colorosenhance.icons.*
@@ -29,6 +30,7 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
                 master && dev.howard.colorosenhance.dock.DockOption.PRESET.read(v) != 3
             DiagnosticPoint.NAVIGATION_APPEARANCE -> v[point.key] == true || v[NavigationAppearance.OPACITY_ENABLED] == true
             DiagnosticPoint.NAVIGATION_BACK_MATERIAL -> (v[point.key] as? Int ?: 0) != 0
+            DiagnosticPoint.NAVIGATION_BACK_HEIGHT -> BackGestureHeight.read(v) != BackGestureHeight.DEFAULT
             DiagnosticPoint.NAVIGATION_OCR_ACTION -> NavigationLongPress.action(v) != NavigationLongPress.STOCK
             DiagnosticPoint.NAVIGATION_WINDOW_INSET -> v[point.key] == true && NavigationInsetRules.from(v[NavigationInsetRules.KEY]).apps().isNotEmpty()
             DiagnosticPoint.NOTIFICATION_ALERTS -> master && v[point.key] == true &&
@@ -36,6 +38,8 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
             DiagnosticPoint.NAVIGATION_BACKGROUND, DiagnosticPoint.NAVIGATION_INSET,
             DiagnosticPoint.NAVIGATION_OCR_HOLD, DiagnosticPoint.CONTROL_CENTER_BACKGROUND,
             DiagnosticPoint.NOTIFICATION_SHADE_MATERIAL, DiagnosticPoint.QS_SHADE_MATERIAL,
+            DiagnosticPoint.FOLDER_GLASS, DiagnosticPoint.OPEN_FOLDER_GLASS, DiagnosticPoint.ICON_RIM,
+            DiagnosticPoint.FOLDER_ICON_RIM, DiagnosticPoint.WIDGET_RIM, DiagnosticPoint.SUGGEST_GLASS,
             DiagnosticPoint.SYSTEM_UI_THEME, DiagnosticPoint.ADB_INSTALL_CONFIRM -> v[point.key] == true
             DiagnosticPoint.ICON_STYLE -> master && hasStyles
             DiagnosticPoint.ICON_RADIO -> master && (mobile.source() != 0 || styles.flags().any { it != IconStyles.Flag.NUMBER } ||
@@ -66,6 +70,7 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         val key = item.key()
         // Navigation's master only controls app-following and its dependent transitions.
         val independent = group == "navigation" ||
+            group == DiagnosticPoint.SEARCH_GLASS.group && !item.adjustable() ||
             group == DiagnosticPoint.ADB_INSTALL_CONFIRM.group && key == DiagnosticPoint.ADB_INSTALL_CONFIRM.key ||
             group == ControlCenterConfig.GROUP &&
             (key == ControlCenterConfig.DISABLE_BACKGROUND_ZOOM || key == ControlCenterConfig.IOS_SHADE_BACKGROUND ||
@@ -94,6 +99,9 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
 
     // Explicit allowlist. Never serialize preferences, image bytes, labels, units, rule IDs or notification contents.
     fun summary() = buildList {
+        if (BuildConfig.SIDE_BACK_DIAGNOSTICS) values[NavigationFollowModule.GROUP]?.let {
+            add("侧滑返回 · 应用配置 " + BackGestureAppearance.from(it).diagnosticSummary())
+        }
         if ("icons" in values) {
             val svg = styles.images().values.count { it.svg() }
             val bt = styles.bluetooth()

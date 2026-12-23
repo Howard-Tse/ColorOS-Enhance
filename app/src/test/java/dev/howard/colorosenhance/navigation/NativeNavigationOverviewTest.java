@@ -81,7 +81,7 @@ public class NativeNavigationOverviewTest {
     @Test public void aHiddenDesktopDoesNotTransferResidualOpacityToTheScreenBottom() {
         for (boolean hidden : new boolean[]{true, false}) {
             var overview = overview(hidden);
-            ReflectionHelpers.setField(overview, "desktopDeparture", true);
+            overview.requestDesktopOpening(new Binder(), overview.nextTransitionOrder(), 42);
             ReflectionHelpers.setField(overview, "alpha", .7f);
             assertEquals(hidden ? 0f : .7f, overview.beginLaunch(overview.nextTransitionOrder(), true), 0f);
             assertEquals(!hidden, overview.isRestingHandleVisible());
@@ -906,27 +906,6 @@ public class NativeNavigationOverviewTest {
         frame.arrow().mapPoints(arrowPosition);
         assertEquals(8f, arrowPosition[0], 0f);
         assertEquals(34f, arrowPosition[1], 0f);
-    }
-
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    public void sideBackCompositorRegionsStayInsideTheGestureMask() {
-        var path = new android.graphics.Path();
-        path.moveTo(0, 0);
-        path.lineTo(190, 200);
-        path.lineTo(0, 400);
-        path.close();
-        var clip = new android.graphics.Rect(0, 12, 200, 390);
-        var shape = new android.graphics.Region();
-        shape.setPath(path, new android.graphics.Region(clip));
-        var strips = NativeBackGestureCompositorBlur.containedRegions(path, clip);
-        assertFalse(strips.isEmpty());
-        assertTrue(strips.size() <= NativeBackGestureCompositorBlur.MAX_REGIONS);
-
-        var coverage = new android.graphics.Region();
-        for (var strip : strips) coverage.op(strip, android.graphics.Region.Op.UNION);
-        assertTrue(coverage.contains(50, 200));
-        coverage.op(shape, android.graphics.Region.Op.DIFFERENCE);
-        assertTrue(coverage.isEmpty());
     }
 
     private static float panelAdjustedAlpha(NativeNavigationOverview overview) {

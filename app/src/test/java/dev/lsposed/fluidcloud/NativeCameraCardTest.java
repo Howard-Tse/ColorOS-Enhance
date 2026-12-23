@@ -300,6 +300,85 @@ public class NativeCameraCardTest {
         }
     }
 
+    @Test @Config(qualifiers = "mdpi")
+    public void flashlightIsEligibleForEachSourceOfExtraSpaceEvenWithoutARadiusRemeasure() throws Exception {
+        var context = Robolectric.buildActivity(Activity.class).setup().get();
+        var list = new Container(context);
+        var first = card(context, 0, 84);
+        var second = card(context, 0, 84);
+        list.addView(first);
+        list.addView(second);
+        var cards = new NativeCameraCard(lookup(false), (v, y) -> new NativeCameraCard.Plan(y - 28, 28));
+        var style = new java.util.concurrent.atomic.AtomicReference<>(CloudCorners.Style.OEM);
+        var glass = new NativeCardGlass(null, style::get, cards, Instant.class);
+        assertFalse(glass.canExtendBeam(first, false));
+        cards.spacing.configure(new CardSpacing(-8, 12, 4, -1));
+        assertFalse(glass.canExtendBeam(first, false));
+        cards.spacing.configure(new CardSpacing(-8, 0, 0, 21));
+        assertTrue(glass.canExtendBeam(first, false));
+        style.set(new CloudCorners.Style(true, 63, true));
+        assertEquals(126, CloudCorners.compactCardHeight(126, 320, View.MeasureSpec.UNSPECIFIED, 63, 0));
+        assertTrue(glass.canExtendBeam(first, false));
+        cards.spacing.configure(CardSpacing.OEM);
+        assertTrue(glass.canExtendBeam(first, false));
+        style.set(CloudCorners.Style.OEM);
+        list.setTranslationY(100);
+        cards.afterNativeLayout(list, true);
+        assertTrue(glass.canExtendBeam(first, true));
+        assertFalse(glass.canExtendBeam(second, true));
+        assertFalse(glass.canExtendBeam(first, false));
+    }
+
+    @Test @Config(qualifiers = "mdpi")
+    public void firstCardSharesVerticalSpaceAcrossCameraPaddingAndCornersWhenReordered() throws Exception {
+        var context = Robolectric.buildActivity(Activity.class).setup().get();
+        var list = new Container(context);
+        var card = new Card(context);
+        list.addView(card);
+        var body = new FrameLayout(context);
+        card.i = card.s = body;
+        card.addView(body, new FrameLayout.LayoutParams(-1, -2));
+        var anchor = new FrameLayout(context);
+        anchor.setTag("expandedView");
+        anchor.addView(new View(context), new FrameLayout.LayoutParams(72, 84));
+        body.addView(anchor, new FrameLayout.LayoutParams(-1, -2));
+        int[] camera = {28};
+        var cards = new NativeCameraCard(lookup(false), (v, y) -> new NativeCameraCard.Plan(y - camera[0], camera[0]));
+        cards.spacing.configure(new CardSpacing(-8, 0, 0, 21));
+        list.setTranslationY(100);
+        cards.afterNativeLayout(list, true);
+        int width = View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY);
+        int height = View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.AT_MOST);
+        for (int inset : new int[]{28, 16, 42, 50, 28}) {
+            camera[0] = inset;
+            cards.beforeMeasure(card, true);
+            card.measure(width, height);
+            card.layout(0, 0, 320, card.getMeasuredHeight());
+            assertEquals(84 + Math.max(42, inset), card.getHeight());
+            assertEquals(Math.max(21, inset), body.getTop() + anchor.getPaddingTop());
+            assertEquals(card.getHeight(), cards.intrinsicHeight(card, body.getHeight(), true));
+            for (int radius : new int[]{28, 63, 72}) {
+                int measured = CloudCorners.compactCardHeight(body.getHeight(), 320, height,
+                        radius, cards.cameraInsetOutsideMeasure(body, card));
+                assertEquals(Math.max(card.getHeight(), 2 * radius), cards.intrinsicHeight(card, measured, true));
+            }
+        }
+        list.adapterOverride = 1;
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(0, margin(body));
+        assertEquals(21, anchor.getPaddingTop());
+        assertEquals(21, anchor.getPaddingBottom());
+        list.adapterOverride = 0;
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(28, margin(body));
+        assertEquals(0, anchor.getPaddingTop());
+        assertEquals(14, anchor.getPaddingBottom());
+        cards.beforeMeasure(card, false);
+        assertEquals(0, margin(body));
+        assertEquals(21, anchor.getPaddingTop());
+        assertEquals(21, anchor.getPaddingBottom());
+    }
+
     @Test public void onlyTheFirstCardBudgetsItsOwnedCameraInsetWhenMeasuringRoundedTemplates() throws Exception {
         var context = Robolectric.buildActivity(Activity.class).setup().get();
         var list = new Container(context);
@@ -450,6 +529,43 @@ public class NativeCameraCardTest {
         assertEquals("An unattached, unsized native window must wait for its normal layout",0,view.getMeasuredHeight());
         instant.restore();cards.restore();
     }
+    @Test @Config(qualifiers = "mdpi")
+    public void instantTemplateReusesTheHeaderSpaceAndRestoresPaddingWhenCameraTurnsOff() throws Exception {
+        var context = Robolectric.buildActivity(Activity.class).setup().get();
+        var root = new Root(context);
+        root.h.set(460, 25, 540, 115);
+        var container = new Instant(context);
+        root.addView(container);
+        var body = new FrameLayout(context);
+        var anchor = new FrameLayout(context);
+        anchor.setTag("expandedView");
+        anchor.addView(new View(context), new FrameLayout.LayoutParams(72, 84));
+        body.addView(anchor, new FrameLayout.LayoutParams(-1, -2));
+        var params = new FrameLayout.LayoutParams(320, -2);
+        params.topMargin = 53;
+        container.addView(body, params);
+        container.current = body;
+        container.expanded = true;
+        var cards = new NativeCameraCard(lookup(false), (v, y) -> new NativeCameraCard.Plan(25, Math.round(y - 25)));
+        var instant = new NativeInstantCameraCard(lookup(false), cards);
+        cards.spacing.configure(new CardSpacing(0, 0, 0, 21));
+        int width = View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY);
+        for (boolean enabled : new boolean[]{true, true, false, true}) {
+            if (enabled && instant.owns(body)) body.setPadding(0, 0, 0, 0);
+            instant.applySpacing(container);
+            instant.update(container, enabled);
+            body.measure(width, View.MeasureSpec.UNSPECIFIED);
+            assertEquals(126, body.getMeasuredHeight());
+            assertEquals(enabled ? 28 : 0, body.getPaddingTop());
+            assertEquals(enabled ? 0 : 21, anchor.getPaddingTop());
+            assertEquals(enabled ? 14 : 21, anchor.getPaddingBottom());
+        }
+        cards.spacing.configure(CardSpacing.OEM);
+        instant.update(container, false);
+        body.measure(width, View.MeasureSpec.UNSPECIFIED);
+        assertEquals(84, body.getMeasuredHeight());
+    }
+
     @Test public void instantCornerSizingCountsCameraPaddingExactlyOnce() throws Exception {
         var context = Robolectric.buildActivity(Activity.class).setup().get();
         var root = new Root(context);

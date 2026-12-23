@@ -24,6 +24,27 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void sideBackHeightSurvivesBackupWithTheHandleDisabledAndIndicatorHidden() {
+        var values = Map.<String, Object>of("enabled", false, "side_back_material", 3, "side_back_height_percent", 39);
+        var plan = SettingsBackup.decode(SettingsBackup.encode(Map.of("navigation", values),
+                Set.of("navigation"), List.of()));
+        assertTrue(plan.issues().toString(), plan.issues().isEmpty());
+        values.forEach((key, value) -> assertEquals(value, plan.groups().get("navigation").get(key)));
+    }
+
+    @Test public void desktopGlassBackupKeepsDockIndependent() {
+        Map<String,Object> saved = new java.util.HashMap<>(Map.of("enabled",true,"search_glass_style",3,"search_glass_refraction",125,
+                "search_glass_softness",63,"search_glass_tint",35,
+                "folder_glass",true,"open_folder_glass",false,"icon_glass_rim",false,"widget_glass_rim",true,"suggest_glass",true));
+        saved.put("folder_icon_glass_rim",true);
+        var plan = SettingsBackup.decode(SettingsBackup.encode(Map.of("desktop_glass",saved,"dock",Map.of("enabled",false)),
+                Set.of("desktop_glass"),List.of()));
+        assertTrue(plan.issues().isEmpty());
+        assertEquals(Set.of("desktop_glass"),plan.groups().keySet());
+        assertEquals(saved,plan.groups().get("desktop_glass"));
+        assertFalse(SettingsCoordinator.validValue("desktop_glass", "dock_hide_dots",true));
+    }
+
     @Test public void darkThemeSwitchRoundTripsIndependentlyOfTileLayout() {
         String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
         for (boolean keep : List.of(true, false)) {
@@ -39,7 +60,7 @@ public class SettingsBackupTest {
 
     @Test public void mediaResizeBacksUpTheSwitchWithoutCopyingSystemTilePositions() {
         var group = Map.of("enabled", true, "media_resize", true, "media_style", 2,
-                "media_system_background", true, "vertical_portrait", false, "free_edit", true);
+                "media_system_background", true, "media_wave", true, "vertical_portrait", false, "free_edit", true);
         var restored = SettingsBackup.decode(SettingsBackup.encode(Map.of("control_center", group),
                 Set.of("control_center"), List.of()));
         assertTrue(restored.issues().isEmpty());
@@ -47,6 +68,8 @@ public class SettingsBackupTest {
                 .from(restored.groups().get("control_center")).wideMedia());
         assertEquals(2,restored.groups().get("control_center").get("media_style"));
         assertEquals(true,restored.groups().get("control_center").get("media_system_background"));
+        assertTrue(dev.howard.colorosenhance.controlcenter.ControlCenterConfig
+                .from(restored.groups().get("control_center")).waveEnabled());
         assertTrue(dev.howard.colorosenhance.controlcenter.ControlCenterConfig
                 .from(restored.groups().get("control_center")).freeTiles(false));
     }

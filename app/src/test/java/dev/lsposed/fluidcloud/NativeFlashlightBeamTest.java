@@ -27,6 +27,16 @@ public class NativeFlashlightBeamTest {
         assertNull(NativeFlashlightBeam.beamBounds(art, 52f));
         assertEquals(new RectF(40f, 12f, 184f, 124f), NativeFlashlightBeam.beamBounds(art, 12f));
         assertEquals(new RectF(40f, 0f, 184f, 124f), NativeFlashlightBeam.beamBounds(art, 0f));
+        assertNull(NativeFlashlightBeam.beamBounds(art, 56f));
+        assertNull(NativeFlashlightBeam.beamBounds(art, 51.9f));
+    }
+
+    @Test public void beamFillsTheActualGapOnceEvenWhenSeveralOptionsGrowTheCard() {
+        var art = new RectF(0, 71, 252, 365);
+        assertEquals(new RectF(0, 0, 252, 197), NativeFlashlightBeam.beamBounds(art, 0));
+        assertEquals(new RectF(0, 35, 252, 197), NativeFlashlightBeam.beamBounds(art, 35));
+        art.offset(0, -71);
+        assertNull(NativeFlashlightBeam.beamBounds(art, 0));
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)

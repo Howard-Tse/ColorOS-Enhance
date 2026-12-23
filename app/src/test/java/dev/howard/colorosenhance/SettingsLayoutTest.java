@@ -51,17 +51,18 @@ public class SettingsLayoutTest {
     @Test public void sideBackAndPanelHandleAreOnTheirOwnRequestedPages() {
         var context = RuntimeEnvironment.getApplication();
         var sideBack = SettingsLayout.items(context, SettingsLayout.SIDE_BACK);
-        assertEquals(List.of("side_back_material"), sideBack.stream().filter(item -> item.visible(Map.of()))
+        assertTrue(sideBack.getFirst().description().contains(SettingsCatalog.SIDE_BACK_HINT));
+        assertEquals(List.of("side_back_material", "side_back_height_percent"), sideBack.stream().filter(item -> item.visible(Map.of()))
                 .map(SettingsCatalog.Item::key).toList());
         assertEquals(List.of("side_back_material", "side_back_live_background", "side_back_blur_radius_dp",
-                        "side_back_blur_tint_percent"),
+                        "side_back_blur_tint_percent", "side_back_height_percent"),
                 sideBack.stream().filter(item -> item.visible(Map.of("side_back_material", 1)))
                         .map(SettingsCatalog.Item::key).toList());
         assertEquals(List.of("side_back_material", "side_back_live_background", "side_back_material_radius_percent",
-                        "side_back_material_opacity_percent"),
+                        "side_back_material_opacity_percent", "side_back_height_percent"),
                 sideBack.stream().filter(item -> item.visible(Map.of("side_back_material", 2)))
                         .map(SettingsCatalog.Item::key).toList());
-        assertEquals(List.of("side_back_material"), sideBack.stream().filter(item -> item.visible(Map.of("side_back_material", 3)))
+        assertEquals(List.of("side_back_material", "side_back_height_percent"), sideBack.stream().filter(item -> item.visible(Map.of("side_back_material", 3)))
                 .map(SettingsCatalog.Item::key).toList());
         assertEquals("navigation", SettingsLayout.group(SettingsLayout.SIDE_BACK));
         assertEquals(ScopeRestarter.Action.SYSTEM_UI, ScopeRestarter.Action.forPage(SettingsLayout.SIDE_BACK));

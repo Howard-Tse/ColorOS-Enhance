@@ -11,7 +11,6 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.util.Log;
 import android.view.Display;
-import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.View;
 
@@ -29,6 +28,7 @@ final class DockCompositor {
     private Placement last;
     private DockGeometry lastGeometry;
     private int lastCount;
+    private DockIcons.Dividers lastDividers;
     private boolean lastProtect;
     private float lastCoverage, lastRowBlur;
     private GlassMaterial.Occlusion lastFront;
@@ -78,13 +78,13 @@ final class DockCompositor {
 
     static byte[] uniforms(GlassMaterial material,DockConfig c,float dp,DockGeometry g,
                            int width,int height,float alpha,int count,float coverage,
-                           GlassMaterial.Occlusion front,float rowBlur) {
+                           GlassMaterial.Occlusion front,float rowBlur,DockIcons.Dividers dividers) {
         var shape=new GlassMaterial.Shape(width,height,g.radius(),c.get(SHAPE)==0?2.6f:2);
         // WorkSpaceScrimView spreads an icon up to 260 px at full blur.
         // Limit the extra clearance to one icon radius on each side.
         float spread=Math.min(g.icon()*.5f,260f*DockMotion.progressValue(rowBlur));
         var row=new GlassMaterial.ForegroundRow(g.first()-g.x()-(g.width()-width)*.5f,g.centerY()-g.y(),
-                g.spacing(),g.icon()*.5f+dp,count,spread);
+                g.spacing(),g.icon()*.5f+dp,count,spread,dividers.first(),dividers.second());
         return material.behind(shape,alpha,row,front,coverage);
     }
 
@@ -131,14 +131,16 @@ final class DockCompositor {
     }
 
     boolean show(boolean clear,DockConfig c,DockTone nextTone,DockGeometry g,float width,DockMotion.Frame frame,
-                 float sx,float sy,float dp,float opacity,int count,boolean protect,float coverage,
+                 float sx,float sy,float dp,float opacity,int count,DockIcons.Dividers dividers,boolean protect,float coverage,
                  RectF foreground,int departing,boolean precise,float rowBlur,Canvas trackingCanvas) {
         boolean track=trackingCanvas!=null;
         if (failure!=null || Build.VERSION.SDK_INT<37 || track && trackingUnavailable) return false;
         try {
             if (!seat.isShown() || seat.getWindowVisibility()!=View.VISIBLE) return false;
-            if (seat.getDisplay()==null || seat.getDisplay().getDisplayId()!=Display.DEFAULT_DISPLAY ||
-                    seat.getDisplay().getRotation()!=Surface.ROTATION_0) {
+            // Both the lens and its parent use current window coordinates, even after rotation.
+            Display display=seat.getDisplay();
+            if (display==null || display.getDisplayId()!=Display.DEFAULT_DISPLAY ||
+                    !depth.device.profile(seat).supportsRotation(display.getRotation())) {
                 release();
                 return false;
             }
@@ -164,6 +166,7 @@ final class DockCompositor {
             if (prepareDepth(root,clear,track)) protect=false;
             var front=GlassMaterial.Occlusion.NONE;
             if (!protect) {
+                dividers=DockIcons.Dividers.NONE;
                 previous.setEmpty();
                 rowBlur=0;
             } else if (!track) {
@@ -176,7 +179,7 @@ final class DockCompositor {
             boolean sameMaterial=config==c && density==dp && tone==nextTone;
             if (session.visible() && root==lastRoot && track==session.tracking() && next.equals(last) && count==lastCount &&
                     protect==lastProtect && front.equals(lastFront) && coverage==lastCoverage && rowBlur==lastRowBlur &&
-                    g.equals(lastGeometry) && sameMaterial) {
+                    dividers.equals(lastDividers) && g.equals(lastGeometry) && sameMaterial) {
                 if (track) session.drawPosition(trackingCanvas,next.x,next.y);
                 return true;
             }
@@ -193,12 +196,13 @@ final class DockCompositor {
                     Math.round(g.width()),clip);
             if (!track) stopTracking();
             session.show(root,bounds,protect?1:-1,uniforms(optics,c,dp,g,next.width,next.height,next.opacity,
-                    protect?count:0,coverage,front,rowBlur),owner);
+                    protect?count:0,coverage,front,rowBlur,dividers),owner);
             if (track) session.drawPosition(trackingCanvas,next.x,next.y);
             lastRoot=root;
             last=next;
             lastGeometry=g;
             lastCount=count;
+            lastDividers=dividers;
             lastProtect=protect;
             lastFront=front;
             lastCoverage=coverage;

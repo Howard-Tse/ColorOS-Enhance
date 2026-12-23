@@ -21,6 +21,10 @@ public final class MigratingPendingPinRepository implements PendingPinRepository
         remote = null;
     }
 
+    public synchronized boolean remoteAttached() {
+        return remote != null;
+    }
+
     @Override
     public synchronized void stage(int slotId, String pin) {
         active().stage(slotId, pin);

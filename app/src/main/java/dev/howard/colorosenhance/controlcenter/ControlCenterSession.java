@@ -53,11 +53,14 @@ final class ControlCenterSession {
     }
     boolean wide(){return root.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;}
     boolean editing(){return suspended || Boolean.TRUE.equals(get(api.editing,component)) || Boolean.TRUE.equals(get(api.adding,component));}
-    boolean verticalEditor(){
+    private boolean editorLayout(){
         return editorRows && !closed && !faulted && !suspended && !wide() && config.get().vertical(false)
-                && Boolean.TRUE.equals(get(api.editing,component)) && !Boolean.TRUE.equals(get(api.adding,component));
+                && Boolean.TRUE.equals(get(api.editing,component))
+                && (!adding() || free!=null && free.previewing());
     }
-    boolean flattened(){return scroller!=null && (!editing() || verticalEditor());}
+    boolean adding(){return Boolean.TRUE.equals(get(api.adding,component));}
+    boolean verticalEditor(){return editorLayout() && !adding();}
+    boolean flattened(){return scroller!=null && (!editing() || editorLayout());}
     int editorRowCount(Object manager){
         return manager==layout && scroller!=null && verticalEditor() ? appliedRows : 0;
     }
@@ -77,7 +80,11 @@ final class ControlCenterSession {
     }
     private void apply()throws ReflectiveOperationException {
         updateFades();
-        if(!config.get().vertical(wide()) || editing() && !verticalEditor()){restore();return;}
+        if(!config.get().vertical(wide()) || editing() && !editorLayout()){restore();return;}
+        // The native add sheet is a sibling of the tile panel. Scrolling their
+        // common root would lift the sheet off its bottom anchor.
+        ViewGroup content=editorLayout() && free!=null && free.scrollPanel(panel) ? panel : root;
+        if(scroller!=null && !scroller.scrolls(content))restore();
         if(scroller!=null && root.getVisibility()!=View.VISIBLE)scroller.reset();
         if(root.getWidth()==0 || root.getHeight()==0)return;
         Object current=call(api.manager,tiles);
@@ -111,7 +118,7 @@ final class ControlCenterSession {
         }
         var plan=ControlCenterLayout.flatten(cells,originalRows,columns);
         if(plan==null || plan.rows()>32)throw new IllegalStateException("Unsupported native tile spans/animation row count");
-        int displayRows=Math.min(32, Math.max(plan.rows(),(items.size()+columns-1)/columns+overflowRows));
+        int displayRows=Math.max(plan.rows(),(items.size()+columns-1)/columns+overflowRows);
         List<Object> expanded=new ArrayList<>();
         for(var at:plan.positions())expanded.add(api.loc.newInstance(0,at.column(),at.row()));
         int extra=ControlCenterLayout.extraHeight(originalRows,displayRows,cell);
@@ -120,7 +127,7 @@ final class ControlCenterSession {
             if(scroller==null){
                 if(api.tileStopScroll!=null)call(api.tileStopScroll,tiles);
                 tiles.scrollTo(0,0);
-                scroller=new ControlCenterScroller(root,report,()->config.get().feedback(wide()));
+                scroller=new ControlCenterScroller(content,root,report,()->config.get().feedback(wide()));
                 if(!editing() && api.seamless!=null && !iconMotionFailed)try{iconMotion=api.seamless.create(component,root);}
                 catch(RuntimeException|LinkageError unavailable){iconMotionFailed=true;failed.accept(unavailable);}
             }
@@ -133,7 +140,7 @@ final class ControlCenterSession {
                 call(api.refreshPages,layout,1,false);call(api.scrollPage,layout,0);
             }
             if((int)call(api.pageCount,layout)!=1){call(api.refreshPages,layout,1,false);call(api.scrollPage,layout,0);}
-            if(indicator!=null && indicator.getVisibility()!=View.GONE)indicator.setVisibility(View.GONE);
+            hidePages();
             if(changedRows && !editing())call(api.animationRowsChanged,get(api.tileComponent,component),columns,plan.rows());
             lastSource=List.copyOf(originalLocs);lastItems=items.toArray();lastRows=originalRows;lastColumns=columns;lastCell=cell;
             lastWidth=root.getWidth();lastHeight=root.getHeight();
@@ -153,7 +160,13 @@ final class ControlCenterSession {
     void nativePages(Object manager){if(!applying && manager==layout)schedule();}
     void suspend(){suspended=true;pageFade.close();restore();if(free!=null)free.refresh();}
     void resume(){suspended=false;schedule();if(free!=null)free.refresh();}
-    void expandedChanged(){if(scroller!=null && root.getVisibility()!=View.VISIBLE)scroller.reset();if(iconMotion!=null)iconMotion.schedule();}
+    void expandedChanged(){
+        if(root.getVisibility()!=View.VISIBLE){
+            if(scroller!=null)scroller.reset();
+            if(free!=null)free.hidden();
+        }
+        if(iconMotion!=null)iconMotion.schedule();
+    }
     void iconFraction(Object owner,float fraction){
         if(iconMotion!=null && api.seamless.owner(component)==owner)iconMotion.fraction(fraction);
     }
@@ -165,7 +178,8 @@ final class ControlCenterSession {
         if(eligibleGesture){
             // The pager may have attached the final row since the last layout callback.
             updateScrollRange();
-            scroller.begin(event,iconMotion,verticalEditor());
+            // Horizontal sliders hand vertical movement back to this scroller.
+            scroller.begin(event,iconMotion,verticalEditor() || free!=null && free.trackingSlider());
         }
     }
     boolean keepGesture(MotionEvent event){
@@ -177,7 +191,8 @@ final class ControlCenterSession {
     }
     boolean ownsTouch(){return eligibleGesture && scroller!=null && scroller.dragging();}
     boolean verticalTiles(){return !closed && !faulted && scroller!=null && config.get().vertical(wide()) && !editing();}
-    boolean blocksTileScrolling(View view){return (verticalTiles() || scroller!=null && verticalEditor()) && (view==tiles || view==leftTiles);}
+    void hidePages(){if(indicator!=null && indicator.getVisibility()!=View.GONE)indicator.setVisibility(View.GONE);}
+    boolean blocksTileScrolling(View view){return (verticalTiles() || scroller!=null && editorLayout()) && (view==tiles || view==leftTiles);}
     boolean scrollTouch(MotionEvent event){return scroller!=null && scroller.touch(event);}
     int animationRows(Object manager,int fallback){return !closed && !faulted && scroller!=null && animationRowCount>0 && !editing() && manager==layout?animationRowCount:fallback;}
     void finishGesture(MotionEvent event){

@@ -15,8 +15,9 @@ public record GlassMaterial(float bandWidth,float depth,Lens lens,Light light) {
                         float angle,float radius,float response,float reflection,float caustic,
                         float crest,float sideShade,float softReflection,boolean adaptive) {}
     public record Shape(int width,int height,float radius,float power) {}
-    public record ForegroundRow(float x,float y,float spacing,float halfSize,int count,float sidePadding) {
-        public static final ForegroundRow NONE=new ForegroundRow(0,0,0,0,0,0);
+    public record ForegroundRow(float x,float y,float spacing,float halfSize,int count,float sidePadding,
+                                int firstDivider,int secondDivider) {
+        public static final ForegroundRow NONE=new ForegroundRow(0,0,0,0,0,0,0,0);
     }
 
     public record Occlusion(float left,float top,float right,float bottom,float feather) {
@@ -29,7 +30,7 @@ public record GlassMaterial(float bandWidth,float depth,Lens lens,Light light) {
     // Packed native-order SkRuntimeEffect uniforms, in GlassShaders.BEHIND declaration
     // order. RenderEngine supplies the single child shader for this layer.
     public byte[] behind(Shape shape,float alpha,ForegroundRow row,Occlusion front,float coverage) {
-        ByteBuffer b=ByteBuffer.allocate(67*Float.BYTES).order(ByteOrder.nativeOrder());
+        ByteBuffer b=ByteBuffer.allocate(69*Float.BYTES).order(ByteOrder.nativeOrder());
         float x=shape.width*.5f,y=shape.height*.5f;
         float band=Math.min(bandWidth,Math.min(x,y));
         float eta=1/lens.index, f=(1-eta)/(1+eta);
@@ -59,6 +60,7 @@ public record GlassMaterial(float bandWidth,float depth,Lens lens,Light light) {
         b.putFloat(row.x+Math.min(0,span)).putFloat(row.y).putFloat(row.count>0?Math.abs(span):-1);
         b.putFloat(row.count>1?Math.abs(row.spacing):0);
         b.putFloat(row.halfSize).putFloat(row.sidePadding);
+        b.putFloat(row.firstDivider).putFloat(row.secondDivider);
         b.putFloat(front.left).putFloat(front.top).putFloat(front.right).putFloat(front.bottom);
         b.putFloat(coverage).putFloat(front.feather);
         return b.array();

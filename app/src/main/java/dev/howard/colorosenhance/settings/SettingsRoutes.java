@@ -14,13 +14,23 @@ public final class SettingsRoutes {
     static final String ROUNDED_PAGE_ENTER = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".rounded_page_enter";
     private static final String SOURCE_APP = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".notification_app";
     private static final Set<String> ROUTES = dev.howard.colorosenhance.SettingsLayout.routes();
+    public static final String RESET_TITLE = "恢复全部默认设置";
+    public static final String RESET_ACTION = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".review_reset";
+
     public static void openBackup(Context context) {
+        openSettingsTools(context, false);
+    }
+    public static void openReset(Context context) {
+        openSettingsTools(context, true);
+    }
+    private static void openSettingsTools(Context context, boolean reset) {
         Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
                 "dev.howard.colorosenhance.SettingsBackupActivity");
+        if (reset) intent.setAction(RESET_ACTION);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { context.startActivity(intent); }
         catch (RuntimeException unavailable) {
-            Toast.makeText(context, "暂时无法打开设置备份与恢复。", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, reset ? "暂时无法打开重置页面。" : "暂时无法打开设置备份与恢复。", Toast.LENGTH_SHORT).show();
         }
     }
     public static void openAssistantSettings(Context context) {

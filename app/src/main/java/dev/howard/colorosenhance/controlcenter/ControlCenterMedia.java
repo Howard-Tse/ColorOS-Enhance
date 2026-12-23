@@ -29,6 +29,7 @@ final class ControlCenterMedia {
     private final Supplier<ControlCenterConfig> settings;
     private final Map<ViewGroup, WeakReference<WideMediaCard>> panels = new WeakHashMap<>();
     private Editor editor;
+    private MediaWaves waves;
     private ControlCenterModule module;
     private boolean sawHandle, sawWide;
 
@@ -103,6 +104,7 @@ final class ControlCenterMedia {
                 module.deoptimize(target);
             }
             installAnimation(module, loader, holder);
+            waves = MediaWaves.install(module,loader,panel,settings,hooks);
             DiagnosticReporter.report(POINT, DiagnosticPoint.State.INSTALLED);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             hooks.forEach(HookHandle::unhook);
@@ -216,6 +218,7 @@ final class ControlCenterMedia {
 
     void settingsChanged() {
         if (editor == null) return;
+        if (waves != null) waves.changed();
         for (Object holder : new ArrayList<>(editor.holders.keySet())) updateHolder(holder);
         for (ViewGroup panel : new ArrayList<>(panels.keySet())) updatePanel(panel);
     }
@@ -240,6 +243,7 @@ final class ControlCenterMedia {
             if (config.wideMedia()) {
                 if (card == null) card = WideMediaCard.attach(panel, this::wideVisible, this::styleUnavailable);
                 card.setStyle(config.mediaStyle(), config.mediaSystemBackground());
+                if (waves != null) card.registerTrack(waves,panel);
             } else if (card != null) {
                 card.close();
                 card = null;

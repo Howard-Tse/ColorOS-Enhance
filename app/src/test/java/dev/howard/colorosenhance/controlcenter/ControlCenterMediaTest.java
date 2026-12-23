@@ -9,6 +9,19 @@ import static dev.howard.colorosenhance.controlcenter.ControlCenterConfig.*;
 import static org.junit.Assert.*;
 
 public class ControlCenterMediaTest {
+    @Test public void waveIsOptInAndRequiresWideMediaInBothSettingsSurfaces() {
+        var item = SettingsCatalog.find(GROUP).items().stream().filter(i -> MEDIA_WAVE.equals(i.key())).findFirst().orElseThrow();
+        assertFalse(item.visible(Map.of()));
+        assertTrue(item.visible(Map.of(MEDIA_RESIZE,true)));
+        assertTrue(SettingsCoordinator.validValue(GROUP,MEDIA_WAVE,true));
+        assertFalse(SettingsCoordinator.validValue(GROUP,MEDIA_WAVE,1));
+        assertFalse(from(Map.of("enabled",true,MEDIA_RESIZE,true)).waveEnabled());
+        assertFalse(from(Map.of("enabled",true,MEDIA_WAVE,true)).waveEnabled());
+        assertFalse(from(Map.of(MEDIA_RESIZE,true,MEDIA_WAVE,true)).waveEnabled());
+        for (int style : List.of(GRADIENT,SIDE_ART,FULL_ART)) for (boolean material : List.of(true,false))
+            assertTrue(from(Map.of("enabled",true,MEDIA_RESIZE,true,MEDIA_STYLE,style,
+                    MEDIA_SYSTEM_BACKGROUND,material,MEDIA_WAVE,true)).waveEnabled());
+    }
     record Span(int col, int row) {
         int getColSpan() { return col; }
         int getRowSpan() { return row; }

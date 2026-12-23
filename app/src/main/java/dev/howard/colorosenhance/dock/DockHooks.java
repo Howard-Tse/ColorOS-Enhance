@@ -210,12 +210,15 @@ public final class DockHooks {
                     Class.forName("android.view.IRemoteAnimationFinishedCallback",false,loader),
                     type("uioverrides.states.blurdrawable.RenderEffectManager$Companion"));
             if (!module.deoptimize(methods.start())) return;
-            // Only the first direct query during setup on this thread is eligible.
-            // Nested scrim updates and subsequent frames retain their original mode.
+            // Predictive back has one selector. A conventional app close has
+            // two direct queries, for initial blur and the wallpaper animator.
+            DockHomeReturn close=new DockHomeReturn();
             AtomicReference<Thread> setup=new AtomicReference<>();
             unified=module.hook(methods.unified()).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();
-                if (setup.get()!=Thread.currentThread() || !depthLayer.active() ||
+                if (!depthLayer.active()) return result;
+                if (close.separate()) return false;
+                if (setup.get()!=Thread.currentThread() ||
                         !methods.direct(Thread.currentThread().getStackTrace())) return result;
                 setup.set(null);
                 if (Boolean.TRUE.equals(result)) android.util.Log.i("ColorOSEnhanceDock","back blur=separate");
@@ -227,6 +230,7 @@ public final class DockHooks {
                 try { return chain.proceed(); }
                 finally { setup.compareAndSet(caller,null); }
             });
+            close.install(module,loader,depthLayer,methods.unified());
         } catch (android.content.pm.PackageManager.NameNotFoundException | ReflectiveOperationException |
                  RuntimeException | LinkageError unavailable) {
             if (start!=null) start.unhook();

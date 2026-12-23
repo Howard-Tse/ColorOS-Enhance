@@ -109,6 +109,7 @@ public class MediaStylesTest {
 
     @Test public void noSessionUsesNativeTipInEachStyleAndResumesInPlace() {
         var idle = label("未在播放",48);
+        idle.setTextColor(Color.BLACK);
         int original = idle.getCurrentTextColor();
         var card = attach(null, new WideMediaCard.LaunchAnchors(content), idle);
         title.setVisibility(View.INVISIBLE);
@@ -117,14 +118,14 @@ public class MediaStylesTest {
         for (int mode : new int[]{GRADIENT, SIDE_ART, FULL_ART}) {
             card.setStyle(mode);
             layout();
-            assertEquals(Color.WHITE, idle.getCurrentTextColor());
+            assertEquals(original, idle.getCurrentTextColor());
+            assertNull(content.getBackground());
+            assertNull(cover.getForeground());
             assertTrue(idle.getLeft() > 0 && idle.getRight() <= output.getLeft());
             assertTrue(play.getWidth() >= 132);
             if (mode == FULL_ART) {
                 assertEquals(1015, cover.getWidth());
-                assertTrue(cover.getForeground() instanceof MediaBackdrop);
             } else {
-                assertTrue(content.getBackground() instanceof MediaBackdrop);
                 assertTrue(cover.getRight() < idle.getLeft());
                 assertEquals(mode == SIDE_ART, cover.getWidth() > 330);
             }
@@ -147,11 +148,84 @@ public class MediaStylesTest {
         cover.setVisibility(View.INVISIBLE);
         card.setStyle(FULL_ART, false);
         layout();
-        assertTrue(content.getBackground() instanceof MediaBackdrop);
+        assertNull(content.getBackground());
+        assertNull(cover.getForeground());
         assertTrue(play.getWidth() >= 132);
         assertTrue(idle.getBottom() < play.getTop());
         card.close();
         assertEquals(original, idle.getCurrentTextColor());
+    }
+
+    @Test public void pausedCoverSurvivesButIdleImmediatelyReleasesStaleArtAndRestoresTheTheme() {
+        var tip = label("未在播放",48);
+        tip.setTextColor(Color.BLACK);
+        tip.setVisibility(View.GONE);
+        title.setTextColor(Color.DKGRAY);
+        var bg = new View(context);
+        var nativeLayer = new ColorDrawable(Color.CYAN);
+        bg.setBackground(new TileBackground());
+        bg.setForeground(nativeLayer);
+        var originalOutline = bg.getOutlineProvider();
+        var coverOutline = cover.getOutlineProvider();
+        var card = attach(bg, new WideMediaCard.LaunchAnchors(content), tip);
+        for (int mode : new int[]{GRADIENT, SIDE_ART, FULL_ART}) {
+            card.setStyle(mode, false);
+            layout();
+            var surface = mode == FULL_ART ? cover : bg;
+            var art = (MediaBackdrop) surface.getForeground();
+            assertTrue(art.hasCover());
+            play.state = 2;
+            card.onPreDraw();
+            assertSame(art, surface.getForeground());
+            assertEquals(Color.WHITE, title.getCurrentTextColor());
+            // The default tip can appear before SystemUI clears the previous bitmap.
+            title.setVisibility(View.INVISIBLE);
+            tip.setVisibility(View.VISIBLE);
+            card.onPreDraw();
+            assertFalse(art.hasCover());
+            assertSame(nativeLayer, bg.getForeground());
+            assertNull(cover.getForeground());
+            assertSame(originalOutline, bg.getOutlineProvider());
+            assertSame(coverOutline, cover.getOutlineProvider());
+            assertEquals(Color.BLACK, tip.getCurrentTextColor());
+            assertEquals(Color.DKGRAY, title.getCurrentTextColor());
+            tip.setVisibility(View.GONE);
+            title.setVisibility(View.VISIBLE);
+            play.state = 3;
+            card.onPreDraw();
+            assertSame(art, surface.getForeground());
+            assertTrue(art.hasCover());
+        }
+        card.close();
+    }
+
+    @Test public void missingArtworkReturnsToMaterialAfterRetryAndRecoversWithoutRebinding() {
+        try (var host = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            host.get().setContentView(content);
+            var card = attach();
+            title.setTextColor(Color.BLACK);
+            card.setStyle(FULL_ART);
+            layout();
+            var art = (MediaBackdrop) cover.getForeground();
+            cover.setImageDrawable(null);
+            card.onPreDraw();
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(210));
+            card.onPreDraw();
+            assertSame(art, cover.getForeground());
+            assertTrue(art.hasCover());
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(130));
+            card.onPreDraw();
+            assertNull(cover.getForeground());
+            assertNull(content.getBackground());
+            assertFalse(art.hasCover());
+            assertEquals(Color.BLACK, title.getCurrentTextColor());
+            cover.setImageBitmap(Bitmap.createBitmap(24,24,Bitmap.Config.ARGB_8888));
+            card.onPreDraw();
+            assertSame(art, cover.getForeground());
+            assertTrue(art.hasCover());
+            assertEquals(Color.WHITE, title.getCurrentTextColor());
+            card.close();
+        }
     }
 
     @Test public void albumBackgroundBlendsTwoActualImagesAndReleasesOnFinish() throws Exception {
@@ -181,6 +255,12 @@ public class MediaStylesTest {
             fade.setCurrentFraction(.32f);
             background.draw(canvas);
             int halfway = frame.getPixel(80,40);
+            var replacement = blue.copy(Bitmap.Config.ARGB_8888,false);
+            background.update(replacement,mode,true);
+            assertSame(fade,field.get(background));
+            frame.eraseColor(Color.TRANSPARENT);
+            background.draw(canvas);
+            assertEquals(halfway,frame.getPixel(80,40));
             background.finish();
             background.draw(canvas);
             int last = frame.getPixel(80,40);
@@ -193,6 +273,34 @@ public class MediaStylesTest {
             assertNull(field.get(background));
             assertFalse(background.hasCover());
         }
+    }
+
+    @Test public void hiddenAlbumRebindAndResizingKeepTheOutgoingArtworkUntilDraw() throws Exception {
+        var host = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup();
+        host.get().setContentView(content);
+        var card = attach();
+        card.setStyle(FULL_ART);
+        layout();
+        assertTrue(card.ownsTrack(seek));
+        assertFalse(card.ownsTrack(new SeekBar(context)));
+        content.draw(new Canvas(Bitmap.createBitmap(1015,483,Bitmap.Config.ARGB_8888)));
+        var background = (MediaBackdrop)cover.getForeground();
+        var field = MediaBackdrop.class.getDeclaredField("fade");
+        field.setAccessible(true);
+        content.setVisibility(View.INVISIBLE);
+        cover.setImageBitmap(Bitmap.createBitmap(45,45,Bitmap.Config.ARGB_8888));
+        card.onLayoutChange(content,0,0,1015,483,0,0,1014,483);
+        var fade = field.get(background);
+        assertNotNull(fade);
+        background.setBounds(0,0,1014,483);
+        content.setVisibility(View.VISIBLE);
+        card.onPreDraw();
+        assertSame(fade,field.get(background));
+        card.transition(true);
+        assertNull(field.get(background));
+        card.close();
+        assertFalse(card.ownsTrack(seek));
+        host.pause().stop().destroy();
     }
 
     @Test public void asynchronousArtworkRetryKeepsBackgroundAndSwitchingMaterialCancelsIt() throws Exception {
@@ -234,12 +342,13 @@ public class MediaStylesTest {
         cover.setImageDrawable(null);
         card.setStyle(SIDE_ART);
         layout();
-        assertTrue(content.getBackground() instanceof MediaBackdrop);
+        assertNull(content.getBackground());
         assertEquals(timeline.getLeft(), title.getLeft());
         assertTrue(cover.getWidth() > 330 && cover.getRight() < title.getLeft());
         card.setStyle(FULL_ART);
         layout();
-        assertTrue(content.getBackground() instanceof MediaBackdrop);
+        assertNull(content.getBackground());
+        assertNull(cover.getForeground());
         assertEquals(timeline.getLeft(), title.getLeft());
         card.close();
     }

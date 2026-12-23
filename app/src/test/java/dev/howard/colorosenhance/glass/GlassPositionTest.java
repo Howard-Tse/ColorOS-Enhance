@@ -20,6 +20,21 @@ public class GlassPositionTest {
     record Move(long frame,boolean visible,float x,float y,float sx,float sy) {}
     private final List<Move> moves=new ArrayList<>();
 
+    @Test public void desktopWaitsForTheFirstValidPositionAndDropsLateCallbacks() throws Exception {
+        var anchor=make();
+        assertFalse(anchor.positioned());
+        anchor.changed(1,70,702,1202,2650,true);
+        assertTrue(anchor.positioned());
+        anchor.lost(2);
+        assertFalse(anchor.positioned());
+        anchor.changed(3,70,702,1202,2650,true);
+        assertTrue(anchor.positioned());
+        anchor.disconnect();
+        anchor.changed(4,70,702,1202,2650,true);
+        assertFalse(anchor.positioned());
+        assertEquals(3,moves.size());
+    }
+
     private GlassPosition make() throws Exception {
         return new GlassPosition(1179,328,(frame,visible,x,y,sx,sy)->
                 moves.add(new Move(frame,visible,x,y,sx,sy)));

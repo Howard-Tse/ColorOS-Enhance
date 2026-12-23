@@ -34,6 +34,7 @@ import dev.howard.colorosenhance.BuildConfig
 import dev.howard.colorosenhance.Card
 import dev.howard.colorosenhance.SectionHeading
 import dev.howard.colorosenhance.SettingsCatalog
+import dev.howard.colorosenhance.navigation.NavigationFollowModule
 import dev.howard.colorosenhance.SettingsChoice
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsPresentation
@@ -373,7 +374,8 @@ private fun EmbeddedRow(row: EmbeddedSettingsContent.Row) {
     val click = row.click
     val choice = row.choice
     if (choice != null) {
-        SettingsChoice(row.title, choice.options, choice.selected, choice.choose::accept, enabled = row.enabled)
+        SettingsChoice(row.title, choice.options, choice.selected, choice.choose::accept, enabled = row.enabled,
+            summary = if (row.key == NavigationFollowModule.BACK_MATERIAL) row.summary else null)
     } else if (row.checked != null && click != null) {
         SwitchPreference(row.checked, { click.run() }, row.title, summary = row.summary, enabled = row.enabled, tip = row.tip)
     } else if (row.number != null && row.numberState != null) {

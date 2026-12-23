@@ -117,12 +117,16 @@ final class NativeInstantCameraCard {
     View collapsedView(ViewGroup container) {
         return Boolean.TRUE.equals(Reflect.call(expanded, container)) ? null : (View) Reflect.call(current, container);
     }
+    int cameraInset(View body) {
+        Owned header = owned.get(body);
+        return header != null && body.getPaddingTop() == header.appliedPadding() ? header.inset() : 0;
+    }
     void applySpacing(ViewGroup container) {
         if (!cards.spacing.adjustsCard()) return;
         View body = (View) Reflect.call(current, container);
         if (body == null || !isExpandedBody(body)) return;
         cards.spacing.adjustWidth(body, false);
-        cards.spacing.template(body);
+        cards.spacing.template(body, cameraInset(body));
     }
     void beforeAppearScene(ViewGroup container, boolean enabled) {
         if ((!enabled && !cards.spacing.adjustsCard()) || preparingScene) return;
@@ -166,8 +170,11 @@ final class NativeInstantCameraCard {
         owned.put(view, new Owned(new java.lang.ref.WeakReference<>(container), nativeTop, top,
                 nativePadding, padding, plan.inset(), new Rect(camera)));
         if (params.topMargin != top) { params.topMargin = top; view.setLayoutParams(params); }
-        if (view.getPaddingTop() != padding)
+        boolean paddingChanged = view.getPaddingTop() != padding;
+        if (paddingChanged)
             view.setPadding(view.getPaddingLeft(), padding, view.getPaddingRight(), view.getPaddingBottom());
+        if (cards.spacing.expandsVertically() && (paddingChanged || old == null || old.inset() != plan.inset()))
+            cards.spacing.template(view, plan.inset());
         cards.prepareInstant(view, plan.inset(), camera);
         observeTouch(container);
         // Keep outgoing native views adapted while their own disappear animation
@@ -243,6 +250,7 @@ final class NativeInstantCameraCard {
         }
         if (view.getPaddingTop() == old.appliedPadding())
             view.setPadding(view.getPaddingLeft(), old.nativePadding(), view.getPaddingRight(), view.getPaddingBottom());
+        if (cards.spacing.expandsVertically() && isExpandedBody(view)) cards.spacing.template(view, 0);
     }
     void detached(ViewGroup container) {
         stopFrames(container);

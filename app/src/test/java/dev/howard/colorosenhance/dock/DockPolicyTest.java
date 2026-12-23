@@ -11,6 +11,32 @@ import org.junit.Test;
 public class DockPolicyTest {
     private final DockConfig defaults=new DockConfig(Map.of("enabled",true));
 
+    @Test public void denseTabletKeepsOuterIconsOnScreenAndReducesHeight() {
+        var compact=new DockConfig(Map.of(WIDTH_MODE.key,1,GAP_CUSTOM.key,true,GAP.key,150,
+                HEIGHT_CUSTOM.key,true,HEIGHT.key,1024));
+        for (var c:new DockConfig[]{compact,defaults}) {
+            var wide=DockGeometry.fit(c,3000,2120,2.5f,10,0,144,true);
+            var tall=DockGeometry.fit(c,2120,3000,2.5f,14,0,110,true);
+            assertEquals(110,tall.icon(),0);
+            assertTrue(tall.height()<wide.height());
+            assertTrue(tall.y()>2718);
+            assertEquals(3000-tall.y()-tall.height(),2120-wide.y()-wide.height(),.01f);
+            assertTrue(tall.x()>0 && tall.x()+tall.width()<2120);
+            assertTrue(tall.first()-tall.icon()/2>tall.x());
+            assertTrue(tall.first()+13*tall.spacing()+tall.icon()/2<tall.x()+tall.width());
+            assertTrue(tall.spacing()>tall.icon());
+            assertEquals(1060,tall.first()+6.5f*tall.spacing(),.01);
+            assertEquals(wide,DockGeometry.fit(c,3000,2120,2.5f,10,0,144));
+        }
+        // Launcher can still report the old landscape size during rotation.
+        var pending=DockGeometry.fit(compact,2120,3000,2.5f,14,0,144,true);
+        assertTrue(pending.icon()<144);
+        assertTrue(pending.spacing()>pending.icon());
+        assertTrue(pending.first()+13*pending.spacing()+pending.icon()/2<2120);
+        assertEquals(DockGeometry.fit(compact,2120,3000,2.5f,14,0,144),
+                DockGeometry.fit(compact,2120,3000,2.5f,14,0,144,false));
+    }
+
     @Test public void glassFollowsTheLessVisibleNativeLayerInBothDirections() {
         assertEquals(1,DockMotion.material(0,0,1),0);
         assertEquals(0,DockMotion.material(1,0,1),0);

@@ -66,7 +66,11 @@ public final class ControlCenterModule extends XposedModule {
             hooks.add(hook(api.exitEdit).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 var session=sessions.get(chain.getThisObject());
                 if(session!=null)safe(session::suspend);
-                try{return chain.proceed();}finally{if(session!=null)safe(session::resume);}
+                try{
+                    Object result=chain.proceed();
+                    if(session!=null && session.free!=null)safe(session.free::commit);
+                    return result;
+                }finally{if(session!=null)safe(session::resume);}
             }));
             hooks.add(hook(api.panelExpanded).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 Object result=chain.proceed();safe(()->{var session=sessions.get(chain.getThisObject());if(session!=null)session.expandedChanged();});return result;
@@ -78,8 +82,13 @@ public final class ControlCenterModule extends XposedModule {
             }
             hooks.add(hook(api.dispatch).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 var session=forRoot((View)chain.getThisObject());MotionEvent event=(MotionEvent)chain.getArg(0);
+                if(session!=null && session.free!=null && session.free.resizeTouch(event))return true;
                 if(session!=null)safe(()->session.observe(event));
-                try{return chain.proceed();}finally{if(session!=null)safe(()->session.finishGesture(event));}
+                try{
+                    if(session!=null && session.free!=null &&
+                            (session.free.routeSlider(event) || session.free.routeGap(event)))return true;
+                    return chain.proceed();
+                }finally{if(session!=null)safe(()->session.finishGesture(event));}
             }));
             hooks.add(hook(api.intercept).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
                 var session=forRoot((View)chain.getThisObject());

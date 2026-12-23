@@ -23,6 +23,7 @@ case "$operation" in
     STANDARD) targets="launcher systemui phone settings" ;;
     ALL) targets="engine launcher systemui phone settings" ;;
     SYSTEM_UI) targets="systemui" ;;
+    LAUNCHER) targets="launcher" ;;
     NAVIGATION) targets="launcher systemui" ;;
     PHONE) targets="phone" ;;
     AOD) targets="engine systemui" ;;

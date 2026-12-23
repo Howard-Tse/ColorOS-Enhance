@@ -41,6 +41,7 @@ public final class NavigationFollowModule extends XposedModule {
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
     private SharedPreferences.OnSharedPreferenceChangeListener backGestureListener;
     private volatile BackGestureAppearance backGesture = BackGestureAppearance.ORIGINAL;
+    private volatile int backHeight = BackGestureHeight.DEFAULT;
     private SharedPreferences.OnSharedPreferenceChangeListener controlCenterListener;
     private SharedPreferences legacyControlCenter;
     private volatile boolean hideControlCenterHandle;
@@ -72,6 +73,8 @@ public final class NavigationFollowModule extends XposedModule {
             if (!ProcessCrashGuard.allowHooks(this, param)) return;
             initialized = true;
             dev.howard.colorosenhance.dock.DockHooks.install(this, param.getClassLoader());
+            dev.howard.colorosenhance.dock.SearchGlassHooks.install(this, param.getClassLoader());
+            dev.howard.colorosenhance.dock.DesktopGlassHooks.install(this, param.getClassLoader());
             install(param.getClassLoader(), DiagnosticPoint.NAVIGATION_LAUNCHER);
             return;
         }
@@ -90,6 +93,7 @@ public final class NavigationFollowModule extends XposedModule {
         new NativeNavigationOcrHold(this).install(param.getClassLoader());
         new NativeNavigationOcrAction().install(this, param.getClassLoader());
         observeBackGesture();
+        BackGestureHeight.install(this, param.getClassLoader(), () -> backHeight);
         NativeBackGestureMaterial.install(this, param.getClassLoader(), () -> backGesture);
     }
 
@@ -97,16 +101,23 @@ public final class NavigationFollowModule extends XposedModule {
         try {
             SharedPreferences appearance = getRemotePreferences(GROUP);
             backGestureListener = (prefs, key) -> {
-                if (key != null && !BackGestureAppearance.isPreference(key)) return;
+                if (key != null && !BackGestureAppearance.isPreference(key) && !BackGestureHeight.KEY.equals(key)) return;
                 try {
-                    backGesture = BackGestureAppearance.from(prefs.getAll());
+                    var values = prefs.getAll();
+                    backHeight = BackGestureHeight.read(values);
+                    backGesture = BackGestureAppearance.from(values);
                 } catch (RuntimeException unavailable) {
+                    backHeight = BackGestureHeight.DEFAULT;
                     backGesture = BackGestureAppearance.ORIGINAL;
+                    if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.error("preferencesRead", unavailable);
                 }
+                if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.event(DiagnosticPoint.State.READY,
+                        "preferences " + backGesture.diagnosticSummary());
             };
             appearance.registerOnSharedPreferenceChangeListener(backGestureListener);
             backGestureListener.onSharedPreferenceChanged(appearance, null);
         } catch (RuntimeException unavailable) {
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.error("preferencesListener", unavailable);
             log(Log.WARN, "COSNavigation", "Side back appearance preferences unavailable", unavailable);
         }
     }

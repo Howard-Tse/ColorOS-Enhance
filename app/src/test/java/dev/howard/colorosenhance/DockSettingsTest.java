@@ -126,6 +126,22 @@ public class DockSettingsTest {
         assertTrue(SettingsSearch.search(context,"浅色底板颜色").stream().anyMatch(r ->
                 r.route().equals(SettingsLayout.DOCK_ADVANCED) && r.tab()==1));
         assertFalse(SettingsSearch.search(context,FOLLOW_WALL.title).stream().anyMatch(r -> r.title().equals(FOLLOW_WALL.title)));
+        assertEquals(INNER_LAND.visible(Map.of()),SettingsSearch.search(context,INNER_LAND.title).stream()
+                .anyMatch(r -> r.route().equals(SettingsLayout.DOCK_ADVANCED) && r.title().equals(INNER_LAND.title)));
+    }
+
+    @Test public void foldLandscapeHasAnIndependentDefaultAndBackupKey() {
+        for (boolean cover:new boolean[]{false,true}) {
+            var existing=new DockConfig(Map.of(LAND.key,cover));
+            assertTrue(existing.on(INNER_LAND));
+            assertEquals(cover,existing.on(LAND));
+            var data=Map.of("enabled",true,LAND.key,cover,INNER_LAND.key,!cover);
+            var plan=SettingsBackup.decode(SettingsBackup.encode(Map.of(GROUP,data),Set.of(GROUP),List.of()));
+            assertTrue(plan.issues().isEmpty());
+            var restored=new DockConfig(plan.groups().get(GROUP));
+            assertEquals(cover,restored.on(LAND));
+            assertEquals(!cover,restored.on(INNER_LAND));
+        }
     }
 
     @Test public void everyControlHasOnePageAndAValidatedBackupKey() {

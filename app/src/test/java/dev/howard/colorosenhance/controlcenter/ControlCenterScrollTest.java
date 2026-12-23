@@ -17,6 +17,30 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
 public class ControlCenterScrollTest {
+    @Test public void scrollingTheEditorLeavesItsSiblingPickerAtTheBottomOfTheViewport() {
+        var root = new FrameLayout(org.robolectric.RuntimeEnvironment.getApplication());
+        var panel = new FrameLayout(root.getContext());
+        var picker = new View(root.getContext());
+        root.addView(panel);
+        root.addView(picker);
+        root.layout(0,0,480,820);
+        panel.layout(0,0,480,1470);
+        picker.layout(0,440,480,820);
+        var scroll = new ControlCenterScroller(panel,root,message->{},()->false);
+        scroll.resize(650);
+        assertTrue(scroll.scrolls(panel));
+        assertTrue(scroll.dragScroll(590));
+        picker.setVisibility(View.VISIBLE);
+        scroll.resize(680);
+        assertEquals(590,panel.getScrollY());
+        assertEquals(0,root.getScrollY());
+        assertEquals(820,picker.getBottom()-root.getScrollY());
+        picker.setVisibility(View.INVISIBLE);
+        assertEquals(590,panel.getScrollY());
+        scroll.close();
+        assertEquals(0,panel.getScrollY());
+    }
+
     @Test public void editorAutoScrollClampsToContentAndReleasesOnExit() {
         var root = new FrameLayout(org.robolectric.RuntimeEnvironment.getApplication());
         root.layout(0, 0, 480, 820);

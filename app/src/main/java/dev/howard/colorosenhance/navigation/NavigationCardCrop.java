@@ -46,6 +46,7 @@ final class NavigationCardCrop {
     private final Method layerName;
     private final Method setScale, setRelativeLayer;
     private static final String REDIRECT_SOURCE = "opening_redirect_source";
+    private static final String DESKTOP_OPENING = "desktop_opening";
     private final SharedPreferences preferences;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final HashMap<Integer, Anchor> sources = new HashMap<>();
@@ -129,7 +130,7 @@ final class NavigationCardCrop {
         }
     }
 
-    private static final class CardSize {
+    static final class CardSize {
         final boolean gesture;
         final Kind initialKind;
         final NavigationTransitionMotion motion;
@@ -138,7 +139,7 @@ final class NavigationCardCrop {
         float scale = 1f;
         float left, top, right, bottom;
         float overviewWidth;
-        boolean openingFromOverview;
+        boolean openingFromOverview, desktopOpening;
         long frameTime;
         NavigationTransitionMotion.Frame frame, continuation;
         CardSize reversingFrom;
@@ -160,6 +161,19 @@ final class NavigationCardCrop {
             if (next == kind) return;
             kind = next;
             continuation = frame != null && frame.width() < 1f && frame.width() > 0f ? frame : null;
+        }
+
+        boolean advance(float width, NavigationTransitionMotion.Curve curve) {
+            // Both Shell and Launcher can reset the leash to fullscreen before
+            // the icon's first crop. Leave the hidden anchor untouched until
+            // this renderer sees the card, including when the other one is ahead.
+            if (desktopOpening && kind == Kind.OPEN_HOME && frame == null
+                    && !NavigationTransitionMotion.isCardWidth(width)) return false;
+            float alpha = continuation == null ? curve.alpha(width) : kind == Kind.ENTER_RECENTS
+                    ? continuation.continueIntoOverview(curve, width)
+                    : continuation.continueWith(curve, width);
+            frame = new NavigationTransitionMotion.Frame(width, alpha);
+            return true;
         }
     }
 
@@ -349,7 +363,7 @@ final class NavigationCardCrop {
             boolean preview = NativeNavigationLaunch.isBackPreviewSource(mode, flags);
             int taskId = task != null && (opening || closing || preview) ? task.taskId : -1;
             var flat = data.getParcelable("flat", SurfaceControl.class);
-            var anchor = remoteAnchor(source, layer, flat, width, height, taskId, readKind(data), recentsCarrier, readEdge(data));
+            var anchor = remoteAnchor(source, layer, flat, width, height, taskId, data, recentsCarrier);
             if (anchor.cardSize() != null) anchor.cardSize().redirectSource = data.getInt(REDIRECT_SOURCE, -1);
             if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
                 Log.d(NativeNavigationLaunch.TRACE, "Launcher received card-edge layer " + name
@@ -544,11 +558,9 @@ final class NavigationCardCrop {
         if (size.kind == Kind.OPEN_RECENTS && size.overviewWidth == 0f && width < .98f && width > .2f)
             size.overviewWidth = width;
         var curve = size.motion.curve(size.kind, size.overviewWidth);
-        float alpha = size.continuation == null ? curve.alpha(width) : size.kind == Kind.ENTER_RECENTS
-                ? size.continuation.continueIntoOverview(curve, width)
-                : size.continuation.continueWith(curve, width);
         var previous = size.frame;
-        size.frame = new NavigationTransitionMotion.Frame(width, alpha);
+        if (!size.advance(width, curve)) return;
+        float alpha = size.frame.alpha();
         size.frameTime = SystemClock.uptimeMillis();
         Offset offset = edgeOffset(size.edge, size.left, size.top, size.right, size.bottom,
                 anchor.width(), anchor.height(), localScale);
@@ -640,7 +652,7 @@ final class NavigationCardCrop {
         Anchor existing = cropAnchor(leash);
         if (existing != null && layerId.invoke(layer).equals(layerId.invoke(existing.layer()))) return;
         var anchor = remoteAnchor(leash, layer, carrier.getParcelable("flat", SurfaceControl.class),
-                width, height, id, readKind(carrier), false, readEdge(carrier));
+                width, height, id, carrier, false);
         registerAnimationAnchor(openingTargets, id, anchor);
         if (Log.isLoggable(NativeNavigationLaunch.TRACE, Log.DEBUG))
             Log.d(NativeNavigationLaunch.TRACE, "Launcher received parallel opening card edge");
@@ -681,8 +693,10 @@ final class NavigationCardCrop {
     }
 
     private Anchor remoteAnchor(SurfaceControl source, SurfaceControl layer, SurfaceControl flat,
-                                int width, int height, int taskId, Kind kind, boolean gesture, NavigationTransitionEdge edge)
+                                int width, int height, int taskId, Bundle data, boolean gesture)
             throws ReflectiveOperationException {
+        Kind kind = readKind(data);
+        NavigationTransitionEdge edge = readEdge(data);
         synchronized (sources) {
             Anchor previous = taskOwners.get(taskId);
             if (previous != null && layerId.invoke(layer).equals(layerId.invoke(previous.layer()))) {
@@ -694,6 +708,7 @@ final class NavigationCardCrop {
                 return previous;
             }
             var size = cardSize(kind, gesture, width, height, edge);
+            if (size != null) size.desktopOpening = data.getBoolean(DESKTOP_OPENING);
             if (size != null && previous != null && previous.cardSize() != null
                     && previous.layer().isValid()) {
                 synchronized (previous.cardSize()) {
@@ -865,6 +880,13 @@ final class NavigationCardCrop {
             }
             return result;
         }));
+    }
+
+    void waitForDesktopCard(SurfaceControl source, Registration registration) throws ReflectiveOperationException {
+        Anchor anchor = lookup(source);
+        if (anchor == null || anchor.cardSize() == null) return;
+        synchronized (anchor.cardSize()) { anchor.cardSize().desktopOpening = true; }
+        if (registration != null) registration.carrier().putBoolean(DESKTOP_OPENING, true);
     }
 
     void markOpeningRedirect(Registration registration, SurfaceControl source) throws ReflectiveOperationException {

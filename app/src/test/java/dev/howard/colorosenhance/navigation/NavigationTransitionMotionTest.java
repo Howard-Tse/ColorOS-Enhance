@@ -8,6 +8,39 @@ import static dev.howard.colorosenhance.navigation.NavigationTransitionMotion.Ki
 import static org.junit.Assert.*;
 
 public class NavigationTransitionMotionTest {
+    @Test public void desktopSetupCannotPublishAFullScreenHandleBeforeTheFirstCard() {
+        var shell = new NavigationCardCrop.CardSize(OPEN_HOME, false, DEFAULT, 1080, 2400,
+                NavigationTransitionEdge.BOTTOM);
+        var launcher = new NavigationCardCrop.CardSize(OPEN_HOME, false, DEFAULT, 1080, 2400,
+                NavigationTransitionEdge.BOTTOM);
+        shell.desktopOpening = launcher.desktopOpening = true;
+        var curve = DEFAULT.curve(OPEN_HOME, 0);
+        assertFalse(shell.advance(1f, curve));
+        assertFalse(launcher.advance(1f, curve));
+        assertNull(launcher.frame);
+        assertTrue(launcher.advance(.10f, curve));
+        assertEquals(0f, launcher.frame.alpha(), 0f);
+        assertTrue(launcher.advance(.68f, curve));
+        assertEquals(curve.alpha(.68f), launcher.frame.alpha(), 0f);
+        assertFalse(shell.advance(1f, curve));
+        assertNull(shell.frame);
+        assertTrue(launcher.advance(1f, curve));
+        assertEquals(1f, launcher.frame.alpha(), 0f);
+    }
+
+    @Test public void normalFullWidthOpeningsAndReversalsStillDrawImmediately() {
+        var app = new NavigationCardCrop.CardSize(OPEN_HOME, false, DEFAULT, 1080, 2400,
+                NavigationTransitionEdge.BOTTOM);
+        assertTrue(app.advance(1f, DEFAULT.curve(OPEN_HOME, 0)));
+        assertEquals(1f, app.frame.alpha(), 0f);
+        var reversal = new NavigationCardCrop.CardSize(OPEN_HOME, false, DEFAULT, 1080, 2400,
+                NavigationTransitionEdge.BOTTOM);
+        reversal.desktopOpening = true;
+        reversal.changeKind(CLOSE_HOME);
+        assertTrue(reversal.advance(1f, DEFAULT.curve(CLOSE_HOME, 0)));
+        assertEquals(1f, reversal.frame.alpha(), 0f);
+    }
+
     @Test public void missingOrInvalidCurveSettingsKeepAllOriginalWidthsAndAlphas() {
         var motion = from(Map.of(OPEN_CURVE, 99, CLOSE_CURVE, "invalid", OPEN_STRENGTH, -1, CLOSE_STRENGTH, 101));
         assertEquals(DEFAULT, from(Map.of()));

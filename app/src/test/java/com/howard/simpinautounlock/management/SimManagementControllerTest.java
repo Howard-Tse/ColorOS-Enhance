@@ -10,6 +10,8 @@ import com.howard.simpinautounlock.core.SlotState;
 import com.howard.simpinautounlock.core.SlotStatus;
 import com.howard.simpinautounlock.ipc.ConfigContract;
 import com.howard.simpinautounlock.ipc.PhoneBridgeClient;
+import com.howard.simpinautounlock.management.SimManagementController.ClearResult;
+import com.howard.simpinautounlock.pending.MigratingPendingPinRepository;
 import com.howard.simpinautounlock.pending.PendingPinRepository;
 import com.howard.simpinautounlock.pending.PendingPinState;
 import com.howard.simpinautounlock.pending.PendingPinStatus;
@@ -160,6 +162,42 @@ public class SimManagementControllerTest {
         assertFalse(controller.snapshot().message().isEmpty());
     }
 
+    @Test public void resetFromColdStartWaitsForPhoneAndClearsBothPendingStoresOnce() {
+        var pending = new MigratingPendingPinRepository(repository);
+        var remote = new MemoryPending();
+        pending.attachRemote(remote);
+        controller = new SimManagementController(RuntimeEnvironment.getApplication(), pending, bridge);
+        var results = new ArrayList<ClearResult>();
+        controller.clearAllForReset(results::add);
+        assertTrue(results.isEmpty());
+        assertEquals(1, repository.writes);
+        assertEquals(1, remote.writes);
+        assertTrue(controller.snapshot().slots().stream().allMatch(SimManagementController.Slot::busy));
+        controller.clearAllForReset(results::add);
+        assertEquals(List.of(ClearResult.BUSY), results);
+        assertEquals(1, bridge.actions);
+        bridge.clear.onResult(result(ConfigContract.RESULT_OK));
+        assertEquals(List.of(ClearResult.BUSY, ClearResult.CLEARED), results);
+        assertEquals(2, bridge.queries.size());
+        assertFalse(controller.snapshot().slots().stream().anyMatch(SimManagementController.Slot::busy));
+    }
+
+    @Test public void resetNeverTreatsAStorageFailureOrMissingPhoneAsComplete() {
+        var results = new ArrayList<ClearResult>();
+        controller.clearAllForReset(results::add);
+        bridge.clear.onResult(result(ConfigContract.RESULT_MODULE_UNAVAILABLE));
+        controller.clearAllForReset(results::add);
+        bridge.clear.onResult(result(ConfigContract.RESULT_STORAGE_ERROR));
+        var detached = new MigratingPendingPinRepository(repository);
+        controller = new SimManagementController(RuntimeEnvironment.getApplication(), detached, bridge);
+        controller.clearAllForReset(results::add);
+        bridge.clear.onResult(result(ConfigContract.RESULT_OK));
+        controller.clearAllForReset(results::add);
+        bridge.clear.onResult(result(ConfigContract.RESULT_MODULE_UNAVAILABLE));
+        assertEquals(List.of(ClearResult.PHONE_UNCONFIRMED, ClearResult.PHONE_UNCONFIRMED,
+                ClearResult.PENDING_UNCONFIRMED, ClearResult.BOTH_UNCONFIRMED), results);
+    }
+
     @Test public void rejectedPhoneSaveKeepsExistingStagingAndShowsError() {
         repository.stage(0, "648203");
         controller.save(0, "739251", "739251");
@@ -209,13 +247,13 @@ public class SimManagementControllerTest {
     }
     static final class DeferredBridge implements SimManagementController.Bridge {
         final List<PhoneBridgeClient.Callback> queries = new ArrayList<>();
-        PhoneBridgeClient.Callback save;
+        PhoneBridgeClient.Callback save, clear;
         int actions;
         @Override public void query(int slotId, PhoneBridgeClient.Callback callback) { queries.add(callback); }
         @Override public void configure(int slotId, String pin, PhoneBridgeClient.Callback callback) { actions++; save = callback; }
         @Override public void setEnabled(int slotId, boolean enabled, PhoneBridgeClient.Callback callback) { actions++; }
         @Override public void clearSlot(int slotId, PhoneBridgeClient.Callback callback) { actions++; }
-        @Override public void clearAll(PhoneBridgeClient.Callback callback) { actions++; }
+        @Override public void clearAll(PhoneBridgeClient.Callback callback) { actions++; clear = callback; }
     }
     static final class MemoryPending implements PendingPinRepository {
         final String[] pins = new String[2];

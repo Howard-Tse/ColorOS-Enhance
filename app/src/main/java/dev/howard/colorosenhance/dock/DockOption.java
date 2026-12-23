@@ -36,7 +36,7 @@ public enum DockOption {
     ICON_CLIP("图标与间距","限制图标圆角",false),
     ICON_RADIUS("图标与间距","图标圆角半径",150,0,500,"dp"),
 
-    RENDER("液态玻璃","渲染模式","液态玻璃","原生模糊","轻量"),
+    RENDER("液态玻璃","渲染模式","液态玻璃（实验版）","原生模糊","轻量"),
     LIVE("液态玻璃","动态壁纸实时折射",true),
     COMPOSITOR("液态玻璃","系统合成实时折射",true),
     INDEPENDENT("液态玻璃","独立采样动态壁纸",false),
@@ -126,7 +126,8 @@ public enum DockOption {
     RECENTS_Y("最近任务转场","下沉距离",28,0,100,"%"),
     RECENTS_SCALE("最近任务转场","退场缩放",94,70,100,"%"),
     HOME("底板显示范围","桌面",true),
-    LAND("底板显示范围","横屏",false),
+    INNER_LAND("底板显示范围","内屏横屏",true),
+    LAND("底板显示范围",DockDevice.CURRENT==DockDevice.FOLD?"外屏横屏":"横屏",DockDevice.CURRENT==DockDevice.TABLET),
     RECENTS("底板显示范围","最近任务中保留 Dock",false),
     FOLDER("底板显示范围","打开文件夹",true),
     EDIT("底板显示范围","编辑桌面",true),
@@ -186,8 +187,12 @@ public enum DockOption {
         return value instanceof Integer i && i >= min && i <= max ? i : initial;
     }
 
+    public boolean available() {
+        return !retired() && (this!=INNER_LAND || DockDevice.CURRENT==DockDevice.FOLD);
+    }
+
     public boolean visible(Map<String,?> v) {
-        if (retired()) return false;
+        if (!available()) return false;
         return switch (this) {
             case WIDTH -> WIDTH_MODE.read(v)==2;
             case SIDE -> WIDTH_MODE.read(v)==3;
@@ -244,10 +249,10 @@ public enum DockOption {
             case PAD -> "居中时按左右内边距分布图标。左对齐或右对齐时从对应一侧起排。";
             case RADIUS -> "实际圆角不超过底板短边的一半。";
             case RENDER -> "液态玻璃可折射壁纸。原生模糊仅柔化背景，轻量只绘制底色、描边和外阴影。";
-            case LIVE -> "竖屏桌面使用当前背景折射。壁纸不可用时保留系统背景。";
+            case LIVE -> "竖屏和已开启横屏的平板桌面使用当前背景折射。壁纸不可用时保留系统背景。";
             case COMPOSITOR -> "在桌面图标下直接折射系统合成的画面，打开与退出应用时保持折射。关闭或接口不可用时沿用兼容采样。";
             case HOLD -> "壁纸暂停时沿用当前有效帧。离开桌面就释放。";
-            case INDEPENDENT -> "实验功能。仅在已解锁的竖屏桌面读取 Dock 附近的动态壁纸，不修改桌面共享频率。系统不支持时自动回退，可能增加耗电。";
+            case INDEPENDENT -> "实验功能。仅在已解锁的竖屏或平板横屏桌面读取 Dock 附近的动态壁纸，不修改桌面共享频率。系统不支持时自动回退，可能增加耗电。";
             case SAMPLE_RATE -> "自适应从 60 FPS 起步，负载较低时最高请求 120 FPS。静止时降频。实际画面受屏幕刷新率和壁纸更新速度限制。";
             case SAMPLE_SCALE -> "按宽高分别缩放。50% 的边缘细节更清晰，每次处理的像素数是 25% 的四倍。";
             case LENS -> "曲面透镜用同一帧壁纸处理中心和边缘。经典边缘保留旧版折射曲线和独立的中心混合值。";
@@ -284,7 +289,9 @@ public enum DockOption {
             case GESTURE -> "沿用桌面提供的解锁位移进度。关闭后可单独调节时长和延迟。";
             case LOCK -> "仅在系统仍绘制桌面时生效，不延迟熄屏。";
             case HOME -> "仅改变桌面原本可见时的底板，不强制显示被系统隐藏的 Dock。";
-            case LAND -> "仅适配横屏底部横向 Dock。侧边栏保持系统样式。";
+            case INNER_LAND -> "展开内屏时，底部横向 Dock 沿用竖屏玻璃设置。合上后按外屏设置显示。";
+            case LAND -> DockDevice.CURRENT==DockDevice.FOLD ? "沿用外屏原有横屏设置，侧边栏保持系统样式。" :
+                    "平板默认开启，底部横向 Dock 沿用竖屏玻璃设置。手机默认关闭，侧边栏保持系统样式。";
             case Y -> "正值向下，负值向上。自由调整时允许移出屏幕。";
             case LABEL -> "仅适用于桌面已提供文字图层的图标。";
             default -> null;

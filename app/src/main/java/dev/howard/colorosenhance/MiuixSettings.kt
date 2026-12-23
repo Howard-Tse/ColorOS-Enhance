@@ -68,6 +68,9 @@ import dev.howard.colorosenhance.navigation.NavigationColorDialog
 import dev.howard.colorosenhance.dock.DockConfig
 import dev.howard.colorosenhance.dock.DockPreview
 import dev.howard.colorosenhance.navigation.NavigationFollowModule
+import dev.howard.colorosenhance.navigation.BackGestureHeight
+import dev.howard.colorosenhance.navigation.BackGesturePreview
+import dev.howard.colorosenhance.settings.SettingsRoutes
 import dev.howard.colorosenhance.ui.WaveBandAxisView
 import dev.lsposed.fluidcloud.MediaWaveBands
 import kotlinx.coroutines.launch
@@ -500,8 +503,9 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
         item("restart_help") { Text("SIM PIN 开机验证、安装器替换和跳过 ADB 安装确认首次加载时需要完整重启手机。", Modifier.padding(horizontal = 10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary) }
         item("backup") {
             Card(Modifier.fillMaxWidth()) {
-                NavigationRow("设置备份与恢复", "导入或导出设置文件",
-                    { dev.howard.colorosenhance.settings.SettingsRoutes.openBackup(activity) })
+                NavigationRow("设置备份与恢复", "导入或导出设置文件", { SettingsRoutes.openBackup(activity) })
+                NavigationRow(SettingsRoutes.RESET_TITLE, "保留 LSPosed 作用域，可选择清除 SIM PIN 凭据",
+                    { SettingsRoutes.openReset(activity) })
             }
         }
         item("about_title") { SectionHeading("关于") }
@@ -804,7 +808,9 @@ internal fun SettingItem(group: String, item: SettingsCatalog.Item, state: Setti
     if (options.isNotEmpty()) {
         SettingsChoice(item.title(), options, item.selectedOption(state.values()),
             { index -> onStatus(controller.put(group, item.key(), index, state.revision())) },
-            modifier = Modifier.testTag(item.key()), enabled = enabled)
+            modifier = Modifier.testTag(item.key()), enabled = enabled,
+            summary = if (item.key() == NavigationFollowModule.BACK_MATERIAL)
+                options[item.selectedOption(state.values())] + "\n" + SettingsCatalog.SIDE_BACK_HINT else null)
         if (item.key() == NavigationLongPress.ACTION) {
             val context = LocalContext.current
             NavigationLongPress.help(item.selectedOption(state.values()))?.let { help ->
@@ -874,8 +880,11 @@ private fun CarrierDialog(dialog: SettingsModal.Carrier, controller: SettingsUiC
 
 @Composable
 private fun NumberDialog(dialog: SettingsModal.Number, controller: SettingsUiController, dismiss: () -> Unit, feedback: (String) -> Unit) {
+    val anchor = LocalView.current
     NumberInputDialog(dialog.item.title(), NumberScale(dialog.item), dialog.value, dismiss) {
-        feedback(controller.number(dialog.group, dialog.item, it, dialog.revision))
+        val status = controller.number(dialog.group, dialog.item, it, dialog.revision)
+        if (status == "ok" && dialog.item.key() == BackGestureHeight.KEY) BackGesturePreview.show(anchor, it)
+        feedback(status)
     }
 }
 

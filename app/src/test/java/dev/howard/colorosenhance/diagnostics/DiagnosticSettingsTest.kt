@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance.diagnostics
 
+import dev.howard.colorosenhance.BuildConfig
 import dev.howard.colorosenhance.SettingsCatalog
 import dev.howard.colorosenhance.EnhanceApplication
 import dev.howard.colorosenhance.PreferenceSession
@@ -15,6 +16,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DiagnosticSettingsTest {
+    @Test fun desktopEffectsAreIndependentOfTheSearchCapsule() {
+        val controls = listOf(DiagnosticPoint.FOLDER_GLASS, DiagnosticPoint.OPEN_FOLDER_GLASS,
+            DiagnosticPoint.ICON_RIM, DiagnosticPoint.FOLDER_ICON_RIM, DiagnosticPoint.WIDGET_RIM, DiagnosticPoint.SUGGEST_GLASS)
+        for (point in controls) {
+            val settings = DiagnosticSettings(mapOf("desktop_glass" to mapOf(point.key to true)))
+            assertEquals(false, settings.configured(DiagnosticPoint.SEARCH_GLASS))
+            val item = dev.howard.colorosenhance.SettingsCatalog.find("desktop_glass").items().single { it.key() == point.key }
+            assertEquals(true, settings.item("desktop_glass", item))
+            for (other in controls) assertEquals(point == other, settings.configured(other))
+        }
+    }
+    @Test fun heightIsIndependentOfHandleAndMaterial() {
+        val point = DiagnosticPoint.NAVIGATION_BACK_HEIGHT
+        for (n in listOf(10, 50, 100, 0)) {
+            val settings = DiagnosticSettings(mapOf("navigation" to mapOf(BackGestureHeight.KEY to n)))
+            assertEquals(n in 10..99, settings.configured(point))
+            assertEquals(false, settings.configured(DiagnosticPoint.NAVIGATION_BACK_MATERIAL))
+        }
+    }
+
+    @Test fun sideBackSummaryContainsOnlyNormalizedControlsInTheDiagnosticBuild() {
+        val settings = DiagnosticSettings(mapOf("navigation" to mapOf(
+            BackGestureAppearance.MODE to 2, BackGestureAppearance.MATERIAL_OPACITY to 120,
+            BackGestureAppearance.MATERIAL_RADIUS to 55, BackGestureAppearance.LIVE_BACKGROUND to true,
+            "unrelated" to "private text")))
+        val rows = settings.summary().filter { it.startsWith("侧滑返回") }
+        if (BuildConfig.SIDE_BACK_DIAGNOSTICS) {
+            assertEquals(listOf("侧滑返回 · 应用配置 mode=2 live=true radiusPct=55 opacityPct=100 blurDp=22 tintPct=24"), rows)
+        } else assertTrue(rows.isEmpty())
+    }
+
     @Test fun bothShadeMaterialsAreIndependentOfTheTileAndZoomSwitches() {
         for (point in listOf(DiagnosticPoint.NOTIFICATION_SHADE_MATERIAL, DiagnosticPoint.QS_SHADE_MATERIAL)) {
             for (enabled in listOf(false, true)) {

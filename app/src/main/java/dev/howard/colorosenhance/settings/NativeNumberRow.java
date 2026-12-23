@@ -15,6 +15,8 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.util.TypedValue;
 import dev.howard.colorosenhance.SettingsCatalog;
+import dev.howard.colorosenhance.navigation.BackGestureHeight;
+import dev.howard.colorosenhance.navigation.BackGesturePreview;
 import java.util.function.Supplier;
 import java.util.function.IntSupplier;
 import java.util.function.IntConsumer;
@@ -121,7 +123,9 @@ final class NativeNumberRow {
         // COUI may emit trailing user-progress frames after touch-up. They are not new writes.
         if(!binding && !tracking){update();return;}
         if(!binding && !fromUser)return;
-        display(item.min()+progress*item.step());
+        int value=item.min()+progress*item.step();
+        display(value);
+        if(!binding && BackGestureHeight.KEY.equals(item.key())) BackGesturePreview.show(bar, value);
     }
     private boolean commitDiscrete(int value,State original){
         if(tracking || !original.writable())return false;

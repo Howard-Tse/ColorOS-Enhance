@@ -8,6 +8,81 @@ public class SettingsCoordinatorTest {
     private final Source source = new Source();
     private final SettingsCoordinator coordinator = new SettingsCoordinator(() -> source, () -> {});
 
+    @Test public void globalResetUsesAllFeatureDefaultsAndNeverOpensOtherFrameworkGroups() {
+        var ui = new Store();
+        ui.data.put("liquid_navigation", true);
+        ui.data.put("appearance", 2);
+        var updates = new Store();
+        updates.data.put("skipped_releases", Set.of("42"));
+        var allowed = new HashSet<>(Set.of("integration"));
+        for (var group : SettingsCatalog.GROUPS) {
+            allowed.add(group.key());
+            source.store(group.key()).data.put("enabled", true);
+        }
+        source.store("integration").data.put("show_entry", false);
+        String activation = dev.howard.colorosenhance.migration.PackageActivation.READY;
+        source.store("integration").data.put(activation, true);
+        source.store("sim").data.put("suppress_pin_flash", false);
+        source.store("installer").data.put("skip_adb_confirmation", true);
+        source.store("navigation").data.put(dev.howard.colorosenhance.navigation.NavigationLongPress.GOOGLE_SCREEN, true);
+        source.store("icons").data.put(dev.howard.colorosenhance.icons.IconStyles.KEY, "custom");
+        source.store("cloud").data.put(dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY, "rules");
+        var oldCloud = coordinator.read("cloud");
+        var launcher = new java.util.concurrent.atomic.AtomicBoolean();
+        assertEquals(SettingsReset.Result.SAVED, SettingsReset.apply(coordinator, ui, updates, () -> {
+            launcher.set(true);
+            return true;
+        }));
+        assertTrue(launcher.get());
+        assertTrue(updates.data.isEmpty());
+        assertTrue(ui.data.isEmpty());
+        assertEquals(allowed, source.stores.keySet());
+        assertEquals(Map.of(activation, true), source.store("integration").data);
+        for (var group : SettingsCatalog.GROUPS) {
+            Map<String,?> expected = switch (group.key()) {
+                case "installer" -> Map.of("target_package", "");
+                case "navigation" -> Map.of(dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, false);
+                case "control_center" -> Map.of(dev.howard.colorosenhance.controlcenter.FreeTileSnapshot.KEY,
+                        dev.howard.colorosenhance.controlcenter.FreeTileSnapshot.EMPTY);
+                default -> Map.of();
+            };
+            assertEquals(group.key(), expected, coordinator.read(group.key()).values());
+            assertEquals(group.key(), expected, source.store(group.key()).data);
+        }
+        assertEquals("conflict", coordinator.write("cloud", "enabled", true, oldCloud.revision()).status());
+        assertEquals("invalid", coordinator.reset("sim", coordinator.read("sim").revision()).status());
+        assertEquals(SettingsReset.Result.SAVED, SettingsReset.apply(coordinator, ui, updates, () -> true));
+    }
+
+    @Test public void disconnectedResetDoesNotWriteLocalPreferencesOrLauncher() {
+        source.identity = null;
+        var local = new Store();
+        assertEquals(SettingsReset.Result.UNAVAILABLE, SettingsReset.apply(coordinator, local, local,
+                () -> { throw new AssertionError("launcher"); }));
+        assertEquals(0, local.writes);
+    }
+
+    @Test public void failedResetRestoresPreviousGroupsAndDistinguishesUnconfirmedWrites() {
+        var ui = new Store();
+        var updates = new Store();
+        ui.data.put("style", "material");
+        updates.data.put("skipped_releases", Set.of("42"));
+        source.store("sim").data.put("enabled", true);
+        source.store("cloud").data.put("enabled", true);
+        source.store("integration").data.put("show_entry", false);
+        assertEquals(SettingsReset.Result.ROLLED_BACK, SettingsReset.apply(coordinator, ui, updates, () -> false));
+        assertEquals(Map.of("style","material"), ui.data);
+        assertEquals(Map.of("skipped_releases",Set.of("42")), updates.data);
+        assertEquals(Map.of("show_entry",false), coordinator.read("integration").values());
+        assertEquals(Map.of("enabled",true), coordinator.read("sim").values());
+        source.store("sim").failAlways = true;
+        assertEquals(SettingsReset.Result.UNCERTAIN, SettingsReset.apply(coordinator, ui, updates,
+                () -> { throw new AssertionError("launcher"); }));
+        assertEquals(Map.of("enabled",true), coordinator.read("cloud").values());
+        assertFalse(coordinator.read("sim").writable());
+        assertEquals(SettingsReset.Result.UNAVAILABLE, SettingsReset.apply(coordinator, ui, updates, () -> true));
+    }
+
     @Test public void capsuleSizeSwitchesAreMutuallyExclusiveAndKeepBothSetsOfDimensions() {
         var store = source.store("cloud");
         store.data.put("capsule_size_enabled", true);

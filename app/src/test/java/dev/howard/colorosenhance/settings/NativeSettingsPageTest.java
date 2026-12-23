@@ -416,6 +416,28 @@ public class NativeSettingsPageTest {
         assertEquals("400",((android.widget.TextView)line.getChildAt(1)).getText().toString());assertEquals(30,bar.getProgress());
         bar.move(55);assertEquals("400",((android.widget.TextView)line.getChildAt(1)).getText().toString());assertTrue(f.backend.pending.isEmpty());
     }
+    @Test public void sideBackShowsGestureRequirementAndCommitsHeightOnlyOnRelease() throws Exception {
+        var f = new Fixture("side_back");
+        f.page.start();
+        f.backend.connected();
+        f.backend.reply("snapshot",config(7,false));
+        Preference material = f.host.screen.findPreference("side_back_material");
+        assertTrue(material.getSummary().toString().contains("需开启系统全面屏手势"));
+        Preference height = f.host.screen.findPreference("side_back_height_percent");
+        assertTrue(height.isEnabled());
+        var row = (android.view.ViewGroup) height.getView(null,new android.widget.LinearLayout(f.host.context));
+        f.page.bindNumber(height, row);
+        var bar = (com.coui.appcompat.seekbar.COUISeekBar) NativeNumberRowTest.numericLine(row).getChildAt(0);
+        bar.start();
+        bar.move(40);
+        assertTrue(f.backend.pending.isEmpty());
+        bar.stop();
+        Bundle put = f.backend.find("put").request;
+        assertEquals("navigation", put.getString("group"));
+        assertEquals("side_back_height_percent", put.getString("key"));
+        assertEquals(50, put.getInt("value"));
+    }
+
     @Test public void connectionAndNumericSummariesAreVisibleInNativeRows() throws Exception {
         Fixture f=new Fixture("battery"); f.page.start(); f.backend.connected(); f.backend.reply("snapshot",config(7,true));
         for(String key:List.of("status","weight")) {
@@ -721,6 +743,28 @@ public class NativeSettingsPageTest {
         assertFalse(openStrength.isVisible());
     }
 
+    @Test public void desktopGlassControlsUseTheirOwnPreferences() throws Exception {
+        Fixture f = new Fixture("desktop_glass");
+        f.page.start();
+        f.backend.connected();
+        assertEquals(Set.of("desktop_glass"),f.backend.requestedGroups());
+        f.backend.reply("snapshot", config(1,false));
+        SwitchPreference master = f.switchAt("enabled");
+        assertFalse(master.isChecked());
+        assertEquals("搜索与页面指示器",master.getTitle());
+        assertEquals("跟随 Dock",f.host.screen.findPreference("search_glass_style").getSummary());
+        assertNotNull(f.host.screen.findPreference("search_glass_softness"));
+        for (String key : new String[]{"folder_glass","open_folder_glass","icon_glass_rim","folder_icon_glass_rim","widget_glass_rim","suggest_glass"}) {
+            assertFalse(f.switchAt(key).isChecked());
+            assertTrue(f.switchAt(key).isEnabled());
+        }
+        master.getOnPreferenceChangeListener().onPreferenceChange(master,true);
+        Bundle request = f.backend.find("put").request;
+        assertEquals("desktop_glass",request.getString("group"));
+        assertEquals("enabled",request.getString("key"));
+        assertTrue(request.getBoolean("value"));
+    }
+
     @Test public void dockOpensWithCommonControlsAndLinkToAdvanced() throws Exception {
         Fixture f = new Fixture("dock");
         f.page.start();
@@ -814,8 +858,9 @@ public class NativeSettingsPageTest {
     }
     @Test public void homeUsesNativeRoutesAndKeepsEntryToggleSeparate() throws Exception {
         Fixture f=new Fixture("home"); f.page.start(); f.backend.connected();
-        assertEquals(Set.of("battery","icons","aod","cloud","control_center","dock","navigation","sim","installer","integration"),f.backend.requestedGroups());
+        assertEquals(Set.of("battery","icons","aod","cloud","control_center","dock","desktop_glass","navigation","sim","installer","integration"),f.backend.requestedGroups());
         assertNotNull(f.host.screen.findPreference("open_dock"));
+        assertNotNull(f.host.screen.findPreference("open_desktop_glass"));
         assertNotNull(f.host.screen.findPreference("open_control_center"));
         assertNull(f.host.screen.findPreference("open_memory"));
         Preference sim=f.host.screen.findPreference("open_sim");
@@ -824,6 +869,17 @@ public class NativeSettingsPageTest {
         assertEquals("com.android.settings.SubSettings",intent.getComponent().getClassName());
         assertEquals("sim",SettingsRoutes.route(intent.getBundleExtra(":settings:show_fragment_args")));
         assertNotNull(f.host.screen.findPreference("integration.show_entry"));
+    }
+    @Test public void resetOnlyOpensReviewAndDoesNotSendABridgeCommand() throws Exception {
+        Fixture f=new Fixture("home"); f.page.start();
+        Preference reset=f.host.screen.findPreference("settings_reset");
+        assertEquals("恢复全部默认设置", reset.getTitle());
+        assertTrue(reset.getOnPreferenceClickListener().onPreferenceClick(reset));
+        var intent=Shadows.shadowOf(f.host.context).getNextStartedActivity();
+        assertEquals(SettingsRoutes.RESET_ACTION,intent.getAction());
+        assertEquals("dev.howard.colorosenhance.SettingsBackupActivity",intent.getComponent().getClassName());
+        assertNull(intent.getExtras());
+        assertTrue(f.backend.pending.isEmpty());
     }
     @Test public void homeLauncherUsesLocalManagementBridgeAndWaitsForAcknowledgment() throws Exception {
         Fixture f=new Fixture("home"); f.page.start(); f.backend.connected();

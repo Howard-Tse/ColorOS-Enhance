@@ -34,6 +34,11 @@ public record BackGestureAppearance(int mode, int blurRadiusDp, int tintPercent,
         };
     }
 
+    public String diagnosticSummary() {
+        return "mode=" + mode + " live=" + liveBackground + " radiusPct=" + materialRadiusPercent
+                + " opacityPct=" + materialOpacityPercent + " blurDp=" + blurRadiusDp + " tintPct=" + tintPercent;
+    }
+
     static boolean isPreference(String key) {
         return switch (key) {
             case MODE, BLUR_RADIUS, BLUR_TINT, MATERIAL_RADIUS, MATERIAL_OPACITY, LIVE_BACKGROUND -> true;

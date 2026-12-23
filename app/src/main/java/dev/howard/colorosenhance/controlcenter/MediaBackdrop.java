@@ -72,21 +72,26 @@ final class MediaBackdrop extends Drawable {
             if (!animate) finish();
             return;
         }
-        boolean blend = animate && (bitmap != null || hasCover()) && style == mode
+        boolean blend = animate && bitmap != null && hasCover() && style == mode
                 && !getBounds().isEmpty() && ValueAnimator.areAnimatorsEnabled();
-        // A rapid skip keeps at most the dominant outgoing cover and the new one.
-        MediaBackdrop keep = blend && mix < 128 ? outgoing : null;
+        // ColorOS can bind a preview and then another bitmap for the same cover
+        // within one transition. Keep the outgoing pixels and the current clock.
+        if (blend && fade!=null && outgoing!=null) {
+            album = bitmap;
+            softwareFallback = false;
+            reset();
+            invalidateSelf();
+            return;
+        }
         finish();
         if (blend) {
-            outgoing = keep != null ? keep : new MediaBackdrop();
-            if (keep == null) {
-                outgoing.setBounds(getBounds());
-                outgoing.useNativeOutline(nativeOutline);
-                outgoing.update(album, style);
-                outgoing.blur = blur;
-                outgoing.swatches = swatches;
-                blur = null;
-            }
+            outgoing = new MediaBackdrop();
+            outgoing.setBounds(getBounds());
+            outgoing.useNativeOutline(nativeOutline);
+            outgoing.update(album, style);
+            outgoing.blur = blur;
+            outgoing.swatches = swatches;
+            blur = null;
         }
         album = bitmap;
         style = mode;
@@ -124,7 +129,7 @@ final class MediaBackdrop extends Drawable {
     }
 
     @Override protected void onBoundsChange(Rect bounds) {
-        finish();
+        if (outgoing != null) outgoing.setBounds(bounds);
         reset();
     }
 
@@ -133,17 +138,14 @@ final class MediaBackdrop extends Drawable {
         blur = null;
         swatches = null;
         area.set(getBounds());
-        if (area.isEmpty()) return;
+        if (area.isEmpty() || !hasCover()) {
+            shade = null;
+            return;
+        }
         float w = area.width(), h = area.height();
         clip.reset();
         float radius = .224f * h;
         clip.addRoundRect(area, radius, radius, Path.Direction.CW);
-        if (style == FULL_ART && album == null) {
-            // Retain a distinct edge-to-edge treatment without borrowing the previous track's art.
-            shade = new LinearGradient(0, h, w, 0, new int[]{0xe0192338,0xd5353f62,0xd458597c,0xca485f77},
-                    new float[]{0f,.45f,.78f,1f},Shader.TileMode.CLAMP);
-            return;
-        }
         boolean full = style == FULL_ART;
         int[] colors = full ? new int[]{0x73060911,0x52060911,0x9c070911,0xc4080911}
                 : style == SIDE_ART ? new int[]{0x45232a37,0x5d11131c,0x79131824,0x94141926}

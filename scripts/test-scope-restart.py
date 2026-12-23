@@ -12,11 +12,16 @@ BASH = shutil.which("bash")
 
 
 class ScriptTest(unittest.TestCase):
-    def run_script(self, mode="ok"):
-        fixture = Path(tempfile.mkdtemp(prefix="scope-script-", dir=ROOT / ".local"))
-        self.assertTrue(fixture.resolve().is_relative_to((ROOT / ".local").resolve()))
+    def run_script(self, mode="ok", operation="STANDARD"):
+        local = ROOT / ".local"
+        local.mkdir(exist_ok=True)
+        temp = tempfile.TemporaryDirectory(prefix="scope-script-", dir=local)
+        fixture = Path(temp.name)
+        self.assertTrue(fixture.resolve().is_relative_to(local.resolve()))
+        self.addCleanup(temp.cleanup)
         for pid, name in [(101, "com.android.systemui"), (102, "com.android.phone"),
-                          (201, "com.android.systemui"), (202, "com.android.phone"), (203, "com.android.settings")]:
+                          (103, "com.android.launcher"), (201, "com.android.systemui"),
+                          (202, "com.android.phone"), (203, "com.android.settings"), (204, "com.android.launcher")]:
             proc = fixture / "proc" / str(pid)
             proc.mkdir(parents=True)
             (proc / "cmdline").write_bytes(("wrong.process" if mode == "identity" and pid == 102 else name).encode() + b"\0")
@@ -27,13 +32,16 @@ class ScriptTest(unittest.TestCase):
         prefix = f"""
 request_deadline={'1' if mode == 'expired' else '100'}
 target_user=0
-ui_killed=0; phone_killed=0; settings_started=0
+operation={shlex.quote(operation)}
+launcher_killed=0; ui_killed=0; phone_killed=0; settings_started=0
 id() {{ echo {'10000' if mode == 'denied' else '0'}; }}
 date() {{ echo 10; }}
 sleep() {{ :; }}
 tr() {{ {shlex.quote(tr.as_posix())} "$@"; }}
 pidof() {{
   case "$1" in
+    com.android.launcher) if [ "$launcher_killed" = 1 ]; then echo 204; else echo 103; fi ;;
+    com.heytap.colorfulengine) return 1 ;;
     com.android.systemui) if [ "$ui_killed" = 1 ]; then echo 201; else echo 101; fi ;;
     com.android.phone) if [ "$phone_killed" = 1 ] && [ {shlex.quote(mode)} != timeout ]; then echo 202; else echo 102; fi ;;
     com.android.settings) if [ "$settings_started" = 1 ]; then echo 203; else return 1; fi ;;
@@ -42,7 +50,12 @@ pidof() {{
 }}
 kill() {{
   echo "kill $*" >> {shlex.quote((fixture / 'operations').as_posix())}
-  case "$1:$2" in -TERM:101) ui_killed=1 ;; -TERM:102) phone_killed=1 ;; *) exit 98 ;; esac
+  case "$1:$2" in
+    -TERM:103) launcher_killed=1 ;;
+    -TERM:101) ui_killed=1 ;;
+    -TERM:102) phone_killed=1 ;;
+    *) exit 98 ;;
+  esac
 }}
 am() {{ echo "am $*" >> {shlex.quote((fixture / 'operations').as_posix())}; settings_started=1; }}
 """
@@ -51,11 +64,30 @@ am() {{ echo "am $*" >> {shlex.quote((fixture / 'operations').as_posix())}; sett
         operations = (fixture / "operations").read_text() if (fixture / "operations").exists() else ""
         return result, operations
 
-    def test_all_scopes_are_verified_and_settings_opens_last(self):
-        result, operations = self.run_script()
+    def test_launcher_page_restarts_only_the_launcher(self):
+        result, operations = self.run_script(operation="LAUNCHER")
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)
-        self.assertEqual("kill -TERM 101\nkill -TERM 102\nam start --user 0 -W -a android.settings.SETTINGS -p com.android.settings\n", operations)
-        self.assertIn("COLOROS_SCOPE_OK settings 0 203\nCOLOROS_SCOPES_DONE", result.stdout)
+        self.assertEqual("kill -TERM 103\n", operations)
+        self.assertEqual("COLOROS_SCOPE_OK launcher 103 204\nCOLOROS_SCOPES_DONE\n", result.stdout)
+
+    def test_navigation_restarts_launcher_before_systemui(self):
+        result, operations = self.run_script(operation="NAVIGATION")
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertEqual("kill -TERM 103\nkill -TERM 101\n", operations)
+        self.assertEqual("COLOROS_SCOPE_OK launcher 103 204\nCOLOROS_SCOPE_OK systemui 101 201\n"
+                         "COLOROS_SCOPES_DONE\n", result.stdout)
+
+    def test_all_scopes_are_verified_and_settings_opens_last(self):
+        for operation in ("STANDARD", "ALL"):
+            with self.subTest(operation=operation):
+                result, operations = self.run_script(operation=operation)
+                self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+                self.assertEqual("kill -TERM 103\nkill -TERM 101\nkill -TERM 102\n"
+                                 "am start --user 0 -W -a android.settings.SETTINGS -p com.android.settings\n", operations)
+                engine = "COLOROS_SCOPE_OK engine 0 0\n" if operation == "ALL" else ""
+                self.assertEqual(engine + "COLOROS_SCOPE_OK launcher 103 204\nCOLOROS_SCOPE_OK systemui 101 201\n"
+                                 "COLOROS_SCOPE_OK phone 102 202\nCOLOROS_SCOPE_OK settings 0 203\n"
+                                 "COLOROS_SCOPES_DONE\n", result.stdout)
 
     def test_no_signal_after_expired_root_authorization(self):
         result, operations = self.run_script("expired")

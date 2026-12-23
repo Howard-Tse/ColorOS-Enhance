@@ -273,6 +273,197 @@ public class DockViewTest {
         assertEquals(original,target);
     }
 
+    private static final class Divider extends FrameLayout {
+        Divider(Context ctx) {super(ctx);}
+    }
+
+    @Test public void foldRebindsTwoNativeDividersWithoutChangingTheCoverLayout() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var row=new FrameLayout(ctx);
+        row.layout(0,0,1280,180);
+        var icons=new DockIcons(row,NativeBubble.class,DockDevice.FOLD,Divider.class);
+        var apps=new NativeBubble[12];
+        for (int i=0;i<apps.length;i++) {
+            var app=new NativeBubble(ctx);
+            apps[i]=app;
+            row.addView(app);
+            app.size=66;
+            int x=i*100+(i>=2?20:0)+(i>=7?20:0);
+            app.layout(x,0,x+100,160);
+        }
+        assertEquals(new DockIcons.Layout(12,false),icons.measure());
+        var left=new Divider(ctx);
+        var right=new Divider(ctx);
+        row.addView(right);
+        row.addView(left);
+        left.layout(200,0,220,160);
+        right.layout(720,0,740,160);
+        var config=new DockConfig(Map.of(WIDTH_MODE.key,1,GAP_CUSTOM.key,true,GAP.key,300));
+        for (int pass=0;pass<2;pass++) {
+            left.setVisibility(View.VISIBLE);
+            right.setVisibility(View.VISIBLE);
+            var inner=icons.measure();
+            assertEquals(new DockIcons.Layout(12,true),inner);
+            var g=DockGeometry.fit(config,1280,1412,1.8f,inner.count(),0,icons.systemSize(),inner.adaptive());
+            icons.apply(g,config,1.8f,inner);
+            assertEquals(new DockIcons.Dividers(2,7),icons.dividers());
+            assertFalse(icons.displaced());
+            assertEquals(g.first()+1.5f*g.spacing(),left.getX()+10,.01);
+            assertEquals(g.first()+6.5f*g.spacing(),right.getX()+10,.01);
+            for (var line:new Divider[]{left,right}) {
+                assertEquals(1,line.getScaleX(),0);
+                assertEquals(1,line.getScaleY(),0);
+                assertEquals(g.centerY(),line.getY()+80,.01);
+            }
+            assertTrue(icons.occupies(apps[7],7));
+            assertTrue(g.first()-g.icon()/2>=g.x());
+            assertTrue(g.first()+11*g.spacing()+g.icon()/2<1280);
+            left.setVisibility(View.GONE);
+            assertTrue(icons.displaced());
+            icons.apply(g,config,1.8f);
+            assertEquals(new DockIcons.Dividers(7,0),icons.dividers());
+            right.setVisibility(View.GONE);
+            assertTrue(icons.displaced());
+            var cover=icons.measure();
+            assertEquals(new DockIcons.Layout(12,false),cover);
+            var plain=DockGeometry.fit(config,1280,1412,1.8f,cover.count(),0,icons.systemSize(),cover.adaptive());
+            assertEquals(DockGeometry.fit(config,1280,1412,1.8f,12,0,66),plain);
+            icons.apply(plain,config,1.8f,cover);
+            assertEquals(DockIcons.Dividers.NONE,icons.dividers());
+            assertEquals(0,left.getTranslationX(),0);
+            assertEquals(0,right.getTranslationY(),0);
+        }
+        icons.restore();
+    }
+
+    @Test public void crowdedTabletReturnsToNativeSizeAfterRotationAndRemoval() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var row=new FrameLayout(ctx);
+        row.layout(0,0,2120,200);
+        var icons=new DockIcons(row,NativeBubble.class,DockDevice.TABLET,Divider.class);
+        for (int i=0;i<14;i++) {
+            var app=new NativeBubble(ctx);
+            row.addView(app);
+            app.setIconSize(144);
+            app.layout(i*150,0,i*150+164,180);
+        }
+        var divider=new Divider(ctx);
+        row.addView(divider);
+        divider.layout(1330,0,1350,180);
+        var config=new DockConfig(Map.of(WIDTH_MODE.key,1,GAP_CUSTOM.key,true,GAP.key,150));
+        for (int px:new int[]{144,110,144}) {
+            var layout=icons.measure();
+            int count=layout.count();
+            for (int i=0;i<count;i++) ((NativeBubble)row.getChildAt(i)).setIconSize(px);
+            var g=DockGeometry.fit(config,2120,3000,2.5f,count,0,icons.systemSize(),layout.adaptive());
+            icons.apply(g,config,2.5f);
+            assertEquals(px,icons.systemSize());
+            for (int i=0;i<count;i++) {
+                var app=(NativeBubble)row.getChildAt(i);
+                assertEquals(0,app.rebinds);
+                assertEquals(g.icon(),app.getScaleX()*px,.01f);
+                float left=app.getX()+app.getPivotX()+(10-app.getPivotX())*app.getScaleX();
+                assertTrue(left>g.x() && left+g.icon()<g.x()+g.width());
+            }
+            assertEquals(1,divider.getScaleY(),0);
+            if (px==110) {
+                row.removeViews(10,4);
+                assertTrue(icons.displaced());
+            }
+        }
+        assertEquals(1,row.getChildAt(0).getScaleX(),0);
+        icons.restore();
+    }
+
+    @Test public void nativeDividersKeepTheirStrokeAndDoNotTakeAnAppSlot() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var drag=new FrameLayout(ctx);
+        var seat=new FrameLayout(ctx);
+        var row=new FrameLayout(ctx);
+        drag.addView(seat);
+        seat.addView(row);
+        drag.layout(0,0,3000,2120);
+        seat.layout(0,1800,3000,2100);
+        row.layout(320,40,2680,250);
+        var icons=new DockIcons(row,Bubble.class,DockDevice.TABLET,Divider.class);
+        var apps=new Bubble[10];
+        for (int i=9;i>=0;i--) {
+            apps[i]=new Bubble(ctx);
+            row.addView(apps[i]);
+            apps[i].layout(i*200,10,i*200+170,190);
+        }
+        var divider=new Divider(ctx);
+        var stroke=new View(ctx);
+        divider.addView(stroke);
+        row.addView(divider);
+        divider.layout(1770,5,1800,205);
+        stroke.layout(12,62,17,137);
+        divider.setTranslationX(6);
+        divider.setTranslationY(-4);
+        divider.setAlpha(.6f);
+        var other=new Divider(ctx);
+        row.addView(other);
+        other.layout(170,5,200,205);
+        var layout=icons.measure();
+        assertEquals(10,layout.count());
+        for (int mode:new int[]{1,0}) {
+            var config=new DockConfig(Map.of(WIDTH_MODE.key,mode,ICON_SHADOW.key,75));
+            var g=DockGeometry.fit(config,3000,2120,2.5f,layout.count(),0,144,layout.adaptive()).offset(0,-1800);
+            icons.apply(g,config,2.5f);
+            assertFalse(icons.displaced());
+            assertEquals(new DockIcons.Dividers(1,9),icons.dividers());
+            assertEquals(1,divider.getScaleX(),0);
+            assertEquals(1,divider.getScaleY(),0);
+            assertEquals(0,divider.getElevation(),0);
+            assertEquals(.6f,divider.getAlpha(),.001);
+            assertEquals(5,stroke.getWidth());
+            assertEquals(75,stroke.getHeight());
+            assertEquals(g.first()+8.5f*g.spacing(),row.getLeft()+divider.getX()+15,.01);
+            assertEquals(g.first()+.5f*g.spacing(),row.getLeft()+other.getX()+15,.01);
+            assertEquals(g.centerY(),row.getTop()+divider.getY()+100,.01);
+            divider.setVisibility(View.INVISIBLE);
+            assertEquals(-1,icons.departingSlot());
+            divider.setVisibility(View.VISIBLE);
+            apps[9].visible=false;
+            assertEquals(9,icons.departingSlot());
+            assertTrue(icons.occupies(apps[9],9));
+            var out=new RectF(0,0,144,144);
+            icons.returnTarget(apps[9],drag,g,out);
+            assertEquals(g.first()+9*g.spacing(),out.centerX(),.01);
+            apps[9].visible=true;
+        }
+        divider.layout(1770,5,1810,205);
+        assertTrue(icons.displaced());
+        icons.restore();
+        assertEquals(DockIcons.Dividers.NONE,icons.dividers());
+        assertEquals(6,divider.getTranslationX(),0);
+        assertEquals(-4,divider.getTranslationY(),0);
+        assertEquals(1,divider.getScaleY(),0);
+    }
+
+    @Test public void stockLayoutLeavesTheDividerAtNativeSizeAndRestoresAfterRemoval() {
+        var ctx=RuntimeEnvironment.getApplication();
+        var row=new FrameLayout(ctx);
+        var divider=new Divider(ctx);
+        row.addView(divider);
+        divider.layout(250,10,278,190);
+        divider.setScaleY(.8f);
+        divider.setTranslationX(-3);
+        var icons=new DockIcons(row,Bubble.class,DockDevice.TABLET,Divider.class);
+        var config=new DockConfig(Map.of(ICON_LAYOUT.key,1,SIZE.key,160,ICON_Y.key,50));
+        var geometry=DockGeometry.fit(config,600,220,2,2);
+        icons.apply(geometry,config,2);
+        assertEquals(-3,divider.getTranslationX(),0);
+        assertEquals(10,divider.getTranslationY(),0);
+        assertEquals(.8f,divider.getScaleY(),0);
+        row.removeView(divider);
+        assertTrue(icons.displaced());
+        icons.apply(geometry,config,2);
+        assertEquals(0,divider.getTranslationY(),0);
+        assertEquals(.8f,divider.getScaleY(),0);
+        icons.restore();
+    }
+
     @Test public void surfaceAnimationMayHideJustTheDrawableOfTheLastIcon() {
         var ctx=RuntimeEnvironment.getApplication();
         var row=new FrameLayout(ctx);
@@ -576,6 +767,124 @@ public class DockViewTest {
             host.scene(ReflectionHelpers.getField(host,"overview"),true);
             assertFalse(owner.surface.isVisible());
         } finally {node.endRecording();host.release();}
+    }
+
+    private static Bitmap wallpaper;
+    public static Bitmap cachedPaper() {return wallpaper;}
+
+    @Test @Config(qualifiers="sw711dp-w784dp-h711dp-notlong-land-mdpi")
+    public void foldLandscapeSwitchesScreensWithoutRecreatingTheDock() {
+        try (var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            var ctx=controller.get();
+            var seat=new PressSeat(ctx);
+            var row=new FrameLayout(ctx);
+            seat.addView(row);
+            for (int i=0;i<8;i++) row.addView(new Bubble(ctx));
+            ctx.setContentView(seat,new FrameLayout.LayoutParams(-1,120,android.view.Gravity.BOTTOM));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            var root=seat.getRootView();
+            var host=new DockHost(seat,row,ctx.getClassLoader(),new DockDepthLayer(DockDevice.FOLD));
+            try {
+                // No recent apps or dividers. A panel change may precede the configuration callback.
+                host.bind(new DockConfig(Map.of("enabled",true,LAND.key,false)));
+                for (boolean inner:new boolean[]{true,false,true,false}) {
+                    int w=inner?784:910, h=inner?711:402;
+                    root.layout(0,0,w,h);
+                    seat.layout(0,h-120,w,h);
+                    row.layout(0,0,w,120);
+                    for(int i=0;i<8;i++) row.getChildAt(i).layout(90*i,0,90*i+80,80);
+                    seat.getViewTreeObserver().dispatchOnPreDraw();
+                    assertEquals(inner,host.active());
+                    assertEquals(inner?DockDevice.TABLET:DockDevice.PHONE,DockDevice.FOLD.profile(seat));
+                    if (inner) {
+                        DockIcons icons=ReflectionHelpers.getField(host,"icons");
+                        assertTrue(icons.measure().adaptive());
+                        DockLiveWallpaper live=ReflectionHelpers.getField(host,"live");
+                        ReflectionHelpers.setField(live,"status",DockLiveWallpaper.Status.STATIC);
+                    } else {
+                        DockLiveWallpaper live=ReflectionHelpers.getField(host,"live");
+                        assertEquals(DockLiveWallpaper.Status.OFF,live.status());
+                        assertEquals(h-120,seat.getTop());
+                    }
+                }
+                host.bind(new DockConfig(Map.of("enabled",true,LAND.key,true,INNER_LAND.key,false)));
+                assertTrue(host.active());
+                root.layout(0,0,784,711);
+                seat.layout(0,591,784,711);
+                row.layout(0,0,784,120);
+                host.layout();
+                assertFalse(host.active());
+            } finally {host.release();}
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="sw905dp-w1280dp-h905dp-notlong-land-mdpi")
+    public void wideTabletAndInnerFoldUseStaticTextureWhilePhoneKeepsTheOriginalPolicy() throws Exception {
+        try (var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            var ctx=controller.get();
+            var seat=new PressSeat(ctx) {
+                @Override public boolean isHardwareAccelerated() {return true;}
+                @Override public boolean hasWindowFocus() {return true;}
+            };
+            var row=new FrameLayout(ctx);
+            seat.addView(row);
+            for (int i=0;i<10;i++) row.addView(new View(ctx),new FrameLayout.LayoutParams(60,60));
+            ctx.setContentView(seat,new FrameLayout.LayoutParams(-1,140,android.view.Gravity.BOTTOM));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            var root=seat.getRootView();
+            int w=root.getWidth(),h=root.getHeight();
+            assertTrue(w>h);
+            seat.layout(0,h-140,w,h);
+            row.layout(0,0,w,140);
+            for (int i=0;i<10;i++) row.getChildAt(i).layout(i*75,40,i*75+60,100);
+            var node=new RenderNode("landscape");
+            var canvas=node.beginRecording(w,140);
+            wallpaper=Bitmap.createBitmap(w/2,h/2,Bitmap.Config.ARGB_8888);
+            try {
+                for (var device:DockDevice.values()) {
+                    var host=new DockHost(seat,row,ctx.getClassLoader(),new DockDepthLayer(device));
+                    try {
+                        ReflectionHelpers.setField(host,"wallpaper",DockViewTest.class.getMethod("cachedPaper"));
+                        host.bind(new DockConfig(Map.of("enabled",true,LAND.key,true)));
+                        assertTrue(host.active());
+                        host.scene(ReflectionHelpers.getField(host,"normal"),false);
+                        DockGlass glass=ReflectionHelpers.getField(host,"glass");
+                        DockBackdrop backdrop=ReflectionHelpers.getField(glass,"backdrop");
+                        ReflectionHelpers.setField(backdrop,"available",true);
+                        DockLiveWallpaper live=ReflectionHelpers.getField(host,"live");
+                        assertTrue(host.paint(canvas,null));
+                        if (device==DockDevice.TABLET || device==DockDevice.FOLD) {
+                            assertEquals(DockLiveWallpaper.Status.CHECKING,live.status());
+                            ReflectionHelpers.setField(live,"status",DockLiveWallpaper.Status.STATIC);
+                            assertTrue(host.paint(canvas,null));
+                            assertEquals(DockGlass.Source.WALLPAPER,ReflectionHelpers.getField(host,"source"));
+                            DockGeometry g=ReflectionHelpers.getField(host,"geometry");
+                            assertEquals(DockGeometry.fit(new DockConfig(Map.of()),w,h,1,10).width(),g.width(),.01);
+                            host.layout();
+                            assertEquals(DockLiveWallpaper.Status.STATIC,live.status());
+                            // A half-turn changes only the rotation, not the measured window.
+                            ReflectionHelpers.setField(host,"windowRotation",(seat.getDisplay().getRotation()+2)%4);
+                            seat.getViewTreeObserver().dispatchOnPreDraw();
+                            assertEquals(DockLiveWallpaper.Status.OFF,live.status());
+                            assertTrue(host.paint(canvas,null));
+                            assertEquals(DockLiveWallpaper.Status.CHECKING,live.status());
+                        } else {
+                            assertEquals(DockLiveWallpaper.Status.OFF,live.status());
+                            assertNotEquals(DockGlass.Source.WALLPAPER,ReflectionHelpers.getField(host,"source"));
+                        }
+                        host.bind(new DockConfig(Map.of("enabled",true,LAND.key,device==DockDevice.FOLD,INNER_LAND.key,false)));
+                        assertFalse(host.active());
+                        assertEquals(DockLiveWallpaper.Status.OFF,live.status());
+                        assertEquals(h-140,seat.getTop());
+                        seat.layout(0,0,120,h);
+                        host.bind(new DockConfig(Map.of("enabled",true,LAND.key,true)));
+                        assertFalse(host.active());
+                        seat.layout(0,h-140,w,h);
+                    } finally {host.release();}
+                }
+            } finally {node.endRecording();wallpaper=null;}
+        }
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)

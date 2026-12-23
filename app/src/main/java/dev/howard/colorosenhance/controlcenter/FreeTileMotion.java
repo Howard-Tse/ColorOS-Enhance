@@ -14,14 +14,14 @@ final class FreeTileMotion {
 
     private final Row[] rows = new Row[96];
     private boolean pending, scaling;
-    private int firstLower = -1, page = -1;
+    private int firstLower = -1;
 
     FreeTileMotion() { Arrays.setAll(rows, i -> new Row()); }
 
     void reset() {
         if (firstLower < 0) return;
         pending = scaling = false;
-        firstLower = page = -1;
+        firstLower = -1;
         for (var row : rows) {
             row.known = false;
             row.alpha = row.scale = 1;
@@ -29,44 +29,42 @@ final class FreeTileMotion {
         }
     }
 
-    void sample(FreeTileGrid grid, ViewGroup owner, int local, int currentPage, boolean transform) {
-        if (local < 0 || currentPage < 0) return;
+    void sample(FreeTileGrid grid, ViewGroup owner, int local, boolean transform) {
+        if (local < 0) return;
         boolean upper = owner == grid.items.get(0).owner();
-        if (grid.topRows != firstLower || !upper && page >= 0 && page != currentPage) reset();
+        if (grid.topRows != firstLower) reset();
         firstLower = grid.topRows;
-        if (!upper) page = currentPage;
         int row = upper ? local : firstLower + local;
         if (row >= rows.length || upper && local >= firstLower || !upper && local >= grid.pageRows) return;
-        int originalRow = upper ? local : row + currentPage * grid.pageRows;
-        int start = upper ? 0 : grid.topCount + (originalRow - firstLower) * 4;
-        int end = upper ? grid.topCount : Math.min(grid.items.size(), start + 1);
-        for (int i = start; i < end; i++) {
-            if (grid.original.get(i).cell() / 4 != originalRow) continue;
-            View view = grid.items.get(i).view();
-            if (view.getParent() != owner) return;
-            Row pose = rows[row];
-            if (transform) {
-                pose.scale = view.getScaleX();
-                pose.alpha = view.getTransitionAlpha();
-                scaling = true;
-            }
-            pose.y = view.getTranslationY();
-            pose.known = pending = true;
-            return;
+        int i=grid.hosts.sample(row);
+        if (i<0) return;
+        View view=grid.items.get(i).view();
+        if (view.getParent()!=owner) return;
+        Row pose=rows[row];
+        if (transform) {
+            pose.scale=view.getScaleX();
+            pose.alpha=view.getTransitionAlpha();
+            scaling=true;
         }
+        pose.y=view.getTranslationY();
+        pose.known=pending=true;
     }
 
     void draw(FreeTileGrid grid) {
-        if (!pending) return;
+        if (!pending) {
+            if (!grid.surfaces.isEmpty()) {
+                for (int i=0;i<grid.hosts.groups.size();i++) {
+                    var surface=grid.surface(grid.hosts.groups.get(i));
+                    if (surface!=null) surface.followPager(grid);
+                }
+            }
+            return;
+        }
         pending = false;
         int end = Math.min(rows.length, firstLower + grid.pageRows);
-        for (int i = 0; i < grid.items.size(); i++) {
-            var item = grid.items.get(i);
-            View view = item.view();
-            if (view.getParent() != item.owner() || view.getRight() <= 0 || view.getLeft() >= item.owner().getWidth()) continue;
-            int row = grid.saved.get(i).cell() / 4;
-            if (row >= firstLower) row = firstLower + (row - firstLower) % grid.pageRows;
-            if (row >= end) continue;
+        for (int n=0;n<grid.hosts.items.size();n++) {
+            var host=grid.hosts.items.get(n);
+            int row=Math.min(host.tile.cell()/4,end-1);
             int a = row, b = row;
             while (a > 0 && !rows[a].known) a--;
             while (b + 1 < end && !rows[b].known) b++;
@@ -77,21 +75,44 @@ final class FreeTileMotion {
             float fraction = a == b ? 0 : (float) (row - a) / (b - a);
             Row from = rows[a], to = rows[b];
             float y = from.y + (to.y - from.y) * fraction;
-            if (view.getTranslationY() != y) view.setTranslationY(y);
-            if (!scaling) continue;
             float scale = from.scale + (to.scale - from.scale) * fraction;
             float alpha = from.alpha + (to.alpha - from.alpha) * fraction;
             // Scale the entire row around one axis. Keep the system progress, direction,
             // spring and reduced-motion endpoints, with a smaller scale excursion.
             scale = 1 + (scale - 1) * .78f;
-            if (scale != 1) {
-                view.setPivotX(grid.left + 2f * grid.cell - item.owner().getLeft() - view.getLeft());
-                view.setPivotY(0);
-            } else if (view.isPivotSet()) view.resetPivot();
-            if (view.getScaleX() != scale) view.setScaleX(scale);
-            if (view.getScaleY() != scale) view.setScaleY(scale);
-            if (view.getTransitionAlpha() != alpha) view.setTransitionAlpha(alpha);
+            var surface=grid.surface(host);
+            if (surface!=null) {
+                surface.pull(grid,y,scaling,scale,alpha);
+                continue;
+            }
+            for (int slot=0;slot<host.size();slot++) {
+                int index=host.index(slot);
+                if (index<0) continue;
+                var item=grid.items.get(index);
+                View view=item.view();
+                if (view.getParent()!=item.owner() || view.getRight()<=0 || view.getLeft()>=item.owner().getWidth()) continue;
+                if (view.getTranslationY()!=y) view.setTranslationY(y);
+                if (!scaling) continue;
+                applyScale(grid,item,host.group()?slot:-1,scale,alpha);
+            }
         }
         scaling = false;
+    }
+
+    private static void applyScale(FreeTileGrid grid,FreeTileGrid.Item item,int slot,float scale,float alpha) {
+        View view=item.view();
+        scale(view,grid.left+2f*grid.cell-item.owner().getLeft()-view.getLeft(),
+                slot<0?0:-FreeTileRow.offset(grid.innerSide,slot),scale,alpha);
+    }
+
+    static void scale(View view,float px,float py,float scale,float alpha) {
+        if (scale != 1) {
+            boolean unset=!view.isPivotSet();
+            if (unset || view.getPivotX()!=px) view.setPivotX(px);
+            if (unset || view.getPivotY()!=py) view.setPivotY(py);
+        } else if (view.isPivotSet()) view.resetPivot();
+        if (view.getScaleX() != scale) view.setScaleX(scale);
+        if (view.getScaleY() != scale) view.setScaleY(scale);
+        if (view.getTransitionAlpha() != alpha) view.setTransitionAlpha(alpha);
     }
 }

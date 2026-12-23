@@ -21,6 +21,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.os.PowerManager;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -43,6 +44,9 @@ final class DockHost {
     private final DockGlass glass;
     private final DockLiveWallpaper live;
     private final DockCompositor compositor;
+    private final DockDevice device;
+    private DockDevice screen;
+    private int windowWidth,windowHeight,windowRotation=-1;
     private boolean depthClear;
     private String reportedDepth;
     private DockTone reportedTone;
@@ -98,7 +102,7 @@ final class DockHost {
     private DockGlass.Source source;
     private DockLiveWallpaper.Status stream;
     private Object state;
-    private int count;
+    private DockIcons.Layout iconLayout=new DockIcons.Layout(0,false);
     private boolean listening, broken, moving, active, sleeping, waking;
     private float drawerPosition=1;
     private boolean nativeTransition, reportedTexture, reportedIndependent;
@@ -116,6 +120,8 @@ final class DockHost {
 
     DockHost(ViewGroup seat, ViewGroup row, ClassLoader loader,DockDepthLayer depthLayer) {
         this.seat=seat;
+        device=depthLayer.device;
+        screen=device.profile(seat);
         compositor=new DockCompositor(seat,depthLayer);
         this.row=row;
         glass=new DockGlass(new DockBackdrop(seat));
@@ -146,7 +152,7 @@ final class DockHost {
         searchBox=resolve(loader,"com.android.launcher.bottomsearch.BottomSearchBoxContainerView");
         Class<?> material=resolve(loader,BASE+"uioverrides.states.blurdrawable.MaterialBlurAnimHelper");
         wallpaper=staticMethod(material,"getStaticWallpaperBlurBitmap");
-        live=new DockLiveWallpaper(seat,material,glass);
+        live=new DockLiveWallpaper(seat,material,glass,device);
         Class<?> states=resolve(loader,BASE+"LauncherState");
         normal=constant(states,"NORMAL");
         overview=constant(states,"OVERVIEW");
@@ -158,7 +164,8 @@ final class DockHost {
         preview=constant(states,"PAGE_PREVIEW");
         tools=constant(states,"TOGGLE_BAR");
         app=constant(states,"BACKGROUND_APP");
-        icons=new DockIcons(row,resolve(loader,BASE+"BubbleTextView"));
+        icons=new DockIcons(row,resolve(loader,BASE+"BubbleTextView"),device,
+                resolve(loader,BASE+"hotseat.HotseatDividerView"));
         motion=new DockTransitions(seat);
     }
 
@@ -357,10 +364,10 @@ final class DockHost {
         int systemIcon=icons.systemSize();
         if (systemIcon<=0 && call(hotseatIconSize,null) instanceof Integer px) systemIcon=px;
         live.sampleTop=0;
-        if (!c.on(FREE) || landscape || root==seat || root.getHeight()<=h ||
+        if (!c.on(FREE) || (landscape && screen!=DockDevice.TABLET) || root==seat || root.getHeight()<=h ||
                 root.getWidth()<=0 || !(seat.getParent() instanceof ViewGroup parent)) {
             restoreBounds();
-            return DockGeometry.fit(c,w,h,dp,count,0,systemIcon);
+            return DockGeometry.fit(c,w,h,dp,iconLayout.count(),0,systemIcon,iconLayout.adaptive());
         }
         // Ignore temporary scale/translation from unlock, swipe and overview animations.
         int left=0,top=0;
@@ -368,8 +375,8 @@ final class DockHost {
             left+=v.getLeft()-p.getScrollX();
             top+=v.getTop()-p.getScrollY();
         }
-        DockGeometry g=DockGeometry.fit(c,root.getWidth(),root.getHeight(),dp,count,
-                DockGeometry.screenRadius(root),systemIcon);
+        DockGeometry g=DockGeometry.fit(c,root.getWidth(),root.getHeight(),dp,iconLayout.count(),
+                DockGeometry.screenRadius(root),systemIcon,iconLayout.adaptive());
         if (c.on(LOCAL_SAMPLE)) {
             // Leave headroom for the launcher's native zoom and the unlock displacement.
             live.sampleTop=Math.max(0,(int)(g.y()-Math.max(g.height(),64*dp)));
@@ -408,13 +415,48 @@ final class DockHost {
         }
         return g;
     }
+    private int rotation() {
+        Display display=seat.getDisplay();
+        return display==null?-1:display.getRotation();
+    }
+
+    private boolean windowChanged() {
+        View root=seat.getRootView();
+        return windowWidth!=root.getWidth() || windowHeight!=root.getHeight() || windowRotation!=rotation() ||
+                screen!=device.profile(seat);
+    }
+
+    private void updateWindow() {
+        View root=seat.getRootView();
+        screen=device.profile(seat);
+        windowWidth=root.getWidth();
+        windowHeight=root.getHeight();
+        windowRotation=rotation();
+        if (!active) return;
+        // The previous crop, frame and flying icon all refer to the old window.
+        compositor.reset();
+        live.stop();
+        glass.dropTexture();
+        depthClear=false;
+        source=null;
+        launch=null;
+        launchIcon=flightIcon=null;
+        foreground.setEmpty();
+        departing=-1;
+        precise=false;
+    }
+
     void layout() {
         if(!listening || broken) return;
         try {
             int w=seat.getWidth(),h=seat.getHeight();
             boolean landscape=seat.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
-            if (landscape && compositor.split()) compositor.release();
-            boolean valid=w>0 && h>0 && w>h && row.getParent()==seat && (!landscape||c.on(LAND));
+            var next=icons.measure();
+            boolean resized=(device==DockDevice.FOLD || next.adaptive() || iconLayout.adaptive()) && windowChanged();
+            if (resized) updateWindow();
+            if (screen!=DockDevice.TABLET && landscape && compositor.split()) compositor.release();
+            boolean inner=device==DockDevice.FOLD && screen==DockDevice.TABLET;
+            boolean valid=w>0 && h>0 && w>h && row.getParent()==seat && (!landscape||c.on(inner?INNER_LAND:LAND));
             if(!valid) {
                 if (active) {
                     active=false;
@@ -435,8 +477,8 @@ final class DockHost {
                 motion.recents(hideForRecents(state),false);
                 motion.show(showIn(state),false);
             }
-            boolean changed=active && count!=row.getChildCount();
-            count=row.getChildCount();
+            boolean changed=active && !resized && iconLayout.count()!=next.count();
+            iconLayout=next;
             dp=seat.getResources().getDisplayMetrics().density;
             active=true;
             moving=isMoving();
@@ -449,7 +491,7 @@ final class DockHost {
             }
             if (c.on(HIDE_DOTS) && get(workspace,"getPageIndicator") instanceof View dots) hide(dots);
             if (moving) icons.restore();
-            else icons.apply(geometry,c,dp);
+            else icons.apply(geometry,c,dp,iconLayout);
             refreshMaterial();
         } catch(RuntimeException | LinkageError failure) {fail(failure);}
     }
@@ -683,8 +725,10 @@ final class DockHost {
     // Gesture transforms can run before LauncherState changes and without re-recording
     // Hotseat.onDraw. Observe traversals, including those where an ancestor skips the seat.
     private boolean beforeDraw() {
-        if (!active()) return true;
         try {
+            // A 180 degree turn need not cause a layout pass.
+            if ((device!=DockDevice.PHONE || iconLayout.adaptive()) && listening && windowChanged()) layout();
+            if (!active()) return true;
             // Launcher can handle a configuration change without recreating the hotseat.
             if (night!=nightMode()) refreshMaterial();
             if (waking) {
@@ -697,8 +741,8 @@ final class DockHost {
             if (!active()) return true;
             if (!moving && !sleeping && (state==normal || state==edit) && !motion.unlocking() && !motion.switching() &&
                     c.get(ICON_LAYOUT)!=1 && icons.displaced() && !Boolean.TRUE.equals(call(popupOpen,null))) {
-                if (count!=row.getChildCount()) layout();
-                else icons.apply(geometry,c,dp);
+                if (iconLayout.adaptive() || !iconLayout.equals(icons.measure())) layout();
+                else icons.apply(geometry,c,dp,iconLayout);
             }
             float position=drawerProgress();
             if (position!=drawerPosition) {
@@ -809,7 +853,7 @@ final class DockHost {
             boolean inDrawer=drawerPosition<1 || state==drawer;
             float opacity=inDrawer ? DockMotion.drawer(drawerPosition,c.on(HOME),c.on(DRAWER)) : motion.opacity();
             if (inDrawer) original=null;
-            if (opacity<=0 || motion.frame().alpha()<=0 || count==0 && !c.on(EMPTY)
+            if (opacity<=0 || motion.frame().alpha()<=0 || iconLayout.count()==0 && !c.on(EMPTY)
                     || (!c.on(FOLDER) && launcher!=null && Boolean.TRUE.equals(call(folderOpen,null,launcher)))) {
                 live.stop();
                 compositor.hide();
@@ -826,17 +870,18 @@ final class DockHost {
             // Behind sees the wallpaper after Launcher blur. Only the fallback
             // texture path needs separate blur-based attenuation.
             float weight=unlock?1:rowVisibility*parentAlpha*(original==null || underOverlay?1:original.getAlpha()/255f);
-            boolean composed=canvas.isHardwareAccelerated() && width<height && !sleeping &&
+            boolean supported=screen.supportsWindow(width,height);
+            boolean composed=canvas.isHardwareAccelerated() && supported && !sleeping &&
                     glassScene(state) && c.curved() && wantsLive() && c.on(COMPOSITOR) &&
                     live.screenOffRegistered && compositor.show(depthClear,c,glass.tone(),geometry,motion.width(),motion.frame(),
                         scaleX,scaleY,dp,opacity*weight*motion.frame().alpha(),
-                            count,!moving && c.get(ICON_LAYOUT)!=1 && c.get(LABEL)==0,
+                            iconLayout.count(),icons.dividers(),!moving && c.get(ICON_LAYOUT)!=1 && c.get(LABEL)==0,
                             coverage,foreground,departing,precise,unlock?0:rowBlur,unlock?canvas:null);
             if (!composed && canvas.isHardwareAccelerated()) compositor.hide();
             boolean system=sleeping || unlock || underOverlay || inDrawer || nativeTransition || !seat.hasWindowFocus() || hideForRecents(state) ||
                     state==app || motion.switching() || opacity<1 || motion.frame().alpha()<1;
             if (canvas.isHardwareAccelerated()) {
-                boolean enabled=!composed && !system && state==normal && wantsLive() && !sleeping && width<height &&
+                boolean enabled=!composed && !system && state==normal && wantsLive() && !sleeping && supported &&
                         glass.canStream(c.on(INDEPENDENT));
                 if (enabled) updateRegion();
                 live.request(enabled,DockConfig.liveRadius(dp,c.blur()),c.on(HOLD));
@@ -859,7 +904,8 @@ final class DockHost {
                     height=live.area.height();
                 }
             } else if (!system && c.get(RENDER)==0 && (!wantsLive() || live.status()==DockLiveWallpaper.Status.STATIC)
-                    && call(wallpaper,null) instanceof Bitmap bitmap && !bitmap.isRecycled()) {
+                    && call(wallpaper,null) instanceof Bitmap bitmap && !bitmap.isRecycled() &&
+                    (screen!=DockDevice.TABLET || width<height || DockLiveWallpaper.fits(bitmap,width,height))) {
                 texture=bitmap;
                 seat.getLocationInWindow(position);
             }
@@ -890,6 +936,9 @@ final class DockHost {
                 State status=glass.degraded(source) || fallback ? State.PARTIAL:State.ACTIVE;
                 DiagnosticReporter.report(DOCK_MATERIAL,status);
                 DiagnosticReporter.detail(DOCK_MATERIAL,status,glass.details(source)+" live="+stream+
+                        (device==DockDevice.FOLD?(screen==DockDevice.TABLET?" inner=":" cover=")+
+                                windowWidth+"x"+windowHeight+" rotation="+windowRotation:
+                                device==DockDevice.TABLET?" tablet="+windowWidth+"x"+windowHeight+" rotation="+windowRotation:"")+
                         " blur="+c.get(BLUR)+" focus="+reportedFocus+" compositor="+compositor.status()+" depth="+depthStatus+
                         " age="+live.age(SystemClock.uptimeMillis())+" mix="+Math.max(0,Math.round(100*liveMix))+
                         " local="+live.local()+" area="+live.area.width()+"x"+live.area.height()+live.samplingDetails());

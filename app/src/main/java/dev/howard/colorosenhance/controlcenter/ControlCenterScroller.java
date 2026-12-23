@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 /** Native hierarchy and direct dragging; notification-center inertia and boundary handoff. */
 final class ControlCenterScroller {
     private final ViewGroup root;
+    private final View viewport;
     private final ControlCenterPhysics fling;
     private final ControlCenterFrameRate frameRate;
     private final ControlCenterStretch stretch;
@@ -29,6 +30,10 @@ final class ControlCenterScroller {
     ControlCenterScroller(ViewGroup root){this(root,ignored->{});}
     ControlCenterScroller(ViewGroup root,Consumer<String> report){this(root,report,()->false);}
     ControlCenterScroller(ViewGroup root,Consumer<String> report,java.util.function.BooleanSupplier haptics){
+        this(root,root,report,haptics);
+    }
+    ControlCenterScroller(ViewGroup root,View viewport,Consumer<String> report,java.util.function.BooleanSupplier haptics){
+        this.viewport=viewport;
         this.root=root;fling=new ControlCenterPhysics(root,report);frameRate=new ControlCenterFrameRate(root);stretch=new ControlCenterStretch(root,fling.notificationExtension,report);
         var limits=ViewConfiguration.get(root.getContext());slop=limits.getScaledTouchSlop();
         minVelocity=limits.getScaledMinimumFlingVelocity();maxVelocity=limits.getScaledMaximumFlingVelocity();
@@ -38,6 +43,7 @@ final class ControlCenterScroller {
             if(!root.performHapticFeedback(307))root.performHapticFeedback(20); // Android SCROLL_LIMIT fallback.
         },slop);
     }
+    boolean scrolls(View view){return view==root;}
     void resize(int range){
         int next=Math.max(0,range);
         if(this.range==next)return;
@@ -66,7 +72,7 @@ final class ControlCenterScroller {
         boundaryFeedback.begin(position,range);
         stretch.begin(Math.max(0,Math.min(range,position)),range,icons);lastMovement=event.getEventTimeNanos();
         var insets=root.getRootWindowInsets();int bottom=insets==null?0:insets.getInsets(android.view.WindowInsets.Type.systemGestures()).bottom;
-        bottomEdge=downY>=root.getHeight()-Math.max(bottom,22*root.getResources().getDisplayMetrics().density);
+        bottomEdge=downY>=viewport.getHeight()-Math.max(bottom,22*root.getResources().getDisplayMetrics().density);
         slider=!editor && protectedControl(root,downX,downY);velocity=VelocityTracker.obtain();velocity.addMovement(event);
     }
     boolean intercept(MotionEvent event){
@@ -104,7 +110,7 @@ final class ControlCenterScroller {
         // interrupted a return, resume it when the panel remains fully open.
         if(!captured && interactive && (outside() || stretch.hasOffsets())){frameRate.acquire();startRebound();}
     }
-    private int maxOver(){return Math.max(1,Math.round(root.getHeight()*1.5f));}
+    private int maxOver(){return Math.max(1,Math.round(viewport.getHeight()*1.5f));}
     private boolean outside(){return position<0 || position>range;}
     private void render(float raw){render(raw,false);}
     private void render(float raw,boolean userMotion){

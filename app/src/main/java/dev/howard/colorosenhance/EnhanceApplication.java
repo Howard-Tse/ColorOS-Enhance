@@ -143,26 +143,28 @@ public final class EnhanceApplication extends ModuleApplication {
         return new SettingsCoordinator.Source() {
             public Object identity() { return service; }
             public PreferenceSession.Store open(String group) {
-                SharedPreferences prefs = service.getRemotePreferences(group);
-                return new PreferenceSession.Store() {
-                    public Map<String,?> read() { return prefs.getAll(); }
-                    public boolean replace(Map<String,Object> values) {
-                        SharedPreferences.Editor editor = prefs.edit().clear();
-                        values.forEach((key,value) -> {
-                            if (value instanceof Boolean v) editor.putBoolean(key,v);
-                            else if (value instanceof Integer v) editor.putInt(key,v);
-                            else if (value instanceof Long v) editor.putLong(key,v);
-                            else if (value instanceof Float v) editor.putFloat(key,v);
-                            else if (value instanceof String v) editor.putString(key,v);
-                            else if (value instanceof Set<?> v) {
-                                Set<String> strings = new java.util.HashSet<>();
-                                for (Object item : v) if (item instanceof String s) strings.add(s);
-                                editor.putStringSet(key,strings);
-                            }
-                        });
-                        return editor.commit();
+                return preferenceStore(service.getRemotePreferences(group));
+            }
+        };
+    }
+    static PreferenceSession.Store preferenceStore(SharedPreferences prefs) {
+        return new PreferenceSession.Store() {
+            public Map<String,?> read() { return prefs.getAll(); }
+            public boolean replace(Map<String,Object> values) {
+                SharedPreferences.Editor editor = prefs.edit().clear();
+                values.forEach((key,value) -> {
+                    if (value instanceof Boolean v) editor.putBoolean(key,v);
+                    else if (value instanceof Integer v) editor.putInt(key,v);
+                    else if (value instanceof Long v) editor.putLong(key,v);
+                    else if (value instanceof Float v) editor.putFloat(key,v);
+                    else if (value instanceof String v) editor.putString(key,v);
+                    else if (value instanceof Set<?> v) {
+                        Set<String> strings = new java.util.HashSet<>();
+                        for (Object item : v) if (item instanceof String s) strings.add(s);
+                        editor.putStringSet(key,strings);
                     }
-                };
+                });
+                return editor.commit();
             }
         };
     }

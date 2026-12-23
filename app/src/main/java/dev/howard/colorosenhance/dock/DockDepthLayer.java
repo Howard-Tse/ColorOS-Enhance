@@ -52,12 +52,17 @@ final class DockDepthLayer {
         }
     }
 
+    final DockDevice device;
     private Method same;
     private boolean installed, failed;
     private volatile View owner;
     private SurfaceControl parent, background;
     private int width,height;
     private volatile boolean routed;
+
+    DockDepthLayer() { this(DockDevice.CURRENT); }
+
+    DockDepthLayer(DockDevice device) { this.device=device; }
 
     void installed() {
         try { same=SurfaceControl.class.getMethod("isSameSurface",SurfaceControl.class); }
@@ -85,11 +90,12 @@ final class DockDepthLayer {
         if (!installed || failed || owner!=null && owner!=seat) return false;
         View window=seat.getRootView();
         int w=window.getWidth(),h=window.getHeight();
+        boolean supported=device.profile(seat).supportsWindow(w,h);
         if (owner!=null) {
-            if (matches(root) && background.isValid() && width==w && height==h) return true;
+            if (supported && matches(root) && background.isValid() && width==w && height==h) return true;
             close();
         }
-        if (!clear || w<=0 || h<=w || root==null || !root.isValid()) return false;
+        if (!clear || !supported || root==null || !root.isValid()) return false;
         try (var tx=new SurfaceControl.Transaction()) {
             background=new SurfaceControl.Builder().setName("ColorOSEnhance-DockBackground")
                     .setParent(root).setHidden(true).build();

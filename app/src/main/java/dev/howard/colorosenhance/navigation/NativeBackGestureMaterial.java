@@ -21,7 +21,6 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -38,12 +37,12 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
     private static final DiagnosticPoint POINT = DiagnosticPoint.NAVIGATION_BACK_MATERIAL;
     private static final long LIVE_CAPTURE_INTERVAL_MS = 32;
     private final Constructor<?> blur, blurParams;
-    private final Method getParams, getRadius, setParamRadius, setParams, setPath, refreshPath, remove, material;
+    private final Method getParams, getRadius, setParamRadius, setParams, remove, material;
     private final Method calculator, path, viewRoot, rootSurface, updateCapture;
-    private final Field backdrop;
-    private final Class<?> pathProvider;
+    private final Field backdrop, border;
+    private final Class<?> drawableBase;
     private final ScopedBlur scopedBlur;
-    private final NativeBackGestureCompositorBlur compositorBlur;
+    private final BackGestureMask coverage = new BackGestureMask();
     private NativeBackGestureGeometry geometry;
     private final WeakHashMap<View, Effect> effects = new WeakHashMap<>();
     private final Map<Drawable, SamplingOffset> samplingOffsets = Collections.synchronizedMap(new WeakHashMap<>());
@@ -56,21 +55,26 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         calculator.setAccessible(true);
         path = method(calculator.getReturnType(), "getPath", Path.class);
         backdrop = field(view, "bezierPaint", Paint.class);
+        Field outline;
+        try {
+            outline = field(view, "borderPaint", Paint.class);
+        } catch (NoSuchFieldException absent) {
+            outline = null;
+        }
+        border = outline;
         Class<?> root = Class.forName("android.view.ViewRootImpl", false, loader);
         viewRoot = method(View.class, "getViewRootImpl", root);
         rootSurface = method(root, "getSurfaceControl", SurfaceControl.class);
 
         Class<?> drawable = Class.forName("com.oplus.posteffect.BlurDrawable", false, loader);
         Class<?> params = Class.forName("com.oplus.posteffect.BlurParam", false, loader);
-        pathProvider = Class.forName("com.oplus.posteffect.path.BlurDrawablePathProvider", false, loader);
         blur = drawable.getConstructor(Context.class, SurfaceControl.class);
         blurParams = params.getConstructor(int.class, int.class);
         getParams = drawable.getMethod("getBlurParams");
         getRadius = params.getMethod("getBlurRadius");
         setParamRadius = params.getMethod("setBlurRadius", int.class);
         setParams = drawable.getMethod("setBlurParamsSync", params);
-        setPath = drawable.getMethod("setPathProvider", pathProvider);
-        refreshPath = drawable.getMethod("updatePath", boolean.class);
+        drawableBase = drawable.getMethod("updatePath", boolean.class).getDeclaringClass();
         remove = drawable.getMethod("removeBlurDrawable", boolean.class);
         Method factory;
         try {
@@ -79,10 +83,10 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
                     Context.class, SurfaceControl.class, float.class, boolean.class, Float.class, float.class);
         } catch (ReflectiveOperationException | LinkageError unavailable) {
             factory = null;
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.error("factory", unavailable);
         }
         material = factory;
         scopedBlur = ScopedBlur.find(loader, setParams.getDeclaringClass());
-        compositorBlur = NativeBackGestureCompositorBlur.find(root);
         Method capture = null;
         try {
             Class<?> facade = Class.forName("com.oplus.posteffect.Blur", false, loader);
@@ -100,11 +104,13 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
             Class<?> type = Class.forName(
                     "com.oplus.systemui.navigationbar.gesture.sidegesture.view.SideGestureNavView", false, loader);
             Method draw = method(type, "onDraw", void.class, Canvas.class);
-            NativeBackGestureMaterial availableRenderer;
+            NativeBackGestureMaterial availableRenderer = null;
             try {
                 availableRenderer = new NativeBackGestureMaterial(loader, type);
                 positionHook = availableRenderer.installSamplingCoordinates(module);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.error(
+                        availableRenderer == null ? "renderer" : "positionHook", unavailable);
                 availableRenderer = null;
                 module.log(Log.DEBUG, "COSNavigation", "Side back blur interface unavailable", unavailable);
             }
@@ -132,18 +138,22 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
             module.hook(draw).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 View view = (View) chain.getThisObject();
                 BackGestureAppearance options = selection.get();
+                if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.draw(options, renderer != null);
                 if (options.mode() == HIDDEN) {
                     if (renderer != null) renderer.release(view);
                     return null;
                 }
                 if (renderer == null) return chain.proceed();
                 NativeBackGestureGeometry.Pose previous = null;
-                Paint paint = null;
+                Paint paint = null, stroke = null;
                 try {
                     Object bezier = renderer.calculator.invoke(view);
                     if (renderer.geometry != null) previous = renderer.geometry.enter(bezier, options);
                     paint = renderer.draw(view, (Canvas) chain.getArg(0), options, bezier);
+                    if (paint != null && renderer.border != null) stroke = (Paint) renderer.border.get(view);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                    if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.event(DiagnosticPoint.State.FAILED,
+                            "drawException mode=" + options.mode() + " effect=" + renderer.effects.containsKey(view));
                     renderer.release(view);
                     if (!renderer.failed) {
                         renderer.failed = true;
@@ -153,27 +163,45 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
                     }
                 }
                 int alpha = paint == null ? 0 : paint.getAlpha();
+                float width = stroke == null ? 0f : stroke.getStrokeWidth();
+                int strokeAlpha = stroke == null ? 0 : stroke.getAlpha();
                 try {
                     if (paint != null) paint.setAlpha(options.tintAlpha(alpha));
+                    // Spread the stock half-pixel hairline over a pixel at the same integrated opacity.
+                    if (width > 0f && width < 1f) {
+                        stroke.setStrokeWidth(1f);
+                        stroke.setAlpha(Math.round(strokeAlpha * width));
+                    }
                     return chain.proceed();
                 } finally {
+                    if (width > 0f && width < 1f) {
+                        stroke.setStrokeWidth(width);
+                        stroke.setAlpha(strokeAlpha);
+                    }
                     if (paint != null) paint.setAlpha(alpha);
                     if (renderer.geometry != null) renderer.geometry.exit(previous);
                 }
             });
             DiagnosticReporter.report(POINT, renderer == null || renderer.material == null || renderer.scopedBlur == null
                     ? DiagnosticPoint.State.PARTIAL : DiagnosticPoint.State.INSTALLED);
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.event(DiagnosticPoint.State.INSTALLED,
+                    "hooks draw=true reset=" + (resetHook != null) + " position=" + (positionHook != null)
+                            + " factory=" + (renderer != null && renderer.material != null)
+                            + " scoped=" + (renderer != null && renderer.scopedBlur != null)
+                            + " geometry=" + (renderer != null && renderer.geometry != null)
+                            + " capture=" + (renderer != null && renderer.updateCapture != null));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             if (resetHook != null) resetHook.unhook();
             if (positionHook != null) positionHook.unhook();
             DiagnosticReporter.report(POINT, DiagnosticPoint.State.UNSUPPORTED);
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.event(DiagnosticPoint.State.UNSUPPORTED, "hooks draw=false");
             DiagnosticReporter.failure(POINT, unavailable);
             module.log(Log.DEBUG, "COSNavigation", "Side back material interface unavailable", unavailable);
         }
     }
 
     private HookHandle installSamplingCoordinates(NavigationFollowModule module) throws NoSuchMethodException {
-        Class<?> base = refreshPath.getDeclaringClass();
+        Class<?> base = drawableBase;
         Method update = method(base, "access$updatePosition", void.class, base, Rect.class, long.class);
         for (Class<?> listener : base.getDeclaredClasses()) {
             try {
@@ -187,6 +215,7 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
             if (offset == null) return chain.proceed();
             Rect position = (Rect) chain.getArg(1);
             Rect screen = screenPosition(position, offset.x, offset.y);
+            if (offset.diagnostics != null && !position.isEmpty()) offset.diagnostics.position(screen != position);
             return screen == position ? chain.proceed()
                     : chain.proceed(new Object[]{drawable, screen, chain.getArg(2)});
         });
@@ -204,6 +233,8 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         int mode = options.mode();
         if (failed || mode != BLUR && (mode != SYSTEM || material == null)
                 || !canvas.isHardwareAccelerated() || !view.isShown()) {
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.skipped(mode, failed ? "previousFailure"
+                    : mode == SYSTEM && material == null ? "factory" : !canvas.isHardwareAccelerated() ? "software" : "hiddenView");
             release(view);
             return null;
         }
@@ -211,11 +242,13 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         if (mask == null) mask = (Path) path.invoke(bezier);
         mask.computeBounds(bounds, true);
         if (bounds.isEmpty()) {
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.skipped(mode, "emptyMask");
             release(view);
             return null;
         }
         Object root = viewRoot.invoke(view);
         if (root == null || !(rootSurface.invoke(root) instanceof SurfaceControl surface) || !surface.isValid()) {
+            if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.skipped(mode, root == null ? "root" : "surface");
             release(view);
             return null;
         }
@@ -224,16 +257,9 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         Effect effect = effects.get(view);
         if (effect == null || effect.surface != surface || !effect.options.equals(options) || effect.dark != dark) {
             release(view);
-            effect = createEffect(view, surface, options, dark, mask);
+            effect = createEffect(view, surface, options, dark);
             effects.put(view, effect);
             view.addOnAttachStateChangeListener(this);
-        }
-        if (effect.compositor != null && effect.compositor.draw(view, root, canvas, mask)) {
-            if (!observed) {
-                observed = true;
-                DiagnosticReporter.report(POINT, DiagnosticPoint.State.ACTIVE);
-            }
-            return (Paint) backdrop.get(view);
         }
         int left = (int) Math.floor(bounds.left), top = (int) Math.floor(bounds.top);
         // The RenderNode reports coordinates in the overlay's surface, but the
@@ -243,37 +269,23 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         int dx = onScreen[0] - inSurface[0], dy = onScreen[1] - inSurface[1];
         SamplingOffset previous = samplingOffsets.get(effect.drawable);
         if (previous == null || previous.x != dx || previous.y != dy)
-            samplingOffsets.put(effect.drawable, new SamplingOffset(dx, dy));
+            samplingOffsets.put(effect.drawable, new SamplingOffset(dx, dy, effect.diagnostics));
         // The native geometry setters invalidate synchronously. Ignore those
         // invalidations during onDraw and still redraw when a new buffer arrives.
         effect.callback.updatingGeometry = true;
         try {
-            if (effect.usesStableBlurBounds()) {
+            if (mode == BLUR && options.liveBackground()) {
                 // Keep the blur texture mapped to a fixed rectangle in this edge window.
                 // The gesture shape can move or grow independently of that texture.
                 effect.drawable.setBounds(0, 0, view.getWidth(), view.getHeight());
             } else {
-                synchronized (effect.mask) {
-                    effect.mask.set(mask);
-                    effect.mask.offset(-left, -top);
-                }
                 effect.drawable.setBounds(left, top, (int) Math.ceil(bounds.right), (int) Math.ceil(bounds.bottom));
-                refreshPath.invoke(effect.drawable, false);
             }
         } finally {
             effect.callback.updatingGeometry = false;
         }
-        if (effect.usesStableBlurBounds()) {
-            int save = canvas.save();
-            try {
-                canvas.clipPath(mask);
-                effect.drawable.draw(canvas);
-            } finally {
-                canvas.restoreToCount(save);
-            }
-        } else {
-            effect.drawable.draw(canvas);
-        }
+        coverage.draw(canvas, effect.drawable, mask, bounds);
+        if (effect.diagnostics != null) effect.diagnostics.submitted(effect.drawable);
         if (!observed && material != null && effect.scoped) {
             observed = true;
             DiagnosticReporter.report(POINT, DiagnosticPoint.State.ACTIVE);
@@ -306,7 +318,7 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         }
     }
 
-    private Effect createEffect(View view, SurfaceControl surface, BackGestureAppearance options, boolean dark, Path mask)
+    private Effect createEffect(View view, SurfaceControl surface, BackGestureAppearance options, boolean dark)
             throws ReflectiveOperationException {
         Context context = view.getContext();
         Drawable drawable;
@@ -338,22 +350,8 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         }
         // Assign the parameters before the first draw registers this drawable.
         setParams.invoke(drawable, params);
-        NativeBackGestureCompositorBlur.Session compositor = options.mode() == BLUR && options.liveBackground()
-                && compositorBlur != null ? compositorBlur.start(radius) : null;
-        var effect = new Effect(surface, options, dark, drawable, new Path(mask), scoped,
-                new GestureDrawableCallback(view), compositor);
-        if (!effect.usesStableBlurBounds()) {
-            Object provider = Proxy.newProxyInstance(pathProvider.getClassLoader(), new Class<?>[]{pathProvider},
-                    (proxy, method, args) -> {
-                        if ("getPath".equals(method.getName()) && args[1] instanceof Path target) {
-                            synchronized (effect.mask) {
-                                target.set(effect.mask);
-                            }
-                        }
-                        return null;
-                    });
-            setPath.invoke(drawable, provider);
-        }
+        var effect = new Effect(surface, options, dark, drawable, scoped, new GestureDrawableCallback(view));
+        if (BackGestureDiagnostics.ENABLED) effect.diagnostics = new BackGestureDiagnostics(options, radius, scoped);
         drawable.setCallback(effect.callback);
         DiagnosticReporter.detail(POINT, scoped ? DiagnosticPoint.State.ACTIVE : DiagnosticPoint.State.PARTIAL,
                 "mode=" + options.mode() + ", radiusPx=" + radius + ", live=" + options.liveBackground()
@@ -364,7 +362,7 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
     private void release(View view) {
         Effect effect = effects.remove(view);
         if (effect == null) return;
-        if (effect.compositor != null) effect.compositor.close();
+        if (effect.diagnostics != null) effect.diagnostics.finish(view, effect.drawable);
         if (effect.nextFrame != null) view.removeCallbacks(effect.nextFrame);
         effect.drawable.setCallback(null);
         Handler handler = view.getHandler();
@@ -405,6 +403,7 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
             try {
                 return new ScopedBlur(loader, continuous);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                if (BackGestureDiagnostics.ENABLED) BackGestureDiagnostics.error("scopedManager", unavailable);
                 return null;
             }
         }
@@ -452,28 +451,21 @@ final class NativeBackGestureMaterial implements View.OnAttachStateChangeListene
         final BackGestureAppearance options;
         final boolean dark;
         final Drawable drawable;
-        final Path mask;
         final boolean scoped;
         final GestureDrawableCallback callback;
-        final NativeBackGestureCompositorBlur.Session compositor;
+        BackGestureDiagnostics diagnostics;
         long nextCaptureAt;
         Runnable nextFrame;
 
-        Effect(SurfaceControl surface, BackGestureAppearance options, boolean dark, Drawable drawable, Path mask,
-               boolean scoped, GestureDrawableCallback callback, NativeBackGestureCompositorBlur.Session compositor) {
+        Effect(SurfaceControl surface, BackGestureAppearance options, boolean dark, Drawable drawable,
+               boolean scoped, GestureDrawableCallback callback) {
             this.surface = surface;
             this.options = options;
             this.dark = dark;
             this.drawable = drawable;
-            this.mask = mask;
             this.scoped = scoped;
             this.callback = callback;
-            this.compositor = compositor;
-        }
-
-        boolean usesStableBlurBounds() {
-            return options.mode() == BLUR && options.liveBackground();
         }
     }
-    private record SamplingOffset(int x, int y) { }
+    private record SamplingOffset(int x, int y, BackGestureDiagnostics diagnostics) { }
 }

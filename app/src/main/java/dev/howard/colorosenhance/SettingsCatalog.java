@@ -3,6 +3,7 @@ package dev.howard.colorosenhance;
 import com.howard.batterypercentweight.PreferenceKeys;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.BackGestureAppearance;
+import dev.howard.colorosenhance.navigation.BackGestureHeight;
 import dev.howard.colorosenhance.navigation.NavigationBottomInset;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
@@ -10,6 +11,7 @@ import dev.howard.colorosenhance.navigation.NativeNavigationOcrHold;
 import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.dock.DockOption;
+import dev.howard.colorosenhance.dock.SearchGlass;
 import dev.howard.colorosenhance.installer.InstallerPreferences;
 
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
@@ -68,6 +70,7 @@ public final class SettingsCatalog {
         public boolean adjustable() { return valueKey != null; }
         public boolean valueOnly() { return adjustable() && key.equals(valueKey); }
         public List<String> options() {
+            if (SearchGlass.STYLE.equals(key)) return SearchGlass.STYLES;
             if (ControlCenterConfig.MEDIA_STYLE.equals(key)) return List.of("封面渐变", "左侧大封面", "全幅封面");
             if (key.startsWith("dock_") && DockOption.find(key)!=null) return DockOption.find(key).choices;
             if (NotificationAutoHideOptions.ACTION.equals(key)) return NotificationAutoHideOptions.ACTIONS;
@@ -124,6 +127,7 @@ public final class SettingsCatalog {
     public record Group(String key, String title, String summary, List<Item> items) { }
     static final String NAVIGATION_TRANSITION_SECTION = "应用动画";
     static final String NAVIGATION_BACK_SECTION = "侧滑返回";
+    public static final String SIDE_BACK_HINT = "需开启系统全面屏手势，使用左右侧滑返回时生效。";
     static final String NAVIGATION_TIMING_SECTION = "开合时机";
     static final String NAVIGATION_VISIBILITY_SECTION = "显示场景";
     static final String NAVIGATION_OPACITY_SECTION = "交互与静止";
@@ -134,6 +138,7 @@ public final class SettingsCatalog {
     public static String masterTitle(Group group) {
         if ("installer".equals(group.key())) return "启用安装器替换";
         if (DockOption.GROUP.equals(group.key())) return "启用 iOS 27 风格 Dock 栏";
+        if (SearchGlass.GROUP.equals(group.key())) return "搜索与页面指示器";
         if (dev.howard.colorosenhance.navigation.NavigationFollowModule.GROUP.equals(group.key())) return "上滑时跟随应用";
         return "启用" + group.title() + (List.of("aod", "cloud", "battery", "icons", "control_center").contains(group.key()) ? "增强" : "");
     }
@@ -531,7 +536,7 @@ public final class SettingsCatalog {
                     navigationTimingPercent(NavigationTransitionMotion.CLOSE_STRENGTH, "退出曲线强度",
                             "0% 为线性，100% 使用所选曲线。", NavigationTransitionMotion.DEFAULT.closeFade().strength()),
                     new Item(NAVIGATION_BACK_SECTION, NavigationFollowModule.BACK_MATERIAL, "侧滑返回材质",
-                            "默认沿用原厂半透明样式。完全隐藏仅关闭指示器，侧滑返回仍可使用。",
+                            SIDE_BACK_HINT + "完全隐藏仅关闭指示器，侧滑返回仍可使用。",
                             false, NavigationFollowModule.BACK_MATERIAL, 0, 0, 3, 1, 1, "", null, null),
                     flag(NAVIGATION_BACK_SECTION, BackGestureAppearance.LIVE_BACKGROUND, "实时更新背景",
                             "侧滑时持续更新模糊和系统材质的背景。默认关闭。"),
@@ -548,6 +553,9 @@ public final class SettingsCatalog {
                     value(NAVIGATION_BACK_SECTION, BackGestureAppearance.MATERIAL_OPACITY, "材质不透明度",
                             "调节材质层的浓淡，保留返回箭头和描边。", BackGestureAppearance.MATERIAL_OPACITY,
                             100, 0, 100, 1, 1, "%"),
+                    value(NAVIGATION_BACK_SECTION, BackGestureHeight.KEY, "侧滑触发高度",
+                            "从屏幕底部向上计算，左右两侧共用。100% 保持系统默认。", BackGestureHeight.KEY,
+                            BackGestureHeight.DEFAULT, BackGestureHeight.MIN, BackGestureHeight.DEFAULT, 1, 1, "%"),
                     flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.HIDE_HOME_HANDLE, "桌面隐藏小横条",
                             "隐藏桌面的小横条，底部手势仍可使用。"),
                     flag(NAVIGATION_VISIBILITY_SECTION, NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, "隐藏下拉面板小横条",
@@ -607,7 +615,25 @@ public final class SettingsCatalog {
                             false, NavigationBottomInset.SIZE, 0, 0, NavigationBottomInset.MAX_DP, 1, 1, "dp",
                             new Visibility(NavigationBottomInset.ENABLED, true), null)
                 )),
-        new Group(DockOption.GROUP, "桌面 Dock 栏", "iOS 27 液态玻璃、图标布局与锁屏解锁动画。需勾选系统桌面作用域。", DockOption.items()),
+        new Group(DockOption.GROUP, "桌面 Dock 栏", "iOS 27 液态玻璃为实验版，效果尚未完善。可调整图标布局与锁屏解锁动画。需勾选系统桌面作用域。", DockOption.items()),
+        new Group(SearchGlass.GROUP, "桌面液态玻璃（实验版）",
+                "效果尚未完善，暂支持 ColorOS 17 系统桌面 17.6.3 竖屏。为搜索与页面指示器共用的胶囊添加壁纸折射。文件夹、描边和应用建议可独立开启。需勾选系统桌面作用域并重载桌面。", List.of(
+            value("搜索胶囊", SearchGlass.STYLE, "玻璃预设",
+                    "可沿用 Dock 曲面透镜的折射和高光参数。无需启用 Dock，使用其他渲染模式时采用标准参数。",
+                    SearchGlass.STYLE, SearchGlass.DEFAULT.preset(), 0, SearchGlass.STYLES.size()-1, 1, 1, ""),
+            value("搜索胶囊", SearchGlass.REFRACTION, "边缘折射强度", "相对于所选预设调整壁纸弯曲程度。",
+                    SearchGlass.REFRACTION, SearchGlass.DEFAULT.refraction(), 0, 150, 1, 1, "%"),
+            value("搜索胶囊", SearchGlass.SOFTNESS, "背景柔化", "柔化文字和分页圆点下方的壁纸纹理。",
+                    SearchGlass.SOFTNESS, SearchGlass.DEFAULT.softness(), 0, 100, 1, 1, "%"),
+            value("搜索胶囊", SearchGlass.TINT, "底色浓度", "壁纸较亮或纹理复杂时，可加深底色以便阅读。",
+                    SearchGlass.TINT, SearchGlass.DEFAULT.tint(), 0, 100, 1, 1, "%"),
+            flag("文件夹", "folder_glass", "小文件夹与大文件夹", "只替换桌面上 1×1、2×2 文件夹的背景，保留原有缩略图和角标。"),
+            flag("文件夹", "open_folder_glass", "展开后的文件夹", "为打开的普通文件夹内容区域添加折射，保留标题、图标和翻页操作。"),
+            flag("玻璃描边", "icon_glass_rim", "桌面图标", "沿桌面应用图标轮廓显示高光，不改变图标、名称或 Dock。"),
+            flag("玻璃描边", "folder_icon_glass_rim", "大文件夹内图标", "为收起的大文件夹内的独立应用图标描边，保留通知角标和右下角的小图组合。"),
+            flag("玻璃描边", "widget_glass_rim", "小组件与卡片", "分别沿独立卡片和组合卡中的子卡绘制。无法确认轮廓时保留原样。"),
+            flag("小布建议", "suggest_glass", "应用建议背景", "适用于组合卡中的 2×2 应用建议，保留应用图标和点击操作。4×2 暂用原厂背景。若关闭后仍有缓存，可重载桌面。")
+        )),
         new Group(ControlCenterConfig.GROUP, "控制中心", "磁贴布局、背景动画与深色模式主题", List.of(
             flag("面板外观", ControlCenterConfig.KEEP_THEME_IN_DARK_MODE, "深色模式下保留第三方主题",
                     "让控制中心、通知栏和状态栏继续使用主题素材，包括电池和设备卡片。无需开启控制中心增强。更改后需重启系统界面。"),
@@ -616,18 +642,22 @@ public final class SettingsCatalog {
             flag("面板外观", ControlCenterConfig.IOS_SHADE_BACKGROUND, "iOS 27 风格下拉背景",
                     "桌面和应用内横竖屏下拉时，通知中心和控制中心共用全屏模糊背景。锁屏时仅用于系统允许下拉的控制中心。无需开启控制中心增强。"),
             flag("磁贴布局", ControlCenterConfig.MEDIA_RESIZE, "媒体控件支持 4×2",
-                    "编辑控制中心时，将媒体卡放到左侧，拖动右下角手柄切换 2×2 和 4×2。放大需要右侧有两列空间。尺寸由系统保存，想恢复小卡请先缩回再关闭。"),
+                    "拖动媒体卡右下角手柄切换 2×2 和 4×2。竖屏自由编辑时其他磁贴自动让位。使用系统布局时，需将媒体卡放在左侧并留出右侧两列。想恢复小卡请先缩回再关闭。"),
             new Item("磁贴布局", ControlCenterConfig.MEDIA_STYLE, "4×2 媒体样式",
                     "可选封面渐变、左侧大封面或全幅封面。未播放时保留所选布局，换歌时封面背景会淡入淡出。",
                     false, ControlCenterConfig.MEDIA_STYLE, ControlCenterConfig.GRADIENT,
                     ControlCenterConfig.GRADIENT, ControlCenterConfig.FULL_ART, 1, 1, "",
                     new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
             new Item("磁贴布局", ControlCenterConfig.MEDIA_SYSTEM_BACKGROUND, "使用系统背景材质",
-                    "4×2 媒体卡沿用控制中心的背景材质，保留控件布局。全幅封面模式下隐藏封面底图，关闭后恢复。",
+                    "开启后，4×2 媒体卡始终使用系统材质。关闭后，有封面时使用专辑背景，暂停时保留。无曲目或无封面时自动使用系统材质。",
+                    false, null, 0, 0, 0, 1, 1, "",
+                    new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
+            new Item("磁贴布局", ControlCenterConfig.MEDIA_WAVE, "波浪进度条",
+                    "播放时，4×2 媒体卡及其详情页的已播放部分显示流动波浪。暂停或拖动时收平。不支持的系统保留原厂进度条。",
                     false, null, 0, 0, 0, 1, 1, "",
                     new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
             flag("磁贴布局", ControlCenterConfig.FREE_EDIT, "自由编辑磁贴",
-                    "竖屏长按可跨区拖动。下方媒体卡放大时，其他磁贴自动让位。自定义位置和媒体卡尺寸随控制中心设置备份。关闭后显示系统排列，页面底部可对齐到原厂布局。"),
+                    "竖屏使用四列网格，可上下滚动。长按拖动，拉右下角缩放。点页首或空格的「＋」可添加大小磁贴。位置和尺寸随控制中心设置备份。关闭后显示系统排列。"),
             flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","将下方磁贴连成可上下滚动的列表，编辑时也保持展开。浏览时滚到底后再次上滑，或从屏幕底部上滑可收起。"),
             flag("磁贴布局","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),
             flag("滑动触感","edge_haptics","滚动到边界时震动","仅磁贴纵向展开时生效。拖动或惯性滑动到顶部、底部时使用系统列表触感；回弹不重复震动，跟随系统触感设置。"),

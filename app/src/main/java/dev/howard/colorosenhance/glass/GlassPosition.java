@@ -72,6 +72,8 @@ final class GlassPosition {
 
     boolean matches(int w,int h) { return width==w && height==h; }
     boolean failed() { return failed; }
+    private boolean onScreen;
+    synchronized boolean positioned() { return onScreen && !failed && target != null; }
 
     void draw(Canvas canvas,float x,float y) {
         int save=canvas.save();
@@ -91,6 +93,7 @@ final class GlassPosition {
         }
         try {
             target.submit(frame,true,l,t,(r-l)/width,(b-t)/height);
+            onScreen=true;
             if (lastFrame!=frame) updates++;
             lastFrame=frame;
             precise=preciseBounds;
@@ -105,6 +108,7 @@ final class GlassPosition {
         if (target==null || failed || frame<lastFrame) return;
         try {
             target.submit(frame,false,0,0,1,1);
+            onScreen=false;
             lastFrame=frame;
             precise=false;
             losses++;

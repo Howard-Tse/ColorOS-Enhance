@@ -179,7 +179,7 @@ final class NativeNavigationLaunch {
     private record ClosingWindow(int taskId, ComponentName activity, SurfaceControl leash, CardAttachment attachment) { }
 
     private static final class OpeningFrame {
-        boolean watching, committed, external;
+        boolean watching, committed, external, leavingHome;
         NavigationPlayingTransitions transitions;
     }
 
@@ -573,13 +573,15 @@ final class NativeNavigationLaunch {
                         || !(triggerTask.invoke(details) instanceof RunningTaskInfo task)
                         || display.getInt(task) != Display.DEFAULT_DISPLAY
                         || (int) activityType.invoke(task) != STANDARD
-                        || (int) windowingMode.invoke(task) != FULLSCREEN || overview.isFloatingTask(task)
-                        || !overview.matchesExternalOpening(token, task.taskId, task.topActivity)) return chain.proceed();
+                        || (int) windowingMode.invoke(task) != FULLSCREEN || overview.isFloatingTask(task)) return chain.proceed();
+                boolean external = overview.matchesExternalOpening(token, task.taskId, task.topActivity);
+                if (!external && !overview.expectsDesktopOpening(task.taskId, false)) return chain.proceed();
                 long order = overview.nextTransitionOrder();
                 if (openingRequests.putIfAbsent(token, order) != null) return chain.proceed();
                 int taskId = task.taskId;
                 ComponentName activity = task.topActivity;
-                ui.post(() -> overview.adoptExternalOpening(token, order, taskId, activity));
+                if (external) ui.post(() -> overview.adoptExternalOpening(token, order, taskId, activity));
+                else ui.post(() -> overview.requestDesktopOpening(token, order, taskId));
                 boolean accepted = false;
                 try {
                     Object result = chain.proceed();
@@ -588,7 +590,8 @@ final class NativeNavigationLaunch {
                 } finally {
                     if (!accepted) {
                         openingRequests.remove(token);
-                        ui.post(() -> overview.finishExternalOpening(token));
+                        if (external) ui.post(() -> overview.finishExternalOpening(token));
+                        else ui.post(() -> overview.finishDesktopOpening(token, false));
                     }
                 }
             }));
@@ -836,6 +839,11 @@ final class NativeNavigationLaunch {
                                     boolean external = target.opening
                                             && overview.matchesExternalOpening(token, target.taskId, target.activity);
                                     target.openingFrame.external = external;
+                                    if (!external && target.openingFrame.leavingHome) {
+                                        ui.post(() -> overview.requestDesktopOpening(token, target.order, target.taskId));
+                                        if (target.attachment != null && target.attachment.geometric)
+                                            geometry.waitForDesktopCard(target.leash, target.attachment.registration);
+                                    }
                                     if (external || target.appJump != null) {
                                         var start = (SurfaceControl.Transaction) args[2];
                                         var finish = (SurfaceControl.Transaction) args[3];
@@ -893,6 +901,7 @@ final class NativeNavigationLaunch {
                 case "onTransitionMerged" -> {
                     IBinder token = (IBinder) args[0];
                     stopFloatingExchange(token, false);
+                    openingRequests.remove(token);
                     Target target = queued.remove(token);
                     RecentsStart gesture = recents.remove(token);
                     IBinder playing = (IBinder) args[1];
@@ -909,6 +918,7 @@ final class NativeNavigationLaunch {
                     ui.post(() -> {
                         overview.finishUnlockTransition(token, false);
                         overview.moveExternalOpening(token, playing);
+                        overview.mergeDesktopOpening(token, playing);
                         if (gesture != null) finishNativeRecents(token, gesture.card);
                         clearWaiting(token, target);
                         for (Launch exit : departing)
@@ -955,6 +965,7 @@ final class NativeNavigationLaunch {
                             else finish(current, completed);
                         } else if (enabled.getAsBoolean() && current == null && waiting == null && completed && target != null
                                 && !target.opening && !target.preview) overview.finishHomeWithoutLaunch(token, target.order);
+                        overview.finishDesktopOpening(token, completed);
                     });
                 }
                 case "hashCode" -> { return System.identityHashCode(proxy); }
@@ -973,6 +984,7 @@ final class NativeNavigationLaunch {
             throws ReflectiveOperationException {
         boolean preview = kind == PREPARE_BACK;
         boolean toHome = opensHome(info);
+        boolean leavingHome = false;
         if (preview && !toHome) return null;
         boolean displayTurns = false;
         Object selected = null;
@@ -996,6 +1008,11 @@ final class NativeNavigationLaunch {
                 continue;
             }
             int direction = (int) mode.invoke(change);
+            if (!toHome && openMotion == Kind.OPEN_HOME && closing(direction)) {
+                var outgoing = (RunningTaskInfo) taskInfo.invoke(change);
+                if (outgoing != null && display.getInt(outgoing) == Display.DEFAULT_DISPLAY
+                        && (int) activityType.invoke(outgoing) == HOME) leavingHome = true;
+            }
             if (!(toHome ? closing(direction) || preview && isBackPreviewSource(direction, bits)
                     : opening(direction) || opening(kind) && isAppResuming(direction, bits)))
                 continue;
@@ -1074,11 +1091,15 @@ final class NativeNavigationLaunch {
         boolean resuming = !toHome && isAppResuming((int) mode.invoke(selected), (int) flags.invoke(selected));
         int night = configuration != null
                 ? configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK : nightMode();
+        boolean appOpening = !toHome && !preview && !reorients && openMotion == Kind.OPEN_HOME
+                && (selectedTask == null || !overview.isFloatingTask(selectedTask));
+        var openingFrame = new OpeningFrame();
+        openingFrame.leavingHome = appOpening && closing == null && selectedTask != null
+                && overview.expectsDesktopOpening(taskId, leavingHome);
         return new Target(surface, attachment, frame, taskId, activity, selectedTask == null ? null : taskTone(selectedTask),
                 !toHome, preview, resuming, quickSwitch, night, taskRotation, edge, reorients, order,
-                !toHome && !preview && !reorients && openMotion == Kind.OPEN_HOME && recentsOwner == null
-                        && (selectedTask == null || !overview.isFloatingTask(selectedTask)),
-                closing == null ? null : new AppJump(closing), new OpeningFrame());
+                appOpening && recentsOwner == null,
+                closing == null ? null : new AppJump(closing), openingFrame);
     }
 
     private ClosingWindow findClosingWindow(Object info, Object opening, SurfaceControl entering, Rect frame,
@@ -1130,7 +1151,8 @@ final class NativeNavigationLaunch {
     }
 
     private NativeNavigationOverview.AppSwitchScope appSwitchScope(Target target) {
-        if (!target.maySwitchPages) return NativeNavigationOverview.AppSwitchScope.DISTINCT;
+        if (!target.maySwitchPages || target.openingFrame.leavingHome)
+            return NativeNavigationOverview.AppSwitchScope.DISTINCT;
         var closing = target.appJump == null ? null : target.appJump.closing;
         return overview.appSwitchScope(target.taskId, target.activity,
                 closing == null ? -1 : closing.taskId, closing == null ? null : closing.activity);
@@ -1214,14 +1236,15 @@ final class NativeNavigationLaunch {
         try {
             if (anchor == null) {
                 String name = kind == null ? NavigationCardCrop.RECENTS_CARRIER : NativeNavigationSnapshotExclusions.ANCHOR;
+                // The UI can publish a live buffer before Shell applies the start transaction.
+                boolean startHidden = geometric && opening && kind != Kind.QUICK_SWITCH;
                 var builder = new SurfaceControl.Builder().setName(name)
-                        .setParent(surface).setHidden(false);
+                        .setParent(surface).setHidden(startHidden);
                 containerLayer.invoke(builder);
                 SurfaceControl layer = builder.build();
                 anchor = new CardAnchor(layer, snapshotExclusions.register(layer));
                 transaction.setLayer(anchor.layer, Integer.MAX_VALUE).setVisibility(anchor.layer, true);
-                if (geometric && opening && kind != Kind.QUICK_SWITCH)
-                    transaction.setAlpha(anchor.layer, 0f);
+                if (startHidden) transaction.setAlpha(anchor.layer, 0f);
             }
             if (geometric && getRootSurface != null && opening && kind != Kind.QUICK_SWITCH) {
                 var builder = new SurfaceControl.Builder().setName("COSGestureHandleOpeningRest");
@@ -1329,7 +1352,8 @@ final class NativeNavigationLaunch {
             active.token = token;
             return;
         }
-        if (overview.supersededByHome(target.order)) {
+        if (overview.supersededByHome(target.order) || target.openingFrame.leavingHome
+                && overview.supersededByDesktopOpening(target.order)) {
             retireAnchor(target);
             return;
         }
@@ -1383,7 +1407,8 @@ final class NativeNavigationLaunch {
     private void start(Start request) {
         if (waiting != request) return;
         Target target = request.target;
-        if (overview.supersededByHome(target.order)) {
+        if (overview.supersededByHome(target.order) || target.openingFrame.leavingHome
+                && overview.supersededByDesktopOpening(target.order)) {
             waiting = null;
             retireAnchor(target);
             return;
@@ -2752,6 +2777,8 @@ final class NativeNavigationLaunch {
         trace("holding app handle for pending reversal");
     }
 
+    void landHandle() { module.handleLanded(overview.renderedHandle()); }
+
     private void finish(Launch current, boolean completed) {
         finish(current, completed, Float.NaN);
     }
@@ -2775,7 +2802,7 @@ final class NativeNavigationLaunch {
             retireAnchor(current.target);
             return;
         }
-        if (completed && current.target.opening) module.handleLanded(overview.renderedHandle());
+        if (completed && current.target.opening) landHandle();
         if (!completed && Float.isFinite(current.movingAlpha)) {
             interrupted = new Handoff(current.target.taskId, current.movingAlpha,
                     SystemClock.uptimeMillis() + INTERRUPTED_HANDOFF_MS);

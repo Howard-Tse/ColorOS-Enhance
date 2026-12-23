@@ -85,18 +85,38 @@ public class NativeCardSpacingTest {
         rows.addView(a);
         rows.addView(b);
         var spacing = new NativeCardSpacing();
-        spacing.sectionRows(rows, 5, 8);
+        var padding = NativeCardSpacing.Vertical.remaining(8, 0);
+        spacing.sectionRows(rows, 5, padding);
         assertEquals(8, a.getPaddingTop());
         assertEquals(0, a.getPaddingBottom());
         assertEquals(0, b.getPaddingTop());
         assertEquals(8, b.getPaddingBottom());
         a.setVisibility(View.GONE);
-        spacing.sectionRows(rows, 5, 8);
+        spacing.sectionRows(rows, 5, padding);
         assertEquals(8, b.getPaddingTop());
         a.setVisibility(View.VISIBLE);
-        spacing.sectionRows(rows, 5, 8);
+        spacing.sectionRows(rows, 5, padding);
         assertEquals(0, b.getPaddingTop());
         assertEquals(5, a.getPaddingLeft());
+        spacing.sectionRows(rows, 5, NativeCardSpacing.Vertical.remaining(8, 11));
+        assertEquals(0, a.getPaddingTop());
+        assertEquals(5, b.getPaddingBottom());
+        a.setVisibility(View.GONE);
+        spacing.sectionRows(rows, 5, NativeCardSpacing.Vertical.remaining(8, 16));
+        assertEquals(0, b.getPaddingTop());
+        assertEquals(0, b.getPaddingBottom());
+    }
+
+    @Test public void onlyPositivePaddingSharesTheHeaderAndNeverGrowsBeyondTheLargerRequest() {
+        for (int edge = 0; edge <= 192; edge++) {
+            for (int camera = 0; camera <= 400; camera++) {
+                var padding = NativeCardSpacing.Vertical.remaining(edge, camera);
+                assertEquals(Math.max(camera, 2 * edge), camera + padding.top() + padding.bottom());
+                assertEquals(Math.max(camera, edge), camera + padding.top());
+                assertTrue(padding.bottom() >= 0);
+            }
+        }
+        assertEquals(new NativeCardSpacing.Vertical(-8, -8), NativeCardSpacing.Vertical.remaining(-8, 28));
     }
 
     @Test public void sdkAnchorChangesMeasuredBodyWithoutMovingCameraOrPaintingInsideTheInsets() {
@@ -111,7 +131,7 @@ public class NativeCardSpacingTest {
         root.addView(content, new FrameLayout.LayoutParams(-1, -2));
         var spacing = new NativeCardSpacing();
         spacing.configure(new CardSpacing(0, 0, 4, 8));
-        spacing.template(root);
+        spacing.template(root, 0);
         int dy = Math.round(8 * root.getResources().getDisplayMetrics().density);
         root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.AT_MOST));

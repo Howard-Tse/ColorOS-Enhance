@@ -42,13 +42,20 @@ public class DockSamplerTest {
 
     @Test public void cropIncludesOnlyDockAndMarginAndNeverExpandsToFullScreen() {
         Rect tile=new Rect(47,1963,1033,2350);
-        Rect result=DockSampler.region(tile,1080,2400,70);
+        Rect result=DockSampler.region(tile,1080,2400,70,DockDevice.PHONE);
         assertEquals(new Rect(0,1892,1080,2400),result);
         assertEquals(1963,tile.top);
-        assertNull(DockSampler.region(screen,1080,2400,0));
-        assertNull(DockSampler.region(tile,2400,1080,70));
-        assertNull(DockSampler.region(new Rect(25,2500,1000,2580),1080,2400,70));
-        assertTrue(screen.contains(DockSampler.region(new Rect(-3,-5,105,20),1080,2400,20)));
+        assertNull(DockSampler.region(screen,1080,2400,0,DockDevice.PHONE));
+        assertNull(DockSampler.region(tile,2400,1080,70,DockDevice.PHONE));
+        assertNull(DockSampler.region(new Rect(25,2500,1000,2580),1080,2400,70,DockDevice.PHONE));
+        assertTrue(screen.contains(DockSampler.region(new Rect(-3,-5,105,20),1080,2400,20,DockDevice.PHONE)));
+    }
+
+    @Test public void landscapeSamplingStillRequiresATabletAndABoundedCrop() {
+        Rect dock=new Rect(260,790,1020,880);
+        assertNull(DockSampler.region(dock,1280,905,36,DockDevice.PHONE));
+        assertEquals(new Rect(224,752,1056,905),DockSampler.region(dock,1280,905,36,DockDevice.TABLET));
+        assertNull(DockSampler.region(new Rect(0,0,1280,905),1280,905,36,DockDevice.TABLET));
     }
 
     @Test public void fixedCapsKeepFractionalPhaseWithoutDuplicateRequests() {

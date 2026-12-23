@@ -15,6 +15,7 @@ val robolectricSdk by configurations.creating
 val publicApplicationId = "io.github.howard_tse.colorosenhance"
 val legacyApplicationId = "dev.howard.colorosenhance"
 val moduleName = "ColorOS++"
+val sideBackDiagnostics = providers.gradleProperty("sideBackDiagnostics").orNull.toBoolean()
 android {
     namespace = "dev.howard.colorosenhance"
     compileSdk = 37
@@ -23,8 +24,9 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 97
-        versionName = "1.34.3"
+        versionCode = 98
+        versionName = "1.34.4"
+        buildConfigField("boolean", "SIDE_BACK_DIAGNOSTICS", sideBackDiagnostics.toString())
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
         buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")
         buildConfigField("String", "MODULE_NAME", "\"$moduleName\"")
@@ -53,6 +55,7 @@ android {
         }
     }
     buildTypes {
+        if (sideBackDiagnostics) configureEach { versionNameSuffix = "-backdiag1" }
         release {
             isDebuggable = false
             isMinifyEnabled = false
