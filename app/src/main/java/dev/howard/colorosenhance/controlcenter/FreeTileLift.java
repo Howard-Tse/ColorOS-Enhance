@@ -130,7 +130,7 @@ final class FreeTileLift extends Drawable {
     }
 
     private static int top(FreeTileGrid grid,FreeTileLayout.Tile tile) {
-        return grid.upperStart+tile.cell()/4*grid.lowerHeight+grid.innerTop;
+        return grid.rows.top(tile.cell()/4)+grid.innerTop;
     }
 
     // Independent cards are siblings of the panel. Draw above both stacks,
@@ -214,7 +214,7 @@ final class FreeTileLift extends Drawable {
             endScale=grid.innerSide*.218f/side;
         } else {
             endX=grid.left+(tile.cell()%4+.5f)*grid.cell-side*.5f;
-            endY=grid.upperStart+(tile.cell()/4+.5f)*grid.lowerHeight-side*.5f;
+            endY=grid.rows.top(tile.cell()/4)+(grid.rows.height(tile)-side)*.5f;
             endScale=1;
         }
         float fromX=x,fromY=y,fromScale=scale;

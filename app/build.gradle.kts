@@ -24,8 +24,8 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 98
-        versionName = "1.34.4"
+        versionCode = 99
+        versionName = "1.34.5"
         buildConfigField("boolean", "SIDE_BACK_DIAGNOSTICS", sideBackDiagnostics.toString())
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
         buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")

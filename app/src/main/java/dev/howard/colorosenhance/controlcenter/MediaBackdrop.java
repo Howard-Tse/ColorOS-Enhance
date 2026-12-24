@@ -37,6 +37,7 @@ final class MediaBackdrop extends Drawable {
     private int style = -1;
     private boolean softwareFallback, nativeOutline;
     private MediaBackdrop outgoing;
+    private GlassOptics.Art glass;
     private ValueAnimator fade;
     private int mix = 255;
 
@@ -134,6 +135,7 @@ final class MediaBackdrop extends Drawable {
     }
 
     private void reset() {
+        if (glass!=null) glass.clear();
         if (blur != null) blur.discardDisplayList();
         blur = null;
         swatches = null;
@@ -184,6 +186,18 @@ final class MediaBackdrop extends Drawable {
     }
 
     @Override public void draw(Canvas canvas) {
+        var output=ControlCenterGlass.output();
+        if (output!=null && hasCover()) {
+            if (glass==null) glass=new GlassOptics.Art();
+            if (glass.draw(canvas,this,output)) return;
+        } else if (glass!=null) {
+            glass.clear();
+            glass=null;
+        }
+        drawPlain(canvas);
+    }
+
+    void drawPlain(Canvas canvas) {
         if (area.isEmpty() || shade == null) return;
         if (outgoing == null || mix == 255) {
             drawLayer(canvas);

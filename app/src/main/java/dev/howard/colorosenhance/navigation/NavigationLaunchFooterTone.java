@@ -7,6 +7,8 @@ import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
 import android.util.LruCache;
 import android.view.SurfaceControl;
+import dev.howard.colorosenhance.navigation.NavigationAppearance.OpeningTone;
+import dev.howard.colorosenhance.navigation.NavigationAppearance.ToneSource;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -23,6 +25,48 @@ final class NavigationLaunchFooterTone {
     private final Method capture, hasSecureLayers, buffer, colorSpace;
     private final Object blockedContent;
     private final AtomicBoolean running = new AtomicBoolean();
+
+    /** One destination only. A desktop card can show an icon, a splash and content of opposite tones. */
+    static final class Opening {
+        private static final int[] DEFAULT_MS = {16, 105, 245};
+        // Sample around the icon reveal, then through the later splash-to-content switch.
+        private static final int[] DESKTOP_MS = {64, 128, 192, 300, 450, 580};
+        final boolean desktop;
+        private final long startedAt;
+        private Boolean previous, latest;
+
+        Opening(boolean desktop, long startedAt) {
+            this.desktop = desktop;
+            this.startedAt = startedAt;
+        }
+
+        long nextAt(long now) {
+            // Only schedule after the last read returns. Skip elapsed slots under load.
+            for (int offset : desktop ? DESKTOP_MS : DEFAULT_MS)
+                if (startedAt + offset > now) return startedAt + offset;
+            return -1;
+        }
+
+        boolean expired(long now) {
+            return now - startedAt > (desktop ? 700 : 380);
+        }
+
+        OpeningTone observe(OpeningTone current, Boolean light) {
+            if (!desktop && light == null) return current;
+            previous = latest;
+            latest = light;
+            if (light == null) return current;
+            // A single reliable splash sample describes the visible card, even if it
+            // cannot tell us what color to use the next time the task is opened.
+            if (!desktop && !light.equals(previous) && !current.acceptsFirstFooter(light)) return current;
+            return new OpeningTone(light, ToneSource.RENDERED_FOOTER);
+        }
+
+        void remember(WarmCache warm, WarmCache settled, WarmCache.Key key, long now) {
+            if (!expired(now) && latest != null && warm.observe(key, previous, latest, now))
+                settled.forgetConflict(key, latest);
+        }
+    }
 
     /** Recent agreement between actual samples of the same opening card. */
     static final class WarmCache {

@@ -112,7 +112,9 @@ record FreeTileBoard(List<Tile> tiles, Map<String,Member> members) {
     // Compatibility belongs to the bound native holder. The caller must check it
     // before starting a drop. All computations start from the pre-gesture board.
     FreeTileBoard place(FreeTileLayout layout,String id,int slot) {
-        if (slot<0 || slot>=GROUPS*3 || index(group(slot/3))<0 || id.startsWith(GROUP)) return null;
+        if (slot<0 || slot>=GROUPS*3 || id.startsWith(GROUP)) return null;
+        int destination=index(group(slot/3));
+        if (destination<0) return null;
         Member from = members.get(id);
         int index = index(id);
         if (from==null && index<0) return null;
@@ -144,7 +146,7 @@ record FreeTileBoard(List<Tile> tiles, Map<String,Member> members) {
                 Member displaced = rows.remove(hit);
                 if (from.slot>=0) rows.put(hit,new Member(from.slot,displaced.span));
                 else {
-                    outer=layout.insert(outer,displaced.standalone(hit),former);
+                    outer=layout.insert(outer,displaced.standalone(hit),former,tiles.get(destination));
                     if (outer==null) return null;
                 }
             }

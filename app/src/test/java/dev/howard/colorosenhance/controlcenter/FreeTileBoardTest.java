@@ -76,6 +76,23 @@ public class FreeTileBoardTest {
         check(dissolved);
     }
 
+    @Test public void fullCardStaysPutWhenTheDisplacedTileIsWiderThanTheSourceCell() {
+        var card=new Tile(group(0),1,2,2);
+        var board=new FreeTileBoard(List.of(new Tile("a",0,1,1),card),
+                Map.of("b",new FreeTileBoard.Member(0,21),"c",new FreeTileBoard.Member(1,22),
+                        "d",new FreeTileBoard.Member(2,11)));
+        for (int slot=0;slot<3;slot++) {
+            var next=board.place(layout,"a",slot);
+            assertEquals(card,next.owner("a"));
+            assertEquals("a",next.at(slot));
+            String removed=board.at(slot);
+            Tile restored=next.owner(removed);
+            assertEquals(board.members().get(removed).standalone(removed),restored.at(0));
+            if (slot==2) assertEquals(0,restored.cell());
+            assertTrue(layout.valid(next.tiles()));
+        }
+    }
+
     @Test public void rearrangementsAcrossCardsPreserveEveryIdentity() {
         var random=new Random(1343);
         var board=initial.create(layout,4).create(layout,2);
@@ -85,6 +102,8 @@ public class FreeTileBoardTest {
                     ?board.release(layout,id,random.nextInt(25)):board.place(layout,id,random.nextInt(6));
             assertNotNull(next);
             check(next);
+            var member=next.members().get(id);
+            if (member!=null) assertEquals(board.owner(member.groupId()),next.owner(id));
             board=next;
         }
         check(board.dissolve(layout,group(0)).dissolve(layout,group(1)));

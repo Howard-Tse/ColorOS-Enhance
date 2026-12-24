@@ -83,6 +83,9 @@ final class FreeTileCards {
     private final IdentityHashMap<View,Member> members=new IdentityHashMap<>();
     private boolean editing,unavailable;
     private int panelX,panelY;
+    private ViewGroup guide;
+    private int startTop,endTop,visibleTop;
+    private boolean changing,firstFrame;
 
     FreeTileCards(ViewGroup panel,Factory factory,Runnable invalidate) {
         this.panel=panel;
@@ -112,6 +115,14 @@ final class FreeTileCards {
             return;
         }
         try {
+            var upper=grid.items.get(0).owner();
+            if (guide!=upper || editing!=edit) {
+                startTop=visibleTop;
+                endTop=upper.getTop();
+                changing=firstFrame=guide==upper && startTop!=endTop && android.animation.ValueAnimator.areAnimatorsEnabled();
+                guide=upper;
+            }
+            if (!changing) visibleTop=upper.getTop();
             var next=new HashMap<String,FreeTileSurface>();
             var wanted=new IdentityHashMap<View,Position>();
             for (var group:grid.hosts.groups) {
@@ -119,7 +130,7 @@ final class FreeTileCards {
                 var card=cards.computeIfAbsent(key,this::create);
                 next.put(key,card);
                 var rows=(FreeTileRows)card.content;
-                if (editing!=edit) card.resetPull();
+                if (editing!=edit) card.changeMode();
                 rows.editing(edit);
                 for (int i=0;i<3;i++) {
                     int index=group.index(i);
@@ -169,9 +180,22 @@ final class FreeTileCards {
         if (cards.isEmpty()) return;
         int x=panel.getLeft()-panel.getScrollX(),y=panel.getTop()-panel.getScrollY();
         if (layout) for (var member:members.values()) member.hide();
-        if (!layout && x==panelX && y==panelY) return;
+        if (!changing && !layout && x==panelX && y==panelY) return;
         panelX=x;panelY=y;
-        for (var card:cards.values()) card.position();
+        float remaining=0;
+        if (changing) {
+            // Native edit transitions animate layout bounds. The first layout
+            // already exposes the destination before the ROM rewinds the pager.
+            visibleTop=guide.getTop();
+            if (firstFrame && visibleTop==endTop) {
+                visibleTop=startTop;
+                panel.postInvalidateOnAnimation();
+            }
+            firstFrame=false;
+            remaining=Math.clamp((float)(visibleTop-endTop)/(startTop-endTop),0f,1f);
+            changing=remaining>0;
+        }
+        for (var card:cards.values()) card.position(remaining);
     }
 
     void remember(FreeTileReflow reflow) {
@@ -206,6 +230,8 @@ final class FreeTileCards {
         members.clear();
         for (var card:cards.values()) card.detach();
         cards.clear();
+        guide=null;
+        changing=firstFrame=false;
         editing=false;
     }
 }

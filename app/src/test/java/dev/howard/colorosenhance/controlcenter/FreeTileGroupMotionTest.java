@@ -87,7 +87,7 @@ public class FreeTileGroupMotionTest {
     }
 
     @Test public void allSlotsAndNeighbourShareOneSpringAcrossPagersUntilReleased() {
-        int topOfCard=grid.upperStart+grid.owner(0).cell()/4*grid.lowerHeight;
+        int topOfCard=grid.rows.top(grid.owner(0).cell()/4);
         for (var row:rows) {
             row.setTranslationY(35);
             assertEquals(topOfCard,ControlCenterRegions.tileTop(row,host));

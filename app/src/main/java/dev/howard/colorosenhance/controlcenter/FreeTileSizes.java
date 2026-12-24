@@ -15,6 +15,7 @@ final class FreeTileSizes {
     private final NativeControlCenter api;
     private final Method holder, frame, real, change, personal, merge, valid;
     private final Class<?> ordinary, plugin;
+    private final Names names;
     private final Method bind, copy, id, data;
     private final java.lang.reflect.Field enabled;
 
@@ -28,6 +29,7 @@ final class FreeTileSizes {
         String prefix = "com.oplus.systemui.plugins.qs.customize.";
         Class<?> base = Class.forName(prefix + "view.viewholder.BaseEditableViewHolder", false, loader);
         ordinary = Class.forName(prefix + "view.viewholder.EditableTileViewHolder", false, loader);
+        names = Names.resolve(base, loader);
         Class<?> model = api.size.getDeclaringClass(), span = api.size.getReturnType();
         holder = method(pager, "getChildViewHolder", View.class);
         frame = method(base, "getDeformationContainer");
@@ -55,13 +57,46 @@ final class FreeTileSizes {
         plugin = external; bind = binding; copy = duplicate; id = key; data = value; enabled = flag;
     }
 
-    record Binding(List<Integer> sizes, java.util.function.IntConsumer render,Object holder,Object compact) {
-        Binding(List<Integer> sizes,java.util.function.IntConsumer render) {
-            this(sizes,render,null,null);
+    // The adapter owns the setting. Its holder owns the external label and
+    // recomputes text metrics and visibility whenever this flag changes.
+    record Names(Method enabled, Method show) {
+        static Names resolve(Class<?> base, ClassLoader loader) {
+            try {
+                Class<?> adapter = Class.forName("com.oplus.systemui.plugins.qs.customize.view.EditTileAdapter",false,loader);
+                return resolve(base,adapter);
+            } catch (ClassNotFoundException | LinkageError unavailable) { return null; }
+        }
+
+        static Names resolve(Class<?> base, Class<?> adapter) {
+            try {
+                Method enabled = method(adapter,"getTileNameEnabled");
+                Method show = method(base,"setEnableTileName",boolean.class);
+                if (enabled.getReturnType()!=boolean.class || show.getReturnType()!=void.class
+                        || java.lang.reflect.Modifier.isStatic(enabled.getModifiers())
+                        || java.lang.reflect.Modifier.isStatic(show.getModifiers())) return null;
+                return new Names(enabled,show);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return null; }
+        }
+
+        java.util.function.Consumer<Boolean> bind(Object owner, Object adapter) {
+            if (!enabled.getDeclaringClass().isInstance(adapter) || !show.getDeclaringClass().isInstance(owner))
+                return null;
+            return visible -> call(show,owner,visible==null ? call(enabled,adapter) : visible);
         }
     }
 
-    Binding find(FreeTileGrid.Item item, Object model, boolean upper, int original) {
+    record Binding(List<Integer> sizes, java.util.function.IntConsumer render,Object holder,Object compact,
+                   java.util.function.Consumer<Boolean> name) {
+        Binding(List<Integer> sizes,java.util.function.IntConsumer render) {
+            this(sizes,render,null,null,null);
+        }
+
+        void label(boolean named, int code) {
+            if (name!=null) name.accept(named ? Boolean.valueOf(code==11) : null);
+        }
+    }
+
+    Binding find(FreeTileGrid.Item item, Object model, Object adapter, boolean upper, int original) {
         Object owner = call(holder, item.owner(), item.view());
         boolean device = upper && plugin != null && plugin.isInstance(owner);
         if (!device && !ordinary.isInstance(owner)) return null;
@@ -92,6 +127,6 @@ final class FreeTileSizes {
                 if (upper) call(personal, container, merged);
                 call(change, container, nativeShape);
             }
-        },device?null:owner,device?null:choices.get(21));
+        },device?null:owner,device?null:choices.get(21),device || names==null ? null : names.bind(owner,adapter));
     }
 }

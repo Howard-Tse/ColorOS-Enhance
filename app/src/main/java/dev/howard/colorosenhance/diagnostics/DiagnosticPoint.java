@@ -96,7 +96,9 @@ public enum DiagnosticPoint {
             dev.howard.colorosenhance.controlcenter.ControlCenterConfig.IOS_SHADE_BACKGROUND, "控制中心的 iOS 27 风格背景"),
     CAPSULE_AUTO_HIDE(Scope.UI, "cloud", dev.lsposed.fluidcloud.NotificationAutoHideOptions.ENABLED, "通知胶囊自动隐藏"),
     ADB_INSTALL_CONFIRM(Scope.SYSTEM, "installer",
-            dev.howard.colorosenhance.installer.InstallerPreferences.SKIP_ADB_CONFIRMATION, "跳过 ADB 安装确认");
+            dev.howard.colorosenhance.installer.InstallerPreferences.SKIP_ADB_CONFIRMATION, "跳过 ADB 安装确认"),
+    CONTROL_CENTER_GLASS(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.TILE_GLASS, "控制中心液态玻璃");
 
     boolean extended() { return ordinal() >= ICON_STYLE.ordinal(); }
 

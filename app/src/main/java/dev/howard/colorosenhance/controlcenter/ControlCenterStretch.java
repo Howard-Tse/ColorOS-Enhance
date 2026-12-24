@@ -158,7 +158,11 @@ final class ControlCenterStretch {
         if(!observing){root.getViewTreeObserver().addOnPreDrawListener(beforeDraw);observing=true;}
         if(!clips.isEmpty())return;
         java.util.Set<ViewGroup> parents=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        for(var row:views)for(View view:row)for(var parent=view.getParent();parent instanceof ViewGroup group && group!=root;parent=group.getParent())parents.add(group);
+        for(var row:views)for(View view:row){
+            // The editor's independent cards are siblings of the scroll root.
+            if(view.getParent()==root.getParent())continue;
+            for(var parent=view.getParent();parent instanceof ViewGroup group && group!=root;parent=group.getParent())parents.add(group);
+        }
         // Padding clipping belongs to the native horizontal/expansion controller.
         // Its latest false can be indistinguishable from our temporary false;
         // restoring a snapshot would clip the next opening's negative row offset.

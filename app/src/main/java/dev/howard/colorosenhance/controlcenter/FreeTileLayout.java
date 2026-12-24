@@ -13,6 +13,10 @@ final class FreeTileLayout {
     record Tile(String id, int cell, int width, int height) {
         int area() { return width * height; }
         Tile at(int target) { return new Tile(id, target, width, height); }
+        boolean overlapsAt(int target,Tile other) {
+            int dx=target%COLUMNS-other.cell%COLUMNS, dy=target/COLUMNS-other.cell/COLUMNS;
+            return dx<other.width && dx>-width && dy<other.height && dy>-height;
+        }
     }
 
     private final int rows;
@@ -87,6 +91,10 @@ final class FreeTileLayout {
     }
 
     List<Tile> insert(List<Tile> current, Tile tile, int preferred) {
+        return insert(current,tile,preferred,null);
+    }
+
+    List<Tile> insert(List<Tile> current, Tile tile, int preferred, Tile fixed) {
         if (!valid(current) || !valid(List.of(tile.at(0)))) return null;
         boolean[] used = new boolean[rows * COLUMNS];
         for (Tile existing : current) {
@@ -95,6 +103,9 @@ final class FreeTileLayout {
         }
         int target = preferred < 0 ? space(used, tile, 0)
                 : target(tile, preferred % COLUMNS, preferred / COLUMNS);
+        // A member released from a full card can be wider than the incoming
+        // icon. Never push the receiving card out from under the pointer.
+        if (target>=0 && fixed!=null && tile.overlapsAt(target,fixed)) target=space(used,tile,target);
         if (target < 0) return null;
         var all = new ArrayList<>(current);
         if (fits(used, tile, target)) {

@@ -58,8 +58,6 @@ final class NativeNavigationLaunch {
     private static final long OPEN_FADE_MS = 290, CLOSE_FADE_MS = 520, FINISH_TIMEOUT_MS = 2000;
     private static final long START_RETRY_MS = 160, INTERRUPTED_HANDOFF_MS = 420;
     private static final long EARLY_TONE_MS = 100, TONE_FADE_MS = 110;
-    private static final long[] OPENING_FOOTER_DELAYS_MS = {16, 105, 245};
-    private static final long OPENING_FOOTER_MAX_AGE_MS = 380;
     private static final int TONE_FADE_STEPS = 5;
     private static final int OPEN = 1, TO_FRONT = 3, CHANGE = 6, KEYGUARD_GOING_AWAY = 7, PREPARE_BACK = 13;
     private static final int COLOR_OS_RECENTS = 1021;
@@ -153,6 +151,11 @@ final class NativeNavigationLaunch {
 
         boolean opensTask() {
             return opening && taskId >= 0 && !quickSwitch && !reorients && appJump == null;
+        }
+
+        boolean followsDesktopFooter() {
+            // leavingHome is only set when the resting handle is hidden on Home.
+            return opensTask() && !resuming && !openingFrame.external && (openingFrame.leavingHome || maySwitchPages);
         }
 
         boolean returnsFrom(Target previous) {
@@ -411,7 +414,7 @@ final class NativeNavigationLaunch {
 
         Target destination() { return redirectedOpening == null ? target : redirectedOpening; }
         OpeningTone tone;
-        Boolean lastOpeningFooter;
+        NavigationLaunchFooterTone.Opening footer;
         final int openingNight = nightMode();
         float drawnTone;
         final long startedAt = SystemClock.uptimeMillis();
@@ -1331,7 +1334,7 @@ final class NativeNavigationLaunch {
                 || appSwitchScope(next) != NativeNavigationOverview.AppSwitchScope.DISTINCT
                 || !geometry.placeHandleAboveMerge(current.target.attachment.anchor.layer, next.leash)) return false;
         current.redirectedOpening = next;
-        current.lastOpeningFooter = null;
+        current.footer = null;
         var view = overview.renderedHandle();
         if (view != null) applyTone(current, targetTone(next, view.getContext(), false));
         retireAnchor(next);
@@ -2139,29 +2142,38 @@ final class NativeNavigationLaunch {
         if (destination.edge.vertical()) return;
         Rect area = NavigationLaunchFooterTone.region(launch.frame.buffer, destination.bounds);
         if (area.isEmpty()) return;
-        for (long delay : OPENING_FOOTER_DELAYS_MS) ui.postDelayed(() -> {
-            if (launch.destination() != destination || !mayUseOpeningFooter(launch)) return;
-            CompletableFuture.supplyAsync(() -> launchFooter.read(destination.leash, area, launch.layer))
-                    .whenComplete((light, error) -> ui.post(() -> {
-                        if (launch.destination() != destination || !mayUseOpeningFooter(launch)) return;
-                        if (error == null && light != null) {
-                            var key = footerKey(destination, launch.openingNight);
-                            long now = SystemClock.uptimeMillis();
-                            boolean confirmed = warmFooters.observe(key, launch.lastOpeningFooter, light, now);
-                            launch.lastOpeningFooter = light;
-                            if (confirmed) settledActivityTones.forgetConflict(key, light);
-                            trace("sampled opening footer lightBackground=" + light + " confirmed=" + confirmed);
-                            if (confirmed || launch.tone.acceptsFirstFooter(light))
-                                applyTone(launch, new OpeningTone(light, ToneSource.RENDERED_FOOTER));
-                        } else trace("no reliable opening footer sample");
-                    }));
-        }, delay);
+        launch.footer = new NavigationLaunchFooterTone.Opening(launch.target.followsDesktopFooter(), SystemClock.uptimeMillis());
+        scheduleNextFooter(launch, destination, area, launch.footer);
     }
 
-    private boolean mayUseOpeningFooter(Launch launch) {
-        return active == launch && enabled.getAsBoolean() && overview.canKeepLaunch()
+    private void scheduleNextFooter(Launch launch, Target destination, Rect area,
+                                    NavigationLaunchFooterTone.Opening footer) {
+        long at = footer.nextAt(SystemClock.uptimeMillis());
+        if (at < 0) return;
+        ui.postAtTime(() -> {
+            if (!mayUseOpeningFooter(launch, footer)) return;
+            long requestedAt = SystemClock.uptimeMillis();
+            CompletableFuture.supplyAsync(() -> launchFooter.read(destination.leash, area, launch.layer))
+                    .whenComplete((light, error) -> ui.post(() -> {
+                        if (!mayUseOpeningFooter(launch, footer)) return;
+                        long now = SystemClock.uptimeMillis();
+                        boolean fresh = !footer.desktop || now - requestedAt <= EARLY_TONE_MS;
+                        OpeningTone tone = footer.observe(launch.tone, error == null && fresh ? light : null);
+                        if (!footer.desktop && light != null)
+                            footer.remember(warmFooters, settledActivityTones, footerKey(destination, launch.openingNight), now);
+                        trace("opening footer desktop=" + footer.desktop + " age=" + (now - launch.startedAt)
+                                + " latency=" + (now - requestedAt) + " lightBackground=" + light
+                                + " accepted=" + (tone != launch.tone));
+                        if (tone != launch.tone) applyTone(launch, tone);
+                        scheduleNextFooter(launch, destination, area, footer);
+                    }));
+        }, at);
+    }
+
+    private boolean mayUseOpeningFooter(Launch launch, NavigationLaunchFooterTone.Opening footer) {
+        return active == launch && launch.footer == footer && enabled.getAsBoolean() && overview.canKeepLaunch()
                 && nightMode() == launch.openingNight && !overview.supersededByHome(launch.target.order)
-                && SystemClock.uptimeMillis() - launch.startedAt <= OPENING_FOOTER_MAX_AGE_MS;
+                && !footer.expired(SystemClock.uptimeMillis());
     }
 
     private OpeningTone targetTone(Target target, Context context, boolean fromQuickSwitch) {
@@ -2245,7 +2257,8 @@ final class NativeNavigationLaunch {
         boolean sameTarget = tone.light().equals(launch.tone.light());
         launch.tone = tone;
         float next = tone.intensity();
-        if (sameTarget && launch.toneFade != null && launch.toneFade.isRunning()) return;
+        boolean followCard = tone.source() == ToneSource.RENDERED_FOOTER && launch.footer != null && launch.footer.desktop;
+        if (!followCard && sameTarget && launch.toneFade != null && launch.toneFade.isRunning()) return;
         if (launch.toneFade != null) launch.toneFade.cancel();
         float from = launch.drawnTone;
         if (from == next) return;
@@ -2254,7 +2267,7 @@ final class NativeNavigationLaunch {
                 + " lightBackground=" + tone.light() + " visible=" + visible;
         DiagnosticReporter.detail(POINT, DiagnosticPoint.State.ACTIVE, correction);
         trace(correction);
-        if (!visible || !Float.isFinite(from)) {
+        if (followCard || !visible || !Float.isFinite(from)) {
             paintTone(launch, next);
             return;
         }
@@ -2802,7 +2815,13 @@ final class NativeNavigationLaunch {
             retireAnchor(current.target);
             return;
         }
-        if (completed && current.target.opening) landHandle();
+        if (completed && current.target.opening) {
+            // Don't let a pair of splash frames evict a settled app tone mid-launch.
+            if (current.footer != null && current.footer.desktop && current.openingNight == nightMode())
+                current.footer.remember(warmFooters, settledActivityTones, footerKey(destination, current.openingNight),
+                        SystemClock.uptimeMillis());
+            landHandle();
+        }
         if (!completed && Float.isFinite(current.movingAlpha)) {
             interrupted = new Handoff(current.target.taskId, current.movingAlpha,
                     SystemClock.uptimeMillis() + INTERRUPTED_HANDOFF_MS);

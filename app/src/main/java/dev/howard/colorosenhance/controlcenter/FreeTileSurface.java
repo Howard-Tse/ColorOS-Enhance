@@ -12,14 +12,15 @@ final class FreeTileSurface {
     final Content content;
     private final ViewGroup panel;
     private final FrameLayout.LayoutParams layout;
-    private int left,top,inset;
+    private int left,top,inset,editStart,shownTop;
     private ViewGroup pager;
     private View reference;
     private float rowY,rowScale=1,rowAlpha=1;
     private boolean following,projected,sameRow;
 
     static class Content extends FrameLayout {
-        int inset;
+        ViewGroup panel;
+        int rowTop;
         Content(android.content.Context context) {
             super(context);
             setClipChildren(false);
@@ -32,6 +33,7 @@ final class FreeTileSurface {
         this.target=target;
         this.content=content;
         this.panel=panel;
+        content.panel=panel;
         layout=new FrameLayout.LayoutParams(0,0,Gravity.TOP|Gravity.START);
         target.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         target.addView(content,new FrameLayout.LayoutParams(-1,-1));
@@ -40,15 +42,19 @@ final class FreeTileSurface {
     void place(FreeTileGrid grid,Tile tile) {
         if (!(panel.getParent() instanceof FrameLayout root)) throw new IllegalStateException("Missing card parent");
         left=grid.left+tile.cell()%4*grid.cell+(tile.width()*grid.cell-grid.innerSide)/2;
-        content.inset=inset=grid.innerTop;
-        top=grid.upperStart+tile.cell()/4*grid.lowerHeight+inset;
+        inset=grid.innerTop;
+        content.rowTop=grid.placed.top(tile.cell()/4);
+        top=content.rowTop+inset;
         bindRow(grid,tile.cell()/4);
         int side=grid.innerSide;
         boolean resize=layout.width!=side || layout.height!=side;
         layout.width=layout.height=side;
-        if (target.getParent()==null) root.addView(target,root.indexOfChild(panel)+1,layout);
+        if (target.getParent()==null) {
+            editStart=top;
+            root.addView(target,root.indexOfChild(panel)+1,layout);
+        }
         if (target.getParent()!=root) throw new IllegalStateException("Changed card parent");
-        position();
+        position(0);
         if (resize || target.isLayoutRequested()) {
             int spec=View.MeasureSpec.makeMeasureSpec(side,View.MeasureSpec.EXACTLY);
             target.measure(spec,spec);
@@ -58,9 +64,10 @@ final class FreeTileSurface {
 
     // The shade scrolls its root while browsing and the panel while editing.
     // Offsets avoid changing a pending spring or forcing a layout of SystemUI.
-    void position() {
+    void position(float remaining) {
+        shownTop=top+Math.round((editStart-top)*remaining);
         int x=panel.getLeft()+left-panel.getScrollX();
-        int y=panel.getTop()+top-panel.getScrollY();
+        int y=panel.getTop()+shownTop-panel.getScrollY();
         if (!(panel.getParent() instanceof View root)) return;
         layout.leftMargin=x-root.getPaddingLeft();
         layout.topMargin=y-root.getPaddingTop();
@@ -123,7 +130,8 @@ final class FreeTileSurface {
         FreeTileMotion.scale(target,grid.left+2f*grid.cell-left,-inset,rowScale*scale,rowAlpha);
     }
 
-    void resetPull() {
+    void changeMode() {
+        editStart=shownTop;
         following=projected=false;
         rowY=0;
         rowScale=rowAlpha=1;

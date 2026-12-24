@@ -19,6 +19,7 @@ import static dev.howard.colorosenhance.controlcenter.NativeControlCenter.*;
 final class FreeTileSliderApi {
     private final Method track,icon,draw,location,transition,source,detail,resize;
     private final Method mirrorPosition,mirrorHidden,mirrorOrigin;
+    private final FreeTileSliderReturn returns;
     private final Field mirrorFrame;
     private FreeTileSliderMirror mirror;
     private final Field mix,base,active,clip,background,progress;
@@ -32,6 +33,7 @@ final class FreeTileSliderApi {
         Class<?> bar=Class.forName(qs+"base.seek.OplusQsVerticalSeekBar",false,loader);
         Class<?> panel=Class.forName(qs+"slider.OplusQsDetailToggleSliderLayout",false,loader);
         Class<?> manager=Class.forName(qs+"slider.OplusQsSliderDetailAnimationManager",false,loader);
+        returns=FreeTileSliderReturn.resolve(manager);
         Class<?> views=Class.forName(manager.getName()+"$AnimationViews",false,loader);
         Class<?> controller=Class.forName("com.oplus.systemui.statusbar.policy.OplusQsBrightnessSliderMirrorController",false,loader);
         mirrorPosition=method(controller,"setMirrorTranslationAndSize");
@@ -76,11 +78,13 @@ final class FreeTileSliderApi {
                 var owner=api.tracks.get(chain.getThisObject());
                 var bar=owner==null?null:owner.get();
                 if (bar!=null && api.paint(bar,(Canvas)chain.getArg(0))) return null;
-                if (!api.details.isEmpty()) {
-                    var turn=api.turn((View)chain.getThisObject());
-                    if (turn!=null && turn.alpha>0) return turn.paint(chain);
-                }
-                return chain.proceed();
+                View seek=(View)chain.getThisObject();
+                var turn=api.details.isEmpty()?null:api.turn(seek);
+                // Vertical details do not rotate. Their two layers can be created during onDraw.
+                boolean glass=ControlCenterGlass.active() && (turn!=null || api.isDetailTrack(seek));
+                if (glass) ControlCenterGlass.track(seek);
+                try { return turn!=null && turn.alpha>0 ? turn.paint(chain) : chain.proceed(); }
+                finally { if (glass) ControlCenterGlass.track(seek); }
             }));
             hooks.add(module.hook(api.location).setExceptionMode(protect).intercept(chain->{
                 Rect rect=(Rect)chain.proceed();
@@ -94,7 +98,7 @@ final class FreeTileSliderApi {
             }));
             hooks.add(module.hook(api.transition).setExceptionMode(protect).intercept(chain->{
                 Object result=chain.proceed();
-                api.begin(chain.getArg(0),(Rect)chain.getArg(3),(Rect)chain.getArg(4));
+                api.begin(chain.getThisObject(),chain.getArg(0),(Rect)chain.getArg(3),(Rect)chain.getArg(4));
                 return result;
             }));
             hooks.add(module.hook(api.resize).setExceptionMode(protect).intercept(chain->{
@@ -200,12 +204,26 @@ final class FreeTileSliderApi {
         return true;
     }
 
+    Drawable material(View seek,boolean fill) {
+        return draw.getDeclaringClass().isInstance(seek)?(Drawable)get(fill?active:base,seek):null;
+    }
+
+    private boolean isDetailTrack(View seek) {
+        View child=seek;
+        for (int i=0;i<5 && child.getParent() instanceof View parent;i++) {
+            if (resize.getDeclaringClass().isInstance(parent)) return call(track,parent)==seek;
+            if (track.getDeclaringClass().isInstance(parent)) return false;
+            child=parent;
+        }
+        return false;
+    }
+
     private Turn turn(View view) {
         var ref=details.get(view);
         return ref==null?null:ref.get();
     }
 
-    private void begin(Object views,Rect start,Rect end) {
+    private void begin(Object manager,Object views,Rect start,Rect end) {
         if (sources.isEmpty() || views==null || start==null || end==null) return;
         var ref=sources.get(call(source,views));
         var bar=ref==null?null:ref.get();
@@ -215,6 +233,7 @@ final class FreeTileSliderApi {
         var current=turn(target);
         var seek=call(track,target) instanceof View v && draw.getDeclaringClass().isInstance(v)?v:null;
         if (current!=null && current.owner==bar && current.seek==seek) {
+            current.arm(manager,start,end);
             current.update();
             return;
         }
@@ -229,6 +248,7 @@ final class FreeTileSliderApi {
         details.put(target,binding);
         if (seek!=null) details.put(seek,binding);
         target.addOnAttachStateChangeListener(turn);
+        turn.arm(manager,start,end);
         // The first visible frame may precede the first size notification.
         turn.rotate(start.height()<end.height()?90:0);
     }
@@ -237,6 +257,7 @@ final class FreeTileSliderApi {
         private final FreeTileSliders.Bar owner;
         private final View slider,icon,seek;
         private final int compact,expanded;
+        private FreeTileSliderReturn.Pending pending;
         private int alpha;
 
         Turn(FreeTileSliders.Bar owner,View slider,View icon,View seek,int compact,int expanded) {
@@ -268,8 +289,20 @@ final class FreeTileSliderApi {
             return result;
         }
 
+        void arm(Object manager,Rect start,Rect end) {
+            pending=returns==null?null:returns.arm(manager,start.height(),end.height(),compact,
+                    slider.getResources().getDisplayMetrics().density);
+        }
+
         void update() {
-            rotate(FreeTileSliders.angle(slider.getHeight(),compact,expanded));
+            int height=slider.getHeight();
+            rotate(FreeTileSliders.angle(height,compact,expanded));
+            if (pending!=null && pending.ready(height)) {
+                var closing=pending;
+                pending=null;
+                if (owner.turn==this && slider.isAttachedToWindow() && owner.slider.isAttachedToWindow()
+                        && owner.slider.getHeight()==compact) closing.complete();
+            }
         }
 
         void rotate(float degrees) {
@@ -283,6 +316,7 @@ final class FreeTileSliderApi {
         }
 
         void close() {
+            pending=null;
             slider.removeOnAttachStateChangeListener(this);
             details.remove(slider);
             if (seek!=null) details.remove(seek);

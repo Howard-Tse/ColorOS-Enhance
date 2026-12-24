@@ -78,6 +78,13 @@ final class FreeTileSliders implements View.OnAttachStateChangeListener {
         if (alpha<=0 || src.isEmpty() || dst.isEmpty()) return;
         int save=alpha==255?canvas.save():canvas.saveLayerAlpha(dst.left,dst.top,dst.right,dst.bottom,alpha);
         try {
+            if (ControlCenterGlass.active()) {
+                // Keep both endcaps circular while the shared surface changes aspect ratio.
+                drawMaterial(canvas,bg,dst);
+                if (canvas.clipRect(dst.left,Math.max(dst.top,edge),dst.right,dst.bottom))
+                    drawMaterial(canvas,fill,dst);
+                return;
+            }
             canvas.translate(dst.left,dst.top);
             canvas.scale(dst.width()/(float)src.width(),dst.height()/(float)src.height());
             canvas.translate(-src.left,-src.top);

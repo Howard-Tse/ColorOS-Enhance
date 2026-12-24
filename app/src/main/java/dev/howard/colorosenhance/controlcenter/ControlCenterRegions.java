@@ -11,7 +11,10 @@ final class ControlCenterRegions {
     @android.annotation.SuppressLint("DiscouragedApi")
     static List<List<View>> collect(ViewGroup root){
         int id=root.getResources().getIdentifier("qs_container_area_layout","id","com.android.systemui");
-        View found=id==0?null:root.findViewById(id);if(!(found instanceof ViewGroup panel))return List.of();
+        View found=id==0?null:root.findViewById(id);
+        return found instanceof ViewGroup panel?collect(root,panel):List.of();
+    }
+    static List<List<View>> collect(ViewGroup root,ViewGroup panel){
         TreeMap<Integer,List<View>> rows=new TreeMap<>();
         for(int i=0;i<panel.getChildCount();i++){
             View child=panel.getChildAt(i);if(child.getVisibility()!=View.VISIBLE || child.getHeight()<=0)continue;
@@ -26,13 +29,13 @@ final class ControlCenterRegions {
                 add(rows,at,child);
             }
         }
-        // A launchable card is a sibling of the panel. Its hidden adapter
-        // items stay out of the spring chain, even across the two pagers.
-        for(int i=0;i<root.getChildCount();i++){
-            if(root.getChildAt(i) instanceof ViewGroup outer && outer.getVisibility()==View.VISIBLE
+        // Editing scrolls the panel itself. Its launchable siblings already
+        // include the scroll offset, so group by the unscrolled grid row.
+        if(panel.getParent() instanceof ViewGroup parent)for(int i=0;i<parent.getChildCount();i++){
+            if(parent.getChildAt(i) instanceof ViewGroup outer && outer.getVisibility()==View.VISIBLE
                     && outer.getHeight()>0 && outer.getChildCount()==1
-                    && outer.getChildAt(0) instanceof FreeTileSurface.Content content)
-                add(rows,top(outer,root)-content.inset,outer);
+                    && outer.getChildAt(0) instanceof FreeTileSurface.Content content && content.panel==panel)
+                add(rows,top(panel,root)+content.rowTop,outer);
         }
         return rows.values().stream().map(List::copyOf).toList();
     }

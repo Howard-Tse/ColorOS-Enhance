@@ -15,6 +15,9 @@ final class ControlCenterBackground {
     private volatile float controls, notification;
     private boolean observed;
     private ShadeBackdrop material;
+    private boolean hasPanelProgress;
+
+    boolean supportsGlass() { return hasPanelProgress; }
 
     void install(ControlCenterModule module, ClassLoader loader, BooleanSupplier enabled, BooleanSupplier styled) {
         var hooks = new ArrayList<HookHandle>();
@@ -53,12 +56,16 @@ final class ControlCenterBackground {
             float fraction = (float) chain.getArg(0);
             boolean qs = panelType == shade.quickSettingsPanel();
             if (Float.isFinite(fraction) && (qs || panelType == shade.notificationPanel())) {
-                if (qs) controls = fraction;
+                if (qs) {
+                    controls = fraction;
+                    ControlCenterGlass.panel(fraction,(boolean)chain.getArg(2));
+                }
                 else notification = fraction;
                 if (material != null) material.panel(qs, fraction, (boolean) chain.getArg(2));
             }
             return chain.proceed();
         });
+        hasPanelProgress = true;
         material = ShadeBackdrop.install(module, loader, styled);
     }
 

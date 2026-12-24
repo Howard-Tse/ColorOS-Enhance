@@ -34,7 +34,7 @@ final class FreeTileGroups {
         if (edit) cancelLight();
         for (var face:faces.values()) face.used=false;
         for (var card:grid.hosts.groups) {
-            var t=card.tile;
+            var t=grid.displayed(card.tile);
             var face=faces.computeIfAbsent(t.id(),key->new Face());
             int first=card.firstSlot;
             var container=grid.surface(card);
@@ -60,7 +60,7 @@ final class FreeTileGroups {
                 }
             }
             int x=grid.left+t.cell()%4*grid.cell+(2*grid.cell-grid.innerSide)/2;
-            int y=grid.upperStart+t.cell()/4*grid.lowerHeight+grid.innerTop;
+            int y=grid.placed.top(t.cell()/4)+grid.innerTop;
             face.top=y;
             face.rowsView=container==null?null:(FreeTileRows)container.content;
             if (face.rowsView!=null) {
@@ -193,9 +193,11 @@ final class FreeTileGroups {
         for (var card:g.hosts.groups) {
             var t=card.tile;
             float u=(x-g.left)/g.cell-t.cell()%4;
-            float v=(y-g.upperStart-g.innerTop-g.innerSide/2f+g.lowerHeight)/g.lowerHeight-t.cell()/4;
-            if (u<0 || u>=2 || y<g.upperStart+t.cell()/4*g.lowerHeight || v>=2) continue;
-            int row=Math.clamp(Math.round((v-1)*g.lowerHeight/(g.innerSide*.3f))+1,0,2);
+            int top=g.rows.top(t.cell()/4);
+            float dy=y-top-g.innerTop-g.innerSide/2f;
+            float v=1+dy/g.rows.compact;
+            if (u<0 || u>=2 || y<top || v>=2) continue;
+            int row=Math.clamp(Math.round(dy/(g.innerSide*.3f))+1,0,2);
             int slot=card.firstSlot+row;
             boolean all=u<.33f && v<.33f;
             String id=card.index(row)<0?null:g.original.get(card.index(row)).id();

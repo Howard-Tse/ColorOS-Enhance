@@ -14,6 +14,25 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=36, application=android.app.Application.class)
 public class ShadeBackgroundSettingsTest {
+    @Test public void glassIsOptInAndBacksUpIndependentlyOfTheShade() {
+        var item=SettingsCatalog.find(GROUP).items().stream()
+                .filter(i->TILE_GLASS.equals(i.key())).findFirst().orElseThrow();
+        assertFalse(item.checked(Map.of()));
+        assertFalse(item.visible(Map.of("enabled",true)));
+        assertTrue(item.visible(Map.of("enabled",true,FREE_EDIT,true)));
+        assertTrue(SettingsCoordinator.validValue(GROUP,TILE_GLASS,true));
+        assertFalse(ControlCenterConfig.from(Map.of("enabled",true,FREE_EDIT,true,IOS_SHADE_BACKGROUND,true)).glassEnabled());
+        assertFalse(ControlCenterConfig.from(Map.of("enabled",true,TILE_GLASS,true)).glassEnabled());
+        assertFalse(ControlCenterConfig.from(Map.of(FREE_EDIT,true,TILE_GLASS,true)).glassEnabled());
+        var values=Map.of("enabled",true,FREE_EDIT,true,TILE_GLASS,true);
+        var decoded=SettingsBackup.decode(SettingsBackup.encode(Map.of(GROUP,values),Set.of(GROUP),List.of()));
+        assertTrue(decoded.issues().isEmpty());
+        var config=ControlCenterConfig.from(decoded.groups().get(GROUP));
+        assertTrue(config.glassEnabled());
+        assertFalse(config.iosShadeBackground());
+        assertFalse(config.freeTiles(true));
+    }
+
     @Test public void settingsAndBackupKeepTheMaterialIndependentAndOptIn() {
         assertFalse(ControlCenterConfig.from(Map.of("enabled", true, DISABLE_BACKGROUND_ZOOM, true)).iosShadeBackground());
         var item = SettingsCatalog.find(GROUP).items().stream()

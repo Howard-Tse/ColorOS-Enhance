@@ -99,7 +99,7 @@ final class ControlCenterSession {
         if(scroller==null || !positions.equals(appliedLocs))originalLocs=List.copyOf(positions);
         Object adapter=call(api.adapter,tiles);if(adapter==null || originalRows<=0 || columns<=0 || cell<=0)return;
         List<?> items=(List<?>)call(api.data,adapter);if(items.size()!=originalLocs.size())return;
-        int previousExtra=ControlCenterLayout.extraHeight(originalRows,appliedRows,cell);
+        int previousExtra=extraHeight(originalRows,appliedRows,cell);
         int overflowRows=free==null?0:free.extraRows();
         if(scroller!=null && overflowRows==lastOverflow && originalRows==lastRows && columns==lastColumns && cell==lastCell
                 && root.getWidth()==lastWidth && root.getHeight()==lastHeight && originalLocs.equals(lastSource)
@@ -121,7 +121,7 @@ final class ControlCenterSession {
         int displayRows=Math.max(plan.rows(),(items.size()+columns-1)/columns+overflowRows);
         List<Object> expanded=new ArrayList<>();
         for(var at:plan.positions())expanded.add(api.loc.newInstance(0,at.column(),at.row()));
-        int extra=ControlCenterLayout.extraHeight(originalRows,displayRows,cell);
+        int extra=extraHeight(originalRows,displayRows,cell);
         applying=true;
         try {
             if(scroller==null){
@@ -148,7 +148,22 @@ final class ControlCenterSession {
             dev.howard.colorosenhance.diagnostics.DiagnosticPoint.CONTROL_CENTER.observed(wide() ? "landscape" : "portrait");
         }finally{applying=false;}
     }
+    private int gridEnd(){
+        return free!=null && !wide() ? free.gridEnd() : 0;
+    }
+    private int extraHeight(int nativeRows,int rows,int cell){
+        int extra=ControlCenterLayout.extraHeight(nativeRows,rows,cell);
+        int end=gridEnd();
+        if(end==0)return extra;
+        int nativeEnd=tiles.getTop()+tiles.getPaddingTop()+nativeRows*cell;
+        return Math.max(extra,Math.max(end-nativeEnd,panelHeight.gridRange(root,end)));
+    }
     private void updateScrollRange(){
+        int end=gridEnd();
+        if(end>0){
+            scroller.resize(free.gridRange(panelHeight));
+            return;
+        }
         int extra=ControlCenterLayout.extraHeight(lastRows,appliedRows,lastCell);
         scroller.resize(panelHeight.scrollRange(root,tiles,appliedRows,lastCell,extra,wide()));
     }

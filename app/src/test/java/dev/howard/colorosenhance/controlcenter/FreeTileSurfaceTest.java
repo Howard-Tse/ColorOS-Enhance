@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.graphics.Rect;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -48,6 +49,66 @@ public class FreeTileSurfaceTest {
             addView(new label_container());
         }
     }
+    private static class PooledRow extends Box {
+        final View icon=new Box(),label=new Box();
+        boolean editing,available=true;
+        final List<String> actions=new ArrayList<>();
+
+        void init(boolean dual) {
+            icon.setOnClickListener(v->actions.add("primary"));
+            label.setOnClickListener(v->actions.add(dual?"detail":"primary"));
+            refresh();
+        }
+        void setEditMode(boolean value) {
+            editing=value;
+            refresh();
+        }
+        void refresh() {
+            icon.setClickable(!editing && available);
+            label.setClickable(!editing && available);
+        }
+    }
+
+    @Test public void recycledRowRestoresNativeTargetsOnEveryLease() throws Exception {
+        var binding=new FreeTileCardApi.RowBinding(PooledRow.class,boolean.class);
+        var row=new PooledRow();
+        for (boolean dual:new boolean[]{false,true,false}) {
+            row.setEditMode(true);
+            binding.bind(row,dual);
+            assertTrue(row.label.isClickable());
+            assertTrue(row.icon.isClickable());
+            row.label.performClick();
+            row.icon.performClick();
+        }
+        assertEquals(List.of("primary","primary","detail","primary","primary","primary"),row.actions);
+        row.setEditMode(true);
+        row.available=false;
+        binding.bind(row,false);
+        assertFalse(row.label.isClickable());
+        assertFalse(row.icon.isClickable());
+    }
+
+    @Test public void editorBlocksRestoredTargetsUntilBrowsingResumes() throws Exception {
+        var rows=new FreeTileRows(activity.get(),"card",()->fail("Bad card"));
+        var row=new PooledRow();
+        row.setEditMode(true);
+        new FreeTileCardApi.RowBinding(PooledRow.class,boolean.class).bind(row,false);
+        rows.frame(1).addView(row.label);
+        rows.frame(1).layout(0,100,300,200);
+        row.label.layout(0,0,300,100);
+        var down=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,150,150,0);
+        try {
+            rows.editing(true);
+            assertFalse(rows.dispatchTouchEvent(down));
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,rows.getImportantForAccessibility());
+            rows.editing(false);
+            assertTrue(rows.dispatchTouchEvent(down));
+            down.setAction(MotionEvent.ACTION_CANCEL);
+            rows.dispatchTouchEvent(down);
+        } finally { down.recycle(); }
+        assertTrue(row.actions.isEmpty());
+    }
+
     private final Box root=new Box(),panel=new Box(),top=new Box(),bottom=new Box();
     private final Object[] states={new Object(),new Object(),new Object(),new Object(),new Object(),new Object()};
     private final FreeTileGroups groups=new FreeTileGroups(panel,root);
@@ -150,6 +211,71 @@ public class FreeTileSurfaceTest {
         show(grid.withPositions(saved),false);
         assertEquals(y,surface.target.getTop());
         assertEquals(3,obtained);
+    }
+
+    @Test public void editFollowsLivePagerBoundsBothWaysWithoutOwningTheSpring() {
+        show(grid,false);
+        var outer=(Box)grid.surfaces.get("group_0").target;
+        int y=outer.getTop();
+        top.offsetTopAndBottom(-80);
+        show(preview(grid.board),true);
+        assertEquals(y,outer.getTop());
+        int measures=outer.measures,layouts=outer.layouts;
+        outer.setTranslationY(21);
+        for (int dy:new int[]{-7,-40,-69,-80}) {
+            top.offsetTopAndBottom(dy-top.getTop());
+            cards.prepare(false);
+            assertEquals(y+dy,outer.getTop());
+            assertEquals(21,outer.getTranslationY(),0);
+        }
+        assertEquals(measures,outer.measures);
+        assertEquals(layouts,outer.layouts);
+        top.offsetTopAndBottom(80);
+        show(preview(grid.board),false);
+        assertEquals(y-80,outer.getTop());
+        top.offsetTopAndBottom(-38);
+        cards.prepare(false);
+        assertEquals(y-38,outer.getTop());
+        top.offsetTopAndBottom(38);
+        cards.prepare(false);
+        assertEquals(y,outer.getTop());
+        assertEquals(3,obtained);
+    }
+
+    @Test public void interruptedEditStartsFromVisiblePositionAndSettlesWithoutAnotherSpring() {
+        show(grid,false);
+        var outer=grid.surfaces.get("group_0").target;
+        int y=outer.getTop();
+        top.offsetTopAndBottom(-90);
+        show(preview(grid.board),true);
+        top.offsetTopAndBottom(30);
+        panel.scrollTo(0,17);
+        cards.prepare(false);
+        assertEquals(y-60-17,outer.getTop());
+        panel.scrollTo(0,0);
+        top.offsetTopAndBottom(60);
+        show(preview(grid.board),false);
+        assertEquals(y-60,outer.getTop());
+        cards.prepare(false);
+        assertEquals(y,outer.getTop());
+    }
+
+    @Test public void cardSharesOneSpringRowAtBothEditorEdgesAndWhenBrowsing() {
+        show(grid,true);
+        var outer=grid.surfaces.get("group_0").target;
+        var peer=new Box();
+        panel.addView(peer);
+        int y=outer.getTop()-panel.getTop()-grid.innerTop;
+        peer.layout(200,y,400,y+200);
+        for (var viewport:List.of(panel,root)) for (int scroll:new int[]{0,267,0}) {
+            panel.scrollTo(0,scroll);
+            cards.prepare(false);
+            var regions=ControlCenterRegions.collect(viewport,panel);
+            assertEquals(1,regions.stream().filter(row->row.contains(outer)).count());
+            assertTrue(regions.stream().anyMatch(row->row.contains(outer) && row.contains(peer)));
+        }
+        outer.setVisibility(View.INVISIBLE);
+        assertFalse(ControlCenterRegions.collect(panel,panel).stream().anyMatch(row->row.contains(outer)));
     }
 
     @Test public void nativeRelayoutDoesNotRemeasureIndependentRowsOrSplitTheSpring() {
@@ -526,6 +652,104 @@ public class FreeTileSurfaceTest {
             assertEquals(0,row.start.getTranslationY(),0);
             assertEquals(0,row.label.getTranslationY(),0);
         }
+    }
+
+    @Test public void cardDoesNotDodgeAnIncomingIconOrReplayTheGridMoveAfterDrop() {
+        show(preview(grid.board.release(grid.layout,"a2",22)),true);
+        var start=grid;
+        var card=grid.surfaces.get("group_0").target;
+        int left=card.getLeft(), top=card.getTop();
+        var drag=new FreeTileDrag(2,grid,50,50);
+        // Cross another icon first, then dwell over the third row of the card.
+        assertTrue(drag.update(start,150,250,false));
+        assertNotEquals(start.saved,drag.gridDrop());
+        assertTrue(drag.update(start,110,445,false));
+        assertEquals(0,drag.group());
+        assertNull(drag.gridDrop());
+        assertNull(drag.cardDrop());
+        start.apply(drag.plan(drag.display(start)));
+        assertEquals(left,card.getLeft());
+        assertEquals(top,card.getTop());
+        assertTrue(drag.snap(start));
+        show(drag.display(start),true);
+        assertEquals(2,drag.highlight());
+        assertEquals("a2",grid.board.at(2));
+        assertFalse(drag.update(start,111,446,true));
+        assertNull(drag.gridDrop());
+        var draft=new FreeTileDraft();
+        draft.stage(Map.of(),start.capture(drag.cardDrop()));
+        show(start.withPositions(draft.read(Map.of())),true);
+        assertSame(card,grid.surfaces.get("group_0").target);
+        assertEquals(left,card.getLeft());
+        assertEquals(top,card.getTop());
+        var edit=grid.board;
+        var saved=FreeTileSnapshot.encode(draft.finish(Map.of()));
+        assertNotNull(saved);
+        show(start.withPositions(FreeTileSnapshot.decode(saved)),false);
+        assertEquals(edit,grid.board);
+        assertEquals(left,card.getLeft());
+        assertEquals(top,card.getTop());
+    }
+
+    @Test public void offCentreShadowCannotDisplaceTheCardBeforeTheFingerEnters() {
+        show(grid,true);
+        var drag=new FreeTileDrag(3,grid,92,50);
+        // The finger is outside on the right, but the icon centre is already inside.
+        drag.update(grid,220,430,false);
+        assertEquals(-1,drag.group());
+        assertSame(grid.saved,drag.plan(grid));
+        drag.update(grid,160,430,false);
+        assertEquals(0,drag.group());
+        assertSame(grid.saved,drag.plan(grid));
+        assertTrue(drag.update(grid,300,650,false));
+        assertEquals(-1,drag.group());
+        assertNotNull(drag.gridDrop());
+        assertFalse(drag.snap(grid));
+        assertNull(drag.cardDrop());
+    }
+
+    @Test public void earlyReleaseStillMovesAnOrdinaryTileAndNeverAddsAMember() {
+        show(grid,true);
+        var drag=new FreeTileDrag(3,grid,50,50);
+        drag.update(grid,100,445,false);
+        assertTrue(drag.update(grid,100,445,true));
+        assertEquals(grid.layout.move(grid.saved,grid.board.index("a3"),17),drag.gridDrop());
+        assertNull(drag.cardDrop());
+        assertFalse(drag.snap(grid));
+    }
+
+    @Test public void fullCardTracksTheLatestRowAndLeavingCancelsTheExchange() {
+        show(grid,true);
+        var start=grid;
+        var drag=new FreeTileDrag(3,start,50,50);
+        drag.update(start,125,320,false);
+        drag.update(start,125,391,false);
+        assertTrue(drag.snap(start));
+        assertEquals("a3",drag.cardDrop().at(1));
+        assertTrue(drag.update(start,125,444,false));
+        assertEquals("a3",drag.cardDrop().at(2));
+        assertEquals("a1",drag.cardDrop().at(1));
+        show(drag.display(start),true);
+        assertTrue(drag.leave());
+        assertFalse(drag.snap(start));
+        show(drag.display(start),true);
+        assertSame(start,grid);
+        assertEquals("a2",grid.board.at(2));
+        assertEquals(View.VISIBLE,grid.items.get(3).view().getVisibility());
+    }
+
+    @Test public void movingBetweenCardsRequiresANewDwell() {
+        show(preview(grid.board.create(grid.layout,14)),true);
+        var drag=new FreeTileDrag(3,grid,50,50);
+        drag.update(grid,120,440,false);
+        assertTrue(drag.snap(grid));
+        assertTrue(drag.update(grid,290,440,false));
+        assertEquals(1,drag.group());
+        assertNull(drag.cardDrop());
+        assertNull(drag.gridDrop());
+        assertTrue(drag.snap(grid));
+        assertEquals("a3",drag.cardDrop().at(5));
+        assertEquals("a2",drag.cardDrop().at(2));
     }
 
     @Test public void previewSwapAndCancelReuseBothCardsWithoutDuplicatingRows() {

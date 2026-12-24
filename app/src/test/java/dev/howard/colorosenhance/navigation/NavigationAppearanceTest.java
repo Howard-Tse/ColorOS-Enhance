@@ -237,6 +237,80 @@ public class NavigationAppearanceTest {
         assertSame(fresh, fresh.withWindowRequest(true));
     }
 
+    @Test public void desktopOpeningTracksWhiteSplashThenBlackContentWithoutWaitingForASecondRead() {
+        var opening = new NavigationLaunchFooterTone.Opening(true, 0);
+        var style = NavigationAppearance.from(Map.of(NavigationAppearance.ENABLED, true,
+                NavigationAppearance.OPACITY_ENABLED, true, NavigationAppearance.IDLE_OPACITY, 0,
+                NavigationAppearance.LIGHT_BACKGROUND, "#111111", NavigationAppearance.DARK_BACKGROUND, "#EEEEEE"));
+        var icon = new NavigationAppearance.OpeningTone(false, NavigationAppearance.ToneSource.RENDERED_FOOTER);
+        int[] pixels = new int[48];
+        java.util.Arrays.fill(pixels, 0xffffffff);
+        var splash = opening.observe(icon, NavigationAppearance.renderedFooterTone(pixels));
+        assertEquals(0xff111111, style.activeColor(0, splash.intensity()));
+        assertSame(splash, opening.observe(splash, null));
+        java.util.Arrays.fill(pixels, 0xff000000);
+        var content = opening.observe(splash, NavigationAppearance.renderedFooterTone(pixels));
+        assertEquals(0xffeeeeee, style.activeColor(0, content.intensity()));
+        assertSame(content, content.withWindowRequest(true));
+    }
+
+    @Test public void desktopDarkContentOverridesLightWindowRequestOnFirstReliableRead() {
+        var window = new NavigationAppearance.OpeningTone(true, NavigationAppearance.ToneSource.WINDOW_REQUEST);
+        var opening = new NavigationLaunchFooterTone.Opening(true, 0);
+        assertSame(window, opening.observe(window, null));
+        int[] pixels = new int[48];
+        java.util.Arrays.fill(pixels, 0, 24, 0xff2f2f2f);
+        java.util.Arrays.fill(pixels, 24, 48, 0xff181818);
+        var dark = opening.observe(window, NavigationAppearance.renderedFooterTone(pixels));
+        assertEquals(Boolean.FALSE, dark.light());
+        assertEquals(NavigationAppearance.ToneSource.RENDERED_FOOTER, dark.source());
+        var other = new NavigationLaunchFooterTone.Opening(false, 0);
+        assertSame(window, other.observe(window, false));
+        assertEquals(dark, other.observe(window, false));
+    }
+
+    @Test public void desktopCacheOnlyUsesTheLastTwoReadingsOfTheCompletedDestination() {
+        var opening = new NavigationLaunchFooterTone.Opening(true, 0);
+        var settled = new NavigationLaunchFooterTone.WarmCache();
+        var warm = new NavigationLaunchFooterTone.WarmCache();
+        var key = new NavigationLaunchFooterTone.WarmCache.Key(1, new android.content.ComponentName("app", "Detail"), 32, 32, 0);
+        settled.remember(key, false, 0);
+        var old = new NavigationAppearance.OpeningTone(false, NavigationAppearance.ToneSource.PREVIOUS_SAMPLE);
+        var splash = opening.observe(old, true);
+        assertEquals(Boolean.TRUE, splash.light());
+        opening.observe(splash, true);
+        opening.observe(splash, false);
+        opening.remember(warm, settled, key, 600);
+        assertEquals(Boolean.FALSE, settled.get(key, 601));
+        assertNull(warm.get(key, 601));
+
+        var next = new NavigationLaunchFooterTone.Opening(true, 700);
+        next.observe(old, true);
+        next.observe(splash, null);
+        next.observe(splash, true);
+        next.remember(warm, settled, key, 1000);
+        assertNull(warm.get(key, 1001));
+        next.observe(splash, true);
+        next.remember(warm, settled, key, 1200);
+        assertEquals(Boolean.TRUE, warm.get(key, 1201));
+        assertNull(settled.get(key, 1201));
+    }
+
+    @Test public void desktopSamplingSkipsMissedSlotsAndCoversLateSplashChanges() {
+        var opening = new NavigationLaunchFooterTone.Opening(true, 1000);
+        assertTrue(opening.nextAt(1000) < 1100);
+        assertTrue(opening.nextAt(1175) > 1175);
+        assertTrue(opening.nextAt(1175) < 1245);
+        assertTrue(opening.nextAt(1500) > 1500);
+        assertFalse(opening.expired(1600));
+        assertEquals(-1, opening.nextAt(1700));
+        assertTrue(opening.expired(1701));
+        var other = new NavigationLaunchFooterTone.Opening(false, 1000);
+        assertEquals(1016, other.nextAt(1000));
+        assertEquals(-1, other.nextAt(1300));
+        assertTrue(other.expired(1381));
+    }
+
     @Test public void settledToneExpiresAndTwoNewSamplesDisplaceThePreviousPage() {
         var cache = new NavigationLaunchFooterTone.WarmCache();
         var key = new NavigationLaunchFooterTone.WarmCache.Key(1, new android.content.ComponentName("app", "Detail"), 16, 16, 0);

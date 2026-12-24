@@ -18,13 +18,32 @@ import static dev.howard.colorosenhance.controlcenter.FreeTileCards.Source;
 /** Native creation, initial state and return to the pool. Live subscriptions belong to the holder. */
 final class FreeTileCardApi implements FreeTileCards.Factory {
     private final Method origin,changed;
-    private final Method fetch,recycle,init,state,update,gridData,holderData;
+    private final Method fetch,recycle,state,update,gridData,holderData;
+    private final RowBinding rows;
     private final Accessor model=new Accessor("getData"),qsTile=new Accessor("getQsTile");
     private final Object cache;
     private final Class<?> compact;
     private final Constructor<? extends FrameLayout> launchable;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final FreeTileUpdates updates;
+
+    static final class RowBinding {
+        private final Method init,setEditMode;
+
+        RowBinding(Class<?> tile,Class<?> qs) throws NoSuchMethodException {
+            init=method(tile,"init",qs);
+            setEditMode=method(tile,"setEditMode",boolean.class);
+            if (setEditMode.getReturnType()!=void.class || java.lang.reflect.Modifier.isStatic(setEditMode.getModifiers()))
+                throw new NoSuchMethodException("QS tile edit mode");
+        }
+
+        void bind(ViewGroup row,Object tile) {
+            call(init,row,tile);
+            // The native pool retains edit mode across init(). FreeTileRows handles
+            // editing for the card, so let the tile restore its own click targets.
+            call(setEditMode,row,false);
+        }
+    }
 
     private static final class Accessor extends ClassValue<Method> {
         final String name;
@@ -88,7 +107,7 @@ final class FreeTileCardApi implements FreeTileCards.Factory {
         cache=Objects.requireNonNull(get(field(holder,"Companion"),null));
         fetch=method(holder,"fetchTileView",span,boolean.class);
         recycle=method(cache.getClass(),"recycle",fetch.getReturnType());
-        init=method(tile,"init",qs);
+        rows=new RowBinding(tile,qs);
         state=method(qs,"getState");
         update=method(tile,"onStateChanged",data);
         changed=method(holder,"onStateChanged",data);
@@ -129,7 +148,7 @@ final class FreeTileCardApi implements FreeTileCards.Factory {
         if (child.getParent()!=null) throw new IllegalStateException("Attached QS tile");
         try {
             if (!compact.isInstance(child)) throw new IllegalStateException("Missing compact tile");
-            call(init,child,source.tile());
+            rows.bind(child,source.tile());
             updates.bind(source,child,()->call(update,child,Objects.requireNonNull(call(state,source.tile()))));
             return child;
         } catch (RuntimeException | LinkageError error) {

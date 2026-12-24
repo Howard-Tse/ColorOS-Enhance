@@ -26,6 +26,7 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         val master = v["enabled"] == true
         return when (point) {
             DiagnosticPoint.SETTINGS -> v[point.key] != false
+            DiagnosticPoint.CONTROL_CENTER_GLASS -> ControlCenterConfig.from(v).glassEnabled()
             DiagnosticPoint.DOCK, DiagnosticPoint.DOCK_MATERIAL, DiagnosticPoint.DOCK_MOTION ->
                 master && dev.howard.colorosenhance.dock.DockOption.PRESET.read(v) != 3
             DiagnosticPoint.NAVIGATION_APPEARANCE -> v[point.key] == true || v[NavigationAppearance.OPACITY_ENABLED] == true

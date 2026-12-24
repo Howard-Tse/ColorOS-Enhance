@@ -16,6 +16,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class DiagnosticSettingsTest {
+    @Test fun glassReportsOnlyWhenTheFreeGridAndMasterAreEnabled() {
+        val point = DiagnosticPoint.CONTROL_CENTER_GLASS
+        for (master in listOf(true,false)) for (free in listOf(true,false)) for (glass in listOf(true,false)) {
+            val v = mapOf("enabled" to master, "free_edit" to free, point.key to glass)
+            val settings = DiagnosticSettings(mapOf(point.group to v))
+            assertEquals(master && free && glass, settings.configured(point))
+        }
+    }
+
     @Test fun desktopEffectsAreIndependentOfTheSearchCapsule() {
         val controls = listOf(DiagnosticPoint.FOLDER_GLASS, DiagnosticPoint.OPEN_FOLDER_GLASS,
             DiagnosticPoint.ICON_RIM, DiagnosticPoint.FOLDER_ICON_RIM, DiagnosticPoint.WIDGET_RIM, DiagnosticPoint.SUGGEST_GLASS)

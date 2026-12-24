@@ -23,6 +23,7 @@ public final class ControlCenterModule extends XposedModule {
     private final Map<Object,ControlCenterSession> sessions=new IdentityHashMap<>();
     private final ControlCenterMedia media=new ControlCenterMedia(()->config);
     private final ControlCenterBackground background=new ControlCenterBackground();
+    private ControlCenterGlass glass;
     private final ArrayList<XposedInterface.HookHandle> hooks=new ArrayList<>();
     private SharedPreferences preferences;
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
@@ -142,6 +143,10 @@ public final class ControlCenterModule extends XposedModule {
             }));
             deoptimize(api.attach);deoptimize(api.dispatch);deoptimize(api.intercept);deoptimize(api.touch);deoptimize(api.subSize);deoptimize(api.setLocations);deoptimize(api.gridNum);deoptimize(api.refreshPages);
             DiagnosticReporter.report(DiagnosticPoint.CONTROL_CENTER, DiagnosticPoint.State.INSTALLED);
+            if (editorRows && freeEdit!=null && background.supportsGlass()) {
+                glass=new ControlCenterGlass(this,param.getClassLoader(),freeEdit.sliders);
+                glass.configure(config.glassEnabled());
+            } else DiagnosticReporter.report(DiagnosticPoint.CONTROL_CENTER_GLASS,DiagnosticPoint.State.UNSUPPORTED);
             log(Log.INFO,"ControlCenter","Native grid/scroll contracts installed; seamless scroll handoff="+(api.seamless!=null)+"; optional controls default off");
         }catch(ReflectiveOperationException|RuntimeException|LinkageError error){
             for(var handle:hooks)handle.unhook();hooks.clear();for(var session:sessions.values())session.close();sessions.clear();warn(error);
@@ -151,6 +156,7 @@ public final class ControlCenterModule extends XposedModule {
     private void reload(){ControlCenterConfig previous=config;try{config=ControlCenterConfig.from(preferences.getAll());}catch(RuntimeException error){config=ControlCenterConfig.from(Map.of());warn(error);}
         if(!previous.equals(config))log(Log.INFO,"ControlCenter","Configuration changed: "+config);
         main.post(()->{
+            if (glass!=null) glass.configure(config.glassEnabled());
             if(!config.iosShadeBackground())background.resetMaterial();
             media.settingsChanged();
             for(var session:sessions.values())session.settingsChanged();

@@ -35,9 +35,9 @@ final class FreeTilePanel {
     private FreeTileGrid grid;
     private SharedPreferences storage;
     private int user = -1;
-    private Drag drag;
+    private FreeTileDrag drag;
     private Object claimed;
-    private int extraRows;
+    private int extraRows, gridEnd;
     private final FreeTileDraft draft = new FreeTileDraft();
     private final FreeTileChanges changes = new FreeTileChanges();
     private final FreeTileSlots slots;
@@ -56,7 +56,6 @@ final class FreeTilePanel {
     private float pressX,pressY;
     private boolean moving;
     private int hover=-1;
-    private boolean snapped;
     private final Runnable dwell=this::snap;
     private boolean sizing;
     private Resize resize;
@@ -134,6 +133,7 @@ final class FreeTilePanel {
     }
 
     private void clear() {
+        ControlCenterGlass.attach(null);
         browsing = false;
         cancelCards();
         menu.close();
@@ -151,7 +151,7 @@ final class FreeTilePanel {
                 && !Boolean.TRUE.equals(get(session.api.adding, session.component))) setBorder(top.getBackground(),true);
         if (drag != null) finish();
         endResize();
-        updateCapacity(0);
+        updateCapacity(0,0);
         try {
             if (applied && grid != null) grid.restore(edit);
         } finally {
@@ -301,17 +301,17 @@ final class FreeTilePanel {
             else if (grid != null) motion.draw(grid);
             if (grid!=null) groups.prepare(reading,geometry,reading || !reflow.running() && !moving && drag==null);
             sliders.prepare();
+            ControlCenterGlass.attach(reading?grid:null);
         } catch (RuntimeException | LinkageError error) { fail(error); }
         return true;
     }
 
     private void render(boolean animate) {
-        var display=projected!=null?projected:grid;
-        var plan = projected!=null ? projected.saved : resize != null ? resize.preview : drag == null ? grid.saved : drag.preview;
+        var display=drag!=null?drag.display(grid):projected!=null?projected:grid;
+        var plan=drag!=null?drag.plan(display):resize!=null?resize.preview:display.saved;
         boolean editing = session.verticalEditor();
         clip(true);
         applied = true;
-        updateCapacity(display.extraRows(plan,editing || preview));
         if (cards!=null) {
             if (editing && animate && android.animation.ValueAnimator.areAnimatorsEnabled()) cards.remember(reflow);
             cards.bind(display,editing || preview);
@@ -321,8 +321,10 @@ final class FreeTilePanel {
             if (!editing) reflow.stop();
             display.apply(plan);
         }
+        updateCapacity(display.extraRows(plan,editing || preview),
+                display.namedEnd(editing || preview));
         lift.concealMember(display);
-        groups.show(display,editing,snapped?hover:-1);
+        groups.show(display,editing,drag!=null?drag.highlight():hover);
         sliders.show(display);
         if (editing) handles.sync(display);
         else handles.clear();
@@ -331,10 +333,16 @@ final class FreeTilePanel {
     }
 
     int extraRows() { return extraRows; }
+    int gridEnd() { return gridEnd; }
+    int gridRange(ControlCenterPanel height) {
+        int range=height.gridRange(session.root,gridEnd);
+        return browsing && grid!=null ? grid.trimRange(range) : range;
+    }
 
-    private void updateCapacity(int extra) {
-        if (extraRows != extra) {
+    private void updateCapacity(int extra,int end) {
+        if (extraRows != extra || gridEnd != end) {
             extraRows = extra;
+            gridEnd = end;
             session.schedule();
         }
     }
@@ -420,25 +428,19 @@ final class FreeTilePanel {
         return true;
     }
 
-    private void accept(FreeTileBoard next) {
-        if (next==null || grid==null || !accepting() || storage==null) return;
+    private boolean accept(FreeTileBoard next) {
+        if (next==null || grid==null || !accepting() || storage==null) return false;
         var positions=grid.capture(next);
-        if (FreeTileSnapshot.encode(positions)==null) return;
+        if (FreeTileSnapshot.encode(positions)==null) return false;
         var updated=grid.withPositions(positions);
-        if (updated.board==null || updated.board.members().size()!=next.members().size()) return;
+        if (updated.board==null || updated.board.members().size()!=next.members().size()) return false;
         draft.stage(storage.getAll(),positions);
         changes.remember(updated);
         grid=updated;
         projected=null;
         render(true);
         refresh();
-    }
-
-    private void clearHover() {
-        session.root.removeCallbacks(dwell);
-        hover=-1;
-        snapped=false;
-        projected=null;
+        return true;
     }
 
     private void cancelCards() {
@@ -449,20 +451,17 @@ final class FreeTilePanel {
     private void endCardGesture() {
         if (pressed!=null) stopScroll();
         groupTarget=Integer.MIN_VALUE;
-        clearHover();
+        hover=-1;
+        projected=null;
         if (pressed!=null) parent.requestDisallowInterceptTouchEvent(false);
         pressed=null;
         moving=false;
     }
 
     private void snap() {
-        if (hover<0 || grid==null || drag==null || !session.verticalEditor() || !accepting()) return;
+        if (grid==null || drag==null || !session.verticalEditor() || !accepting()) return;
         try {
-            var next=grid.board.place(grid.layout,grid.original.get(drag.index).id(),hover);
-            if (next==null) return;
-            projected=grid.withPositions(grid.capture(next));
-            snapped=true;
-            render(true);
+            if (drag.snap(grid)) render(true);
         } catch (RuntimeException | LinkageError error) { fail(error); }
     }
 
@@ -530,7 +529,7 @@ final class FreeTilePanel {
         lift.move(dx,dy);
         var group=grid.board.owner(pressed.group());
         int to=grid.target(group,grid.left+(group.cell()%4+1)*grid.cell+dx,
-                grid.upperStart+(group.cell()/4+1)*grid.lowerHeight+dy);
+                grid.rows.top(group.cell()/4)+grid.rows.compact+dy);
         if (to==groupTarget) return;
         groupTarget=to;
         previewBoard(grid.board.withTiles(grid.layout.move(grid.saved,grid.board.index(group.id()),to)));
@@ -543,9 +542,8 @@ final class FreeTilePanel {
         int slot=hit==null?-1:hit.slot();
         if (hover==slot && groupTarget==cell) return;
         hover=slot;
-        snapped=slot>=0;
         groupTarget=cell;
-        previewBoard(snapped ? grid.board.place(grid.layout,id,slot) :
+        previewBoard(slot>=0 ? grid.board.place(grid.layout,id,slot) :
                 cell>=0 ? grid.board.release(grid.layout,id,cell) : null);
     }
 
@@ -621,7 +619,7 @@ final class FreeTilePanel {
             } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
                 var r = resize;
                 int size = FreeTileResize.choose(grid.choices(r.index),r.start,r.size,r.column,
-                        (event.getRawX()-r.x)/grid.cell,(event.getRawY()-r.y)/grid.lowerHeight);
+                        (event.getRawX()-r.x)/grid.cell,(event.getRawY()-r.y)/grid.rows.compact);
                 if (size != r.size) {
                     var next = size == r.start ? grid.saved : grid.resize(r.index,size);
                     if (next != null) {
@@ -773,23 +771,6 @@ final class FreeTilePanel {
         }
     }
 
-    private static final class Drag {
-        final int index, x, y;
-        final FreeTileGrid.Item item;
-        final float alpha;
-        List<FreeTileLayout.Tile> preview;
-        boolean committed;
-        int target = -1;
-        Drag(int index, FreeTileGrid grid, int x, int y) {
-            this.index = index;
-            item = grid.items.get(index);
-            alpha = item.view().getAlpha();
-            preview = grid.saved;
-            this.x = Math.clamp(x, 0, item.view().getWidth());
-            this.y = Math.clamp(y, 0, item.view().getHeight());
-        }
-    }
-
     Boolean drag(View host, DragEvent event, Object helper) {
         Object token = event.getLocalState();
         int action = event.getAction();
@@ -807,7 +788,7 @@ final class FreeTilePanel {
                 if (i < 0 || grid.items.get(i).view().getRootView() != host.getRootView()) return null;
                 reflow.stop();
                 slots.clear();
-                var next = new Drag(i, grid, (int) call(edit.startX, token), (int) call(edit.startY, token));
+                var next = new FreeTileDrag(i, grid, (int) call(edit.startX, token), (int) call(edit.startY, token));
                 call(edit.resetPress, call(edit.findAnimation, helper, data));
                 // ColorOS begins with a transparent shadow and draws a copy in its own drag helper.
                 // Replace it with the actual tile image while this drag is under our control.
@@ -833,7 +814,8 @@ final class FreeTilePanel {
             if (drag == null) return false;
             if (action == DragEvent.ACTION_DRAG_EXITED) {
                 stopScroll();
-                if (hover>=0) { clearHover();render(true); }
+                session.root.removeCallbacks(dwell);
+                if (drag.leave()) render(true);
             } else if (action == DragEvent.ACTION_DRAG_ENDED) {
                 boolean committed = drag.committed;
                 finish();
@@ -842,16 +824,19 @@ final class FreeTilePanel {
                 update(host, event);
                 if (action == DragEvent.ACTION_DROP) {
                     if (user != (int) call(edit.user, null)) return false;
-                    if (snapped && projected!=null) {
-                        var next=projected.board;
-                        drag.committed=true;
-                        clearHover();
-                        accept(next);
-                        return true;
+                    var next=drag.cardDrop();
+                    if (next!=null) {
+                        // Retire the shadow and its temporary plan before binding the draft.
+                        // The claimed token still consumes the subsequent DRAG_ENDED.
+                        finish();
+                        if (accept(next)) return true;
+                        render(true);
+                        return false;
                     }
-                    if (drag.target < 0) return false;
-                    if (!drag.preview.equals(grid.saved)) {
-                        stage(drag.preview);
+                    var plan=drag.gridDrop();
+                    if (plan==null) return false;
+                    if (!plan.equals(grid.saved)) {
+                        stage(plan);
                         drag.committed = true;
                         POINT.observed("drop");
                     }
@@ -874,7 +859,7 @@ final class FreeTilePanel {
         if (session.verticalEditor() && event.getAction() == DragEvent.ACTION_DRAG_LOCATION) {
             if (!edgePosted) postScroll();
         } else stopScroll();
-        updateTarget();
+        updateTarget(event.getAction()==DragEvent.ACTION_DROP);
     }
 
     private void postScroll() {
@@ -894,11 +879,11 @@ final class FreeTilePanel {
         if ((drag==null && (pressed==null || !lift.active())) || dragHost==null || !dragHost.isAttachedToWindow()) return;
         try {
             long now = android.os.SystemClock.uptimeMillis();
-            int delta = edgeScroll(dragY, session.root.getHeight(), grid.lowerHeight,
+            int delta = edgeScroll(dragY, session.root.getHeight(), grid.rows.compact,
                     edgeTime == 0 ? 16 : now - edgeTime);
             edgeTime = now;
             if (delta != 0 && session.dragScroll(delta)) {
-                if (drag!=null) updateTarget();
+                if (drag!=null) updateTarget(false);
                 else {
                     map(session.root,parent,dragX,dragY);
                     float x=point[0],y=point[1]+parent.getScrollY();
@@ -918,37 +903,19 @@ final class FreeTilePanel {
         return Math.round(penetration * cell * Math.clamp(elapsed, 1, 32) / 220f);
     }
 
-    private void updateTarget() {
+    private void updateTarget(boolean dropping) {
         map(session.root, parent, dragX, dragY);
-        if (grid.compatible(drag.index)) {
-            var hit=FreeTileGroups.hit(grid,point[0],point[1]+parent.getScrollY());
-            int slot=hit==null?-1:hit.slot();
-            if (slot!=hover) {
-                boolean active=snapped;
-                clearHover();
-                drag.target=Integer.MIN_VALUE;
-                hover=slot;
-                if (slot>=0) {
-                    if (active) snap();
-                    else session.root.postDelayed(dwell,300);
-                }
-            }
-            if (snapped) return;
+        int previous=drag.group();
+        boolean changed=drag.update(grid,point[0],point[1]+parent.getScrollY(),dropping);
+        if (dropping || previous!=drag.group()) {
+            session.root.removeCallbacks(dwell);
+            if (!dropping && drag.group()>=0) session.root.postDelayed(dwell,300);
         }
-        View tile = drag.item.view();
-        float x = point[0] - drag.x + tile.getWidth() / 2f;
-        float y = point[1] + parent.getScrollY() - drag.y + tile.getHeight() / 2f;
-        var original=grid.owner(drag.index);
-        int target = grid.target(original, x, y);
-        if (target == drag.target) return;
-        var preview = grid.layout.move(grid.saved,grid.board.index(original.id()),target);
-        drag.target = preview == null ? -1 : target;
-        drag.preview = preview == null ? grid.saved : preview;
-        render(true);
+        if (changed) render(true);
     }
 
     private void finish() {
-        clearHover();
+        session.root.removeCallbacks(dwell);
         stopScroll();
         drag.item.view().setAlpha(drag.alpha);
         drag = null;
