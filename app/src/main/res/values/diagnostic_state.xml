@@ -1,0 +1,32 @@
+<resources>
+    <string name="diagnostic_state_active">Active</string>
+    <string name="diagnostic_state_waiting_for_activation">Waiting for activation</string>
+    <string name="diagnostic_state_inactive">Inactive</string>
+    <string name="diagnostic_state_partially_active">Partially active</string>
+    <string name="diagnostic_state_handled_by_the_system">Handled by the system</string>
+    <string name="diagnostic_state_awaiting_reload">Awaiting reload</string>
+    <string name="diagnostic_state_unconfirmed">Unconfirmed</string>
+    <string name="diagnostic_state_disabled">Disabled</string>
+    <string name="diagnostic_state_previous_report">Previous report</string>
+    <string name="diagnostic_state_partially_confirmed">Partially confirmed</string>
+    <string name="diagnostic_state_module_version">Module version</string>
+    <string name="diagnostic_state_coloros_version">ColorOS version</string>
+    <string name="diagnostic_state_ota_firmware_version">OTA firmware version</string>
+    <string name="diagnostic_state_system_build_display">System build display</string>
+    <string name="diagnostic_state_android_version_api">Android version / API</string>
+    <string name="diagnostic_state_incremental_version_build_id">Incremental version / Build ID</string>
+    <string name="diagnostic_state_security_patch">Security patch</string>
+    <string name="diagnostic_state_model_device_codename">Model / device codename</string>
+    <string name="diagnostic_state_currently_loaded_in_system_ui">" · Currently loaded in System UI"</string>
+    <string name="diagnostic_state_system_ui_archive_unloaded">" · System UI archive (unloaded)"</string>
+    <string name="diagnostic_state_not_registered_as_an_installed_package">Not registered as an installed package</string>
+    <string name="diagnostic_state_seedling_sdk_collection">Seedling SDK collection</string>
+    <string name="diagnostic_state_unknown">Unknown</string>
+    <string name="diagnostic_state_read_from_the_sdk_currently_loaded_in">Read from the SDK currently loaded in System UI</string>
+    <string name="diagnostic_state_the_sdk_is_unloaded_read_from_the">The SDK is unloaded. Read from the system SDK archive.</string>
+    <string name="diagnostic_state_system_ui_has_not_loaded_the_seedling">System UI has not loaded the Seedling SDK</string>
+    <string name="diagnostic_state_the_system_ui_collection_entry_is_not">The System UI collection entry is not ready. Check the scope.</string>
+    <string name="diagnostic_state_the_sdk_archive_loaded_in_system_ui">The SDK archive loaded in System UI is unreadable or unrecognized</string>
+    <string name="diagnostic_state_the_sdk_loading_interface_is_unavailable_on">The SDK loading interface is unavailable on this firmware</string>
+    <string name="diagnostic_state_timed_out_waiting_for_system_ui">Timed out waiting for System UI</string>
+</resources>

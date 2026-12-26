@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.ui;
 
+import dev.howard.colorosenhance.LocalizedText;
+import dev.howard.colorosenhance.R;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -100,10 +102,11 @@ public final class WaveBandAxisView extends View {
         float axisY = axisY();
         paint.setTextSize(sp(12));
         paint.setColor(textColor);
-        String title = "频率轴（Hz）";
+        String title = LocalizedText.fromModule(getContext(), R.string.wave_axis_title, "频率轴（Hz）");
         canvas.drawText(title, legendLeft(), dp(10) + sp(12), paint);
         if (selected >= 0 && isEnabled()) {
-            String frequency = "分界 " + (selected + 1) + " · " + bands.edgeHz(selected) + " Hz";
+            String frequency = LocalizedText.fromModule(getContext(), R.string.wave_axis_boundary,
+                    "分界 %1$d · %2$d Hz", selected + 1, bands.edgeHz(selected));
             float right = getWidth() - getPaddingRight() - dp(10);
             float available = right - legendLeft() - paint.measureText(title) - dp(8);
             if (paint.measureText(frequency) > available) frequency = bands.edgeHz(selected) + " Hz";
@@ -169,7 +172,8 @@ public final class WaveBandAxisView extends View {
             paint.setColor(bandColor(band));
             canvas.drawRoundRect(x, y + textSize - dp(7), x + dp(8), y + textSize, dp(2), dp(2), paint);
             paint.setColor(textColor);
-            canvas.drawText("第 " + (band + 1) + " 柱", x + dp(12), y + textSize, paint);
+            canvas.drawText(LocalizedText.fromModule(getContext(), R.string.wave_axis_bar, "第 %1$d 柱", band + 1),
+                    x + dp(12), y + textSize, paint);
             paint.setColor(mutedColor);
             canvas.drawText(range(band), x, y + textSize * 2 + dp(3), paint);
         }
@@ -262,14 +266,17 @@ public final class WaveBandAxisView extends View {
 
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
-        StringBuilder summary = new StringBuilder("对数频率轴（Hz）。");
+        StringBuilder summary = new StringBuilder(LocalizedText.fromModule(getContext(),
+                R.string.wave_axis_accessibility_title, "对数频率轴（Hz）。"));
         if (bands.count() == MediaWaveBands.MIN_COLUMNS) {
             for (int band = 0; band < bands.count(); band++)
-                summary.append("第 ").append(band + 1).append(" 柱 ").append(range(band)).append(" Hz。");
+                summary.append(LocalizedText.fromModule(getContext(), R.string.wave_axis_accessibility_bar,
+                        "第 %1$d 柱 %2$s Hz。", band + 1, range(band)));
         } else {
-            summary.append("共 ").append(bands.count()).append(" 柱。");
+            summary.append(LocalizedText.fromModule(getContext(), R.string.wave_axis_accessibility_count, "共 %1$d 柱。", bands.count()));
         }
-        info.setContentDescription(summary.append("可在下方输入具体分界频率。"));
+        info.setContentDescription(summary.append(LocalizedText.fromModule(getContext(),
+                R.string.wave_axis_accessibility_help, "可在下方输入具体分界频率。")));
     }
 
     private void finishTouch() {

@@ -304,6 +304,7 @@ final class FreeTilePicker {
     }
 
     private static void message(ControlCenterSession s,String text) {
-        Toast.makeText(s.root.getContext(),text,Toast.LENGTH_SHORT).show();
+        Toast.makeText(s.root.getContext(),
+                dev.howard.colorosenhance.SettingsCatalog.displayLabel(s.root.getContext(), text), Toast.LENGTH_SHORT).show();
     }
 }

@@ -1,9 +1,12 @@
 package com.howard.simpinautounlock.ui;
 
+import android.content.Context;
+import androidx.annotation.StringRes;
 import com.howard.simpinautounlock.core.SlotState;
 import com.howard.simpinautounlock.core.SlotStatus;
 import com.howard.simpinautounlock.pending.PendingPinState;
 import com.howard.simpinautounlock.pending.PendingPinStatus;
+import dev.howard.colorosenhance.R;
 
 public record SlotPresentation(
         String displayText,
@@ -15,14 +18,23 @@ public record SlotPresentation(
 
     public static String pinActionTitle(boolean configured) { return configured ? "修改 PIN" : "配置 PIN"; }
 
+    @StringRes
+    public int pinActionTitleResource() { return pinActionTitleResource(clearEnabled); }
+
+    @StringRes
+    public static int pinActionTitleResource(boolean configured) {
+        return configured ? R.string.sim_edit_pin : R.string.sim_configure_pin;
+    }
+
     public static SlotPresentation create(
+            Context context,
             SaveRoutingPolicy.Availability availability,
             SlotStatus phoneStatus,
             PendingPinStatus pendingStatus) {
         PendingPinState pendingState = pendingState(pendingStatus);
         boolean phoneAvailable = availability == SaveRoutingPolicy.Availability.AVAILABLE;
         return new SlotPresentation(
-                UiTextFormatter.mergedStatus(availability, phoneStatus, pendingStatus),
+                UiTextFormatter.mergedStatus(context, availability, phoneStatus, pendingStatus),
                 SlotActionPolicy.canToggle(availability, phoneStatus),
                 phoneAvailable
                         && phoneStatus != null

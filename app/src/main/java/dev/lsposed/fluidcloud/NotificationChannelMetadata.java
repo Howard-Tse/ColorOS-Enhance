@@ -94,7 +94,10 @@ final class NotificationChannelMetadata {
                 }
                 String name = (String) Reflect.call(alias, manager, pkg, Reflect.call(identifier, profile.getKey()));
                 position++;
-                result.put(profile.getValue(), name == null || name.isBlank() ? "分身 " + position : name);
+                result.put(profile.getValue(), name == null || name.isBlank()
+                        ? dev.howard.colorosenhance.LocalizedText.fromModule(
+                                context, dev.howard.colorosenhance.R.string.cloud_clone_instance, "分身 %1$d", position)
+                        : name);
             }
             return result;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
@@ -107,7 +110,8 @@ final class NotificationChannelMetadata {
         } catch (PackageManager.NameNotFoundException unavailable) { return Map.of(); }
         for (var profile : sorted) try {
             if (cloneUid(packages, pkg, profile.getKey()) >= 0)
-                result.put(profile.getValue(), "分身 " + (result.size() + 1));
+                result.put(profile.getValue(), dev.howard.colorosenhance.LocalizedText.fromModule(
+                        context, dev.howard.colorosenhance.R.string.cloud_clone_instance, "分身 %1$d", result.size() + 1));
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { /* No app in this profile. */ }
         return result;
     }

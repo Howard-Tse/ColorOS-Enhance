@@ -65,7 +65,10 @@ final class NativeNumberRow {
             TypedValue feedback=new TypedValue();
             if(context.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,feedback,true) && feedback.resourceId!=0)
                 number.setBackground(context.getDrawable(feedback.resourceId));
-            number.setContentDescription(item.title()+"，点按输入数值，长按"+SettingsCatalog.RESET_NUMBER_LABEL);
+            number.setContentDescription(dev.howard.colorosenhance.LocalizedText.fromModule(context,
+                    dev.howard.colorosenhance.R.string.settings_native_number_accessibility,
+                    "%1$s，点按输入数值，长按恢复此项默认值",
+                    SettingsCatalog.displayLabel(context, item.title())));
             number.setOnClickListener(view->manual.run());
             number.setOnLongClickListener(view->{
                 State current=state.get();

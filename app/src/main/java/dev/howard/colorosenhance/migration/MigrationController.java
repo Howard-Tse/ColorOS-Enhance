@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.migration;
 
+import dev.howard.colorosenhance.R;
+
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
@@ -25,7 +27,7 @@ public final class MigrationController {
     private final Handler main=new Handler(Looper.getMainLooper());
     private WeakReference<Activity> foreground=new WeakReference<>(null);
     private volatile Phase phase=Phase.IDLE;
-    private volatile String message="正在检查旧版本…";
+    private volatile String message;
     private boolean busy, openingMigration;
     private final ActivationRecovery<XposedService> recovery;
     public MigrationController(EnhanceApplication app){
@@ -35,7 +37,10 @@ public final class MigrationController {
     }
     private SharedPreferences local(){return app.getSharedPreferences("package_migration_v1",Context.MODE_PRIVATE);}
     public Phase phase(){return phase;}
-    public String message(){return message;}
+    public String message(){
+        String current = message;
+        return current == null ? app.getString(R.string.migration_checking) : current;
+    }
     public boolean blocksEditing(){return !local().getBoolean("complete",false);}
     public boolean imported(){return local().getBoolean("imported",false);}
     public boolean pendingPin(){return local().getBoolean("pending_pin",false);}
@@ -55,7 +60,7 @@ public final class MigrationController {
         }
         if(result==PackageActivation.Change.RESTORED)main.post(()->{
             if(foreground.get()==null || service!=app.frameworkService())return;
-            message="已恢复模块激活标记，请重启手机使增强生效。";
+            message=app.getString(R.string.migration_activation_restored);
             android.widget.Toast.makeText(app,message,android.widget.Toast.LENGTH_LONG).show();
         });
     }
@@ -93,29 +98,29 @@ public final class MigrationController {
             return;
         }
         if(service==null){
-            if(legacyInstalled())change(Phase.FRAMEWORK,"检测到旧版本。请先让 LSPosed 识别新版并打开新版应用，等待配置服务连接；此时新版增强尚未激活。");
+            if(legacyInstalled())change(Phase.FRAMEWORK,app.getString(R.string.migration_framework));
             return;
         }
-        if(android.os.Process.myUid()/100000!=0){change(Phase.FAILED,"自动迁移仅支持手机主用户，未修改任何旧版数据。");return;}
+        if(android.os.Process.myUid()/100000!=0){change(Phase.FAILED,app.getString(R.string.migration_primary_user_only));return;}
         if(!legacyInstalled()){
             String saved=local().getString("snapshot",null);
             if(saved!=null){try{finishImport(MigrationProtocol.decode(saved),service);}catch(RuntimeException failure){fail();}return;}
             try{
                 if(!PackageActivation.initialize(group->prefs(service,group)))throw new IllegalStateException();
                 if(!local().edit().remove("attempted").putBoolean("complete",true).commit())throw new IllegalStateException();
-                change(Phase.COMPLETE,"未检测到旧包，使用新版默认设置。");
+                change(Phase.COMPLETE,app.getString(R.string.migration_no_legacy));
             }catch(RuntimeException failure){fail();}
             return;
         }
-        if(!trustedLegacy()){change(Phase.FAILED,"旧包与新版签名不同，无法安全自动迁移。请勿清除旧数据；先核对安装来源。");return;}
+        if(!trustedLegacy()){change(Phase.FAILED,app.getString(R.string.migration_certificate_mismatch));return;}
         if(!explicit && (phase==Phase.FAILED || phase==Phase.CONFLICT || local().getBoolean("attempted",false) && !imported())){
-            if(phase==Phase.IDLE)change(Phase.FAILED,"上次自动读取未完成。旧数据仍保留，可允许新版 root 授权后重试。");
+            if(phase==Phase.IDLE)change(Phase.FAILED,app.getString(R.string.migration_read_incomplete));
             return;
         }
         if(foreground.get()==null)return;
         if(!local().edit().putBoolean("attempted",true).commit()){fail();return;}
         boolean overwrite=explicit && phase==Phase.CONFLICT;
-        busy=true;change(Phase.READING,"正在自动读取旧版配置。迁移需要新版应用的 root 授权，请处理 KernelSU／root 管理器提示。不会修改旧包或 LSPosed 数据库。");
+        busy=true;change(Phase.READING,app.getString(R.string.migration_reading));
         new Thread(()->{
             RootMigrationClient.Result result=null;
             try{result=RootMigrationClient.read(app,false);}catch(RuntimeException ignored){}
@@ -137,7 +142,7 @@ public final class MigrationController {
         synchronized(app.settings()){
             var store=store(service);var before=MigrationTransaction.capture(store);
             if(!imported() && !explicit && hasUserSettings(before)){
-                change(Phase.CONFLICT,"检测到新版已有设置，尚未覆盖。若确定使用旧版设置，可点击继续迁移；否则保留现有配置。");return;
+                change(Phase.CONFLICT,app.getString(R.string.migration_conflict));return;
             }
             String encoded=MigrationProtocol.encode(snapshot);
             if(!local().edit().putString("snapshot",encoded).putBoolean("pending_pin",snapshot.pendingPin()).commit())throw new IllegalStateException();
@@ -145,7 +150,7 @@ public final class MigrationController {
                 var target=activation(snapshot,false);
                 if(!MigrationTransaction.apply(store,before,target).success())throw new IllegalStateException();
                 if(!local().edit().putBoolean("imported",true).commit())throw new IllegalStateException();
-                change(Phase.WAITING_OLD,"设置已自动复制，但检测到旧模块仍在 LSPosed 中启用。新版增强暂不激活。\n\n请在 LSPosed 取消旧包的启用，保留并启用新包，然后返回本页；新版会自动复查并完成交接。先不要清除旧包数据。");
+                change(Phase.WAITING_OLD,app.getString(R.string.migration_waiting_old));
             }else if(read.state()==RootMigrationReader.LegacyState.DISABLED)finishImport(snapshot,service);
             else throw new IllegalStateException();
         }
@@ -177,15 +182,15 @@ public final class MigrationController {
             if(!local().edit().putBoolean("imported",true).putBoolean("pending_pin",snapshot.pendingPin()).putBoolean("complete",true).commit())throw new IllegalStateException();
             // Do not hide the new launcher while the handoff is still pending.
             boolean launcher=new LauncherVisibility(app).setVisible(snapshot.launcherVisible());
-            change(Phase.COMPLETE,completionText()+(launcher?"":"\n桌面图标显隐未能同步，可在管理页手动设置。"));
+            change(Phase.COMPLETE,completionText()+(launcher?"":app.getString(R.string.migration_launcher_failed)));
         }
     }
     private String completionText(){
-        if(!imported())return "新版已准备好。";
-        return "设置迁移已完成。已确认的 SIM PIN 凭据和当次开机尝试记录仍保留在电话进程中。\n\n请确认 LSPosed 只启用新包及所需作用域，并完整重启一次。确认新版正常后，可卸载旧包。"
-                +(pendingPin()?"\n\n检测到尚未确认的暂存 PIN，本次没有导出或复制它，SIM 增强暂时关闭；请在新版重新保存并核对卡槽。":"");
+        if(!imported())return app.getString(R.string.migration_ready);
+        return app.getString(R.string.migration_complete)
+                +(pendingPin()?app.getString(R.string.migration_staged_pin):"");
     }
-    private void fail(){change(Phase.FAILED,"自动迁移尚未完成，旧包及旧数据未修改。请保留旧包，检查新版的 root 授权和 LSPosed 连接后重试；若仍失败，请反馈模块及框架版本。");}
+    private void fail(){change(Phase.FAILED,app.getString(R.string.migration_failed));}
     private SharedPreferences prefs(XposedService service,String group){
         if(service!=app.frameworkService())throw new IllegalStateException("Framework changed");
         return service.getRemotePreferences(group);

@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
@@ -140,28 +141,28 @@ class NavigationInsetAppActivity : NavigationInsetSettingsActivity() {
         val current = rules.apps()[pkg] ?: NavigationInsetRules.Profile(NavigationInsetRules.INHERIT, emptyList())
         val result = app.settings().write(NavigationFollowModule.GROUP, NavigationInsetRules.KEY,
             rules.replace(pkg, update(current)).encode(), state.revision())
-        if (result.status() != "ok") message("无法保存规则，请检查配置服务或规则数量。")
+        if (result.status() != "ok") message(getString(R.string.inset_save_failed))
         reload()
         return result.status() == "ok"
     }
 
     internal fun openAccessibility() {
         try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        catch (_: RuntimeException) { message("无法打开无障碍设置。") }
+        catch (_: RuntimeException) { message(getString(R.string.inset_accessibility_unavailable)) }
     }
 
     internal fun selectControl(pkg: String) {
         if (!NavigationInsetAccessibilityService.beginCapture(pkg)) {
-            message("留白无障碍服务尚未连接，请在系统设置中启用。")
+            message(getString(R.string.inset_accessibility_disconnected))
             return
         }
-        openTarget(pkg, "打开目标页面，点按屏幕上的「选择控件」。")
+        openTarget(pkg, getString(R.string.inset_target_control_prompt))
     }
 
     internal fun recordActivities(pkg: String) {
         if (!NavigationInsetMarkerProvider.beginActivityCapture(this, pkg)) return
         recording = true
-        openTarget(pkg, "进入目标页面后，点悬浮窗的「选取」，也可手动返回查看记录。")
+        openTarget(pkg, getString(R.string.inset_target_activity_prompt))
     }
 
     private fun openTarget(pkg: String, instructions: String) {
@@ -252,7 +253,7 @@ private fun InsetApplicationListPage(activity: NavigationInsetRulesActivity, pre
         val apps = installed ?: return@remember emptyList()
         insetAppEntries(apps, rules, activity.packageName, onlyConfigured, query)
     }
-    InsetSettingsPage(activity, "按应用与页面设置留白") { padding ->
+    InsetSettingsPage(activity, stringResource(R.string.settings_navigation_inset_per_app)) { padding ->
         val body = Modifier.fillMaxSize().padding(padding)
         if (installed == null) {
             Box(body, contentAlignment = Alignment.Center) { SettingsProgress() }
@@ -261,30 +262,30 @@ private fun InsetApplicationListPage(activity: NavigationInsetRulesActivity, pre
         LazyColumn(body.imePadding(), state = if (onlyConfigured) configuredListState else allListState,
             contentPadding = insetListPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state?.values()?.get(NavigationBottomInset.ENABLED) != true) item("disabled") {
-                BasicComponent("自定义导航栏底部留白尚未开启", "在导航小横条设置中开启后，应用规则才会生效。")
+                BasicComponent(stringResource(R.string.inset_disabled), stringResource(R.string.inset_disabled_help))
             }
             item("scope_hint") {
                 Card {
-                    BasicComponent("按窗口应用留白", "首次使用请在 LSPosed 勾选系统框架，再完整重启手机。")
-                    BasicComponent("导入作者的配置", "预览并合并内置的应用与页面留白规则。",
+                    BasicComponent(stringResource(R.string.inset_apply_window), stringResource(R.string.inset_first_use))
+                    BasicComponent(stringResource(R.string.inset_import_presets), stringResource(R.string.inset_import_presets_help),
                         enabled = !preset.working && state?.writable() == true,
                         onClick = { focus.clearFocus(); presets.load() })
                     if (preset.preview == null) {
                         if (preset.working) SettingsProgress()
-                        else preset.message?.let { BasicComponent(it) }
+                        else preset.message?.let { BasicComponent(SettingsCatalog.displayLabel(activity, it)) }
                     }
                 }
             }
-            item("search") { SettingsSearchBar(query, { query = it }, "搜索应用名称或包名") }
+            item("search") { SettingsSearchBar(query, { query = it }, stringResource(R.string.inset_search_apps)) }
             item("filter") {
-                SettingsTabs(listOf("全部应用", "已配置"), if (onlyConfigured) 1 else 0, { onlyConfigured = it == 1 })
+                SettingsTabs(listOf(stringResource(R.string.inset_all_apps), stringResource(R.string.inset_configured_apps)), if (onlyConfigured) 1 else 0, { onlyConfigured = it == 1 })
             }
             if (entries.isEmpty()) item("empty") {
-                BasicComponent(if (onlyConfigured && query.isBlank()) "还没有已配置的应用" else "没有匹配的应用")
+                BasicComponent(if (onlyConfigured && query.isBlank()) stringResource(R.string.inset_no_configured_apps) else stringResource(R.string.inset_no_apps))
             }
             items(entries, key = SettingsApplication::pkg) { entry ->
                 Card(Modifier.fillMaxWidth()) {
-                    BasicComponent(entry.name, entry.pkg + "\n" + insetAppRuleSummary(rules.apps()[entry.pkg]),
+                    BasicComponent(entry.name, entry.pkg + "\n" + insetAppRuleSummary(rules.apps()[entry.pkg], activity),
                         startAction = { SettingsApplicationIcon(entry.pkg) },
                         endActions = { Text("›", color = SettingsColors.onSurfaceVariantSummary) },
                         onClick = { focus.clearFocus(); activity.openApp(entry.pkg) })
@@ -311,17 +312,19 @@ internal fun insetAppEntries(apps: List<SettingsApplication>, rules: NavigationI
         .sortedBy { it.pkg !in configured }
 }
 
-internal fun insetAppRuleSummary(profile: NavigationInsetRules.Profile?): String {
-    if (profile == null) return "未配置"
+internal fun insetAppRuleSummary(profile: NavigationInsetRules.Profile?, context: android.content.Context? = null): String {
+    fun label(value: String) = if (context == null) value else SettingsCatalog.displayLabel(context, value)
+    if (profile == null) return label("未配置")
     return buildList {
         add(when (profile.dp()) {
-            NavigationInsetRules.INHERIT -> "跟随全局"
-            NavigationInsetRules.SYSTEM -> "保持原厂"
-            else -> "自定义留白尺寸 ${insetLabel(profile.dp())}"
+            NavigationInsetRules.INHERIT -> label("跟随全局")
+            NavigationInsetRules.SYSTEM -> label("保持原厂")
+            else -> context?.getString(R.string.inset_format_spacing_size, insetLabel(profile.dp(), context = context))
+                ?: "自定义留白尺寸 ${insetLabel(profile.dp())}"
         })
         val count = profile.rules().size + profile.activityNames().size
-        if (count > 0) add("$count 条规则")
-        if (profile.defaultFooterFill()) add("强制取色补底")
+        if (count > 0) add(context?.resources?.getQuantityString(R.plurals.inset_format_count, count, count) ?: "$count 条规则")
+        if (profile.defaultFooterFill()) add(label("强制取色补底"))
     }.joinToString(" · ")
 }
 
@@ -366,7 +369,7 @@ private fun InsetApplicationDetailPage(activity: NavigationInsetAppActivity, pkg
     InsetSettingsPage(activity, title) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = insetListPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item("app_section") { SectionHeading("应用默认") }
+            item("app_section") { SectionHeading(stringResource(R.string.inset_app_defaults)) }
             item("default") {
                 Card {
                     AppDefaultInset(prefKey = pkg, value = profile.dp(), writable = writable) { dp ->
@@ -374,17 +377,17 @@ private fun InsetApplicationDetailPage(activity: NavigationInsetAppActivity, pkg
                     }
                     SwitchPreference(profile.defaultFooterFill(), { enabled ->
                         activity.edit(pkg) { it.withDefaultFooterFill(enabled) }
-                    }, "应用默认强制取色补底",
-                        summary = "竖屏手势导航时，对此应用有底部留白的页面取色。可在 Activity 规则中单独设置。",
+                    }, stringResource(R.string.inset_app_footer_fill),
+                        summary = stringResource(R.string.inset_app_footer_fill_help),
                         enabled = writable)
                 }
             }
-            item("activity_section") { SectionHeading("Activity 规则") }
+            item("activity_section") { SectionHeading(stringResource(R.string.inset_activity_rules)) }
             item("activity_actions") {
                 Card {
-                    BasicComponent("选择 Activity", "从应用声明的界面列表添加留白规则。",
+                    BasicComponent(stringResource(R.string.inset_choose_activity), stringResource(R.string.inset_choose_activity_help),
                         enabled = writable, onClick = { recorded = null; chooseActivity = true })
-                    BasicComponent("从悬浮窗选取 Activity", "打开目标页面后点「选取」，会返回这里编辑留白。",
+                    BasicComponent(stringResource(R.string.inset_floating_activity_picker), stringResource(R.string.inset_floating_activity_picker_help),
                         enabled = writable, onClick = { activity.recordActivities(pkg) })
                 }
             }
@@ -392,36 +395,36 @@ private fun InsetApplicationDetailPage(activity: NavigationInsetAppActivity, pkg
                 Card {
                     val edit = InsetEdit.forActivity(name, profile)
                     val fill = when (edit.fill) {
-                        true -> " · 强制取色补底"
-                        false -> " · 补底关闭"
+                        true -> activity.getString(R.string.inset_format_fill_enabled)
+                        false -> activity.getString(R.string.inset_format_fill_disabled)
                         null -> ""
                     }
-                    BasicComponent(name.substringAfterLast('.'), "Activity · ${insetLabel(edit.value, edit.activity)}$fill",
+                    BasicComponent(name.substringAfterLast('.'), "Activity · ${insetLabel(edit.value, edit.activity, activity)}$fill",
                         enabled = writable, onClick = { draft = edit })
                 }
             }
-            item("control_section") { SectionHeading("控件规则") }
+            item("control_section") { SectionHeading(stringResource(R.string.inset_control_rules)) }
             item("control_action") {
                 Card {
                     if (activity.accessibilityReady) {
-                        BasicComponent("从页面选择控件", "进入目标页面后，点按悬浮的选择按钮。",
+                        BasicComponent(stringResource(R.string.inset_choose_control), stringResource(R.string.inset_choose_control_help),
                             enabled = writable, onClick = { activity.selectControl(pkg) })
                     } else {
-                        BasicComponent("开启控件匹配服务", "逐控件匹配需要在系统无障碍中启用本模块的留白服务。",
+                        BasicComponent(stringResource(R.string.inset_enable_matching_service), stringResource(R.string.inset_matching_service_help),
                             onClick = activity::openAccessibility)
                     }
                 }
             }
             if (profile.activityNames().isNotEmpty() && profile.rules().isNotEmpty()) item("kind_priority") {
-                BasicComponent("当前控件规则优先于 Activity 规则。")
+                BasicComponent(stringResource(R.string.inset_control_priority))
             }
-            if (profile.rules().size > 1) item("priority") { BasicComponent("多个控件同时可见时，靠前的规则优先。") }
+            if (profile.rules().size > 1) item("priority") { BasicComponent(stringResource(R.string.inset_multiple_controls)) }
             items(profile.rules(), key = { it.id() }) { rule ->
                 Card {
-                    BasicComponent(NavigationInsetRules.markerLabel(rule.id()), insetLabel(rule.dp()),
+                    BasicComponent(NavigationInsetRules.markerLabel(activity, rule.id()), insetLabel(rule.dp(), context = activity),
                         enabled = writable, onClick = { draft = InsetEdit(rule.id(), rule.dp()) })
                     if (profile.rules().firstOrNull()?.id() != rule.id()) {
-                        TextButton("提高优先级", {
+                        TextButton(stringResource(R.string.inset_increase_priority), {
                             activity.edit(pkg) { latest ->
                                 val list = latest.rules().toMutableList()
                                 val index = list.indexOfFirst { it.id() == rule.id() }
@@ -474,7 +477,7 @@ private fun AppDefaultInset(prefKey: String, value: Int, writable: Boolean, save
         NavigationInsetRules.SYSTEM -> 1
         else -> 2
     }
-    SettingsChoice("应用默认留白", listOf("跟随全局", "保持原厂", "自定义尺寸"), mode, { next ->
+    SettingsChoice(stringResource(R.string.inset_default_app_inset), listOf(stringResource(R.string.inset_follow_global), stringResource(R.string.inset_keep_stock), stringResource(R.string.inset_custom_size)), mode, { next ->
         if (next != mode) {
             save(when (next) {
                 0 -> NavigationInsetRules.INHERIT
@@ -484,7 +487,7 @@ private fun AppDefaultInset(prefKey: String, value: Int, writable: Boolean, save
         }
     }, enabled = writable)
     if (mode == 2) {
-        NumberSetting("留白高度", value, insetScale, writable) { height, done ->
+        NumberSetting(stringResource(R.string.inset_inset_height), value, insetScale, writable, tag = "留白高度") { height, done ->
             if (done && height != value) save(height)
         }
     }
@@ -518,22 +521,22 @@ private fun InsetActivityPicker(
                 it.name.contains(query.trim(), ignoreCase = true) || it.label?.contains(query.trim(), ignoreCase = true) == true
             }
     }
-    WindowDialog(true, "选择 Activity", dismiss) {
+    WindowDialog(true, stringResource(R.string.inset_choose_activity), dismiss) {
         if (recorded != null && recorded.isEmpty())
-            BasicComponent("未记录到页面，可从列表选择 Activity。")
-        SettingsSearchBar(query, { query = it }, "搜索界面名称或类名", Modifier.fillMaxWidth())
+            BasicComponent(stringResource(R.string.inset_not_recorded))
+        SettingsSearchBar(query, { query = it }, stringResource(R.string.inset_search_activities), Modifier.fillMaxWidth())
         if (declared == null && list.isEmpty()) SettingsProgress()
-        else if (list.isEmpty()) BasicComponent("没有找到匹配的 Activity")
+        else if (list.isEmpty()) BasicComponent(stringResource(R.string.inset_no_activities))
         else {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 items(list, key = InsetActivity::name) { entry ->
-                    val description = if (recorded?.contains(entry.name) == true) "刚记录 · ${entry.name}" else entry.name
+                    val description = if (recorded?.contains(entry.name) == true) stringResource(R.string.inset_just_recorded, entry.name) else entry.name
                     BasicComponent(entry.label ?: entry.name.substringAfterLast('.'), description,
                         onClick = { pick(entry.name) })
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton("取消", dismiss) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(stringResource(R.string.cancel), dismiss) }
     }
 }
 
@@ -544,7 +547,7 @@ private fun InsetValueDialog(edit: InsetEdit, dismiss: () -> Unit, save: (Int, B
     var mode by remember(edit) { mutableIntStateOf(if (edit.value < 0) edit.value else 0) }
     var dp by remember(edit) { mutableIntStateOf(edit.value.coerceAtLeast(0)) }
     var fill by remember(edit) { mutableStateOf(edit.fill) }
-    val title = if (edit.activity) "Activity 留白" else "控件可见时的留白"
+    val title = if (edit.activity) stringResource(R.string.inset_activity_inset) else stringResource(R.string.inset_control_inset)
     WindowDialog(true, title, dismiss, if (edit.activity) edit.id else NavigationInsetRules.markerLabel(edit.id)) {
         val maxBodyHeight = (LocalConfiguration.current.screenHeightDp.dp * .48f).coerceIn(112.dp, 360.dp)
         Column(
@@ -552,29 +555,29 @@ private fun InsetValueDialog(edit: InsetEdit, dismiss: () -> Unit, save: (Int, B
                 .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SettingsChoice("留白方式", modes.map {
-                if (it == 0) "自定义尺寸" else insetLabel(it, edit.activity)
+            SettingsChoice(stringResource(R.string.inset_inset_mode), modes.map {
+                if (it == 0) stringResource(R.string.inset_custom_size) else insetLabel(it, edit.activity, androidx.compose.ui.platform.LocalContext.current)
             },
                 modes.indexOf(mode), { mode = modes[it] })
             if (mode == 0) {
-                NumberSetting("底部留白", dp, insetScale) { height, _ -> dp = height }
+                NumberSetting(stringResource(R.string.inset_bottom_inset), dp, insetScale, tag = "底部留白") { height, _ -> dp = height }
             }
             if (edit.activity) {
                 val choices = listOf(null, true, false)
-                SettingsChoice("强制取色补底", listOf("跟随应用", "开启", "关闭"), choices.indexOf(fill),
+                SettingsChoice(stringResource(R.string.inset_force_color_fill), listOf(stringResource(R.string.inset_follow_app), stringResource(R.string.inset_fill_on), stringResource(R.string.inset_fill_off)), choices.indexOf(fill),
                     { fill = choices[it] })
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (remove != null) TextButton("删除", remove, Modifier.weight(1f).heightIn(min = 48.dp))
-            TextButton("取消", dismiss, Modifier.weight(1f).heightIn(min = 48.dp))
-            TextButton("保存", { save(if (mode == 0) dp else mode, fill) }, Modifier.weight(1f).heightIn(min = 48.dp))
+            if (remove != null) TextButton(stringResource(R.string.inset_delete), remove, Modifier.weight(1f).heightIn(min = 48.dp))
+            TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f).heightIn(min = 48.dp))
+            TextButton(stringResource(R.string.save), { save(if (mode == 0) dp else mode, fill) }, Modifier.weight(1f).heightIn(min = 48.dp))
         }
     }
 }
 
-private fun insetLabel(dp: Int, inheritFromApp: Boolean = false) = when (dp) {
+private fun insetLabel(dp: Int, inheritFromApp: Boolean = false, context: android.content.Context? = null) = (when (dp) {
     NavigationInsetRules.INHERIT -> if (inheritFromApp) "跟随应用规则" else "跟随全局"
     NavigationInsetRules.SYSTEM -> "系统原厂"
     else -> "$dp dp"
-}
+}).let { if (context == null) it else SettingsCatalog.displayLabel(context, it) }

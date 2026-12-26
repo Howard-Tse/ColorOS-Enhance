@@ -30,7 +30,7 @@ public final class SettingsRoutes {
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { context.startActivity(intent); }
         catch (RuntimeException unavailable) {
-            Toast.makeText(context, reset ? "暂时无法打开重置页面。" : "暂时无法打开设置备份与恢复。", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, SettingsCatalog.displayLabel(context, reset ? "暂时无法打开重置页面。" : "暂时无法打开设置备份与恢复。"), Toast.LENGTH_SHORT).show();
         }
     }
     public static void openAssistantSettings(Context context) {
@@ -41,7 +41,7 @@ public final class SettingsRoutes {
             try { context.startActivity(intent); return; }
             catch (android.content.ActivityNotFoundException | SecurityException unavailable) { /* Try default apps. */ }
         }
-        Toast.makeText(context, "请在系统设置的默认应用中选择数字助理。", Toast.LENGTH_SHORT).show();
+        Toast.makeText(context, SettingsCatalog.displayLabel(context, "请在系统设置的默认应用中选择数字助理。"), Toast.LENGTH_SHORT).show();
     }
     public static void openNavigationInsetRules(Context context) {
         Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
@@ -49,11 +49,18 @@ public final class SettingsRoutes {
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { context.startActivity(intent); }
         catch (RuntimeException unavailable) {
-            Toast.makeText(context, "暂时无法打开留白规则。", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, SettingsCatalog.displayLabel(context, "暂时无法打开留白规则。"), Toast.LENGTH_SHORT).show();
         }
     }
     public static Intent intent(String route) {
         return intent(route, null, null);
+    }
+    public static Intent intent(Context context, String route) {
+        String canonical = SettingsLayout.canonicalRoute(route);
+        var page = SettingsLayout.page(canonical);
+        String title = page == null ? dev.howard.colorosenhance.LocalizedText.fromModule(
+                context, dev.howard.colorosenhance.R.string.app_name, title(canonical)) : page.displayTitle(context);
+        return intent(canonical, null, title);
     }
     public static Intent notificationApp(String pkg, String label) {
         if (!dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg))

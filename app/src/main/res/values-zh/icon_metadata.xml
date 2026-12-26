@@ -1,0 +1,157 @@
+<resources>
+    <string name="icon_text_clock">时钟</string>
+    <string name="icon_text_battery_indicator">电池</string>
+    <string name="icon_text_bluetooth">蓝牙</string>
+    <string name="icon_text_notification_icons">通知图标</string>
+    <string name="icon_text_mobile_signal">移动网络信号</string>
+    <string name="icon_text_airplane_mode">飞行模式</string>
+    <string name="icon_text_alarm">闹钟</string>
+    <string name="icon_text_silent_or_vibrate">静音／振动</string>
+    <string name="icon_text_silent_separate_slot">静音（独立槽位）</string>
+    <string name="icon_text_do_not_disturb">勿扰模式</string>
+    <string name="icon_text_rotation_lock">旋转锁定</string>
+    <string name="icon_text_wired_headphones">有线耳机</string>
+    <string name="icon_text_location">定位</string>
+    <string name="icon_text_personal_hotspot">个人热点</string>
+    <string name="icon_text_ethernet">以太网</string>
+    <string name="icon_text_cast">投屏</string>
+    <string name="icon_text_network_speed">实时网速</string>
+    <string name="icon_text_data_saver">流量节省</string>
+    <string name="icon_text_work_profile">工作资料</string>
+    <string name="icon_text_speakerphone">扬声器</string>
+    <string name="icon_text_input_method">输入法</string>
+    <string name="icon_text_call_forwarding">呼叫转移</string>
+    <string name="icon_text_syncing">正在同步</string>
+    <string name="icon_text_sync_failed">同步失败</string>
+    <string name="icon_text_wi_fi_calling">Wi-Fi 通话</string>
+    <string name="icon_text_hd_calling">高清通话</string>
+    <string name="icon_text_high_performance_mode">高性能模式</string>
+    <string name="icon_text_super_power_saving">超级省电</string>
+    <string name="icon_text_sensors_off">传感器关闭</string>
+    <string name="icon_text_connected_display">外接显示器</string>
+    <string name="icon_text_logging">日志记录</string>
+    <string name="icon_text_emergency_sos">紧急呼救</string>
+    <string name="icon_text_microphone_indicator">麦克风状态图标</string>
+    <string name="icon_text_camera_indicator">摄像头状态图标</string>
+    <string name="icon_text_cdma_roaming">CDMA 漫游</string>
+    <string name="icon_text_data_connection">数据连接</string>
+    <string name="icon_text_evdo_signal_legacy">EVDO 信号（旧样式）</string>
+    <string name="icon_text_cellular_signal_legacy">蜂窝信号（旧样式）</string>
+    <string name="icon_text_secure_connection">安全连接</string>
+    <string name="icon_text_satellite_communication">卫星通信</string>
+    <string name="icon_text_satellite_connection">卫星连接</string>
+    <string name="icon_text_scene_assistant">场景助手</string>
+    <string name="icon_text_stacked_mobile_signal">叠加式移动信号</string>
+    <string name="icon_text_no_sim_inserted">未插入 SIM 卡</string>
+    <string name="icon_text_sim_1_missing">SIM 1 未插入</string>
+    <string name="icon_text_sim_2_missing">SIM 2 未插入</string>
+    <string name="icon_text_dynamic_information">动态信息</string>
+    <string name="icon_text_payment_protection">支付保护</string>
+    <string name="icon_text_call_privacy_protection">通话隐私保护</string>
+    <string name="icon_text_incognito_mode">隐身模式</string>
+    <string name="icon_text_icon_order">图标排序</string>
+    <string name="icon_text_customize_status_bar_icon_order">自定义状态栏图标排序</string>
+    <string name="icon_text_arrange_system_icons_on_either_side_of">可调整系统图标在状态栏两侧的顺序。左侧可调整通知图标的位置，时钟和电池在排序列表中固定。下拉后的左侧系统图标排在运营商名称之后。</string>
+    <string name="icon_text_show_the_notification_count_when_space_runs">空间不足时显示通知数量</string>
+    <string name="icon_text_show_the_system_notification_count_in_place">通知图标放不下时，在省略点的位置显示系统统计的通知总数。</string>
+    <string name="icon_text_lock_screen">锁屏</string>
+    <string name="icon_text_use_icon_hiding_rules_on_the_lock">锁屏沿用图标隐藏规则</string>
+    <string name="icon_text_the_lock_screen_status_bar_follows_system">锁屏状态栏沿用系统隐藏设置、蓝牙显示条件和图标显示方式。仅下拉图标随控制中心展开，始终隐藏的图标保持隐藏。不影响锁屏大时钟和息屏。</string>
+    <string name="icon_text_use_the_custom_icon_order_on_the">锁屏沿用自定义排序</string>
+    <string name="icon_text_use_the_standard_status_bar_placement_and">按普通状态栏的左右位置和顺序排列锁屏系统图标。左侧图标排在运营商名称之后。</string>
+    <string name="icon_text_compensate_for_lock_screen_wake_dimming">锁屏渐亮补偿</string>
+    <string name="icon_text_follow_the_system_wake_animation_to_adjust">跟随系统亮屏动画调整 iOS 27 信号、Wi-Fi 暗格和电池底色，减轻短暂发黑。无法获取动画进度时保持原样。</string>
+    <string name="icon_text_show_hd_calling_in_the_standard_status">普通状态栏显示高清通话</string>
+    <string name="icon_text_allow_volte_in_the_standard_status_bar">允许普通状态栏显示 VoLTE，仍需当前网络支持且系统未关闭该图标。若在「图标样式与网络整合」中开启 VoLTE 的「仅下拉后显示」，则优先遵循该规则。</string>
+    <string name="icon_text_display_mode">显示方式</string>
+    <string name="icon_text_follow_the_system_show_only_in_the">可跟随系统、仅下拉后显示或始终隐藏。</string>
+    <string name="icon_text_this_also_applies_to_the_stacked_dual">" 双卡叠加样式使用本项。"</string>
+    <string name="icon_text_icon_identifier">" 图标标识："</string>
+    <string name="icon_text_font_weight">字重</string>
+    <string name="icon_text_font_size">字号</string>
+    <string name="icon_text_horizontal_offset">水平偏移</string>
+    <string name="icon_text_vertical_offset">垂直偏移</string>
+    <string name="icon_text_spacing_after_the_clock">时钟后间距</string>
+    <string name="icon_text_system_icon_spacing">系统图标间距</string>
+    <string name="icon_text_notification_icon_area_spacing">通知图标区间距</string>
+    <string name="icon_text_notification_icon_size">通知图标大小</string>
+    <string name="icon_text_set_to_0_to_follow_the_system">0 跟随系统。数值越大，数字越粗。</string>
+    <string formatted="false" name="icon_text_set_to_100_to_use_the_system">100% 为系统字号。</string>
+    <string name="icon_text_negative_values_move_left_and_positive_values">负值向左，正值向右。</string>
+    <string name="icon_text_negative_values_move_up_and_positive_values">负值向上，正值向下。</string>
+    <string name="icon_text_adjust_the_distance_from_the_clock_to">调整时钟与后方第一项的距离。</string>
+    <string name="icon_text_adjust_the_space_between_system_icons_reducing">调整系统图标之间的距离。缩小时保留防重叠空间。</string>
+    <string name="icon_text_adjust_the_space_between_the_notification_icon">调整通知图标区与相邻系统图标的距离。</string>
+    <string name="icon_text_scale_notification_icons_around_their_original_positions">按原有位置缩放通知图标。</string>
+    <string name="icon_text_icon_size_and_spacing">图标尺寸与间距</string>
+    <string name="icon_text_system_default">原厂</string>
+    <string name="icon_text_network_type_label">网络类型字标</string>
+    <string name="icon_text_voice_isolation">人声突显</string>
+    <string name="icon_text_stacked_dual_sim_signal">双卡堆叠信号</string>
+    <string name="icon_text_single_sim_signal">单卡信号</string>
+    <string name="icon_text_voice_isolation_call_noise_reduction_privacy_noise">人声突显 通话降噪 privacy_noise</string>
+    <string name="icon_text_combine_network_labels_font_weight_font_size">"整合 网络文字 字重 字号 字宽微调 字距 后缀 间距 "</string>
+    <string name="icon_text_cellular_mobile_network_badge_hide_system_network">蜂窝 移动网络 角标 隐藏原厂网络类型 数据箭头 SOS 间距</string>
+    <string name="icon_text_wireless_combine_version_number_data_arrows_badge">无线 整合 版本号 数据箭头 角标 网络异常 感叹号 不可用 间距</string>
+    <string name="icon_text_battery_percentage_hide_text_digits_charging_full">内显 隐藏文字 数字 充电 满电 已充满 暂停充电 省电 低电量 百分比 间距 部件 外壳 填充 闪电 SVG</string>
+    <string name="icon_text_headphones_over_ear_airpods_connection_arrows_accessory">耳机 头戴式 AirPods 连接箭头 配件电量 传输 主图 部件 外壳 填充 SVG</string>
+    <string name="icon_text_network_speed_rate_font_font_size_font">网速 速率 字体 字号 字重 单位 小数位 单排 双排 KB/s MB/s Mbps</string>
+    <string name="icon_text_custom_parts">自定义部件</string>
+    <string name="icon_text_double_row">双排</string>
+    <string name="icon_text_single_row">单排</string>
+    <string name="icon_text_imported_svg">已导入 SVG</string>
+    <string name="icon_text_imported">已导入</string>
+    <string formatted="false" name="icon_text_68_normal">68% · 普通</string>
+    <string formatted="false" name="icon_text_15_low_battery">15% · 低电量</string>
+    <string formatted="false" name="icon_text_86_charging">86% · 充电</string>
+    <string formatted="false" name="icon_text_42_battery_saver">42% · 省电</string>
+    <string formatted="false" name="icon_text_99_charging">99% · 充电</string>
+    <string formatted="false" name="icon_text_100_still_charging">100% · 仍在充电</string>
+    <string formatted="false" name="icon_text_100_fully_charged_and_plugged_in">100% · 已充满，仍接电</string>
+    <string formatted="false" name="icon_text_100_unplugged">100% · 已拔电</string>
+    <string formatted="false" name="icon_text_80_charging_paused">80% · 暂停充电</string>
+    <string formatted="false" name="icon_text_15_low_battery_while_charging">15% · 低电量充电</string>
+    <string formatted="false" name="icon_text_42_battery_saver_while_charging">42% · 省电模式充电</string>
+    <string name="icon_text_connection_warning">网络异常</string>
+    <string name="icon_text_disconnected">未连接</string>
+    <string name="icon_text_device">设备</string>
+    <string name="icon_text_device_and_battery">设备＋电量</string>
+    <string name="icon_text_headphones">耳机</string>
+    <string name="icon_text_headphones_and_battery">耳机＋电量</string>
+    <string name="icon_text_transfer">传输</string>
+    <string name="icon_text_collapse_states">收起状态</string>
+    <string name="icon_text_wi_fi_no_internet_access">Wi-Fi · 互联网不可用</string>
+    <string name="icon_text_ios_27_combination_preview">iOS 27 组合预览</string>
+    <string name="icon_text_system_preview">原厂示意</string>
+    <string name="icon_text_single">单项</string>
+    <string name="icon_text_combination">组合</string>
+    <string name="icon_text_change_preview_zoom">切换预览倍率</string>
+    <string name="icon_text_exit_search">退出搜索</string>
+    <string name="icon_text_search_icons">搜索图标</string>
+    <string name="icon_text_network_and_battery">网络与电量</string>
+    <string name="icon_text_connections_and_devices">连接与设备</string>
+    <string name="icon_text_system_status">系统状态</string>
+    <string name="icon_text_other_system_icons">其他系统图标</string>
+    <string name="icon_text_icon_styles">图标样式</string>
+    <string name="icon_text_search_icons_or_rules">搜索图标或规则</string>
+    <string name="icon_text_enable_status_bar_icon_enhancements">启用状态栏图标增强</string>
+    <string name="icon_text_settings_apply_to_the_status_bar_lock">状态栏、锁屏和下拉面板共用设置。应用通知图标保持原样。</string>
+    <string name="icon_text_shade_only_icon_animation">仅下拉后显示的动画</string>
+    <string name="icon_text_apply_ios_27_preset">一键套用 iOS 27</string>
+    <string name="icon_text_restore_system_style">切回原厂样式</string>
+    <string name="icon_text_the_preset_combines_network_indicators_stacks_dual">套装包含网络整合、双卡堆叠、隐藏四项角标和电池内显。切换时保留导入图片、手动调整、排序和下拉显示规则。</string>
+    <string name="icon_text_no_matching_icons">未找到匹配的图标</string>
+    <string name="icon_text_try_battery_badge_or_headphones">试试「电量」「角标」或「耳机」。</string>
+    <string name="icon_text_clock_network_and_battery">时钟、网络与电量</string>
+    <string name="icon_text_voice_isolation_and_other_system_events">人声突显等系统事件</string>
+    <string name="icon_text_system">系统</string>
+    <string name="icon_text_shade_only">仅下拉</string>
+    <string name="icon_text_hide">隐藏</string>
+    <string name="icon_visibility_counts">仅下拉后显示 %1$d 项，始终隐藏 %2$d 项。锁屏按「锁屏沿用图标隐藏规则」处理。</string>
+    <plurals name="icon_expand_states">
+        <item quantity="other">展开全部 %1$d 个状态</item>
+    </plurals>
+    <string name="icon_style_left_offset">左 %1$s</string>
+    <string name="icon_style_right_offset">右 %1$s</string>
+    <string name="icon_style_vertical_offset">偏移 %1$s</string>
+</resources>

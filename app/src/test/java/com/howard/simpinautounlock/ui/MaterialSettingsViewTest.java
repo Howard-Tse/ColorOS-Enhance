@@ -168,6 +168,7 @@ public class MaterialSettingsViewTest {
     }
 
     @Test
+    @Config(qualifiers = "zh-rCN")
     public void slotStatusAndPendingWarningRemainVisible() {
         slot.render(new SlotPresentation("已绑定 SIM：•••• 1234\n最近结果：成功", true, true, true, true));
         String text = ((TextView) slot.findViewById(R.id.sim_slot_status)).getText().toString();

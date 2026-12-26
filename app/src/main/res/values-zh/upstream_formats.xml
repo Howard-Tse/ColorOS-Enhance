@@ -1,0 +1,8 @@
+<resources>
+    <string name="upstream_about_module">%1$s · 适用于 ColorOS 16 / 17 的 LSPosed 模块</string>
+    <string name="upstream_diagnostics_heading">%1$s · 模块诊断</string>
+    <string name="upstream_default_color">默认 %1$s</string>
+    <string name="upstream_root_denied">未获得 root 权限，请检查 KernelSU 对「%1$s」的授权。</string>
+    <string name="upstream_refresh_interval">%1$s 秒</string>
+    <string name="upstream_back_config">侧滑返回 · 应用配置 %1$s</string>
+</resources>

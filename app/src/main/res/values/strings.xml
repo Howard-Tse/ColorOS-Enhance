@@ -1,5 +1,4 @@
 <resources>
     <string name="app_name">ColorOS++</string>
-    <string name="module_description">ColorOS++ 是适用于 ColorOS 16 / 17 的 LSPosed 模块。可自定义流体云、状态栏图标与电池、控制中心、导航手势和全景息屏，支持媒体实时律动、双卡 SIM PIN 自动解锁和自选安装器。</string>
-    <string name="notification_test_instructions">先把「%1$s」加入白名单并开启通知转换。测试通知不包含个人数据。\n本次打开的通知 ID 为 %2$d</string>
+    <string name="module_description">ColorOS++ is an LSPosed module for ColorOS 16 and 17. Customize Fluid Cloud, Status Bar icons and battery, Control Center, navigation gestures, and panoramic always-on display. It also offers a media visualizer, dual-SIM PIN unlock, and installer selection.</string>
 </resources>

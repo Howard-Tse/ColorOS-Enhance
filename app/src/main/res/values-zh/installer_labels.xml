@@ -1,0 +1,4 @@
+<resources>
+    <string name="installer_disabled_suffix">（已停用，使用系统流程）</string>
+    <string name="installer_unavailable_suffix">（不可用，使用系统流程）</string>
+</resources>

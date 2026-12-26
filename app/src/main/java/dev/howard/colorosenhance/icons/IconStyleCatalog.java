@@ -1,5 +1,9 @@
 package dev.howard.colorosenhance.icons;
 
+import android.content.Context;
+import dev.howard.colorosenhance.LocalizedText;
+import dev.howard.colorosenhance.R;
+import dev.howard.colorosenhance.SettingsCatalog;
 import java.util.*;
 
 /** Static editor model. Never polls the device for connectivity or accessory state. */
@@ -52,10 +56,31 @@ public final class IconStyleCatalog {
         };
     }
 
+    public static String title(Context context, String slot) {
+        return switch (slot) {
+            case "network", DynamicStatusEvents.VOICE, "stacked_mobile", "mobile" ->
+                    SettingsCatalog.displayLabel(context, title(slot));
+            default -> StatusIconCatalog.label(context, slot);
+        };
+    }
+
+    public static String displaySampleLabel(Context context, Sample sample) {
+        String label = sample.label();
+        if (label.startsWith("部件 · ")) return LocalizedText.fromModule(
+                context, R.string.icon_display_parts_count, label, sample.count());
+        if (label.startsWith("自定义 · ")) return LocalizedText.fromModule(
+                context, R.string.icon_display_custom_count, label, label.substring("自定义 · ".length()));
+        return SettingsCatalog.displayLabel(context, label);
+    }
+
     public static boolean matches(String slot, String query) {
+        return matches(null, slot, query);
+    }
+
+    public static boolean matches(Context context, String slot, String query) {
         String aliases = switch (slot) {
             case DynamicStatusEvents.GROUP -> "人声突显 通话降噪 privacy_noise";
-            case "network" -> "整合 网络文字 字重 字号 字宽微调 字距 后缀 间距 " + String.join(" ", IconStyles.TYPES);
+            case "network" -> "整合 网络文字 字重 字号 字宽微调 字距 后缀 间距 ";
             case "mobile", "stacked_mobile" -> "蜂窝 移动网络 角标 隐藏原厂网络类型 数据箭头 SOS 间距";
             case "wifi" -> "无线 整合 版本号 数据箭头 角标 网络异常 感叹号 不可用 间距";
             case "battery" -> "内显 隐藏文字 数字 充电 满电 已充满 暂停充电 省电 低电量 百分比 间距 部件 外壳 填充 闪电 SVG";
@@ -63,7 +88,12 @@ public final class IconStyleCatalog {
             case "network_speed", "networkspeed" -> "网速 速率 字体 字号 字重 单位 小数位 单排 双排 KB/s MB/s Mbps";
             default -> "";
         };
-        return normalize(title(slot) + " " + StatusIconCatalog.label(slot) + " " + slot + " " + aliases).contains(normalize(query));
+        String types = "network".equals(slot) ? String.join(" ", IconStyles.TYPES) : "";
+        String needle = normalize(query);
+        if (normalize(title(slot) + " " + StatusIconCatalog.label(slot) + " " + slot + " " + aliases + types).contains(needle))
+            return true;
+        return context != null && normalize(title(context, slot) + " "
+                + SettingsCatalog.displayLabel(context, aliases) + types).contains(needle);
     }
 
     private static String normalize(String s) {

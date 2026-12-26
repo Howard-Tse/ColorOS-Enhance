@@ -230,7 +230,8 @@ internal fun GlassNavigation(selected: Int, labels: Int, backdrop: Backdrop, onS
         )
         Box(Modifier.matchParentSize().then(contactGesture).then(dragGesture)) {
             Row(Modifier.fillMaxSize().then(shiftPanel).padding(4.dp).selectableGroup()) {
-                rootTabs.forEachIndexed { index, (label, key) ->
+                rootTabs.forEachIndexed { index, (labelRes, key) ->
+                    val label = androidx.compose.ui.res.stringResource(labelRes)
                     val active = selected == index
                     val showLabel = showNavigationLabel(labels, active)
                     Column(Modifier.weight(1f).fillMaxHeight().clip(shape)
@@ -249,7 +250,8 @@ internal fun GlassNavigation(selected: Int, labels: Int, backdrop: Backdrop, onS
                 effects = { vibrancy(); blur(4.dp.toPx()); lens(24.dp.toPx(), 24.dp.toPx()) },
                 highlight = null, shadow = null, onDrawSurface = { drawRect(surfaceTint) })
             .padding(4.dp)) {
-            rootTabs.forEachIndexed { index, (label, key) ->
+            rootTabs.forEachIndexed { index, (labelRes, key) ->
+                val label = androidx.compose.ui.res.stringResource(labelRes)
                 val active = selected == index
                 Column(Modifier.weight(1f).fillMaxHeight().graphicsLayer {
                     val scale = 1f + .20f * pressure.value.coerceIn(0f, 1f)

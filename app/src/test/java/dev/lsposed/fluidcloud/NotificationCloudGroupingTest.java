@@ -85,7 +85,8 @@ public class NotificationCloudGroupingTest {
         badge.decorate(rendered, 11);
         assertEquals("Test", owner.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
         assertEquals("Test", clone.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
-        assertEquals("Test\u00a0分身", rendered.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
+        assertEquals("Test\u00a0" + RuntimeEnvironment.getApplication().getString(dev.howard.colorosenhance.R.string.cloud_clone_badge),
+                rendered.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE).toString());
         assertNull(owner.getNotification().extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON));
         assertNull(clone.getNotification().extras.getParcelable(NotificationCloneBadge.CAPSULE_ICON));
         var first = rendered.getNotification().extras.getParcelable(

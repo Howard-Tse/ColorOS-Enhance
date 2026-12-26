@@ -1,0 +1,22 @@
+<resources>
+    <string name="diagnostic_report_icons">图标 · iOS 27 %1$d，SVG %2$d，位图 %3$d，着色 %4$d</string>
+    <string name="diagnostic_report_visibility">显隐 · 仅下拉 %1$d，始终隐藏 %2$d，%3$s</string>
+    <string name="diagnostic_report_order">排序 · 左 %1$d，右 %2$d，锁屏排序 %3$s，锁屏显隐 %4$s</string>
+    <string name="diagnostic_report_network">网络 · %1$s，%2$s，字标自定义 %3$s</string>
+    <string name="diagnostic_report_carrier">运营商 · 面板替换 %1$s，锁屏替换 %2$s，保留提示 %3$s</string>
+    <string name="diagnostic_report_speed">网速 · %1$s / %2$s / %3$s，小数位 %4$d</string>
+    <string name="diagnostic_report_bluetooth">蓝牙 · 条件 %1$d，耳机 %2$s，AirPods %3$s，箭头 %4$s，电量 %5$s</string>
+    <string name="diagnostic_report_parts">电池部件 %1$d，蓝牙部件 %2$d</string>
+    <string name="diagnostic_report_avoidance">图标避让 · %1$s</string>
+    <string name="diagnostic_report_clearance">避让间距（左 / 右 / 垂直）· 竖屏 %1$s，横屏 %2$s，保护时钟和电池 %3$s</string>
+    <string name="diagnostic_report_off">关闭</string>
+    <string name="diagnostic_report_immediate">立即</string>
+    <string name="diagnostic_report_seconds">%1$d 秒</string>
+    <string name="diagnostic_report_auto_hide">通知胶囊自动隐藏 · %1$s，滚动后 %2$s，静止 %3$s，循环次数 %4$d，类型 %5$s</string>
+    <string name="diagnostic_report_notification_capsule">通知胶囊 · 下限 %1$d dp，上限 %2$d dp，固定尺寸 %3$s</string>
+    <string name="diagnostic_report_marquee">滚动 · %1$s，跟随图标 %2$s，挖孔避让 %3$s，宽度 %4$d dp</string>
+    <string name="diagnostic_report_rules">通知规则 · 应用名单 %1$d，覆盖 %2$d，分身 %3$d，允许转换系统通知 %4$s</string>
+    <string name="diagnostic_report_environment">模块 %1$s · Android %2$s（API %3$d）\nColorOS %4$s · %5$s</string>
+    <string name="diagnostic_report_system_components">\n系统组件版本\n</string>
+    <string name="diagnostic_report_custom_artwork">自定义图片</string>
+</resources>

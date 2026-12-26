@@ -42,7 +42,7 @@ public final class MainActivity extends AppCompatActivity {
         redraw=()->{if(canShowUpdatePrompt())app.launchUpdates().check();render.run();};
     }
     @Override public void onStart(){super.onStart();app.observe(redraw);app.migration().foreground(this);app.settings().refresh();redraw.run();}
-    @Override protected void onResume(){super.onResume();resumed=true;redraw.run();}
+    @Override protected void onResume(){super.onResume();app.syncLanguage();resumed=true;redraw.run();}
     @Override protected void onPause(){resumed=false;redraw.run();super.onPause();}
     @Override public void onStop(){finishPageEnter();app.migration().background(this);app.removeObserver(redraw);super.onStop();}
     @Override public void onEnterAnimationComplete() {

@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
@@ -61,31 +62,31 @@ internal class SettingsBackupModel(application: android.app.Application) : Andro
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
 
-    fun export(uri: Uri, scopes: Set<String>) = run("正在导出设置…", "无法写入文件，请换一个保存位置后重试。") {
+    fun export(uri: Uri, scopes: Set<String>) = run(app.getString(R.string.backup_exporting), app.getString(R.string.backup_write_error)) {
         val issues = mutableListOf<SettingsBackup.Issue>()
         val encoded = SettingsBackup.export(app, scopes, issues)
         val output = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
         output.use { it.write(encoded.toByteArray(Charsets.UTF_8)) }
-        State(message = if (issues.isEmpty()) "设置已导出。" else "已部分导出，跳过 ${issues.size} 项。", issues = issues)
+        State(message = if (issues.isEmpty()) app.getString(R.string.backup_exported) else app.resources.getQuantityString(R.plurals.backup_export_partial, issues.size, issues.size), issues = issues)
     }
 
     fun importSettings(uri: Uri, scopes: Set<String>, navigationMode: ImportMode, notificationMode: ImportMode) =
-        run("正在恢复设置…", "无法读取配置文件。") {
+        run(app.getString(R.string.backup_restoring), app.getString(R.string.backup_read_error)) {
             val input = app.contentResolver.openInputStream(uri) ?: throw IOException()
             val plan = input.use { SettingsBackup.decode(SettingsBackup.read(it), scopes, navigationMode, notificationMode) }
             val result = SettingsBackup.restore(app, plan)
             val restored = result.restored()
             val issues = result.issues()
             val summary = when {
-                issues.isNotEmpty() -> "已恢复 ${restored} 项，${issues.size} 项未导入。"
-                restored != 0 -> "已恢复 ${restored} 项。"
-                else -> "文件中没有可恢复的设置。"
+                issues.isNotEmpty() -> app.getString(R.string.backup_restore_partial, restored, issues.size)
+                restored != 0 -> app.resources.getQuantityString(R.plurals.backup_restored, restored, restored)
+                else -> app.getString(R.string.backup_no_settings)
             }
             State(message = summary, issues = issues)
         }
 
     fun pickerUnavailable() {
-        mutableState.value = State(message = "无法打开系统文件选择器。")
+        mutableState.value = State(message = app.getString(R.string.backup_picker_unavailable))
     }
 
     fun reset(clearPins: Boolean) {
@@ -114,7 +115,7 @@ internal class SettingsBackupModel(application: android.app.Application) : Andro
                 } catch (error: IOException) {
                     State(message = failure)
                 } catch (error: SettingsBackup.BackupException) {
-                    State(message = error.message)
+                    State(message = SettingsCatalog.displayLabel(app, error.message))
                 } catch (_: RuntimeException) {
                     State(message = failure)
                 }
@@ -192,7 +193,7 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
     SettingsTheme(app.settingsStyle(), dark, app.usesSystemAccent(), app.settingsAccent()) {
         val colors = SettingsColors
         Scaffold(containerColor = colors.surface,
-            topBar = { SettingsToolbar("设置备份与恢复", activity::finish) },
+            topBar = { SettingsToolbar(stringResource(R.string.settings_backup_restore), activity::finish) },
             contentWindowInsets = settingsPageSideInsets()) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).background(colors.surface),
                 contentPadding = PaddingValues(SettingsPageGutter, 12.dp, SettingsPageGutter,
@@ -200,12 +201,12 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Card(Modifier.fillMaxWidth()) {
-                        BasicComponent("导出设置", "备份可包含自定义图片、文字与逐应用规则，请妥善保管。",
+                        BasicComponent(stringResource(R.string.backup_export), stringResource(R.string.backup_export_help),
                             enabled = !state.running, onClick = {
                                 selectedScopes = ArrayList(scopes.map { it.key() })
                                 showExportScopes = true
                             })
-                        BasicComponent("导入设置", "选择文件并覆盖其中可识别的设置。",
+                        BasicComponent(stringResource(R.string.backup_import), stringResource(R.string.backup_import_help),
                             enabled = !state.running, onClick = {
                                 navigationMode = ImportMode.REPLACE
                                 notificationMode = ImportMode.REPLACE
@@ -218,11 +219,18 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
                     item { Card(Modifier.fillMaxWidth()) { BasicComponent(message) } }
                 }
                 items(state.issues) { issue ->
-                    Card(Modifier.fillMaxWidth()) { BasicComponent(issue.path(), issue.reason()) }
+                    Card(Modifier.fillMaxWidth()) {
+                        val iconPrefix = "状态栏图标 / "
+                        val path = if (issue.path().startsWith(iconPrefix))
+                            SettingsCatalog.displayLabel(activity, iconPrefix) + issue.path().removePrefix(iconPrefix)
+                        else SettingsCatalog.displayLabel(activity, issue.path())
+                        BasicComponent(path,
+                            SettingsCatalog.displayLabel(activity, issue.reason()))
+                    }
                 }
             }
         }
-        BackupScopeDialog(showImportScope, "导入设置", "选择文件", dismiss = { showImportScope = false },
+        BackupScopeDialog(showImportScope, stringResource(R.string.backup_import), stringResource(R.string.backup_choose_file), dismiss = { showImportScope = false },
             confirmEnabled = selectedImportScopes.isNotEmpty()
                 || navigationMode != ImportMode.SKIP || notificationMode != ImportMode.SKIP,
             confirm = {
@@ -232,17 +240,26 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
             }, header = {
                 SwitchPreference(selectedImportScopes.size == normalScopes.size, { checked ->
                     selectedImportScopes = if (checked) ArrayList(normalScopes.map { it.key() }) else arrayListOf()
-                }, "全选普通设置")
+                }, stringResource(R.string.backup_select_normal))
             }) {
-            BasicComponent("逐应用规则导入方式", tip = importModeHelp)
-            SettingsChoice(SettingsBackup.NAVIGATION_INSET_APPS_TITLE, importModeLabels, navigationMode.ordinal,
+            val importModeLabels = listOf(
+                stringResource(R.string.backup_skip_rules), stringResource(R.string.backup_replace_rules),
+                stringResource(R.string.backup_merge_local), stringResource(R.string.backup_merge_file),
+            )
+            val importModeHelp = listOf(
+                stringResource(R.string.backup_skip_rules_help), stringResource(R.string.backup_replace_rules_help),
+                stringResource(R.string.backup_merge_local_help), stringResource(R.string.backup_merge_file_help),
+            )
+            BasicComponent(stringResource(R.string.backup_per_app_mode),
+                tip = importModeLabels.zip(importModeHelp).joinToString("\n\n") { (label, help) -> "$label\n$help" })
+            SettingsChoice(stringResource(R.string.backup_navigation_scope), importModeLabels, navigationMode.ordinal,
                 { navigationMode = ImportMode.entries[it] })
-            SettingsChoice(SettingsBackup.NOTIFICATION_APPS_TITLE, importModeLabels, notificationMode.ordinal,
+            SettingsChoice(stringResource(R.string.backup_notification_scope), importModeLabels, notificationMode.ordinal,
                 { notificationMode = ImportMode.entries[it] })
-            SectionHeading("普通设置")
+            SectionHeading(stringResource(R.string.backup_normal_settings))
             BackupScopeSwitches(normalScopes, selectedImportScopes) { selectedImportScopes = it }
         }
-        BackupScopeDialog(showExportScopes, "选择导出范围", "继续", dismiss = { showExportScopes = false },
+        BackupScopeDialog(showExportScopes, stringResource(R.string.backup_select_export_scopes), stringResource(R.string.backup_continue), dismiss = { showExportScopes = false },
             confirmEnabled = selectedScopes.isNotEmpty(), confirm = {
                 showExportScopes = false
                 try { export.launch("${BuildConfig.MODULE_NAME}-settings-${LocalDate.now()}.json") }
@@ -250,7 +267,7 @@ private fun BackupScreen(activity: SettingsBackupActivity, model: SettingsBackup
             }, header = {
                 SwitchPreference(selectedScopes.size == scopes.size, { checked ->
                     selectedScopes = if (checked) ArrayList(scopes.map { it.key() }) else arrayListOf()
-                }, "全选")
+                }, stringResource(R.string.backup_select_all))
             }) {
             BackupScopeSwitches(scopes, selectedScopes) { selectedScopes = it }
         }
@@ -263,65 +280,64 @@ private fun ResetScreen(activity: SettingsBackupActivity, state: SettingsBackupM
     var confirm by remember { mutableStateOf(false) }
     BackHandler(enabled = state.running) {}
     Scaffold(containerColor = SettingsColors.surface,
-        topBar = { SettingsToolbar(SettingsRoutes.RESET_TITLE, if (state.running) null else activity::finish) },
+        topBar = { SettingsToolbar(SettingsCatalog.displayLabel(activity, SettingsRoutes.RESET_TITLE), if (state.running) null else activity::finish) },
         contentWindowInsets = settingsPageSideInsets()) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
             .navigationBarsPadding().padding(horizontal = SettingsPageGutter, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state.message != null) {
-                Card(Modifier.fillMaxWidth()) { BasicComponent(state.message) }
-                if (!state.running) TextButton("完成", activity::finish, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                Card(Modifier.fillMaxWidth()) { BasicComponent(state.message.lines().joinToString("\n") { SettingsCatalog.displayLabel(activity, it) }) }
+                if (!state.running) TextButton(SettingsCatalog.displayLabel(activity, "完成"), activity::finish, Modifier.fillMaxWidth().heightIn(min = 48.dp))
             } else {
                 Card(Modifier.fillMaxWidth()) {
-                    BasicComponent("恢复模块设置", "关闭所有增强功能，清除自定义图标、磁贴布局和逐应用规则。应用外观、底部导航、入口显示和更新偏好也会恢复默认。")
-                    BasicComponent("保留 LSPosed 作用域", "模块启用状态和已勾选的作用域保持不变。不会删除已导出的备份文件。")
+                    BasicComponent(SettingsCatalog.displayLabel(activity, "恢复模块设置"), SettingsCatalog.displayLabel(activity, "关闭所有增强功能，清除自定义图标、磁贴布局和逐应用规则。应用外观、底部导航、入口显示和更新偏好也会恢复默认。"))
+                    BasicComponent(SettingsCatalog.displayLabel(activity, "保留 LSPosed 作用域"), SettingsCatalog.displayLabel(activity, "模块启用状态和已勾选的作用域保持不变。不会删除已导出的备份文件。"))
                 }
                 Card(Modifier.fillMaxWidth()) {
-                    SwitchPreference(clearPins, { clearPins = it }, "同时清除 SIM PIN 凭据",
+                    SwitchPreference(clearPins, { clearPins = it }, SettingsCatalog.displayLabel(activity, "同时清除 SIM PIN 凭据"),
                         modifier = Modifier.testTag("reset_clear_pins"),
-                        summary = if (clearPins) "删除两个卡槽已保存的 PIN 和暂存配置。设置备份不包含 PIN，清除后无法从备份找回。"
-                            else "仅关闭自动解锁，保留两个卡槽已保存的 PIN 和暂存配置。")
+                        summary = if (clearPins) SettingsCatalog.displayLabel(activity, "删除两个卡槽已保存的 PIN 和暂存配置。设置备份不包含 PIN，清除后无法从备份找回。")
+                            else SettingsCatalog.displayLabel(activity, "仅关闭自动解锁，保留两个卡槽已保存的 PIN 和暂存配置。"))
                 }
-                TextButton("先备份设置", { SettingsRoutes.openBackup(activity) }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
-                TextButton(SettingsRoutes.RESET_TITLE, { confirm = true },
+                TextButton(SettingsCatalog.displayLabel(activity, "先备份设置"), { SettingsRoutes.openBackup(activity) }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                TextButton(SettingsCatalog.displayLabel(activity, SettingsRoutes.RESET_TITLE), { confirm = true },
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reset_review"))
             }
         }
     }
-    BackupScopeDialog(confirm && state.message == null, "确认恢复默认设置？",
-        if (clearPins) "恢复并清除" else "确认恢复", dismiss = { confirm = false },
+    BackupScopeDialog(confirm && state.message == null, SettingsCatalog.displayLabel(activity, "确认恢复默认设置？"),
+        if (clearPins) SettingsCatalog.displayLabel(activity, "恢复并清除") else SettingsCatalog.displayLabel(activity, "确认恢复"), dismiss = { confirm = false },
         confirm = { confirm = false; reset(clearPins) }) {
-        Text(if (clearPins) "将重置全部模块设置，并永久删除两个卡槽的 SIM PIN 凭据和暂存配置。此操作无法撤销。"
-            else "将重置全部模块设置，保留 SIM PIN 凭据和暂存配置。此操作无法撤销。")
-        Text("LSPosed 作用域保持不变。")
+        Text(if (clearPins) SettingsCatalog.displayLabel(activity, "将重置全部模块设置，并永久删除两个卡槽的 SIM PIN 凭据和暂存配置。此操作无法撤销。")
+            else SettingsCatalog.displayLabel(activity, "将重置全部模块设置，保留 SIM PIN 凭据和暂存配置。此操作无法撤销。"))
+        Text(SettingsCatalog.displayLabel(activity, "LSPosed 作用域保持不变。"))
     }
 }
 
 @Composable
 private fun BackupScopeSwitches(scopes: List<SettingsBackup.Scope>, selected: List<String>,
                                 onSelect: (ArrayList<String>) -> Unit) {
+    val activityContext = androidx.compose.ui.platform.LocalContext.current
     scopes.forEach { scope ->
         val key = scope.key()
+        val title = when (key) {
+            "cloud" -> stringResource(R.string.backup_scope_cloud)
+            "battery" -> stringResource(R.string.backup_scope_battery)
+            "icons" -> stringResource(R.string.backup_scope_icons)
+            SettingsBackup.UI -> stringResource(R.string.backup_scope_ui)
+            "integration" -> stringResource(R.string.backup_scope_integration)
+            SettingsBackup.MANAGEMENT -> stringResource(R.string.backup_scope_launcher)
+            SettingsBackup.UPDATES -> stringResource(R.string.backup_scope_updates)
+            SettingsBackup.NAVIGATION_INSET_APPS -> stringResource(R.string.backup_navigation_scope)
+            SettingsBackup.NOTIFICATION_APPS -> stringResource(R.string.backup_notification_scope)
+            else -> if (key == "control_center") SettingsCatalog.displayLabel(activityContext, scope.title())
+                else SettingsLayout.page(key)?.displayTitle(activityContext) ?: SettingsCatalog.displayLabel(activityContext, scope.title())
+        }
         SwitchPreference(key in selected, { checked ->
             onSelect(ArrayList(if (checked) selected + key else selected - key))
-        }, scope.title())
+        }, title)
     }
 }
-
-private val importModeLabels = listOf("不导入", "覆盖导入", "合并 · 本地优先", "合并 · 文件优先")
-private val importModeHelp = """
-    不导入
-    保留当前规则。
-
-    覆盖导入
-    用文件中的规则替换对应范围，文件中的空名单也会恢复。
-
-    合并 · 本地优先
-    保留双方独有的规则，遇到冲突时用本地规则。
-
-    合并 · 文件优先
-    保留双方独有的规则，遇到冲突时用文件中的规则。
-""".trimIndent()
 
 @Composable
 private fun BackupScopeDialog(
@@ -344,7 +360,7 @@ private fun BackupScopeDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp), content = options)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton("取消", dismiss, Modifier.weight(1f).heightIn(min = 48.dp))
+                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f).heightIn(min = 48.dp))
                 TextButton(confirmLabel, confirm, Modifier.weight(1f).heightIn(min = 48.dp), enabled = confirmEnabled)
             }
         }

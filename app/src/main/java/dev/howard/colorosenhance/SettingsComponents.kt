@@ -132,7 +132,12 @@ import top.yukonga.miuix.kmp.utils.pressable
 
 internal val LocalMaterialSettings = compositionLocalOf { false }
 internal val LocalFloatingSettingsBar = compositionLocalOf { false }
-internal val rootTabs = listOf("首页" to "home", "功能" to "features", "模块状态" to "status", "管理" to "manage")
+internal val rootTabs = listOf(
+    R.string.settings_home_tab to "home",
+    R.string.settings_features_tab to "features",
+    R.string.settings_status_tab to "status",
+    R.string.settings_manage_tab to "manage",
+)
 
 private data class SettingsSurfaces(val page: Color, val card: Color, val control: Color)
 private val LightSurfaces = SettingsSurfaces(Color(0xFFF5F5F7), Color.White, Color(0xFFECECF0))
@@ -146,7 +151,8 @@ internal fun SettingsBottomBar(selected: Int, labels: Int, floating: Boolean, on
             .clip(RoundedCornerShape(percent = 50)) else Modifier
         MaterialNavigationBar(modifier = surface,
             windowInsets = if (floating) WindowInsets(0, 0, 0, 0) else androidx.compose.material3.NavigationBarDefaults.windowInsets) {
-            rootTabs.forEachIndexed { index, (label, icon) ->
+            rootTabs.forEachIndexed { index, (labelRes, icon) ->
+                val label = androidx.compose.ui.res.stringResource(labelRes)
                 val visibleLabel = labels != 1
                 MaterialNavigationBarItem(selected = selected == index, onClick = { onSelect(index) },
                     icon = { MaterialIcon(SettingsIcons.icon(icon), contentDescription = if (visibleLabel) null else label) },
@@ -154,14 +160,16 @@ internal fun SettingsBottomBar(selected: Int, labels: Int, floating: Boolean, on
             }
         }
     } else if (floating) FloatingNavigationBar(horizontalOutSidePadding = 24.dp) {
-        rootTabs.forEachIndexed { index, (label, icon) ->
+        rootTabs.forEachIndexed { index, (labelRes, icon) ->
+            val label = androidx.compose.ui.res.stringResource(labelRes)
             val show = showNavigationLabel(labels, index == selected)
             FloatingNavigationBarItem(selected = index == selected, onClick = { onSelect(index) },
                 icon = SettingsIcons.icon(icon), label = if (show) label else "",
                 modifier = if (show) Modifier else Modifier.semantics { contentDescription = label })
         }
     } else MiuixNavigationBar(mode = NavigationBarDisplayMode.entries[labels]) {
-        rootTabs.forEachIndexed { index, (label, icon) ->
+        rootTabs.forEachIndexed { index, (labelRes, icon) ->
+            val label = androidx.compose.ui.res.stringResource(labelRes)
             MiuixNavigationBarItem(selected = selected == index, onClick = { onSelect(index) },
                 icon = SettingsIcons.icon(icon), label = label)
         }
@@ -441,7 +449,7 @@ internal fun SettingsToolbar(title: String, onBack: (() -> Unit)? = null,
         if (onBack != null) {
             val button = Modifier.size(toolbarButtonSize)
             val icon: @Composable () -> Unit = {
-                SettingsIcon("back", "返回", Modifier.size(toolbarIconSize))
+                SettingsIcon("back", androidx.compose.ui.res.stringResource(R.string.settings_back), Modifier.size(toolbarIconSize))
             }
             if (material) MaterialIconButton(onBack, modifier = button, content = icon)
             else MiuixIconButton(onClick = onBack, modifier = button, content = icon)
@@ -500,13 +508,14 @@ internal object SettingsPageHost {
 
 @Composable
 internal fun SettingsRestartMenu(route: String, enabled: Boolean, confirm: (ScopeRestarter.Action) -> Unit) {
+    val context = LocalContext.current
     val actions = remember(route) { ScopeRestarter.Action.menu(route) }
     val iconModifier = Modifier.size(toolbarIconSize)
     if (!LocalMaterialSettings.current) {
         WindowIconDropdownMenu(DropdownEntry(items = actions.map { action ->
-            DropdownItem(text = action.menuTitle(), onClick = { confirm(action) })
+            DropdownItem(text = action.menuTitle(context), onClick = { confirm(action) })
         }), enabled = enabled, minWidth = toolbarButtonSize, minHeight = toolbarButtonSize) {
-            SettingsIcon("overflow", "重启选项", iconModifier)
+            SettingsIcon("overflow", androidx.compose.ui.res.stringResource(R.string.settings_restart_options), iconModifier)
         }
         return
     }
@@ -514,11 +523,11 @@ internal fun SettingsRestartMenu(route: String, enabled: Boolean, confirm: (Scop
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
     Box {
         MaterialIconButton(onClick = { expanded = true }, modifier = Modifier.size(toolbarButtonSize), enabled = enabled) {
-            SettingsIcon("overflow", "重启选项", iconModifier)
+            SettingsIcon("overflow", androidx.compose.ui.res.stringResource(R.string.settings_restart_options), iconModifier)
         }
         MaterialDropdownMenu(expanded && enabled, { expanded = false }, containerColor = SettingsColors.surfaceContainer) {
             actions.forEach { action ->
-                MaterialDropdownMenuItem(text = { Text(action.menuTitle(), color = SettingsColors.onSurface) }, onClick = {
+                MaterialDropdownMenuItem(text = { Text(action.menuTitle(context), color = SettingsColors.onSurface) }, onClick = {
                     expanded = false
                     confirm(action)
                 })
@@ -577,7 +586,7 @@ internal fun SettingsSearchBar(query: String, change: (String) -> Unit, label: S
                 placeholder = { Text(label, maxLines = 1) },
                 leadingIcon = { SettingsIcon("search", null) },
                 trailingIcon = if (query.isNotEmpty()) {
-                    { MaterialIconButton({ change("") }) { SettingsIcon("close", "清除搜索") } }
+                    { MaterialIconButton({ change("") }) { SettingsIcon("close", androidx.compose.ui.res.stringResource(R.string.settings_clear_search)) } }
                 } else null)
         }, expanded = false, onExpandedChange = {}, modifier = modifier.fillMaxWidth()) {}
     } else {
@@ -626,13 +635,13 @@ internal fun SettingTip(title: String, tip: String) {
         val state = MaterialRememberTooltipState(isPersistent = true)
         MaterialTooltipBox(MaterialTooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
             tooltip = { MaterialRichTooltip(title = { Text(title, fontSize = 14.sp) }) { TooltipText(tip) } }, state = state) {
-            MaterialIconButton(onClick = { scope.launch { state.show() } }) { SettingsIcon("info", "$title · 说明") }
+            MaterialIconButton(onClick = { scope.launch { state.show() } }) { SettingsIcon("info", androidx.compose.ui.res.stringResource(R.string.settings_help_for, title)) }
         }
     } else {
         val state = MiuixRememberTooltipState(isPersistent = true)
         MiuixTooltipBox(positionProvider = MiuixTooltipDefaults.rememberTooltipPositionProvider(),
             tooltip = { MiuixRichTooltip(title = { Text(title, fontSize = 14.sp) }, maxWidth = 280.dp) { TooltipText(tip) } }, state = state) {
-            MiuixIconButton(onClick = { scope.launch { state.show() } }) { SettingsIcon("info", "$title · 说明") }
+            MiuixIconButton(onClick = { scope.launch { state.show() } }) { SettingsIcon("info", androidx.compose.ui.res.stringResource(R.string.settings_help_for, title)) }
         }
     }
 }

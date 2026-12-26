@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.navigation;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.app.ActivityManager.RunningTaskInfo;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -202,7 +204,7 @@ final class NavigationInsetActivities {
                                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 try { context.startActivity(intent); }
                 catch (RuntimeException unavailable) {
-                    Toast.makeText(context, "已选取，返回留白设置继续编辑。", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(context, SettingsCatalog.displayLabel(context, "已选取，返回留白设置继续编辑。"), Toast.LENGTH_SHORT).show();
                 }
             });
         });

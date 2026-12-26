@@ -1,0 +1,23 @@
+<resources>
+    <string name="cloud_history_title">历史消息</string>
+    <string name="cloud_history_item">%1$s · 历史</string>
+    <string name="cloud_notification_title">通知</string>
+    <plurals name="cloud_group_title">
+        <item quantity="other">%1$s · %2$d 条</item>
+    </plurals>
+    <string name="cloud_open_floating">浮窗打开</string>
+    <plurals name="cloud_view_history">
+        <item quantity="other">查看历史消息 · %1$d 条</item>
+    </plurals>
+    <plurals name="cloud_view_group">
+        <item quantity="other">查看本组 %1$d 条通知</item>
+    </plurals>
+    <string name="cloud_open_notification">打开通知</string>
+    <string name="cloud_notification_action">通知操作</string>
+    <string name="cloud_move_back">移回通知中心</string>
+    <string name="cloud_view_original">查看原通知与快捷回复</string>
+    <string name="cloud_dismiss_notification">清除这条通知</string>
+    <string name="cloud_floating_unavailable">无法以浮窗打开这条通知</string>
+    <string name="cloud_clone_badge">分身</string>
+    <string name="cloud_clone_instance">分身 %1$d</string>
+</resources>

@@ -23,7 +23,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.*;
 import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
+@RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class,qualifiers="zh-rCN")
 public class NativeSettingsPageTest {
     @Test public void darkThemeSwitchWritesOnlyItsOwnSettingWithMasterOff() throws Exception {
         String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
@@ -856,6 +856,20 @@ public class NativeSettingsPageTest {
         child.backend.reply("snapshot",config(11,true));
         assertTrue(child.switchAt("keep_paused_music").isEnabled());
     }
+    @Test
+    @Config(qualifiers="en-rUS")
+    public void homeLocalizesEntryTitlesWithoutRenamingPreferences() throws Exception {
+        Fixture fixture = new Fixture("home");
+        fixture.page.start();
+        fixture.backend.connected();
+        Preference controlCenter = fixture.host.screen.findPreference("open_control_center");
+        assertEquals("Control Center", controlCenter.getTitle().toString());
+        assertEquals("open_control_center", controlCenter.getKey());
+        assertTrue(controlCenter.getOnPreferenceClickListener().onPreferenceClick(controlCenter));
+        var intent = Shadows.shadowOf(fixture.host.context).getNextStartedActivity();
+        assertEquals("control_center", SettingsRoutes.route(intent.getBundleExtra(":settings:show_fragment_args")));
+    }
+
     @Test public void homeUsesNativeRoutesAndKeepsEntryToggleSeparate() throws Exception {
         Fixture f=new Fixture("home"); f.page.start(); f.backend.connected();
         assertEquals(Set.of("battery","icons","aod","cloud","control_center","dock","desktop_glass","navigation","sim","installer","integration"),f.backend.requestedGroups());
@@ -1012,14 +1026,78 @@ public class NativeSettingsPageTest {
         f.backend.listener.onChanged(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         assertFalse(f.backend.find("sim_status").request.getBoolean("refresh"));
     }
+    @Test public void bridgeLocaleRefreshesNativeRowsOnceAndFallsBackWithoutWritingSettings() throws Exception {
+        Fixture f = new Fixture("battery", true);
+        f.page.start();
+        f.backend.connected();
+        Bundle state = config(7, true);
+        state.putString("settings_style", "miuix");
+        state.putString(dev.howard.colorosenhance.AppLanguage.KEY, "en");
+        try {
+            f.backend.reply("snapshot", state);
+            assertEquals("Connection status", f.host.screen.findPreference("status").getTitle());
+            assertTrue(f.switchAt("enabled").isChecked());
+            var englishScreen = f.host.screen;
+            f.backend.listener.onChanged();
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            f.backend.reply("snapshot", state);
+            assertSame(englishScreen, f.host.screen);
+            assertTrue(f.backend.pending.isEmpty());
+
+            f.backend.listener.onChanged();
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            state.putString(dev.howard.colorosenhance.AppLanguage.KEY, "invalid,zh-Hans");
+            f.backend.reply("snapshot", state);
+            assertEquals("连接状态", f.host.screen.findPreference("status").getTitle());
+            assertTrue(f.switchAt("enabled").isChecked());
+            assertTrue(f.backend.pending.isEmpty());
+        } finally {
+            f.page.stop();
+            dev.howard.colorosenhance.LocalizedText.useBridgeLanguage(dev.howard.colorosenhance.AppLanguage.SYSTEM_DEFAULT);
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS")
+    public void expandedCardDescriptionsReachNativeRowsAndEmbeddedInformation() throws Exception {
+        Fixture f = new Fixture("cloud_cards");
+        f.page.start();
+        f.backend.connected();
+        f.backend.reply("snapshot", config(7, true));
+        try {
+            String key = dev.lsposed.fluidcloud.CardSpacing.HORIZONTAL;
+            String expected = "Adjust the space at either side of the card content. The template determines how far it can be reduced."
+                    + " Positive values increase it, negative values reduce it, and 0 dp restores the system default.";
+            assertTrue(f.host.screen.findPreference(key).getSummary().toString().startsWith(expected));
+            List<EmbeddedSettingsContent.Group> groups = org.robolectric.util.ReflectionHelpers
+                    .callInstanceMethod(f.page, "embeddedGroups");
+            var row = groups.stream().flatMap(group -> group.getRows().stream())
+                    .filter(item -> item.getKey().equals(key)).findFirst().orElseThrow();
+            assertEquals("Horizontal content padding", row.getTitle());
+            assertEquals(expected, row.getTip());
+        } finally {
+            f.page.stop();
+        }
+    }
+
     static Bundle config(long revision,boolean enabled) {
         Bundle b=new Bundle(); b.putString("status","ok"); b.putLong("revision",revision); b.putBoolean("writable",true);
         Bundle values=new Bundle(); values.putBoolean("enabled",enabled); b.putBundle("values",values); return b;
     }
     static class Fixture {
-        final Host host=new Host(); final List<FakeBackend> backends=new ArrayList<>();
+        final Host host; final List<FakeBackend> backends=new ArrayList<>();
         FakeBackend backend; final NativeSettingsPage page;
-        Fixture(String route) throws Exception {
+        Fixture(String route) throws Exception { this(route, false); }
+        Fixture(String route, boolean external) throws Exception {
+            host = external ? new Host() {
+                @Override public android.content.Context getContext() {
+                    return new android.content.ContextWrapper(context) {
+                        @Override public String getPackageName() { return "com.android.settings"; }
+                        @Override public android.content.Context createPackageContext(String pkg, int flags) {
+                            return context;
+                        }
+                    };
+                }
+            } : new Host();
             page=new NativeSettingsPage(host,new HostReflection(getClass().getClassLoader(),(context,name)->context.getResources().getIdentifier("preference","layout","android")),route,(context,listener)-> {
                 backend=new FakeBackend(listener); backends.add(backend); return backend;
             }); page.create();

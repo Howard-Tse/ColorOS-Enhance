@@ -1,0 +1,7 @@
+<resources>
+    <string name="settings_installer_full_help">首次使用或更新后，请在 LSPosed 勾选“系统框架”并完整重启手机。之后开关对下一次安装生效。\n\n安装器替换只接管普通应用打开 APK 的请求。请先在所选应用中配置安装方式与权限。未选择或目标不可用时保留系统流程。\n\nADB 安装确认可单独设置。开启后，已获调试授权的电脑可直接安装应用，请只授权可信电脑。关闭后恢复原厂行为。卸载和普通应用的安装确认不受影响。</string>
+    <string name="settings_scope_root_required">%1$s · 需要 root</string>
+    <string name="settings_number_value">数值</string>
+    <string name="settings_enter_value">输入数值</string>
+    <string name="settings_native_number_accessibility">%1$s，点按输入数值，长按恢复此项默认值</string>
+</resources>

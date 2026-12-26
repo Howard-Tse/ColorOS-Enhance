@@ -1,0 +1,29 @@
+<resources>
+    <string name="search_features">搜索功能</string>
+    <string name="search_result_count">搜索结果 · %1$d</string>
+    <string name="search_no_results">没有找到匹配的功能</string>
+    <string name="appearance_heading">应用外观</string>
+    <string name="appearance_style">界面风格</string>
+    <string name="appearance_theme">明暗模式</string>
+    <string name="appearance_follow_system">跟随系统</string>
+    <string name="appearance_light">浅色</string>
+    <string name="appearance_dark">深色</string>
+    <string name="appearance_system_accent">使用系统强调色</string>
+    <string name="appearance_accent">强调色</string>
+    <string name="show_launcher_icon">显示桌面图标</string>
+    <string name="show_launcher_icon_help">隐藏后仍可从系统设置或 LSPosed 打开。</string>
+    <string name="open_system_settings">打开系统设置</string>
+    <string name="open_system_settings_help">在「系统与更新」中进入 ColorOS++</string>
+    <string name="open_system_settings_failed">暂时无法打开系统设置，请从系统设置中进入。</string>
+    <string name="restart_system_ui">重启系统界面</string>
+    <string name="restarting_system_ui">正在重启…</string>
+    <string name="restart_system_ui_help">状态栏与锁屏将短暂重新加载。需要 root 授权。</string>
+    <string name="restart_system_ui_confirmation">状态栏与锁屏会短暂重新加载。首次使用需在 KernelSU 中允许本应用 root 权限。</string>
+    <string name="wave_bands_title">逐柱频段设置</string>
+    <string name="wave_bands_help">默认频段按 48 kHz、2048 点预览，播放时适配实际采样。拖动分界点或输入 20–24000 Hz 可固定频段，每种柱数分别保存。频段过窄或超出采样范围时可能没有可用频点。</string>
+    <string name="wave_bands_invalid">请输入 20–24000 Hz 内严格递增的整数。</string>
+    <string name="restore_defaults">恢复默认</string>
+    <string name="cancel">取消</string>
+    <string name="save">保存</string>
+    <string name="wave_bands_search_summary">媒体实时律动 · 按柱数配置频率分界和恢复默认频率</string>
+</resources>

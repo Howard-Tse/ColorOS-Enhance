@@ -30,7 +30,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.howard.colorosenhance.BasicComponent
-import dev.howard.colorosenhance.BuildConfig
+import dev.howard.colorosenhance.LocalizedText
 import dev.howard.colorosenhance.Card
 import dev.howard.colorosenhance.SectionHeading
 import dev.howard.colorosenhance.SettingsCatalog
@@ -163,7 +163,8 @@ internal class EmbeddedSettingsContent private constructor(
         toolbarMenu = menu
         toolbarButton = button
         try {
-            menu.add(Menu.NONE, RESTART_ITEM, Menu.NONE, "重启选项")
+            menu.add(Menu.NONE, RESTART_ITEM, Menu.NONE, dev.howard.colorosenhance.LocalizedText.fromModule(
+                compose.context, dev.howard.colorosenhance.R.string.settings_restart_options, "重启选项"))
                 .setActionView(button)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             restartInToolbar = true
@@ -218,7 +219,7 @@ internal class EmbeddedSettingsContent private constructor(
     }
 
     private fun install(route: String, selectTab: java.util.function.IntConsumer) {
-        val tabs = SettingsPresentation.tabs(route)
+        val tabs = dev.howard.colorosenhance.SettingsCatalog.displayLabels(compose.context, SettingsPresentation.tabs(route))
         compose.setContent {
             SettingsTheme(style, dark, systemAccent, accent) {
 
@@ -232,10 +233,13 @@ internal class EmbeddedSettingsContent private constructor(
                     SimPinDialog(slot, action, { pinEditor = null }, onSave = save::accept)
                 }
                 pendingRestart?.let { action ->
-                    WindowDialog(true, action.menuTitle(), { pendingRestart = null }, action.confirmation()) {
+                    WindowDialog(true, action.menuTitle(compose.context), { pendingRestart = null }, action.confirmation(compose.context)) {
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TextButton("取消", { pendingRestart = null }, Modifier.weight(1f))
-                            TextButton("确定", {
+                            TextButton(dev.howard.colorosenhance.LocalizedText.fromModule(
+                                compose.context, dev.howard.colorosenhance.R.string.cancel, "取消"),
+                                { pendingRestart = null }, Modifier.weight(1f))
+                            TextButton(dev.howard.colorosenhance.LocalizedText.fromModule(
+                                compose.context, dev.howard.colorosenhance.R.string.settings_confirm, "确定"), {
                                 pendingRestart = null
                                 if (restartEnabled) restartAction?.accept(action)
                             }, Modifier.weight(1f), enabled = restartEnabled)
@@ -311,10 +315,10 @@ internal class EmbeddedSettingsContent private constructor(
             val parent = hostList.parent as? FrameLayout ?: return null
             if (hostList.layoutParams !is FrameLayout.LayoutParams) return null
             val host = hostList.context
-            val module = try { host.createPackageContext(BuildConfig.PUBLIC_APPLICATION_ID, 0) }
+            val resources = try { LocalizedText.resources(host) }
                 catch (_: PackageManager.NameNotFoundException) { return null }
             val context = object : ContextWrapper(host) {
-                override fun getResources(): Resources = module.resources
+                override fun getResources(): Resources = resources
             }
             val compose = ComposeView(context)
             val owner = ContentOwner()

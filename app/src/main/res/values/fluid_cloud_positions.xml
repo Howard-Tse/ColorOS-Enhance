@@ -1,0 +1,14 @@
+<resources>
+    <string name="cloud_capsule_portrait_horizontal_position">Portrait horizontal position</string>
+    <string name="cloud_capsule_portrait_vertical_position">Portrait vertical position</string>
+    <string name="cloud_capsule_landscape_horizontal_position">Landscape horizontal position</string>
+    <string name="cloud_capsule_landscape_vertical_position">Landscape vertical position</string>
+    <string name="cloud_capsule_portrait_sync_spacing">Synchronize left and right spacing in portrait</string>
+    <string name="cloud_capsule_portrait_left_spacing">Portrait left spacing</string>
+    <string name="cloud_capsule_portrait_right_spacing">Portrait right spacing</string>
+    <string name="cloud_capsule_portrait_vertical_spacing">Portrait vertical spacing</string>
+    <string name="cloud_capsule_landscape_sync_spacing">Synchronize left and right spacing in landscape</string>
+    <string name="cloud_capsule_landscape_left_spacing">Landscape left spacing</string>
+    <string name="cloud_capsule_landscape_right_spacing">Landscape right spacing</string>
+    <string name="cloud_capsule_landscape_vertical_spacing">Landscape vertical spacing</string>
+</resources>

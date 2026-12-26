@@ -1,0 +1,25 @@
+<resources>
+    <string name="migration_checking">正在检查旧版本…</string>
+    <string name="migration_activation_restored">已恢复模块激活标记，请重启手机使增强生效。</string>
+    <string name="migration_framework">检测到旧版本。请先让 LSPosed 识别新版并打开新版应用，等待配置服务连接；此时新版增强尚未激活。</string>
+    <string name="migration_primary_user_only">自动迁移仅支持手机主用户，未修改任何旧版数据。</string>
+    <string name="migration_no_legacy">未检测到旧包，使用新版默认设置。</string>
+    <string name="migration_certificate_mismatch">旧包与新版签名不同，无法安全自动迁移。请勿清除旧数据；先核对安装来源。</string>
+    <string name="migration_read_incomplete">上次自动读取未完成。旧数据仍保留，可允许新版 root 授权后重试。</string>
+    <string name="migration_reading">正在自动读取旧版配置。迁移需要新版应用的 root 授权，请处理 KernelSU／root 管理器提示。不会修改旧包或 LSPosed 数据库。</string>
+    <string name="migration_conflict">检测到新版已有设置，尚未覆盖。若确定使用旧版设置，可点击继续迁移；否则保留现有配置。</string>
+    <string name="migration_waiting_old">设置已自动复制，但检测到旧模块仍在 LSPosed 中启用。新版增强暂不激活。\n\n请在 LSPosed 取消旧包的启用，保留并启用新包，然后返回本页；新版会自动复查并完成交接。先不要清除旧包数据。</string>
+    <string name="migration_launcher_failed">\n桌面图标显隐未能同步，可在管理页手动设置。</string>
+    <string name="migration_ready">新版已准备好。</string>
+    <string name="migration_complete">设置迁移已完成。已确认的 SIM PIN 凭据和当次开机尝试记录仍保留在电话进程中。\n\n请确认 LSPosed 只启用新包及所需作用域，并完整重启一次。确认新版正常后，可卸载旧包。</string>
+    <string name="migration_staged_pin">\n\n检测到尚未确认的暂存 PIN，本次没有导出或复制它，SIM 增强暂时关闭；请在新版重新保存并核对卡槽。</string>
+    <string name="migration_failed">自动迁移尚未完成，旧包及旧数据未修改。请保留旧包，检查新版的 root 授权和 LSPosed 连接后重试；若仍失败，请反馈模块及框架版本。</string>
+    <string name="migration_packages">旧包：%1$s\n新包：%2$s</string>
+    <string name="migration_open_new">进入新版设置</string>
+    <string name="migration_uninstall_old">卸载旧版本</string>
+    <string name="migration_uninstall_fallback">请到系统应用管理中卸载旧包。</string>
+    <string name="migration_accept_conflict">继续迁移，使用旧版设置</string>
+    <string name="migration_retry">重新检测／重试迁移</string>
+    <string name="migration_instructions">在 LSPosed 中取消旧版启用，勾选新版与所需作用域。返回本页会自动复查；旧包只在迁移完成后再卸载。若 root 未获授权或框架尚未连接，请先处理授权与连接。</string>
+    <string name="migration_legacy_app_info">查看旧包应用信息</string>
+</resources>

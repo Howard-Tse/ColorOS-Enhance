@@ -3,6 +3,7 @@ package dev.howard.colorosenhance;
 import android.os.Handler;
 import android.os.Looper;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import com.howard.simpinautounlock.ModuleApplication;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.DynamicColorsOptions;
@@ -32,6 +33,9 @@ public final class EnhanceApplication extends ModuleApplication {
     SystemUiRestarter.Result restartResult;
     private long managementRevision;
     private ScopeRequestController scopeRequest;
+    private AppLanguage lastLanguage;
+    private XposedService languageService;
+    private AppLanguage publishedLanguage;
     private final ScopeRestartController scopeRestart=new ScopeRestartController(
             task->new Thread(task,"coloros-scope-restart").start(),main::post,this::runScopeRestart,this::managementChanged);
     @Override public void onCreate() {
@@ -40,12 +44,50 @@ public final class EnhanceApplication extends ModuleApplication {
         DynamicColors.applyToActivitiesIfAvailable(this, new DynamicColorsOptions.Builder()
                 .setPrecondition((activity, overlay) -> usesSystemAccent()).build());
         registerActivityLifecycleCallbacks(new dev.howard.colorosenhance.updates.UpdateAppLifecycle(main,launchUpdates));
+        syncLanguage();
+    }
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        syncLanguage();
     }
     @Override protected void onFrameworkServiceChanged(XposedService service) {
         settings.refresh();
         notifyViews();
+        main.post(this::syncLanguage);
         migration.frameworkChanged();
         if (scopeRequest != null) main.post(() -> scopeRequest.serviceChanged(service));
+    }
+    public boolean setAppLanguage(AppLanguage language) {
+        try {
+            language.apply(this);
+            return syncLanguage() == language;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+    AppLanguage syncLanguage() {
+        AppLanguage language = AppLanguage.current(this);
+        XposedService service = frameworkService();
+        if (service == null) {
+            languageService = null;
+            publishedLanguage = null;
+        } else if (service != languageService || language != publishedLanguage) {
+            languageService = null;
+            publishedLanguage = null;
+            try {
+                if (AppLanguage.publish(language, service.getRemotePreferences(AppLanguage.REMOTE_GROUP))) {
+                    languageService = service;
+                    publishedLanguage = language;
+                }
+            } catch (RuntimeException unavailable) {
+                // LocaleManager retains the selection. Publish again when the service reconnects.
+            }
+        }
+        if (language != lastLanguage) {
+            lastLanguage = language;
+            notifyViews();
+        }
+        return language;
     }
     public void requestScopes() { scopeRequest.request(frameworkService()); }
     public dev.howard.colorosenhance.migration.MigrationController migration(){return migration;}
@@ -123,9 +165,10 @@ public final class EnhanceApplication extends ModuleApplication {
         state.putBoolean("restarting",anyRestarting());
         state.putBoolean("scope_request_available", frameworkService() != null);
         state.putBoolean("scope_request_running", scopeRequest.running());
-        state.putString("scope_request_message", scopeRequest.message());
-        state.putString("restart_message",scopeRestart.running()?"正在等待 root 授权与作用域进程重新加载…":
-                scopeRestart.result()==null?"":scopeRestart.result().message());
+        state.putString("scope_request_message", SettingsCatalog.displayLabel(this, scopeRequest.message()));
+        state.putString("restart_message",scopeRestart.running()
+                ? SettingsCatalog.displayLabel(this, "正在等待 root 授权与作用域进程重新加载…")
+                : scopeRestart.result()==null?"":scopeRestart.result().message(this));
         return state;
     }
     private ScopeRestarter.Outcome runScopeRestart() {

@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.navigation;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.ComponentName;
@@ -231,8 +233,8 @@ public final class NavigationInsetAccessibilityService extends AccessibilityServ
 
     private void showCaptureButton() {
         var bar = new LinearLayout(this);
-        bar.addView(button("选择控件", this::showPicker));
-        bar.addView(button("取消", this::stopCapture));
+        bar.addView(button(SettingsCatalog.displayLabel(this, "选择控件"), this::showPicker));
+        bar.addView(button(dev.howard.colorosenhance.LocalizedText.fromModule(this, dev.howard.colorosenhance.R.string.cancel, "取消"), this::stopCapture));
         attach(bar, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END, dp(64));
     }
@@ -253,13 +255,13 @@ public final class NavigationInsetAccessibilityService extends AccessibilityServ
             if (NavigationInsetRules.validResourceId(id)) {
                 controls.add(new VisibleControl(id, NavigationInsetRules.markerLabel(id), bounds));
             } else if (!rootNode && !bounds.equals(rootBounds) && canMatchStructure(node)) {
-                String label = NavigationInsetControlMarker.classLabel(node.getClassName()) + " · 控件结构";
+                String label = NavigationInsetControlMarker.classLabel(node.getClassName()) + SettingsCatalog.displayLabel(this, " · 控件结构");
                 controls.add(new VisibleControl(identity.marker(path, role(node)), label, bounds));
             }
             return false;
         });
         if (controls.isEmpty()) {
-            Toast.makeText(this, "当前页面没有向无障碍服务提供可选控件。", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, SettingsCatalog.displayLabel(this, "当前页面没有向无障碍服务提供可选控件。"), Toast.LENGTH_SHORT).show();
             return;
         }
         removeOverlay();
@@ -267,7 +269,7 @@ public final class NavigationInsetAccessibilityService extends AccessibilityServ
         var container = new FrameLayout(this);
         container.addView(new PickerView(this, controls, picks -> showChoices(container, picks)),
                 new FrameLayout.LayoutParams(-1, -1));
-        var cancel = button("取消选取", this::stopCapture);
+        var cancel = button(SettingsCatalog.displayLabel(this, "取消选取"), this::stopCapture);
         container.addView(cancel, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         attach(container, -1, -1, Gravity.TOP, 0);
     }
@@ -278,7 +280,7 @@ public final class NavigationInsetAccessibilityService extends AccessibilityServ
         choices.setOrientation(LinearLayout.VERTICAL);
         choices.setBackgroundColor(Color.rgb(27, 35, 49));
         var title = new TextView(this);
-        title.setText("将哪个控件用作留白条件？");
+        title.setText(SettingsCatalog.displayLabel(this, "将哪个控件用作留白条件？"));
         title.setTextColor(Color.WHITE);
         title.setPadding(dp(14), dp(12), dp(14), dp(12));
         choices.addView(title);
@@ -286,11 +288,11 @@ public final class NavigationInsetAccessibilityService extends AccessibilityServ
             choices.addView(button(control.label(), () -> {
                 selection = new Selection(capturePackage, control.id());
                 stopCapture();
-                Toast.makeText(this, "已选取，返回留白规则设置数值。", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, SettingsCatalog.displayLabel(this, "已选取，返回留白规则设置数值。"), Toast.LENGTH_SHORT).show();
             }));
         }
         var scroll = new ScrollView(this);
-        choices.addView(button("重新选取", () -> container.removeView(scroll)));
+        choices.addView(button(SettingsCatalog.displayLabel(this, "重新选取"), () -> container.removeView(scroll)));
         scroll.addView(choices);
         container.addView(scroll, new FrameLayout.LayoutParams(-1, dp(240), Gravity.BOTTOM));
     }
@@ -348,7 +350,7 @@ public final class NavigationInsetAccessibilityService extends AccessibilityServ
             paint.setColor(0xff00dcca);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(2f * getResources().getDisplayMetrics().density);
-            setContentDescription("点选边框内的控件");
+            setContentDescription(SettingsCatalog.displayLabel(context, "点选边框内的控件"));
             setClickable(true);
         }
 

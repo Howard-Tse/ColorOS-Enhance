@@ -329,14 +329,14 @@ public final class SimManagementController {
 
     private void renderSlot(int slotId, SlotStatus phoneStatus) {
         try {
-            render(slotId, SlotPresentation.create(availability[slotId], phoneStatus,
+            render(slotId, SlotPresentation.create(context, availability[slotId], phoneStatus,
                     pendingRepository.status(slotId)));
         } catch (RuntimeException failure) {
             showError(slotId, text(R.string.sim_error_local_storage));
         }
     }
     private void renderKnownPending(int slotId, PendingPinState state) {
-        render(slotId, SlotPresentation.create(availability[slotId], null,
+        render(slotId, SlotPresentation.create(context, availability[slotId], null,
                 new PendingPinStatus(slotId, state)));
     }
     private void render(int slotId, SlotPresentation presentation) {

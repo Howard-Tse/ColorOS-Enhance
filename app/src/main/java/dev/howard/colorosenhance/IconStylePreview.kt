@@ -55,9 +55,9 @@ internal fun previewLevel(slot: String, state: String) = when {
     else -> 68
 }
 
-private fun shortState(slot: String, key: String) = when (slot) {
+private fun shortState(context: android.content.Context, slot: String, key: String) = when (slot) {
     "stacked_mobile" -> key.uppercase().replace("-", " / ")
-    "wifi" -> if (key == "warning") "网络异常" else stateTitle(slot, key)
+    "wifi" -> if (key == "warning") "网络异常" else stateTitle(context, slot, key)
     "bluetooth" -> when (key) {
         "idle" -> "未连接"
         "connected" -> "设备"
@@ -65,14 +65,15 @@ private fun shortState(slot: String, key: String) = when (slot) {
         "headphones" -> "耳机"
         "headphones_power" -> "耳机＋电量"
         "transfer" -> "传输"
-        else -> stateTitle(slot, key)
+        else -> stateTitle(context, slot, key)
     }
-    else -> stateTitle(slot, key)
-}
+    else -> stateTitle(context, slot, key)
+}.let { SettingsCatalog.displayLabel(context, it) }
 
 @Composable
 internal fun IconStateGrid(renderer: IconPreviewRenderer, styles: IconStyles, slot: String, states: List<String>,
                            selected: String, onCollapse: () -> Unit = {}, choose: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var expanded by rememberSaveable(slot) { mutableStateOf(false) }
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -103,12 +104,12 @@ internal fun IconStateGrid(renderer: IconPreviewRenderer, styles: IconStyles, sl
                                         onCollapse()
                                     }
                                 })
-                                .semantics { contentDescription = stateTitle(slot, key) }
+                                .semantics { contentDescription = stateTitle(context, slot, key) }
                                 .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconThumbnail(renderer, styles, slot, key, Modifier.size(52.dp, 28.dp))
-                                Text(shortState(slot, key), fontSize = 13.sp, color = ink,
+                                Text(shortState(context, slot, key), fontSize = 13.sp, color = ink,
                                     fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal)
-                                Text(source, fontSize = 11.sp, color = if (source == "已导入") SettingsColors.primary
+                                Text(SettingsCatalog.displayLabel(context, source), fontSize = 11.sp, color = if (source == "已导入") SettingsColors.primary
                                     else SettingsColors.onSurfaceVariantSummary)
                             }
                         }
@@ -116,7 +117,8 @@ internal fun IconStateGrid(renderer: IconPreviewRenderer, styles: IconStyles, sl
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            if (collapsible) TextButton(if (expanded) "收起状态" else "展开全部 " + states.size + " 个状态",
+            if (collapsible) TextButton(if (expanded) SettingsCatalog.displayLabel(context, "收起状态")
+                else androidx.compose.ui.res.pluralStringResource(R.plurals.icon_expand_states, states.size, states.size),
                 {
                     expanded = !expanded
                     if (!expanded) onCollapse()
@@ -133,6 +135,7 @@ internal val powerScenarios = BatteryPreview.SAMPLES.map { it.title() }
 internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles, slot: String, state: String,
                               level: Int, combo: Boolean, toggleCombo: (() -> Unit)?, signal: Int,
                               network: Int, power: BatteryState, compact: Boolean, followSelection: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var zoom by rememberSaveable { mutableStateOf(true) }
     val source = IconStyleCatalog.source(styles, slot, state)
     val animate = slot == "bluetooth" && state == "transfer" && IconParts.pulse(styles)
@@ -160,20 +163,20 @@ internal fun IconPreviewPanel(renderer: IconPreviewRenderer, styles: IconStyles,
             }
         } while (moving)
     }
-    val title = if (combo) "iOS 27 组合预览" else {
-        val label = if (source == IconStyleCatalog.STOCK) "原厂示意" else source
-        if (state == "default") label else shortState(slot, state) + " · " + label
+    val title = if (combo) SettingsCatalog.displayLabel(context, "iOS 27 组合预览") else {
+        val label = SettingsCatalog.displayLabel(context, if (source == IconStyleCatalog.STOCK) "原厂示意" else source)
+        if (state == "default") label else shortState(context, slot, state) + " · " + label
     }
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), fontSize = 14.sp, maxLines = 2, fontWeight = FontWeight.Medium)
-            if (toggleCombo != null) Text(if (combo) "单项" else "组合", Modifier.clickable(role = Role.Button,
+            if (toggleCombo != null) Text(SettingsCatalog.displayLabel(context, if (combo) "单项" else "组合"), Modifier.clickable(role = Role.Button,
                 onClick = toggleCombo).padding(10.dp, 12.dp), color = SettingsColors.primary, fontSize = 14.sp)
             Text(if (zoom) "2×" else "1×", Modifier.clickable(role = Role.Button) { zoom = !zoom }
                 .padding(10.dp, 12.dp), color = SettingsColors.primary, fontSize = 14.sp)
         }
         Canvas(Modifier.fillMaxWidth().height(if (compact) 48.dp else if (combo) 110.dp else 80.dp)
-            .clickable(onClickLabel = "切换预览倍率") { zoom = !zoom }) {
+            .clickable(onClickLabel = SettingsCatalog.displayLabel(context, "切换预览倍率")) { zoom = !zoom }) {
             // Read in the draw phase so an animation doesn't recompose the settings page.
             if (transition != null) frame.longValue
             val canvas = drawContext.canvas.nativeCanvas

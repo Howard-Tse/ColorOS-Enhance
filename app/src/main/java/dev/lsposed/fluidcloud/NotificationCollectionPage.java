@@ -1,5 +1,7 @@
 package dev.lsposed.fluidcloud;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.content.Context;
@@ -143,7 +145,7 @@ final class NotificationCollectionPage {
             button.setImageDrawable(context.getDrawable(arrow));
             button.setImageTintList(anchor.getImageTintList());
             button.setScaleType(anchor.getScaleType());
-            button.setContentDescription("返回通知中心");
+            button.setContentDescription(SettingsCatalog.displayLabel(context, "返回通知中心"));
             button.setOnClickListener(v -> exit(true));
             button.setFocusable(true);
             savedScroll = (int) Reflect.call(getScroll, stack);

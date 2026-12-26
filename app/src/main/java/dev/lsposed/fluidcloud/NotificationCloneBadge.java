@@ -122,10 +122,12 @@ final class NotificationCloneBadge {
         Bitmap image = load(new BadgeKey(serial, metrics.densityDpi, size), rendered.getUser());
         var markedTitle = new SpannableStringBuilder(title).append('\u00a0');
         int start = markedTitle.length();
-        markedTitle.append("分身");
+        String clone = dev.howard.colorosenhance.LocalizedText.fromModule(
+                context, dev.howard.colorosenhance.R.string.cloud_clone_badge, "分身");
+        markedTitle.append(clone);
         var badge = new BitmapDrawable(context.getResources(), image);
         badge.setBounds(0, 0, size, size);
-        markedTitle.setSpan(new ImageSpan(badge, "分身", ImageSpan.ALIGN_CENTER), start, markedTitle.length(),
+        markedTitle.setSpan(new ImageSpan(badge, clone, ImageSpan.ALIGN_CENTER), start, markedTitle.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         extras.putCharSequence(Notification.EXTRA_TITLE, markedTitle);
         addCapsuleBadge(notification.getSmallIcon(), extras, rendered.getUser(),

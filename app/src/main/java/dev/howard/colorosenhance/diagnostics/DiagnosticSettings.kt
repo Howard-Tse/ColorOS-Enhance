@@ -1,6 +1,9 @@
 package dev.howard.colorosenhance.diagnostics
 
 import dev.howard.colorosenhance.BuildConfig
+import android.content.Context
+import dev.howard.colorosenhance.R
+
 import dev.howard.colorosenhance.SettingsCatalog
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
 import dev.howard.colorosenhance.icons.*
@@ -86,53 +89,77 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         return item.checked(v)
     }
 
-    fun iconSubtitle(slot: String): String? {
+    fun iconSubtitle(slot: String, context: Context? = null): String? {
         if ("icons" !in values) return null
         val mode = display.display(slot)
         val style = when {
-            styles.images().keys.any { it.startsWith(slot + "/") } -> "自定义图片"
+            styles.images().keys.any { it.startsWith(slot + "/") } -> context?.getString(R.string.diagnostic_report_custom_artwork) ?: "自定义图片"
             styles.style(slot).ios() -> "iOS 27"
             styles.changed(slot) -> "自定义"
             else -> "原厂"
         }
-        return StatusIconConfig.DISPLAY[mode] + " · " + style
+        return local(context, StatusIconConfig.DISPLAY[mode]) + " · " + local(context, style)
     }
 
     // Explicit allowlist. Never serialize preferences, image bytes, labels, units, rule IDs or notification contents.
-    fun summary() = buildList {
+    fun summary(context: Context? = null) = buildList {
+        fun format(resource: Int, fallback: String, vararg args: Any) =
+            context?.getString(resource, *args) ?: String.format(java.util.Locale.ROOT, fallback, *args)
         if (BuildConfig.SIDE_BACK_DIAGNOSTICS) values[NavigationFollowModule.GROUP]?.let {
-            add("侧滑返回 · 应用配置 " + BackGestureAppearance.from(it).diagnosticSummary())
+            add(format(R.string.upstream_back_config, "侧滑返回 · 应用配置 %1\$s",
+                BackGestureAppearance.from(it).diagnosticSummary()))
         }
         if ("icons" in values) {
             val svg = styles.images().values.count { it.svg() }
             val bt = styles.bluetooth()
             val speed = styles.speed()
-            add("图标 · iOS 27 ${styles.slots().values.count { it.ios() }}，SVG $svg，位图 ${styles.images().size - svg}，着色 ${styles.images().values.count { it.tint() }}")
-            add("显隐 · 仅下拉 ${display.shadeOnly().size}，始终隐藏 ${display.hidden().size}，${StatusIconConfig.ANIMATIONS[display.shadeAnimation()]}")
-            add("排序 · 左 ${display.order().left().size}，右 ${display.order().right().size}，锁屏排序 ${display.keyguardOrder()}，锁屏显隐 ${display.keyguardFollow()}")
-            add("网络 · ${MobileDisplay.SOURCES[mobile.source()]}，${styles.flags().sortedBy { it.name }}，字标自定义 ${styles.hasLettering()}")
-            add("运营商 · 面板替换 ${mobile.panel().isNotBlank()}，锁屏替换 ${mobile.lock().isNotBlank()}，保留提示 ${mobile.keepPrompts()}")
-            add("网速 · ${speed.layout()} / ${speed.units()} / ${speed.suffix()}，小数位 ${speed.decimals()}")
-            add("蓝牙 · 条件 ${display.bluetoothMode()}，耳机 ${bt.headphones()}，AirPods ${bt.airPods()}，箭头 ${bt.arrows()}，电量 ${bt.battery()}")
-            add("电池部件 ${styles.images().keys.count { it.startsWith("battery/") }}，蓝牙部件 ${styles.images().keys.count { it.startsWith("bluetooth/") }}")
+            add(format(R.string.diagnostic_report_icons, "图标 · iOS 27 %1\$d，SVG %2\$d，位图 %3\$d，着色 %4\$d",
+                styles.slots().values.count { it.ios() }, svg, styles.images().size - svg, styles.images().values.count { it.tint() }))
+            add(format(R.string.diagnostic_report_visibility, "显隐 · 仅下拉 %1\$d，始终隐藏 %2\$d，%3\$s",
+                display.shadeOnly().size, display.hidden().size, local(context, StatusIconConfig.ANIMATIONS[display.shadeAnimation()])))
+            add(format(R.string.diagnostic_report_order, "排序 · 左 %1\$d，右 %2\$d，锁屏排序 %3\$s，锁屏显隐 %4\$s",
+                display.order().left().size, display.order().right().size, display.keyguardOrder(), display.keyguardFollow()))
+            add(format(R.string.diagnostic_report_network, "网络 · %1\$s，%2\$s，字标自定义 %3\$s",
+                local(context, MobileDisplay.SOURCES[mobile.source()]), styles.flags().sortedBy { it.name }, styles.hasLettering()))
+            add(format(R.string.diagnostic_report_carrier, "运营商 · 面板替换 %1\$s，锁屏替换 %2\$s，保留提示 %3\$s",
+                mobile.panel().isNotBlank(), mobile.lock().isNotBlank(), mobile.keepPrompts()))
+            add(format(R.string.diagnostic_report_speed, "网速 · %1\$s / %2\$s / %3\$s，小数位 %4\$d",
+                speed.layout(), speed.units(), speed.suffix(), speed.decimals()))
+            add(format(R.string.diagnostic_report_bluetooth, "蓝牙 · 条件 %1\$d，耳机 %2\$s，AirPods %3\$s，箭头 %4\$s，电量 %5\$s",
+                display.bluetoothMode(), bt.headphones(), bt.airPods(), bt.arrows(), bt.battery()))
+            add(format(R.string.diagnostic_report_parts, "电池部件 %1\$d，蓝牙部件 %2\$d",
+                styles.images().keys.count { it.startsWith("battery/") }, styles.images().keys.count { it.startsWith("bluetooth/") }))
         }
         values["cloud"]?.let { v ->
             val avoidance = CapsuleAvoidance.from(v)
-            add("图标避让 · " + CapsuleAvoidance.LABELS[avoidance.mode()])
+            add(format(R.string.diagnostic_report_avoidance, "图标避让 · %1\$s",
+                local(context, CapsuleAvoidance.LABELS[avoidance.mode()])))
             if (avoidance.mode() == CapsuleAvoidance.SMART) {
                 fun gaps(g: CapsuleAvoidance.Gaps) = "${g.left()} / ${g.right()} / ${g.vertical()} dp"
-                add("避让间距（左 / 右 / 垂直）· 竖屏 ${gaps(avoidance.portrait())}，横屏 ${gaps(avoidance.landscape())}，保护时钟和电池 ${avoidance.protect()}")
+                add(format(R.string.diagnostic_report_clearance, "避让间距（左 / 右 / 垂直）· 竖屏 %1\$s，横屏 %2\$s，保护时钟和电池 %3\$s",
+                    gaps(avoidance.portrait()), gaps(avoidance.landscape()), avoidance.protect()))
             }
             val m = CapsuleMarqueeOptions.from(v)
             val hide = NotificationAutoHideOptions.from(v)
             if (hide.enabled()) {
-                fun delay(seconds: Int) = if (seconds < 0) "关闭" else if (seconds == 0) "立即" else "$seconds 秒"
-                add("通知胶囊自动隐藏 · ${NotificationAutoHideOptions.ACTIONS[hide.action().ordinal]}，滚动后 ${delay(hide.afterScroll())}，静止 ${delay(hide.stationary())}，循环次数 ${hide.loops()}，类型 ${hide.kinds()}")
+                fun delay(seconds: Int) = when {
+                    seconds < 0 -> format(R.string.diagnostic_report_off, "关闭")
+                    seconds == 0 -> format(R.string.diagnostic_report_immediate, "立即")
+                    else -> format(R.string.diagnostic_report_seconds, "%1\$d 秒", seconds)
+                }
+                add(format(R.string.diagnostic_report_auto_hide, "通知胶囊自动隐藏 · %1\$s，滚动后 %2\$s，静止 %3\$s，循环次数 %4\$d，类型 %5\$s",
+                    local(context, NotificationAutoHideOptions.ACTIONS[hide.action().ordinal]), delay(hide.afterScroll()),
+                    delay(hide.stationary()), hide.loops(), hide.kinds()))
             }
-            add("通知胶囊 · 下限 ${v["notification_capsule_min_dp"] as? Int ?: 120} dp，上限 ${v["notification_capsule_max_dp"] as? Int ?: 0} dp，固定尺寸 ${CapsuleSize.fixedEnabled(v)}")
-            add("滚动 · ${m.mode()}，跟随图标 ${m.followIcon()}，挖孔避让 ${m.avoidCutout()}，宽度 ${m.cutoutWidthDp()} dp")
+            add(format(R.string.diagnostic_report_notification_capsule, "通知胶囊 · 下限 %1\$d dp，上限 %2\$d dp，固定尺寸 %3\$s",
+                v["notification_capsule_min_dp"] as? Int ?: 120, v["notification_capsule_max_dp"] as? Int ?: 0, CapsuleSize.fixedEnabled(v)))
+            add(format(R.string.diagnostic_report_marquee, "滚动 · %1\$s，跟随图标 %2\$s，挖孔避让 %3\$s，宽度 %4\$d dp",
+                m.mode(), m.followIcon(), m.avoidCutout(), m.cutoutWidthDp()))
             val r = NotificationCloudRules.from(v)
-            add("通知规则 · 应用名单 ${r.allowed().size + r.denied().size}，覆盖 ${r.overrides().size}，分身 ${r.clones().size}，允许转换系统通知 ${r.systemNotifications()}")
+            add(format(R.string.diagnostic_report_rules, "通知规则 · 应用名单 %1\$d，覆盖 %2\$d，分身 %3\$d，允许转换系统通知 %4\$s",
+                r.allowed().size + r.denied().size, r.overrides().size, r.clones().size, r.systemNotifications()))
         }
     }
+    private fun local(context: Context?, label: String): String =
+        if (context == null) label else SettingsCatalog.displayLabel(context, label)
 }
