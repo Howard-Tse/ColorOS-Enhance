@@ -1,4 +1,5 @@
 package dev.howard.colorosenhance;
+import android.content.Context;
 import java.util.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -42,6 +43,12 @@ public final class ScopeRestarter {
         public String targetSummary() {
             return String.join("、",targets.stream().map(ScopeRestarter::title).toList());
         }
+        public String menuTitle(Context context) {
+            return SettingsCatalog.displayLabel(context, menuTitle());
+        }
+        public String targetSummary(Context context) {
+            return names(context, targets);
+        }
         public String confirmation() {
             if(this==REBOOT) return "手机将完整重启。请先保存工作并结束通话，重启后可能需要输入 SIM PIN。\n\n首次执行需在 KernelSU 中授权 root。";
             String text = "将重启"+targetSummary()+"。";
@@ -51,6 +58,17 @@ public final class ScopeRestarter {
             if (targets.contains("engine")) text += "多彩引擎由系统按需重新启动。";
             if (targets.contains("settings")) text += "系统设置将关闭后重新打开。";
             return text+"\n\n首次执行需在 KernelSU 中授权 root。系统框架作用域需要完整重启手机。";
+        }
+        public String confirmation(Context context) {
+            if (this == REBOOT) return SettingsCatalog.displayLabel(context, confirmation());
+            var details = new StringJoiner(LocalizedText.fromModule(context, R.string.scope_sentence_separator, ""));
+            details.add(LocalizedText.fromModule(context, R.string.scope_restart_confirmation, "将重启%1$s。", targetSummary(context)));
+            if (targets.contains("launcher")) details.add(SettingsCatalog.displayLabel(context, "桌面和最近任务会短暂重新加载。"));
+            if (targets.contains("systemui")) details.add(SettingsCatalog.displayLabel(context, "状态栏和锁屏会短暂重新加载。"));
+            if (targets.contains("phone")) details.add(SettingsCatalog.displayLabel(context, "电话和移动网络可能暂时中断，请先结束通话。SIM PIN 开机验证需完整重启手机。"));
+            if (targets.contains("engine")) details.add(SettingsCatalog.displayLabel(context, "多彩引擎由系统按需重新启动。"));
+            if (targets.contains("settings")) details.add(SettingsCatalog.displayLabel(context, "系统设置将关闭后重新打开。"));
+            return details + SettingsCatalog.displayLabel(context, "\n\n首次执行需在 KernelSU 中授权 root。系统框架作用域需要完整重启手机。");
         }
     }
     public enum Code { SUCCESS, ROOT_UNAVAILABLE, ROOT_DENIED, TARGET_UNAVAILABLE, FAILED, TIMEOUT }
@@ -73,10 +91,37 @@ public final class ScopeRestarter {
                 default -> title(target)+"重启未完成，请检查设备状态。";
             };
         }
+        public String message(Context context) {
+            if (code == Code.SUCCESS) {
+                if (completed.equals(List.of("reboot"))) return SettingsCatalog.displayLabel(context, message());
+                if (completed.equals(Action.STANDARD.targets)) {
+                    return LocalizedText.fromModule(context, R.string.scope_standard_restarted,
+                            "%1$s已重启。SIM PIN 开机验证仍需完整重启手机。", names(context, completed));
+                }
+                String restarted = LocalizedText.fromModule(context, R.string.scope_processed, "已处理%1$s。", names(context, completed));
+                return restarted + (completed.contains("engine")
+                        ? SettingsCatalog.displayLabel(context, "多彩引擎由系统按需启动。") : "");
+            }
+            String prefix = completed.isEmpty() ? "" : LocalizedText.fromModule(context,
+                    R.string.scope_completed, "已完成：%1$s。", names(context, completed));
+            String scope = SettingsCatalog.displayLabel(context, title(target));
+            return prefix + switch (code) {
+                case ROOT_UNAVAILABLE -> SettingsCatalog.displayLabel(context, "未找到 root 服务。");
+                case ROOT_DENIED -> LocalizedText.fromModule(context, R.string.upstream_root_denied,
+                        "未获得 root 权限，请检查 KernelSU 对「%1$s」的授权。", BuildConfig.MODULE_NAME);
+                case TARGET_UNAVAILABLE -> LocalizedText.fromModule(context, R.string.scope_target_unavailable, "%1$s进程不可用，操作已停止。", scope);
+                case TIMEOUT -> LocalizedText.fromModule(context, R.string.scope_timeout, "%1$s重启结果未确认，操作已停止。请检查状态后再试。", scope);
+                default -> LocalizedText.fromModule(context, R.string.scope_restart_failed, "%1$s重启未完成，请检查设备状态。", scope);
+            };
+        }
     }
     public static String title(String target) {
         return switch(target) { case "systemui" -> "系统界面"; case "phone" -> "电话服务"; case "settings" -> "系统设置";
             case "launcher" -> "系统桌面"; case "engine" -> "多彩引擎"; case "reboot" -> "手机"; default -> "作用域"; };
+    }
+    private static String names(Context context, List<String> targets) {
+        return String.join(LocalizedText.fromModule(context, R.string.scope_separator, "、"),
+                targets.stream().map(target -> SettingsCatalog.displayLabel(context, title(target))).toList());
     }
     public static Outcome restart(File cache,String script,int userId) {
         return restart(cache,script,userId,Action.STANDARD);

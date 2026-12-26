@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.diagnostics;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -16,7 +18,7 @@ public final class DiagnosticLinks {
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { context.startActivity(intent); }
         catch (RuntimeException unavailable) {
-            Toast.makeText(context, "暂时无法打开模块状态", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, SettingsCatalog.displayLabel(context, "暂时无法打开模块状态"), Toast.LENGTH_SHORT).show();
         }
     }
 }

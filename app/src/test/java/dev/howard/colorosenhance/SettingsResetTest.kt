@@ -49,7 +49,8 @@ class SettingsResetTest {
         }
     }
 
-    @Test fun resetReviewIgnoresIntentExtrasAndCancellationLeavesSettingsUntouched() {
+    @Test @Config(qualifiers = "zh-rCN")
+    fun resetReviewIgnoresIntentExtrasAndCancellationLeavesSettingsUntouched() {
         val app = RuntimeEnvironment.getApplication() as EnhanceApplication
         val prefs = app.getSharedPreferences(SettingsPresentation.PREFERENCES, Context.MODE_PRIVATE)
         val intent = Intent(app, SettingsBackupActivity::class.java).setAction(SettingsRoutes.RESET_ACTION)

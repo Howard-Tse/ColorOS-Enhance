@@ -23,7 +23,8 @@
         <intent><action android:name="android.intent.action.VIEW" /><data android:mimeType="application/vnd.android.package-archive" /></intent>
         <intent><action android:name="android.intent.action.INSTALL_PACKAGE" /><data android:mimeType="application/vnd.android.package-archive" /></intent>
     </queries>
-    <application android:name=".EnhanceApplication" android:label="${moduleLabel}" android:description="@string/module_description"
+    <application android:name=".EnhanceApplication" android:label="@string/app_name" android:description="@string/module_description"
+        android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/Theme.ColorOSEnhance" android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true" android:usesCleartextTraffic="false"
         android:enableOnBackInvokedCallback="true">
@@ -60,6 +61,9 @@
         </activity-alias>
         <activity android:name="com.howard.simpinautounlock.MainActivity" android:exported="false" android:theme="@style/sim_AppTheme" android:windowSoftInputMode="adjustResize" />
         <service android:name=".bridge.SettingsBridgeService" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" />
+        <receiver android:name=".AppLanguage$LocaleChangedReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.LOCALE_CHANGED" /></intent-filter>
+        </receiver>
         <service android:name=".navigation.NavigationInsetAccessibilityService" android:exported="true"
             android:label="@string/navigation_inset_accessibility_title"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

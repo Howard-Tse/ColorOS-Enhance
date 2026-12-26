@@ -92,6 +92,11 @@ public record NavigationInsetRules(Map<String, Profile> apps) {
         return separator < 0 ? id : id.substring(separator + 4);
     }
 
+    public static String markerLabel(android.content.Context context, String id) {
+        return isStructureMarker(id) ? dev.howard.colorosenhance.SettingsCatalog.displayLabel(context, "控件结构 · ")
+                + id.substring(7, 13) : markerLabel(id);
+    }
+
     public int resolve(String pkg, String marker, int global) {
         return resolve(pkg, null, marker, global);
     }

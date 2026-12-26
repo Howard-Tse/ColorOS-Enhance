@@ -148,7 +148,9 @@ public class SimManagementControllerTest {
         assertTrue(deliveryThreads.stream().allMatch(looper -> looper == Looper.getMainLooper()));
     }
 
-    @Test public void unavailableClearReportsLocalOnlyAndNeverClaimsPhoneWasCleared() {
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    public void unavailableClearReportsLocalOnlyAndNeverClaimsPhoneWasCleared() {
         controller.refresh();
         bridge.queries.get(0).onResult(result(ConfigContract.RESULT_MODULE_UNAVAILABLE));
         controller.save(0, "739251", "739251");

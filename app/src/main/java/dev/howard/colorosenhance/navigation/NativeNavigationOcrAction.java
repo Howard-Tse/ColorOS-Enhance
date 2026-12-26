@@ -128,7 +128,8 @@ final class NativeNavigationOcrAction {
         if (result == NavigationAssist.Result.BLOCKED || result == NavigationAssist.Result.PENDING) return;
         DiagnosticReporter.report(POINT, result == NavigationAssist.Result.STARTED
                 ? DiagnosticPoint.State.ACTIVE : DiagnosticPoint.State.UNSUPPORTED);
-        if (result.message != null) Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show();
+        if (result.message != null) Toast.makeText(context,
+                dev.howard.colorosenhance.SettingsCatalog.displayLabel(context, result.message), Toast.LENGTH_SHORT).show();
     }
 
     private static void failure(Throwable failure) {

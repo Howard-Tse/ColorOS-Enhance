@@ -1,0 +1,29 @@
+<resources>
+    <string name="search_features">Search features</string>
+    <string name="search_result_count">Search results · %1$d</string>
+    <string name="search_no_results">No matching features</string>
+    <string name="appearance_heading">App appearance</string>
+    <string name="appearance_style">Interface style</string>
+    <string name="appearance_theme">Light or dark mode</string>
+    <string name="appearance_follow_system">Follow system</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="appearance_system_accent">Use system accent color</string>
+    <string name="appearance_accent">Accent color</string>
+    <string name="show_launcher_icon">Show launcher icon</string>
+    <string name="show_launcher_icon_help">When hidden, you can still open the app from system settings or LSPosed.</string>
+    <string name="open_system_settings">Open system settings</string>
+    <string name="open_system_settings_help">Find ColorOS++ under System &amp; updates.</string>
+    <string name="open_system_settings_failed">Could not open system settings. Open the Settings app directly.</string>
+    <string name="restart_system_ui">Restart System UI</string>
+    <string name="restarting_system_ui">Restarting…</string>
+    <string name="restart_system_ui_help">The status bar and lock screen will briefly reload. Root access is required.</string>
+    <string name="restart_system_ui_confirmation">The status bar and lock screen will briefly reload. On first use, grant this app root access in KernelSU.</string>
+    <string name="wave_bands_title">Frequency bands per bar</string>
+    <string name="wave_bands_help">The preview uses a sample rate of 48 kHz and 2048 points. Playback uses the actual sample rate. Drag the boundaries or enter values between 20 and 24000 Hz to set the bands. Each bar count is saved separately. Bands that are too narrow or outside the sampling range may have no usable frequency bins.</string>
+    <string name="wave_bands_invalid">Enter strictly increasing whole numbers between 20 and 24000 Hz.</string>
+    <string name="restore_defaults">Restore defaults</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="wave_bands_search_summary">Audio visualizer · Configure frequency boundaries for each bar count and restore defaults</string>
+</resources>

@@ -1,4 +1,4 @@
 <resources>
-    <string name="navigation_inset_accessibility_title">ColorOS++ · 导航栏留白规则</string>
-    <string name="navigation_inset_accessibility_description">在你配置的应用里匹配可见控件。只使用控件标识、布局结构和位置，不记录文字、截图或输入内容。</string>
+    <string name="navigation_inset_accessibility_title">ColorOS++ · Navigation bar inset rules</string>
+    <string name="navigation_inset_accessibility_description">Matches visible controls in the apps you configure. Uses only control identifiers, layout structure, and position. Does not record text, screenshots, or input.</string>
 </resources>

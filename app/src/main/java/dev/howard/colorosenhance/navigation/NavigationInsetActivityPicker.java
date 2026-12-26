@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.navigation;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.annotation.SuppressLint;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
@@ -56,15 +58,15 @@ final class NavigationInsetActivityPicker {
                 background.setColor(Color.rgb(29, 39, 53));
                 background.setCornerRadius(dp(context, 16));
                 root.setBackground(background);
-                var title = text(context, "当前 Activity · 可拖动", 12, 1);
+                var title = text(context, SettingsCatalog.displayLabel(context, "当前 Activity · 可拖动"), 12, 1);
                 root.addView(title);
                 label = text(context, "", 14, 2);
                 label.setPadding(0, dp(context, 4), 0, 0);
                 root.addView(label);
                 var actions = new LinearLayout(context);
                 actions.setGravity(Gravity.END);
-                actions.addView(button(context, "取消", cancel));
-                actions.addView(button(context, "选取", () -> {
+                actions.addView(button(context, dev.howard.colorosenhance.LocalizedText.fromModule(context, dev.howard.colorosenhance.R.string.cancel, "取消"), cancel));
+                actions.addView(button(context, SettingsCatalog.displayLabel(context, "选取"), () -> {
                     if (candidate != null && interactive(context)) select.accept(candidate);
                 }));
                 root.addView(actions);

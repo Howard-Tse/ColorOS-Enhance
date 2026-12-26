@@ -9,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -180,27 +182,41 @@ internal class NavigationInsetPresetModel(application: Application) : AndroidVie
 @Composable
 internal fun InsetPresetPreview(model: NavigationInsetPresetModel, state: NavigationInsetPresetModel.State,
                                 apps: List<SettingsApplication>) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val preview = state.preview ?: return
     val conflicts = preview.merge.conflicts
-    WindowDialog(true, if (conflicts.isEmpty()) "导入留白规则" else "应用留白规则冲突", model::dismiss,
-        if (conflicts.isEmpty()) "将合并 ${preview.incoming.apps().size} 个应用的留白规则。"
-        else "发现 ${conflicts.size} 项冲突。跳过会保留这些现有规则，覆盖会使用作者的对应规则。") {
-        state.message?.let { BasicComponent(it) }
+    WindowDialog(true, SettingsCatalog.displayLabel(context, if (conflicts.isEmpty()) "导入留白规则" else "应用留白规则冲突"), model::dismiss,
+        if (conflicts.isEmpty()) {
+            val count = preview.incoming.apps().size
+            resources.getQuantityString(R.plurals.inset_format_import_apps, count, count)
+        } else resources.getQuantityString(R.plurals.inset_format_conflicts, conflicts.size, conflicts.size)) {
+        state.message?.let { BasicComponent(SettingsCatalog.displayLabel(context, it)) }
         if (conflicts.isNotEmpty()) {
             val labels = remember(apps) { apps.associate { it.pkg to it.name } }
             val listHeight = (LocalConfiguration.current.screenHeightDp * .44f).dp.coerceAtMost(340.dp)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = listHeight)) {
                 items(conflicts) { conflict ->
                     val name = labels[conflict.pkg] ?: conflict.pkg
-                    BasicComponent("$name · ${conflict.rule}", "当前 ${conflict.local}\n导入 ${conflict.incoming}")
+                    val rule = when {
+                        conflict.rule.endsWith(" · 留白") -> resources.getString(R.string.inset_format_activity_spacing,
+                            conflict.rule.removeSuffix(" · 留白"))
+                        conflict.rule.endsWith(" · 补底取色") -> resources.getString(R.string.inset_format_activity_fill,
+                            conflict.rule.removeSuffix(" · 补底取色"))
+                        conflict.rule.startsWith("控件 · ") -> resources.getString(R.string.inset_format_control_label,
+                            conflict.rule.removePrefix("控件 · "))
+                        else -> SettingsCatalog.displayLabel(context, conflict.rule)
+                    }
+                    BasicComponent("$name · $rule", resources.getString(R.string.inset_format_conflict_values,
+                        SettingsCatalog.displayLabel(context, conflict.local), SettingsCatalog.displayLabel(context, conflict.incoming)))
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton("取消", model::dismiss, Modifier.weight(1f), enabled = !state.working)
+            TextButton(resources.getString(R.string.cancel), model::dismiss, Modifier.weight(1f), enabled = !state.working)
             if (conflicts.isNotEmpty())
-                TextButton("跳过", { model.apply(false) }, Modifier.weight(1f), enabled = !state.working)
-            TextButton(if (conflicts.isEmpty()) "导入" else "覆盖", { model.apply(true) },
+                TextButton(SettingsCatalog.displayLabel(context, "跳过"), { model.apply(false) }, Modifier.weight(1f), enabled = !state.working)
+            TextButton(SettingsCatalog.displayLabel(context, if (conflicts.isEmpty()) "导入" else "覆盖"), { model.apply(true) },
                 Modifier.weight(1f), enabled = !state.working)
         }
     }

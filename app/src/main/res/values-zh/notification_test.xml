@@ -1,0 +1,26 @@
+<resources>
+    <string name="notification_test_instructions">先把「%1$s」加入白名单并开启通知转换。测试通知不包含个人数据。\n本次打开的通知 ID 为 %2$d</string>
+    <string name="notification_test_progress">发送进度通知</string>
+    <string name="notification_test_standard">发送普通通知</string>
+    <string name="notification_test_quiet">发送静默通知</string>
+    <string name="notification_test_update_same">更新同一通知</string>
+    <string name="notification_test_send_six">发送六条普通通知</string>
+    <string name="notification_test_clear">清除本轮测试通知</string>
+    <string name="notification_test_capacity">发送 30 条通知（容量测试）</string>
+    <string name="notification_test_high_priority">发送高优先级测试通知</string>
+    <string name="notification_test_alternating">退出自测页并交替更新两条长短通知</string>
+    <string name="notification_test_two_pages">发送两条不同高度的分组通知</string>
+    <string name="notification_test_title">通知转流体云自测</string>
+    <string name="notification_test_content">模块自测内容 · 点击打开测试页</string>
+    <string name="notification_test_length">长度测试中</string>
+    <string name="notification_test_long_content">这是一条需要滚动显示的长通知消息</string>
+    <string name="notification_test_delivered">测试通知已送达</string>
+    <string name="notification_test_page_two">第二页的正文较长。\n左右拖动切换通知，观察卡片底部和分页圆点的位置。\n松手后再滑回第一页。</string>
+    <string name="notification_test_page_one">第一页 · 向左滑动</string>
+    <string name="notification_test_banner_channel">流体云横幅测试</string>
+    <string name="notification_test_silent_channel">流体云静默测试</string>
+    <string name="notification_test_regular_channel">流体云功能测试</string>
+    <string name="notification_test_number">通知转流体云测试 %1$d</string>
+    <string name="notification_test_advance">更新进度</string>
+    <string name="notification_test_finish">结束测试</string>
+</resources>

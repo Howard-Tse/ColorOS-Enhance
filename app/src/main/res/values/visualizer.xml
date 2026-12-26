@@ -1,0 +1,13 @@
+<resources>
+    <string name="wave_first_edge">Starting frequency of bar 1 (Hz)</string>
+    <string name="wave_last_edge">Ending frequency of bar %1$d (Hz)</string>
+    <string name="wave_internal_edge">Bar boundary %1$d–%2$d (Hz)</string>
+    <string name="wave_frequency_range">Bars: %1$d · %2$d–%3$d Hz</string>
+    <string name="wave_axis_title">Frequency axis (Hz)</string>
+    <string name="wave_axis_boundary">Boundary %1$d · %2$d Hz</string>
+    <string name="wave_axis_bar">Bar %1$d</string>
+    <string name="wave_axis_accessibility_title">"Logarithmic frequency axis (Hz). "</string>
+    <string name="wave_axis_accessibility_bar">"Bar %1$d: %2$s Hz. "</string>
+    <string name="wave_axis_accessibility_count">"Total bars: %1$d. "</string>
+    <string name="wave_axis_accessibility_help">Enter exact boundary frequencies below.</string>
+</resources>

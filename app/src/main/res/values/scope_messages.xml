@@ -1,0 +1,11 @@
+<resources>
+    <string name="scope_restart_confirmation">Restart %1$s.</string>
+    <string name="scope_standard_restarted">Restarted %1$s. Automatic SIM PIN verification still requires a full restart.</string>
+    <string name="scope_processed">"Processed %1$s. "</string>
+    <string name="scope_completed">"Completed: %1$s. "</string>
+    <string name="scope_target_unavailable">The %1$s process is unavailable. The operation has stopped.</string>
+    <string name="scope_timeout">The %1$s restart could not be confirmed. The operation has stopped. Check its status before trying again.</string>
+    <string name="scope_restart_failed">The %1$s restart did not finish. Check the device status.</string>
+    <string name="scope_separator">", "</string>
+    <string name="scope_sentence_separator">" "</string>
+</resources>

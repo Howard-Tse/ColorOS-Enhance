@@ -1,6 +1,9 @@
 package dev.howard.colorosenhance.icons;
 
 import android.content.Context;
+import dev.howard.colorosenhance.LocalizedText;
+import dev.howard.colorosenhance.R;
+import dev.howard.colorosenhance.SettingsCatalog;
 import android.content.ClipData;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -27,11 +30,11 @@ public final class IconOrderEditor extends LinearLayout {
         defaults=IconOrder.EMPTY.forEditor(slots);
         value=current.forEditor(slots);
         setOrientation(VERTICAL);setPadding(dp(16),dp(8),dp(16),dp(4));
-        TextView hint=new TextView(context);hint.setText(HELP);hint.setTextSize(14);hint.setPadding(0,0,0,dp(12));addView(hint);
+        TextView hint=new TextView(context);hint.setText(SettingsCatalog.displayLabel(context, HELP));hint.setTextSize(14);hint.setPadding(0,0,0,dp(12));addView(hint);
         LinearLayout columns=new LinearLayout(context);columns.setOrientation(HORIZONTAL);
         addView(columns,new LayoutParams(-1,0,1));
-        left=column(columns,"左侧",true);right=column(columns,"右侧",false);
-        Button reset=new Button(context);reset.setText("恢复原厂顺序");reset.setOnClickListener(v->{value=defaults;restored=true;render();});
+        left=column(columns,SettingsCatalog.displayLabel(context, "左侧"),true);right=column(columns,SettingsCatalog.displayLabel(context, "右侧"),false);
+        Button reset=new Button(context);reset.setText(SettingsCatalog.displayLabel(context, "恢复原厂顺序"));reset.setOnClickListener(v->{value=defaults;restored=true;render();});
         addView(reset,new LayoutParams(-1,-2));render();
     }
     public IconOrder value(){return value;}
@@ -53,7 +56,7 @@ public final class IconOrderEditor extends LinearLayout {
     private LinearLayout column(LinearLayout columns,String title,boolean toLeft){
         LinearLayout column=new LinearLayout(getContext());column.setOrientation(VERTICAL);
         LayoutParams space=new LayoutParams(0,-1,1);space.setMargins(dp(3),0,dp(3),0);columns.addView(column,space);
-        TextView heading=new TextView(getContext());heading.setText(title+" · 从左到右");heading.setTextSize(15);heading.setPadding(dp(8),dp(8),dp(8),dp(8));column.addView(heading);
+        TextView heading=new TextView(getContext());heading.setText(title+SettingsCatalog.displayLabel(getContext(), " · 从左到右"));heading.setTextSize(15);heading.setPadding(dp(8),dp(8),dp(8),dp(8));column.addView(heading);
         ScrollView scroll=new ScrollView(getContext());scroll.setFillViewport(true);column.addView(scroll,new LayoutParams(-1,0,1));
         LinearLayout list=new LinearLayout(getContext());list.setOrientation(VERTICAL);list.setMinimumHeight(dp(96));scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
         scroll.setOnDragListener((v,event)->{
@@ -99,20 +102,22 @@ public final class IconOrderEditor extends LinearLayout {
             String slot=slots.get(index);
             int position=index;
             boolean sortable=IconOrder.sortable(slot);
-            TextView row=new TextView(getContext());row.setText(sortable?"☰  "+StatusIconCatalog.label(slot):
-                    StatusIconCatalog.label(slot)+"（固定）");row.setTextSize(14);
+            TextView row=new TextView(getContext());row.setText(sortable?"☰  "+StatusIconCatalog.label(getContext(), slot):
+                    LocalizedText.fromModule(getContext(), R.string.icon_display_fixed, "%1$s（固定）",
+                            StatusIconCatalog.label(getContext(), slot)));row.setTextSize(14);
             row.setTag(slot);row.setPadding(dp(10),dp(14),dp(8),dp(14));row.setMinHeight(dp(54));row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             GradientDrawable background=new GradientDrawable();background.setCornerRadius(dp(12));background.setColor(0x10808080);row.setBackground(background);
             LayoutParams params=new LayoutParams(-1,-2);params.bottomMargin=dp(6);list.addView(row,params);
             if(!sortable)continue;
             row.setOnLongClickListener(v->v.startDragAndDrop(ClipData.newPlainText("icon-order",""),new View.DragShadowBuilder(v),new Drag(dragToken,slot),0));
-            row.setFocusable(true);row.setContentDescription(StatusIconCatalog.label(slot)+"，"+(onLeft?"左侧":"右侧")+"，长按拖动排序");
+            row.setFocusable(true);row.setContentDescription(LocalizedText.fromModule(getContext(), R.string.icon_display_reorder, "%1$s，%2$s，长按拖动排序",
+                    StatusIconCatalog.label(getContext(), slot), SettingsCatalog.displayLabel(getContext(), onLeft ? "左侧" : "右侧")));
             row.setAccessibilityDelegate(new View.AccessibilityDelegate(){
                 @Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){
                     super.onInitializeAccessibilityNodeInfo(host,info);
-                    if(position>(onLeft?1:0))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(UP,"向前移动"));
-                    if(position<slots.size()-(onLeft?1:2))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(DOWN,"向后移动"));
-                    if(IconOrder.canMove(slot,!onLeft))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(OTHER,onLeft?"移到右侧":"移到左侧"));
+                    if(position>(onLeft?1:0))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(UP,SettingsCatalog.displayLabel(getContext(), "向前移动")));
+                    if(position<slots.size()-(onLeft?1:2))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(DOWN,SettingsCatalog.displayLabel(getContext(), "向后移动")));
+                    if(IconOrder.canMove(slot,!onLeft))info.addAction(new AccessibilityNodeInfo.AccessibilityAction(OTHER,onLeft?SettingsCatalog.displayLabel(getContext(), "移到右侧"):SettingsCatalog.displayLabel(getContext(), "移到左侧")));
                 }
                 @Override public boolean performAccessibilityAction(View host,int action,android.os.Bundle args){
                     if(action==UP || action==DOWN)return move(slot,onLeft,position+(action==UP?-1:1));

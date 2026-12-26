@@ -1,0 +1,7 @@
+<resources>
+    <string name="language_title">Language</string>
+    <string name="language_help">Applies to ColorOS++ text. Reopen any Settings page, menu, or card that still shows the previous language.</string>
+    <string name="language_system_default">System default</string>
+    <string name="language_english">English</string>
+    <string name="language_simplified_chinese">简体中文 (Simplified Chinese)</string>
+</resources>

@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.notifications;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.content.Context;
 import android.content.res.Configuration;
 import android.text.Editable;
@@ -116,7 +118,7 @@ public final class NotificationAppPicker extends LinearLayout {
                 loaded = true;
                 progress.setVisibility(GONE);
                 rows.setVisibility(VISIBLE);
-                if (queryFailed && apps.isEmpty()) empty.setText("暂时无法读取应用列表，请检查系统的应用列表访问权限");
+                if (queryFailed && apps.isEmpty()) empty.setText(SettingsCatalog.displayLabel(getContext(), "暂时无法读取应用列表，请检查系统的应用列表访问权限"));
                 else empty.setText("没有匹配的应用");
                 render(search.getText().toString());
             });

@@ -12,6 +12,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.*;
+import dev.howard.colorosenhance.LocalizedText;
+import dev.howard.colorosenhance.R;
 import dev.howard.colorosenhance.SettingsCatalog;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.ui.WaveBandAxisView;
@@ -29,15 +31,20 @@ final class NativeDialogs {
         this.context=context; this.host=host; this.error=error;
     }
     void number(SettingsCatalog.Item item,int current,IntConsumer save) {
+        number(item, item.title(), current, save);
+    }
+
+    void number(SettingsCatalog.Item item, String title, int current, IntConsumer save) {
         clear();
         try {
             EditText input=input(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED | InputType.TYPE_NUMBER_FLAG_DECIMAL);
             input.setText(format(current,item.divisor())); input.selectAll();
-            String range=format(item.min(),item.divisor())+"–"+format(item.max(),item.divisor())+" "+item.unit()
-                    +"，步长 "+format(item.step(),item.divisor());
-            show(item.title(),range,container(input),()-> {
+            String range = format(item.min(), item.divisor()) + "–" + format(item.max(), item.divisor()) + " " + item.unit();
+            range = LocalizedText.fromModule(context, R.string.native_number_step, "%1$s，步长 %2$s",
+                    range, format(item.step(), item.divisor()));
+            show(title,range,container(input),()-> {
                 Integer value=NativeNumberInput.parse(input.getText().toString(),item.min(),item.max(),item.step(),item.divisor());
-                if(value==null) { input.setError("请输入范围内且符合步长的数值"); return; }
+                if(value==null) { input.setError(text(R.string.native_invalid_number, "请输入范围内且符合步长的数值")); return; }
                 clear(); save.accept(value);
             });
         } catch(ReflectiveOperationException | RuntimeException failure) { failed(); }
@@ -50,7 +57,8 @@ final class NativeDialogs {
             LinearLayout content = container();
             content.addView(preview, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     Math.round(132 * context.getResources().getDisplayMetrics().density)));
-            show("桌面 Dock 栏", "点按示意图预览锁屏与解锁，长按预览最近任务转场。", content, this::clear);
+            show(SettingsCatalog.displayLabel(context, "桌面 Dock 栏"),
+                SettingsCatalog.displayLabel(context, "点按示意图预览锁屏与解锁，长按预览最近任务转场。"), content, this::clear);
         } catch (ReflectiveOperationException | RuntimeException failure) { failed(); }
     }
     void handleColor(NavigationAppearance.ColorOption option, String current, Consumer<String> save) {
@@ -62,10 +70,11 @@ final class NativeDialogs {
             input.setText(current);
             input.selectAll();
             String hint=dev.howard.colorosenhance.dock.DockConfig.isColor(option.key())
-                    ? "输入六位十六进制色值，留空恢复默认颜色。" : NavigationAppearance.COLOR_HELP;
-            show(option.title(), hint, container(input), () -> {
+                    ? SettingsCatalog.displayLabel(context, "输入六位十六进制色值，留空恢复默认颜色。")
+                    : SettingsCatalog.displayLabel(context, NavigationAppearance.COLOR_HELP);
+            show(SettingsCatalog.displayLabel(context, option.title()), hint, container(input), () -> {
                 String color = NavigationAppearance.normalizeColor(input.getText().toString());
-                if (color == null) { input.setError("请输入六位十六进制色值。"); return; }
+                if (color == null) { input.setError(text(R.string.native_invalid_hex, "请输入六位十六进制色值。")); return; }
                 clear();
                 save.accept(color);
             });
@@ -76,7 +85,7 @@ final class NativeDialogs {
         try {
             LinearLayout fields = container();
             TextView invalid = new TextView(context);
-            invalid.setText(SettingsCatalog.WAVE_BANDS_ERROR);
+            invalid.setText(LocalizedText.fromModule(context, R.string.wave_bands_invalid, SettingsCatalog.WAVE_BANDS_ERROR));
             invalid.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             invalid.setVisibility(View.GONE);
             fields.addView(invalid);
@@ -94,7 +103,7 @@ final class NativeDialogs {
                 boundaries[i] = boundary;
 
                 TextView label = new TextView(context);
-                label.setText(SettingsCatalog.waveBandEdgeTitle(i, bands.count()));
+                label.setText(SettingsCatalog.waveBandEdgeTitle(context, i, bands.count()));
                 label.setLabelFor(boundary.getId());
                 LinearLayout row = new LinearLayout(context);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -132,7 +141,9 @@ final class NativeDialogs {
             });
             ScrollView scroll = new ScrollView(context);
             scroll.addView(fields);
-            show(SettingsCatalog.WAVE_BANDS_TITLE, SettingsCatalog.WAVE_BANDS_HELP, scroll, () -> {
+            String title = LocalizedText.fromModule(context, R.string.wave_bands_title, SettingsCatalog.WAVE_BANDS_TITLE);
+            String summary = LocalizedText.fromModule(context, R.string.wave_bands_help, SettingsCatalog.WAVE_BANDS_HELP);
+            show(title, summary, scroll, () -> {
                 MediaWaveBands entered = readWaveBands(boundaries);
                 if (entered == null) {
                     invalid.setVisibility(View.VISIBLE);
@@ -159,13 +170,14 @@ final class NativeDialogs {
             EditText pin=input(type),confirmation=input(type);
             pin.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
             confirmation.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
-            pin.setHint("SIM PIN（4–8 位数字）"); confirmation.setHint("再次输入 PIN");
+            pin.setHint(text(R.string.sim_pin_label, "SIM PIN（4–8 位数字）")); confirmation.setHint(text(R.string.sim_pin_confirm_label, "再次输入 PIN"));
             pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
             confirmation.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
-            show("卡槽 "+(slot+1)+" · "+action,"请输入此 SIM 卡当前使用的 PIN。",container(pin,confirmation),()-> {
+            String title = LocalizedText.fromModule(context, R.string.sim_pin_dialog_title, "卡槽 %1$d · %2$s", slot + 1, action);
+            show(title,text(R.string.native_sim_pin_prompt, "请输入此 SIM 卡当前使用的 PIN。"),container(pin,confirmation),()-> {
                 String first=pin.getText().toString(),second=confirmation.getText().toString();
-                if(!first.matches("[0-9]{4,8}")) { pin.setError("请输入 4–8 位数字"); return; }
-                if(!first.equals(second)) { confirmation.setError("两次输入不一致"); return; }
+                if(!first.matches("[0-9]{4,8}")) { pin.setError(text(R.string.native_sim_pin_length, "请输入 4–8 位数字")); return; }
+                if(!first.equals(second)) { confirmation.setError(text(R.string.native_sim_pins_differ, "两次输入不一致")); return; }
                 clear(); save.accept(first,second);
             }, null, true);
         } catch(ReflectiveOperationException | RuntimeException failure) { failed(); }
@@ -184,7 +196,7 @@ final class NativeDialogs {
             host.call(builder,"setSingleChoiceItems",choiceAdapter(themed,labels),checked,(DialogInterface.OnClickListener)(dialog,which)->{
                 clear();selected.accept(which);
             });
-            host.call(builder,"setNegativeButton","取消",(DialogInterface.OnClickListener)(dialog,which)->clear());
+            host.call(builder,"setNegativeButton",text(R.string.cancel, "取消"),(DialogInterface.OnClickListener)(dialog,which)->clear());
             Dialog dialog=(Dialog)host.call(builder,"create");active=dialog;dialog.show();
         } catch(ReflectiveOperationException | RuntimeException failure) {failed();}
     }
@@ -192,7 +204,7 @@ final class NativeDialogs {
         clear();
         try{
             var editor=new dev.howard.colorosenhance.icons.IconOrderEditor(context,value,slots);
-            show("状态栏图标排序",null,editor,()->{String encoded=editor.encodedValue();clear();save.accept(encoded);});
+            show(text(R.string.native_icon_order, "状态栏图标排序"),null,editor,()->{String encoded=editor.encodedValue();clear();save.accept(encoded);});
         }catch(ReflectiveOperationException|RuntimeException failure){failed();}
     }
     void notificationRules(dev.howard.colorosenhance.notifications.NotificationCloudRules value, Consumer<String> save) {
@@ -201,13 +213,13 @@ final class NativeDialogs {
             Object builder = host.create("com.coui.appcompat.dialog.COUIAlertDialogBuilder", context);
             Context themed = (Context) host.call(builder, "getContext");
             var editor = new dev.howard.colorosenhance.notifications.NotificationAppPicker(themed, value);
-            String title = value.denylist() ? "选择黑名单应用" : "选择白名单应用";
+            String title = value.denylist() ? text(R.string.native_choose_denied_apps, "选择黑名单应用") : text(R.string.native_choose_allowed_apps, "选择白名单应用");
             show(title, null, editor, () -> saveNotificationRules(editor::encodedValue, save));
         } catch (ReflectiveOperationException | RuntimeException failure) { failed(); }
     }
     private void saveNotificationRules(Supplier<String> encode, Consumer<String> save) {
         try { String encoded = encode.get(); clear(); save.accept(encoded); }
-        catch (IllegalArgumentException tooMany) { error.accept("规则过多，请减少所选应用或渠道例外后重试"); }
+        catch (IllegalArgumentException tooMany) { error.accept(text(R.string.native_too_many_app_rules, "规则过多，请减少所选应用或渠道例外后重试")); }
     }
     @android.annotation.SuppressLint("DiscouragedApi") // Use the host firmware's COUI palette and list style.
     private ListAdapter choiceAdapter(Context themed,CharSequence[] labels) {
@@ -261,9 +273,9 @@ final class NativeDialogs {
         Object builder=host.create("com.coui.appcompat.dialog.COUIAlertDialogBuilder",context);
         host.call(builder,"setTitle",title); host.call(builder,"setMessage",message);
         if(view!=null) host.call(builder,"setView",view);
-        host.call(builder,"setNegativeButton","取消",(DialogInterface.OnClickListener)(dialog,which)->clear());
-        host.call(builder,"setPositiveButton","确定",(DialogInterface.OnClickListener)(dialog,which)->{});
-        if(reset!=null)host.call(builder,"setNeutralButton","恢复默认",(DialogInterface.OnClickListener)(dialog,which)->{});
+        host.call(builder,"setNegativeButton",text(R.string.cancel, "取消"),(DialogInterface.OnClickListener)(dialog,which)->clear());
+        host.call(builder,"setPositiveButton",text(R.string.settings_confirm, "确定"),(DialogInterface.OnClickListener)(dialog,which)->{});
+        if(reset!=null)host.call(builder,"setNeutralButton",text(R.string.restore_defaults, "恢复默认"),(DialogInterface.OnClickListener)(dialog,which)->{});
         Dialog dialog=(Dialog)host.call(builder,"create"); active=dialog;
         if (secure) {
             var window = dialog.getWindow();
@@ -284,7 +296,11 @@ final class NativeDialogs {
         if(old!=null) old.dismiss();
     }
     private void clearText() { for(EditText input:inputs) input.setText(""); inputs.clear(); }
-    private void failed() { clear(); error.accept("无法打开编辑窗口，请使用独立应用。 "); }
+    private String text(int resource, String fallback) {
+        return LocalizedText.fromModule(context, resource, fallback);
+    }
+
+    private void failed() { clear(); error.accept(text(R.string.native_dialog_unavailable, "无法打开编辑窗口，请使用独立应用。 ")); }
     static String format(int value,int divisor) {
         return BigDecimal.valueOf(value).divide(BigDecimal.valueOf(divisor)).stripTrailingZeros().toPlainString();
     }

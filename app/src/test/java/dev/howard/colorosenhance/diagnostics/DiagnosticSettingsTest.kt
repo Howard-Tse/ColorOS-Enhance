@@ -7,6 +7,8 @@ import dev.howard.colorosenhance.PreferenceSession
 import dev.howard.colorosenhance.SettingsCoordinator
 import dev.howard.colorosenhance.icons.*
 import dev.howard.colorosenhance.navigation.*
+import dev.howard.colorosenhance.notifications.NotificationCloudRules
+import dev.lsposed.fluidcloud.CapsuleAvoidance
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "zh-rCN")
 class DiagnosticSettingsTest {
     @Test fun glassReportsOnlyWhenTheFreeGridAndMasterAreEnabled() {
         val point = DiagnosticPoint.CONTROL_CENTER_GLASS
@@ -116,6 +118,30 @@ class DiagnosticSettingsTest {
             assertEquals(point, row.points.single().point)
             assertEquals(true, row.points.single().configured)
         }
+    }
+
+    @Test @Config(qualifiers = "en-rUS")
+    fun moduleStatusLocalizesCapsuleGeometryAndTheNotificationSwitch() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as EnhanceApplication
+        val source = object : SettingsCoordinator.Source {
+            override fun identity(): Any = this
+            override fun open(group: String) = object : PreferenceSession.Store {
+                override fun read(): Map<String, Any> = if (group == "cloud") mapOf(
+                    "enabled" to true, NotificationCloudRules.ENABLED to true,
+                    CapsuleAvoidance.MODE to CapsuleAvoidance.SMART, CapsuleAvoidance.FOLLOW to false,
+                    CapsuleAvoidance.PREFIX + "sync" to false, CapsuleAvoidance.LAND + "sync" to false
+                ) else emptyMap()
+                override fun replace(values: Map<String, Any>): Boolean = false
+            }
+        }
+        val features = status(app, SettingsCoordinator({ source }, {})).features
+        val capsule = features.filter { it.route == "cloud_capsule" }.associate { it.key to it.title }
+        assertEquals("Portrait horizontal position", capsule["capsule_offset_x_dp"])
+        assertEquals("Landscape vertical position", capsule["capsule_landscape_offset_y_dp"])
+        assertEquals("Portrait right spacing", capsule[CapsuleAvoidance.PREFIX + "right"])
+        assertEquals("Landscape left spacing", capsule[CapsuleAvoidance.LAND + "left"])
+        val notification = features.single { it.route == "cloud_notifications" && it.key == NotificationCloudRules.ENABLED }
+        assertEquals("Convert notifications to Fluid Cloud", notification.title)
     }
 
     @Test fun rightOnlyOrderIsIndependentOfLockScreenAndMirrorMotion() {

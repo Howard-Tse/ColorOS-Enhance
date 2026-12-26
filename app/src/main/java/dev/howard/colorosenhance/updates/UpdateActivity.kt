@@ -11,11 +11,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.view.WindowCompat
 import dev.howard.colorosenhance.BuildConfig
+import dev.howard.colorosenhance.R
 import dev.howard.colorosenhance.EnhanceApplication
 import dev.howard.colorosenhance.BasicComponent
 import dev.howard.colorosenhance.Card
@@ -61,7 +63,7 @@ private fun UpdateScreen(activity: UpdateActivity) {
         val selectedChannel = includePrereleases
         loading = true
         result = null
-        val checked = withContext(Dispatchers.IO) { GitHubUpdateClient().check(selectedChannel) }
+        val checked = withContext(Dispatchers.IO) { GitHubUpdateClient().check(selectedChannel, activity) }
         result = checked
         app.launchUpdates().manualResult(selectedChannel, checked)
         loading = false
@@ -69,7 +71,7 @@ private fun UpdateScreen(activity: UpdateActivity) {
     SettingsTheme(app.settingsStyle(), dark = !lightBars, app.usesSystemAccent(), app.settingsAccent()) {
         val colors = SettingsColors
         Box(Modifier.fillMaxSize().background(colors.surface)) {
-            Scaffold(containerColor = colors.surface, topBar = { SettingsToolbar("检查更新", activity::finish)
+            Scaffold(containerColor = colors.surface, topBar = { SettingsToolbar(stringResource(R.string.settings_check_updates), activity::finish)
             }, contentWindowInsets = settingsPageSideInsets()) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(SettingsPageGutter, 12.dp, SettingsPageGutter,
@@ -80,56 +82,62 @@ private fun UpdateScreen(activity: UpdateActivity) {
                             SwitchPreference(showUpdatePrompts, { enabled ->
                                 app.setUpdatePromptsEnabled(enabled)
                                 showUpdatePrompts = enabled
-                            }, "启动时提醒新版本", summary = "发现新版本时弹窗提醒。")
+                            }, stringResource(R.string.update_launch_reminder), summary = stringResource(R.string.update_launch_reminder_help))
                             SwitchPreference(includePrereleases, { include ->
                                 app.setPreferPrereleases(include)
                                 includePrereleases = include
                                 result = null
                                 loading = true
-                            }, "优先检查预发布版本", summary = "开启后从 GitHub 源码仓库检查预发布版和正式版。关闭时只检查正式版。")
+                            }, stringResource(R.string.update_prefer_prereleases), summary = stringResource(R.string.update_prefer_prereleases_help))
                         }
                     }
                     item("status") {
                         Card(Modifier.fillMaxWidth()) {
                             val release = result?.release()
-                            val channel = if (release?.prerelease() == true) "预发布版" else "正式版"
                             val title = when {
-                                loading -> "正在检查…"
-                                release == null -> "检查未完成"
+                                loading -> stringResource(R.string.update_checking)
+                                release == null -> stringResource(R.string.update_check_incomplete)
                                 release.newerThan(BuildConfig.VERSION_CODE.toLong()) ->
-                                    "${if (release.prerelease()) "发现预发布版" else "发现新版本"} ${release.versionName()}"
-                                else -> "暂无更新"
+                                    stringResource(if (release.prerelease()) R.string.settings_found_prerelease
+                                        else R.string.settings_found_release, release.versionName())
+                                else -> stringResource(R.string.update_none)
                             }
-                            BasicComponent(title = title, summary = "当前版本 ${BuildConfig.VERSION_NAME}" +
-                                if (release == null) "" else " · 可用$channel ${release.versionName()}")
+                            val summary = if (release == null) {
+                                stringResource(R.string.settings_current_version, BuildConfig.VERSION_NAME)
+                            } else {
+                                val versions = if (release.prerelease()) R.string.update_versions_prerelease
+                                    else R.string.update_versions_stable
+                                stringResource(versions, BuildConfig.VERSION_NAME, release.versionName())
+                            }
+                            BasicComponent(title = title, summary = summary)
                             if (!loading && release == null) Text(result?.error().orEmpty(), Modifier.padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 14.sp)
-                            TextButton(if (loading) "正在检查…" else "重新检查", { if (!loading) request++ }, Modifier.fillMaxWidth().padding(12.dp))
+                            TextButton(if (loading) stringResource(R.string.update_checking) else stringResource(R.string.update_recheck), { if (!loading) request++ }, Modifier.fillMaxWidth().padding(12.dp))
                             if (!loading && release != null && release.newerThan(BuildConfig.VERSION_CODE.toLong()))
-                                TextButton("在浏览器中下载 APK", { UpdateLinks.browser(activity, release.apkUrl()) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                                TextButton(stringResource(R.string.update_download_browser), { UpdateLinks.browser(activity, release.apkUrl()) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp))
                         }
                     }
                     val release = result?.release()
                     if (release != null && release.hasNotes()) item("notes") {
                         Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
-                            Text("版本说明", fontSize = 18.sp)
+                            Text(stringResource(R.string.update_release_notes), fontSize = 18.sp)
                             ReleaseNotesText(release, Modifier.padding(top = 12.dp))
                         }
                     }
                     item("links") {
                         Card(Modifier.fillMaxWidth()) {
                             val pageUrl = release?.pageUrl() ?: if (includePrereleases) ReleaseInfo.SOURCE_RELEASES_URL else ReleaseInfo.RELEASES_URL
-                            BasicComponent(title = "查看发布页", summary = if (pageUrl.startsWith(ReleaseInfo.SOURCE_RELEASES_URL)) "GitHub · 源码仓库" else "GitHub · LSPosed 模块仓库", onClick = {
+                            BasicComponent(title = stringResource(R.string.update_publication_page), summary = if (pageUrl.startsWith(ReleaseInfo.SOURCE_RELEASES_URL)) stringResource(R.string.update_source_repository) else stringResource(R.string.update_module_repository), onClick = {
                                 UpdateLinks.browser(activity, pageUrl)
                             })
-                            BasicComponent(title = "GitHub 仓库", summary = "源码、使用说明与问题反馈", onClick = { UpdateLinks.repository(activity) })
-                            BasicComponent(title = "酷安反馈", onClick = { UpdateLinks.coolapkFeedback(activity) })
-                            BasicComponent(title = "QQ 交流群", summary = "模块交流与问题反馈",
+                            BasicComponent(title = stringResource(R.string.settings_github_repository), summary = stringResource(R.string.settings_github_repository_help), onClick = { UpdateLinks.repository(activity) })
+                            BasicComponent(title = stringResource(R.string.settings_coolapk_feedback), onClick = { UpdateLinks.coolapkFeedback(activity) })
+                            BasicComponent(title = stringResource(R.string.settings_qq_group), summary = stringResource(R.string.settings_qq_group_help),
                                 onClick = { UpdateLinks.joinQqGroup(activity) })
                         }
                     }
                     item("privacy") {
-                        BasicComponent(title = "关于更新检查", summary = "手动检查也会显示已跳过的版本。",
-                            tip = "通过 HTTPS 访问 GitHub。GitHub 会收到请求的 IP 地址，模块配置与设备标识不会随请求发送。APK 在浏览器中下载，由安装器确认安装。")
+                        BasicComponent(title = stringResource(R.string.update_about), summary = stringResource(R.string.update_manual_help),
+                            tip = stringResource(R.string.update_privacy))
                     }
                 }
             }

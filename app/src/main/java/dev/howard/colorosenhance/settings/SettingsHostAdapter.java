@@ -86,6 +86,7 @@ final class SettingsHostAdapter {
         after(resume,object->{
             if(!"com.oplus.settings.feature.othersettings.MoreSystemSettingsFragment".equals(object.getClass().getName())) return;
             entranceScreens.add(object); entrance.refresh(object,show);
+            if (show) entrance.refreshLanguage(object);
         });
     }
     private String route(Object object) throws ReflectiveOperationException {

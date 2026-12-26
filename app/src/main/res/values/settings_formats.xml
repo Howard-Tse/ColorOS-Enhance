@@ -1,0 +1,7 @@
+<resources>
+    <string name="settings_installer_full_help">First use or after updating, add System Framework to the LSPosed scope and fully reboot the device. The switch then applies to the next installation.\n\nInstaller replacement only handles APK open requests from ordinary apps. Configure the installation method and permissions in the selected app first. The system handles requests if no installer is selected or it is unavailable.\n\nADB installation confirmation can be configured independently. Enable it only for trusted computers authorized for debugging. Turning it off restores normal behavior. Uninstall requests and normal app installation confirmations are unaffected.</string>
+    <string name="settings_scope_root_required">%1$s · Root access required</string>
+    <string name="settings_number_value">Value</string>
+    <string name="settings_enter_value">Enter a value</string>
+    <string name="settings_native_number_accessibility">%1$s. Tap to enter a value. Touch and hold to reset.</string>
+</resources>

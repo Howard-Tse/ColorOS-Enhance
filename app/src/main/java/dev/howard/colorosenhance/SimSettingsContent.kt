@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -75,25 +76,25 @@ fun SimSettingsContent(app: EnhanceApplication) {
         snapshot.slots().forEach { slot ->
             val presentation = slot.presentation()
             Card(modifier = Modifier.fillMaxWidth().testTag("sim_slot_${slot.slotId()}")) {
-                BasicComponent(title = "卡槽 ${slot.slotId() + 1}", summary = presentation.displayText())
+                BasicComponent(title = stringResource(R.string.sim_slot_title, slot.slotId() + 1), summary = presentation.displayText())
                 if (presentation.pendingWarningVisible())
-                    Text("配置已暂存，完成首次导入前请勿换卡或交换卡槽。",
+                    Text(stringResource(R.string.sim_staged_warning),
                         Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 13.sp, color = SettingsColors.primary)
                 if (slot.message().isNotBlank())
                     Text(slot.message(), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         fontSize = 13.sp, color = if (slot.error()) SettingsColors.error else SettingsColors.onSurfaceVariantSummary)
                 SwitchPreference(
-                    title = "开机自动解锁此 SIM",
-                    summary = if (slot.busy()) "正在处理…" else null,
+                    title = stringResource(R.string.sim_unlock_at_boot),
+                    summary = if (slot.busy()) stringResource(R.string.sim_working) else null,
                     checked = presentation.toggleState(),
                     onCheckedChange = { controller.setEnabled(slot.slotId(), it) },
                     enabled = presentation.toggleEnabled() && !slot.busy(),
                     modifier = Modifier.testTag("sim_slot_${slot.slotId()}_enabled"),
                 )
-                BasicComponent(title = presentation.pinActionTitle(), onClick = {
+                BasicComponent(title = stringResource(presentation.pinActionTitleResource()), onClick = {
                     editingSlot = slot.slotId()
                 }, enabled = !slot.busy(), modifier = Modifier.testTag("sim_slot_${slot.slotId()}_save"))
-                BasicComponent(title = "清除此卡槽的 PIN 配置", onClick = { clearTarget = slot.slotId() },
+                BasicComponent(title = stringResource(R.string.sim_clear_slot_description), onClick = { clearTarget = slot.slotId() },
                     enabled = presentation.clearEnabled() && !slot.busy(),
                     modifier = Modifier.testTag("sim_slot_${slot.slotId()}_clear"))
             }
@@ -104,12 +105,12 @@ fun SimSettingsContent(app: EnhanceApplication) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = "关闭开关不会重新锁定已解锁的 SIM。每张卡每次开机最多自动验证一次，失败或超时后保留手动输入。",
+                    text = stringResource(R.string.sim_single_attempt_help),
                     fontSize = 13.sp,
                     color = SettingsColors.onSurfaceVariantSummary,
                 )
                 TextButton(
-                    text = "清除所有卡槽配置",
+                    text = stringResource(R.string.sim_clear_all_config),
                     onClick = { clearTarget = -1 },
                     enabled = snapshot.slots().none { it.busy() } && snapshot.slots().any { it.presentation().clearEnabled() },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("sim_clear_all"),
@@ -121,7 +122,7 @@ fun SimSettingsContent(app: EnhanceApplication) {
     val editing = snapshot.slots().firstOrNull { it.slotId() == editingSlot }
     if (editing != null) SimPinDialog(
         slot = editing.slotId(),
-        action = editing.presentation().pinActionTitle(),
+        action = stringResource(editing.presentation().pinActionTitleResource()),
         onDismiss = { editingSlot = null },
         enabled = !editing.busy(),
         onSave = { pin, confirmation ->
@@ -132,15 +133,15 @@ fun SimSettingsContent(app: EnhanceApplication) {
 
     WindowDialog(
         show = clearTarget != null,
-        title = if (clearTarget == -1) "清除所有卡槽配置" else "清除卡槽 ${(clearTarget ?: 0) + 1} 配置",
-        summary = if (clearTarget == -1) "将删除两个卡槽已保存的 PIN 和暂存配置。已解锁的 SIM 不会被重新锁定。"
-        else "将删除此卡槽已保存的 PIN 和暂存配置。已解锁的 SIM 不会被重新锁定。",
+        title = if (clearTarget == -1) stringResource(R.string.sim_clear_all_config)
+        else stringResource(R.string.sim_clear_slot_confirm_title, (clearTarget ?: 0) + 1),
+        summary = stringResource(if (clearTarget == -1) R.string.sim_clear_all_confirm else R.string.sim_clear_slot_confirm),
         onDismissRequest = { clearTarget = null },
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(text = "取消", onClick = { clearTarget = null }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+            TextButton(text = stringResource(R.string.cancel), onClick = { clearTarget = null }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
             TextButton(
-                text = "清除",
+                text = stringResource(R.string.sim_action_clear_slot),
                 onClick = {
                     val target = clearTarget
                     clearTarget = null

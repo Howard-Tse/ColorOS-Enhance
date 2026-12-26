@@ -1,0 +1,44 @@
+<resources>
+    <string name="backup_exporting">正在导出设置…</string>
+    <string name="backup_write_error">无法写入文件，请换一个保存位置后重试。</string>
+    <string name="backup_exported">设置已导出。</string>
+    <string name="backup_restoring">正在恢复设置…</string>
+    <string name="backup_read_error">无法读取配置文件。</string>
+    <string name="backup_no_settings">文件中没有可恢复的设置。</string>
+    <string name="backup_picker_unavailable">无法打开系统文件选择器。</string>
+    <string name="backup_export">导出设置</string>
+    <string name="backup_export_help">备份可包含自定义图片、文字与逐应用规则，请妥善保管。</string>
+    <string name="backup_import">导入设置</string>
+    <string name="backup_import_help">选择文件并覆盖其中可识别的设置。</string>
+    <string name="backup_choose_file">选择文件</string>
+    <string name="backup_select_normal">全选普通设置</string>
+    <string name="backup_per_app_mode">逐应用规则导入方式</string>
+    <string name="backup_normal_settings">普通设置</string>
+    <string name="backup_select_export_scopes">选择导出范围</string>
+    <string name="backup_continue">继续</string>
+    <string name="backup_select_all">全选</string>
+    <string name="backup_navigation_scope">应用与页面留白规则</string>
+    <string name="backup_notification_scope">通知转流体云逐应用设置</string>
+    <string name="backup_scope_cloud">流体云与通知全局规则</string>
+    <string name="backup_scope_battery">电池内显文字与位置</string>
+    <string name="backup_scope_icons">状态栏图标（含电池样式、图片与部件）</string>
+    <string name="backup_scope_ui">应用外观与底部导航</string>
+    <string name="backup_scope_integration">系统设置入口</string>
+    <string name="backup_scope_launcher">桌面图标</string>
+    <string name="backup_scope_updates">更新偏好</string>
+    <string name="backup_skip_rules">不导入</string>
+    <string name="backup_replace_rules">覆盖导入</string>
+    <string name="backup_merge_local">合并 · 本地优先</string>
+    <string name="backup_merge_file">合并 · 文件优先</string>
+    <string name="backup_skip_rules_help">保留当前规则。</string>
+    <string name="backup_replace_rules_help">用文件中的规则替换对应范围，文件中的空名单也会恢复。</string>
+    <string name="backup_merge_local_help">保留双方独有的规则，遇到冲突时用本地规则。</string>
+    <string name="backup_merge_file_help">保留双方独有的规则，遇到冲突时用文件中的规则。</string>
+    <string name="backup_restore_partial">已恢复 %1$d 项，%2$d 项未导入。</string>
+    <plurals name="backup_restored">
+        <item quantity="other">已恢复 %1$d 项。</item>
+    </plurals>
+    <plurals name="backup_export_partial">
+        <item quantity="other">已部分导出，跳过 %1$d 项。</item>
+    </plurals>
+</resources>

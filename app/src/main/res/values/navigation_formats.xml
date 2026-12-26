@@ -1,0 +1,21 @@
+<resources>
+    <plurals name="inset_format_import_apps">
+        <item quantity="one">Spacing rules for %1$d app will be merged.</item>
+        <item quantity="other">Spacing rules for %1$d apps will be merged.</item>
+    </plurals>
+    <plurals name="inset_format_conflicts">
+        <item quantity="one">Found %1$d conflict. Skip to keep this rule, or overwrite it with the corresponding developer rule.</item>
+        <item quantity="other">Found %1$d conflicts. Skip to keep these rules, or overwrite them with the corresponding developer rules.</item>
+    </plurals>
+    <string name="inset_format_conflict_values">Current: %1$s\nImported: %2$s</string>
+    <string name="inset_format_activity_spacing">%1$s · Spacing</string>
+    <string name="inset_format_activity_fill">%1$s · Background color fill</string>
+    <string name="inset_format_control_label">Control · %1$s</string>
+    <string name="inset_format_spacing_size">Custom spacing: %1$s</string>
+    <plurals name="inset_format_count">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
+    <string name="inset_format_fill_enabled">" · Forced background color fill"</string>
+    <string name="inset_format_fill_disabled">" · Background color fill off"</string>
+</resources>

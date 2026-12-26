@@ -62,7 +62,7 @@ public final class IconPreviewRenderer {
                 var raw = drawable(context.getPackageManager().getResourcesForApplication(pkg),pkg,"ic_voice_call_nc_status_bar");
                 if (raw != null) return raw;
             } catch (PackageManager.NameNotFoundException | SecurityException ignored) { /* Not installed. */ }
-            return label("人声");
+            return label(context.getString(dev.howard.colorosenhance.R.string.icon_display_voice_preview));
         }
         if (slot.equals("network")) return label(state);
         if (slot.equals("battery")) return batterySample(state);
