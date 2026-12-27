@@ -10,7 +10,7 @@ import org.robolectric.*;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
 
-@RunWith(RobolectricTestRunner.class) @Config(sdk=36)
+@RunWith(RobolectricTestRunner.class) @Config(sdk=36,qualifiers="zh-rCN")
 public class IconOrderEditorTest {
     @Test public void longClickableRowsCanScrollWithoutTheHostDialogStealingTheirMove(){
         var context=RuntimeEnvironment.getApplication();context.getResources().getDisplayMetrics().heightPixels=2200;

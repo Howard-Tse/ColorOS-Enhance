@@ -80,6 +80,7 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
                               writable: Boolean = true, save: (String) -> Unit) {
     // Keep saved slots from other firmware versions without offering empty rows.
     val available = remember(slots) { slots.toSet() }
+    val localizedContext = androidx.compose.ui.platform.LocalContext.current
     var draft by rememberSaveable(current.encode(), slots) { mutableStateOf<String?>(null) }
     val order = remember(current, slots, draft) { (draft?.let(IconOrder::decode) ?: current).forEditor(slots) }
     val leftState = rememberLazyListState()
@@ -122,7 +123,7 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
     }
 
     Column(modifier.fillMaxSize().padding(horizontal = SettingsAppListGutter).navigationBarsPadding()) {
-        Text("长按拖动图标可调整顺序。通知图标仅可在左侧排序，时钟和电池位置固定。",
+        Text(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "长按拖动图标可调整顺序。通知图标仅可在左侧排序，时钟和电池位置固定。"),
             Modifier.padding(horizontal = 6.dp, vertical = 8.dp), color = SettingsColors.onSurfaceVariantSummary)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -161,7 +162,7 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
                         val items = visibleSlots(column)
                         val other = if (column.onLeft) right else left
                         Column(Modifier.weight(1f)) {
-                            SectionHeading(if (column.onLeft) "左侧" else "右侧")
+                            SectionHeading(if (column.onLeft) dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "左侧") else dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "右侧"))
                             Card(Modifier.fillMaxWidth().weight(1f)) {
                                 val color = if (hovered == column) SettingsColors.secondaryContainer else SettingsColors.surface
                                 val indicatorColor = SettingsColors.primary
@@ -182,20 +183,20 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
                                         val actions = if (!writable || !sortable) emptyList() else buildList {
                                             val first = if (column.onLeft) 1 else 0
                                             val last = items.lastIndex - if (column.onLeft) 0 else 1
-                                            if (index > first) add(CustomAccessibilityAction("向前移动") { move(slot, column, index - 1) })
-                                            if (index < last) add(CustomAccessibilityAction("向后移动") { move(slot, column, index + 1) })
+                                            if (index > first) add(CustomAccessibilityAction(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "向前移动")) { move(slot, column, index - 1) })
+                                            if (index < last) add(CustomAccessibilityAction(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "向后移动")) { move(slot, column, index + 1) })
                                             if (IconOrder.canMove(slot, other.onLeft)) {
-                                                add(CustomAccessibilityAction(if (column.onLeft) "移到右侧" else "移到左侧") {
+                                                add(CustomAccessibilityAction(if (column.onLeft) dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "移到右侧") else dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "移到左侧")) {
                                                     move(slot, other, 0)
                                                 })
                                             }
                                         }
-                                        BasicComponent(StatusIconCatalog.label(slot),
+                                        BasicComponent(StatusIconCatalog.label(localizedContext, slot),
                                             modifier = Modifier.background(if (moving == slot) SettingsColors.control else color)
                                                 .semantics { customActions = actions },
                                             endActions = {
                                                 if (sortable) SettingsIcon("drag_handle", null, Modifier.size(16.dp))
-                                                else Text("固定", color = SettingsColors.onSurfaceVariantSummary)
+                                                else Text(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "固定"), color = SettingsColors.onSurfaceVariantSummary)
                                             })
                                     }
                                 }
@@ -206,8 +207,8 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton("恢复原厂顺序", { draft = "" }, Modifier.weight(1f), enabled = writable)
-            TextButton("保存", { draft?.let(save) }, Modifier.weight(1f), enabled = writable && draft != null)
+            TextButton(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "恢复原厂顺序"), { draft = "" }, Modifier.weight(1f), enabled = writable)
+            TextButton(androidx.compose.ui.res.stringResource(dev.howard.colorosenhance.R.string.save), { draft?.let(save) }, Modifier.weight(1f), enabled = writable && draft != null)
         }
     }
 }

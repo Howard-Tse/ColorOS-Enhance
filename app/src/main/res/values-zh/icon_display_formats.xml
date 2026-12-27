@@ -1,0 +1,8 @@
+<resources>
+    <string name="icon_display_unknown">系统图标（%1$s）</string>
+    <string name="icon_display_fixed">%1$s（固定）</string>
+    <string name="icon_display_reorder">%1$s，%2$s，长按拖动排序</string>
+    <string name="icon_display_parts_count">部件 · %1$d</string>
+    <string name="icon_display_custom_count">自定义 · %1$s</string>
+    <string name="icon_display_voice_preview">人声</string>
+</resources>

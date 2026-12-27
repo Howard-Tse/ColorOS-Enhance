@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance;
 
+import android.content.Context;
 import com.howard.batterypercentweight.PreferenceKeys;
 import dev.howard.colorosenhance.navigation.NavigationAppearance;
 import dev.howard.colorosenhance.navigation.BackGestureAppearance;
@@ -49,6 +50,13 @@ public final class SettingsCatalog {
         return "第 " + index + "／" + (index + 1) + " 柱分界（Hz）";
     }
 
+    public static String waveBandEdgeTitle(Context context, int index, int columns) {
+        String fallback = waveBandEdgeTitle(index, columns);
+        if (index == 0) return LocalizedText.fromModule(context, R.string.wave_first_edge, fallback);
+        if (index == columns) return LocalizedText.fromModule(context, R.string.wave_last_edge, fallback, columns);
+        return LocalizedText.fromModule(context, R.string.wave_internal_edge, fallback, index, index + 1);
+    }
+
     public static String waveBandsSummary(MediaWaveBands bands) {
         if (bands.count() > MediaWaveBands.MIN_COLUMNS)
             return bands.count() + " 柱 · " + bands.edgeHz(0) + "–" + bands.edgeHz(bands.count()) + " Hz";
@@ -57,6 +65,12 @@ public final class SettingsCatalog {
             ranges.add(bands.edgeHz(index) + "–" + bands.edgeHz(index + 1));
         }
         return ranges + " Hz";
+    }
+
+    public static String waveBandsSummary(Context context, MediaWaveBands bands) {
+        if (bands.count() <= MediaWaveBands.MIN_COLUMNS) return waveBandsSummary(bands);
+        return LocalizedText.fromModule(context, R.string.wave_frequency_range, waveBandsSummary(bands),
+                bands.count(), bands.edgeHz(0), bands.edgeHz(bands.count()));
     }
 
     public static final String INSTALLER_HELP = "首次使用或更新后，请在 LSPosed 勾选“系统框架”并完整重启手机。之后开关对下一次安装生效。\n\n"
@@ -124,6 +138,140 @@ public final class SettingsCatalog {
             return description == null || description.isBlank() ? mode : description + " · " + mode;
         }
     }
+    public static String displayTitle(Context context, String group, Item item) {
+        if ("icons".equals(group) && item.key().startsWith(dev.howard.colorosenhance.icons.StatusIconConfig.PREFIX)) {
+            return dev.howard.colorosenhance.icons.StatusIconCatalog.label(context,
+                    item.key().substring(dev.howard.colorosenhance.icons.StatusIconConfig.PREFIX.length()));
+        }
+        return displayItemText(context, group, item, true, item.title());
+    }
+
+    public static String displayDescription(Context context, String group, Item item, String description) {
+        if (description == null) return null;
+        if ("icons".equals(group) && item.key().startsWith(dev.howard.colorosenhance.icons.StatusIconConfig.PREFIX)) {
+            String separator = " 图标标识：";
+            int identifier = description.lastIndexOf(separator);
+            String body = identifier < 0 ? description : description.substring(0, identifier);
+            String stackedHint = " 双卡叠加样式使用本项。";
+            String shown = body.endsWith(stackedHint)
+                    ? displayLabel(context, body.substring(0, body.length() - stackedHint.length()))
+                            + displayLabel(context, stackedHint)
+                    : displayLabel(context, body);
+            return identifier < 0 ? shown : shown + displayLabel(context, separator) + description.substring(identifier + separator.length());
+        }
+        if (description.equals(item.description())) return displayItemText(context, group, item, false, description);
+        if (item.sceneSummary() != null && item.description() != null) {
+            String prefix = item.description() + " · ";
+            if (description.startsWith(prefix)) {
+                return displayItemText(context, group, item, false, item.description())
+                        + " · " + displayLabel(context, description.substring(prefix.length()));
+            }
+        }
+        return displayLabel(context, description);
+    }
+
+    private static String displayItemText(Context context, String group, Item item, boolean title, String fallback) {
+        int resource = switch (group + "/" + item.key()) {
+            case "battery/hide_inside_text" -> title ? R.string.catalog_battery_hide_inside_text_title
+                    : R.string.catalog_battery_hide_inside_text_help;
+            case "battery/weight_enabled" -> title ? R.string.catalog_battery_weight_enabled_title
+                    : R.string.catalog_battery_weight_enabled_help;
+            case "battery/text_size_enabled" -> title ? R.string.catalog_battery_text_size_enabled_title
+                    : R.string.catalog_battery_text_size_enabled_help;
+            case "battery/horizontal_offset_enabled" -> title ? R.string.catalog_battery_horizontal_offset_enabled_title
+                    : R.string.catalog_battery_horizontal_offset_enabled_help;
+            case "battery/vertical_offset_enabled" -> title ? R.string.catalog_battery_vertical_offset_enabled_title
+                    : R.string.catalog_battery_vertical_offset_enabled_help;
+            case "control_center/disable_background_zoom" -> title ? R.string.catalog_control_center_disable_background_zoom_title
+                    : R.string.catalog_control_center_disable_background_zoom_help;
+            case "control_center/vertical_portrait" -> title ? R.string.catalog_control_center_vertical_portrait_title
+                    : R.string.catalog_control_center_vertical_portrait_help;
+            case "control_center/vertical_landscape" -> title ? R.string.catalog_control_center_vertical_landscape_title
+                    : R.string.catalog_control_center_vertical_landscape_help;
+            case "control_center/edge_haptics" -> title ? R.string.catalog_control_center_edge_haptics_title
+                    : R.string.catalog_control_center_edge_haptics_help;
+            case "control_center/fade_landscape" -> title ? R.string.catalog_control_center_fade_landscape_title
+                    : R.string.catalog_control_center_fade_landscape_help;
+            case "aod/block_tap" -> title ? R.string.catalog_aod_block_tap_title
+                    : R.string.catalog_aod_block_tap_help;
+            case "aod/scale_enabled" -> title ? R.string.catalog_aod_scale_enabled_title
+                    : R.string.catalog_aod_scale_enabled_help;
+            case "aod/floor_enabled" -> title ? R.string.catalog_aod_floor_enabled_title
+                    : R.string.catalog_aod_floor_enabled_help;
+            case "aod/dim_enabled" -> title ? R.string.catalog_aod_dim_enabled_title
+                    : R.string.catalog_aod_dim_enabled_help;
+            case "aod/hide_battery" -> title ? R.string.catalog_aod_hide_battery_title
+                    : R.string.catalog_aod_hide_battery_help;
+            case "aod/hide_carrier" -> title ? R.string.catalog_aod_hide_carrier_title
+                    : R.string.catalog_aod_hide_carrier_help;
+            case "aod/hide_widgets" -> title ? R.string.catalog_aod_hide_widgets_title
+                    : R.string.catalog_aod_hide_widgets_help;
+            case "aod/hide_date" -> title ? R.string.catalog_aod_hide_date_title
+                    : R.string.catalog_aod_hide_date_help;
+            case "aod/hide_week" -> title ? R.string.catalog_aod_hide_week_title
+                    : R.string.catalog_aod_hide_week_help;
+            case "aod/hide_lunar" -> title ? R.string.catalog_aod_hide_lunar_title
+                    : R.string.catalog_aod_hide_lunar_help;
+            case "aod/animate" -> title ? R.string.catalog_aod_animate_title
+                    : R.string.catalog_aod_animate_help;
+            case "sim/suppress_pin_flash" -> title ? R.string.catalog_sim_suppress_pin_flash_title
+                    : R.string.catalog_sim_suppress_pin_flash_help;
+            case "installer/skip_confirmation" -> title ? R.string.catalog_installer_skip_confirmation_title
+                    : R.string.catalog_installer_skip_confirmation_help;
+            default -> 0;
+        };
+        return resource == 0 ? displayLabel(context, fallback) : LocalizedText.fromModule(context, resource, fallback);
+    }
+
+    public static String displayLabel(Context context, String label) {
+        if (label != null && LockCapsuleOptions.INTERVALS.contains(label)) {
+            return LocalizedText.fromModule(context, R.string.upstream_refresh_interval, "%1$s 秒",
+                    label.substring(0, label.indexOf(' ')));
+        }
+        return "跟随系统".equals(label)
+                ? LocalizedText.fromModule(context, R.string.appearance_follow_system, label)
+                : CatalogText.display(context, label);
+    }
+
+    public static List<String> displayLabels(Context context, List<String> labels) {
+        return labels.stream().map(label -> displayLabel(context, label)).toList();
+    }
+
+    public static String displayMasterTitle(Context context, Group group) {
+        String original = masterTitle(group);
+        if (List.of(NavigationFollowModule.GROUP, "installer", DockOption.GROUP, SearchGlass.GROUP).contains(group.key()))
+            return displayLabel(context, original);
+        boolean enhancement = List.of("aod", "cloud", "battery", "icons", "control_center").contains(group.key());
+        int resource = enhancement ? R.string.catalog_enable_enhancements : R.string.catalog_enable_feature;
+        return LocalizedText.fromModule(context, resource, original, SettingsLayout.page(group.key()).displayTitle(context));
+    }
+
+    public static String displaySection(Context context, String section) {
+        int resource = switch (section) {
+            case "内显文字" -> R.string.catalog_section_inside_text;
+            case "文字位置" -> R.string.catalog_section_text_position;
+            case "面板外观" -> R.string.catalog_section_panel_appearance;
+            case "磁贴布局" -> R.string.catalog_section_tile_layout;
+            case "滑动触感" -> R.string.catalog_section_scroll_haptics;
+            case "分页过渡" -> R.string.catalog_section_page_transitions;
+            case "触摸" -> R.string.catalog_section_touch;
+            case "亮度与背景" -> R.string.catalog_section_brightness_background;
+            case "隐藏元素" -> R.string.catalog_section_hidden_elements;
+            case "过渡效果" -> R.string.catalog_section_transitions;
+            case "开机显示" -> R.string.catalog_section_startup_display;
+            case "跳转行为" -> R.string.catalog_section_installer_handoff;
+            default -> 0;
+        };
+        if (resource != 0) return LocalizedText.fromModule(context, resource, section);
+        int separator = section.indexOf(" · ");
+        if (separator != -1) {
+            return displayLabel(context, section.substring(0, separator)) + " · "
+                    + displayLabel(context, section.substring(separator));
+        }
+        String label = displayLabel(context, section);
+        return section.equals(label) ? SettingsLayout.displayPageName(context, section) : label;
+    }
+
     public record Group(String key, String title, String summary, List<Item> items) { }
     static final String NAVIGATION_TRANSITION_SECTION = "应用动画";
     static final String NAVIGATION_BACK_SECTION = "侧滑返回";
@@ -388,8 +536,10 @@ public final class SettingsCatalog {
         addOrientationScenes(items, "横屏", "landscape_");
         return List.copyOf(items);
     }
+    static final String CARD_SPACING_HINT = " 正值增加，负值减少，0 dp 恢复原厂。";
+
     private static void addCardSpacing(List<Item> items, String key, String title, String description) {
-        items.add(value("展开卡片", key, title, description + " 正值增加，负值减少，0 dp 恢复原厂。",
+        items.add(value("展开卡片", key, title, description + CARD_SPACING_HINT,
                 key, 0, CardSpacing.MIN, CardSpacing.MAX, 1, 1, "dp"));
     }
     private static Item waveNumber(String key,String title,String description,int fallback,int min,int max,int step,String unit){

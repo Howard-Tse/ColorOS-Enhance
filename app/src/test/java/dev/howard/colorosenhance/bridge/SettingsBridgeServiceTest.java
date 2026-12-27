@@ -73,7 +73,56 @@ public class SettingsBridgeServiceTest {
     @Test public void unauthorizedCallerCannotReachConfigEvenWithCorrectProtocol() throws Exception {
         ShadowBinder.setCallingUid(10555);
         assertThrows(SecurityException.class, () -> send(command("snapshot")));
+        assertThrows(SecurityException.class, () -> send(command("locale_status")));
+        assertThrows(SecurityException.class, () -> send(command("settings_language")));
         assertEquals(0,store.writes);
+    }
+    @Test public void localeChangesRoundTripAndExternalAndroidChangesAreReadByTheBridge() throws Exception {
+        var manager = service.getSystemService(android.app.LocaleManager.class);
+        LocaleList previous = manager.getApplicationLocales();
+        try {
+            for (var language : AppLanguage.values()) {
+                Bundle request = command("settings_language");
+                request.putString(AppLanguage.KEY, language.tag());
+                Bundle response = send(request);
+                assertEquals("ok", response.getString("status"));
+                assertEquals(language.tag(), response.getString(AppLanguage.KEY));
+                assertEquals(language.tag(), manager.getApplicationLocales().toLanguageTags());
+            }
+            manager.setApplicationLocales(LocaleList.forLanguageTags("en-CA"));
+            var read = send(command("locale_status"));
+            assertEquals(Set.of("status", AppLanguage.KEY), read.keySet());
+            assertEquals("en", read.getString(AppLanguage.KEY));
+            var invalid = command("settings_language");
+            invalid.putString(AppLanguage.KEY, "zh-Hant");
+            assertEquals("invalid", send(invalid).getString("status"));
+            assertEquals("en-CA", manager.getApplicationLocales().toLanguageTags());
+            assertEquals(0, store.writes);
+        } finally {
+            manager.setApplicationLocales(previous);
+        }
+    }
+    @Test public void androidLocaleBroadcastPublishesOneChangeForTheNewSelection() {
+        EnhanceApplication app = (EnhanceApplication)service.getApplication();
+        var manager = app.getSystemService(android.app.LocaleManager.class);
+        LocaleList previous = manager.getApplicationLocales();
+        int[] notifications = {0};
+        Runnable observer = () -> notifications[0]++;
+        ShadowLooper.idleMainLooper();
+        app.observe(observer);
+        try {
+            var receiver = new AppLanguage.LocaleChangedReceiver();
+            manager.setApplicationLocales(LocaleList.forLanguageTags("zh-Hans"));
+            Intent changed = new Intent(Intent.ACTION_LOCALE_CHANGED);
+            receiver.onReceive(app, changed);
+            receiver.onReceive(app, changed);
+            ShadowLooper.idleMainLooper();
+            assertEquals(1, notifications[0]);
+            assertEquals(AppLanguage.SIMPLIFIED_CHINESE, AppLanguage.current(app));
+        } finally {
+            app.removeObserver(observer);
+            manager.setApplicationLocales(previous);
+        }
     }
     @Test public void unknownOperationOrTypeCannotWriteAndSecretsAreNotReturned() throws Exception {
         for (String op : List.of("shell","memory_refresh_status","memory_refresh_start"))
@@ -119,7 +168,8 @@ public class SettingsBridgeServiceTest {
         ShadowBinder.setCallingUid(10555);
         assertThrows(SecurityException.class,()->send(command("management_status")));
     }
-    @Test public void confirmedRestartIsCoalescedAndSnapshotReportsWorkerOutcome() throws Exception {
+    @Test @Config(qualifiers="zh-rCN")
+    public void confirmedRestartIsCoalescedAndSnapshotReportsWorkerOutcome() throws Exception {
         EnhanceApplication app=(EnhanceApplication)service.getApplication(); ArrayDeque<Runnable> work=new ArrayDeque<>();
         var restart=new ScopeRestartController(work::add,Runnable::run,
                 ()->new ScopeRestarter.Outcome(ScopeRestarter.Code.ROOT_DENIED,"all",List.of()),()->{});

@@ -1,0 +1,13 @@
+<resources>
+    <string name="wave_first_edge">第 1 柱起始频率（Hz）</string>
+    <string name="wave_last_edge">第 %1$d 柱结束频率（Hz）</string>
+    <string name="wave_internal_edge">第 %1$d／%2$d 柱分界（Hz）</string>
+    <string name="wave_frequency_range">%1$d 柱 · %2$d–%3$d Hz</string>
+    <string name="wave_axis_title">频率轴（Hz）</string>
+    <string name="wave_axis_boundary">分界 %1$d · %2$d Hz</string>
+    <string name="wave_axis_bar">第 %1$d 柱</string>
+    <string name="wave_axis_accessibility_title">对数频率轴（Hz）。</string>
+    <string name="wave_axis_accessibility_bar">第 %1$d 柱 %2$s Hz。</string>
+    <string name="wave_axis_accessibility_count">共 %1$d 柱。</string>
+    <string name="wave_axis_accessibility_help">可在下方输入具体分界频率。</string>
+</resources>

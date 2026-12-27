@@ -1,0 +1,18 @@
+<resources>
+    <plurals name="inset_format_import_apps">
+        <item quantity="other">将合并 %1$d 个应用的留白规则。</item>
+    </plurals>
+    <plurals name="inset_format_conflicts">
+        <item quantity="other">发现 %1$d 项冲突。跳过会保留这些现有规则，覆盖会使用作者的对应规则。</item>
+    </plurals>
+    <string name="inset_format_conflict_values">当前 %1$s\n导入 %2$s</string>
+    <string name="inset_format_activity_spacing">%1$s · 留白</string>
+    <string name="inset_format_activity_fill">%1$s · 补底取色</string>
+    <string name="inset_format_control_label">控件 · %1$s</string>
+    <string name="inset_format_spacing_size">自定义留白尺寸 %1$s</string>
+    <plurals name="inset_format_count">
+        <item quantity="other">%1$d 条规则</item>
+    </plurals>
+    <string name="inset_format_fill_enabled">" · 强制取色补底"</string>
+    <string name="inset_format_fill_disabled">" · 补底关闭"</string>
+</resources>

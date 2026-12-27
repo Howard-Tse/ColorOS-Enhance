@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.updates;
 
+import android.content.Context;
+import dev.howard.colorosenhance.R;
 import java.net.URI;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -78,6 +80,11 @@ public record ReleaseInfo(long versionCode, String versionName, String notes, St
             return "https".equalsIgnoreCase(link.getScheme()) && link.getHost() != null && link.getRawUserInfo() == null
                     ? link.toString() : null;
         } catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    String displayNotes(Context context) {
+        if (notes.length() <= 20_000 || !notes.substring(20_000).equals("\n…完整说明请查看发布页。")) return notes;
+        return notes.substring(0, 20_000) + context.getString(R.string.update_truncated_notes);
     }
 
     private static boolean githubPath(String url, String expectedPath) {

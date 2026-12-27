@@ -1,0 +1,26 @@
+<resources>
+    <string name="notification_test_instructions">Add %1$s to the allowlist and enable notification conversion first. Test notifications contain no personal data.\nOpened notification ID: %2$d</string>
+    <string name="notification_test_progress">Send a progress notification</string>
+    <string name="notification_test_standard">Send a standard notification</string>
+    <string name="notification_test_quiet">Send a silent notification</string>
+    <string name="notification_test_update_same">Update the same notification</string>
+    <string name="notification_test_send_six">Send six standard notifications</string>
+    <string name="notification_test_clear">Clear these test notifications</string>
+    <string name="notification_test_capacity">Send 30 notifications to test capacity</string>
+    <string name="notification_test_high_priority">Send a high-priority test notification</string>
+    <string name="notification_test_alternating">Close the test page and update two notifications of different lengths in turn</string>
+    <string name="notification_test_two_pages">Send two grouped notifications of different heights</string>
+    <string name="notification_test_title">Fluid Cloud notification conversion test</string>
+    <string name="notification_test_content">Module test content · Tap to open the test page</string>
+    <string name="notification_test_length">Testing text length</string>
+    <string name="notification_test_long_content">This long notification message needs to scroll</string>
+    <string name="notification_test_delivered">Test notification delivered</string>
+    <string name="notification_test_page_two">The second page has more text.\nDrag left or right to switch notifications and check the card bottom and page indicators.\nRelease and swipe back to the first page.</string>
+    <string name="notification_test_page_one">Page one · Swipe left</string>
+    <string name="notification_test_banner_channel">Fluid Cloud banner tests</string>
+    <string name="notification_test_silent_channel">Fluid Cloud silent tests</string>
+    <string name="notification_test_regular_channel">Fluid Cloud feature tests</string>
+    <string name="notification_test_number">Fluid Cloud notification conversion test %1$d</string>
+    <string name="notification_test_advance">Update progress</string>
+    <string name="notification_test_finish">End test</string>
+</resources>

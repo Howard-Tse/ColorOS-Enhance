@@ -5,6 +5,8 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import dev.howard.colorosenhance.BuildConfig;
+import dev.howard.colorosenhance.R;
+import dev.howard.colorosenhance.SettingsCatalog;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -33,29 +35,37 @@ final class DiagnosticEnvironment {
                 + "\nColorOS " + present(versions.colorOs()) + " · " + present(versions.ota(), Build.DISPLAY, Build.VERSION.INCREMENTAL);
     }
 
+    static String summary(Context context) {
+        Versions versions = Firmware.VERSIONS;
+        return context.getString(R.string.diagnostic_report_environment, BuildConfig.VERSION_NAME,
+                Build.VERSION.RELEASE, Build.VERSION.SDK_INT, displayPresent(context, versions.colorOs()),
+                displayPresent(context, versions.ota(), Build.DISPLAY, Build.VERSION.INCREMENTAL));
+    }
+
     static String describe(Context context, SeedlingSdkDiagnostics.Snapshot sdk) {
         Versions versions = Firmware.VERSIONS;
         StringBuilder report = new StringBuilder();
-        line(report, "模块版本", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
-        line(report, "ColorOS 版本", versions.colorOs());
-        line(report, "OTA 固件版本", versions.ota());
-        line(report, "系统版本显示", Build.DISPLAY);
-        line(report, "Android 版本 / API", Build.VERSION.RELEASE + " / " + Build.VERSION.SDK_INT);
-        line(report, "内部版本 / Build ID", Build.VERSION.INCREMENTAL + " / " + Build.ID);
-        line(report, "安全补丁", Build.VERSION.SECURITY_PATCH);
-        line(report, "机型 / 设备代号", Build.MANUFACTURER + " " + Build.MODEL + " / " + Build.DEVICE);
-        line(report, "ABI", String.join(", ", Build.SUPPORTED_ABIS));
-        report.append("\n系统组件版本\n");
+        line(context, report, "模块版本", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
+        line(context, report, "ColorOS 版本", versions.colorOs());
+        line(context, report, "OTA 固件版本", versions.ota());
+        line(context, report, "系统版本显示", Build.DISPLAY);
+        line(context, report, "Android 版本 / API", Build.VERSION.RELEASE + " / " + Build.VERSION.SDK_INT);
+        line(context, report, "内部版本 / Build ID", Build.VERSION.INCREMENTAL + " / " + Build.ID);
+        line(context, report, "安全补丁", Build.VERSION.SECURITY_PATCH);
+        line(context, report, "机型 / 设备代号", Build.MANUFACTURER + " " + Build.MODEL + " / " + Build.DEVICE);
+        line(context, report, "ABI", String.join(", ", Build.SUPPORTED_ABIS));
+        report.append(context.getString(R.string.diagnostic_report_system_components));
         for (String name : PACKAGES) {
             if (name.equals(SeedlingSdkDiagnostics.PACKAGE) && sdk.available()) {
-                line(report, name, version(sdk.version(), sdk.code())
-                        + (sdk.loaded() ? " · SystemUI 当前加载" : " · SystemUI 原厂归档（未加载）"));
+                line(context, report, name, version(sdk.version(), sdk.code())
+                        + SettingsCatalog.displayLabel(context, sdk.loaded() ? " · SystemUI 当前加载" : " · SystemUI 原厂归档（未加载）"));
                 continue;
             }
             PackageInfo info = packageInfo(context, name);
-            line(report, name, info == null ? "未注册为可查询的软件包" : version(info.versionName, info.getLongVersionCode()));
+            line(context, report, name, info == null ? SettingsCatalog.displayLabel(context, "未注册为可查询的软件包")
+                    : version(info.versionName, info.getLongVersionCode()));
         }
-        line(report, "Seedling SDK 采集", sdk.status().label);
+        line(context, report, "Seedling SDK 采集", SettingsCatalog.displayLabel(context, sdk.status().label));
         return report.toString();
     }
 
@@ -92,8 +102,13 @@ final class DiagnosticEnvironment {
         }
     }
 
-    private static void line(StringBuilder report, String label, String value) {
-        report.append(label).append("  ").append(present(value)).append('\n');
+    private static void line(Context context, StringBuilder report, String label, String value) {
+        report.append(SettingsCatalog.displayLabel(context, label)).append("  ").append(displayPresent(context, value)).append('\n');
+    }
+
+    private static String displayPresent(Context context, String... values) {
+        String value = present(values);
+        return value.equals("未知") ? SettingsCatalog.displayLabel(context, value) : value;
     }
 
     private static String present(String... choices) {

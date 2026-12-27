@@ -1,0 +1,4 @@
+<resources>
+    <string name="installer_disabled_suffix">" (disabled, using system installer)"</string>
+    <string name="installer_unavailable_suffix">" (unavailable, using system installer)"</string>
+</resources>

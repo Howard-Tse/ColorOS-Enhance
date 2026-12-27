@@ -1,0 +1,131 @@
+<resources>
+    <string name="settings_style_save_failed">界面风格未保存，请重试。</string>
+    <string name="settings_accent_save_failed">强调色未保存，请重试。</string>
+    <string name="settings_bottom_bar_style_save_failed">底栏样式未保存，请重试。</string>
+    <string name="settings_bottom_bar_labels_save_failed">底栏标签未保存，请重试。</string>
+    <string name="settings_licenses">开源许可</string>
+    <string name="settings_confirm">确定</string>
+    <string name="settings_got_it">知道了</string>
+    <string name="settings_skip_release">跳过此版本</string>
+    <string name="settings_later">稍后</string>
+    <string name="settings_view_update">查看更新</string>
+    <string name="settings_confirmed_enhancements">已确认开启的增强</string>
+    <string name="settings_enabled_enhancements">已开启的增强</string>
+    <string name="settings_configuration_connected">配置服务已连接</string>
+    <string name="settings_configuration_waiting">等待连接配置服务</string>
+    <string name="settings_connect_lsposed">连接 LSPosed 后配置功能</string>
+    <string name="settings_connect_lsposed_help">在 LSPosed 启用本模块并确认作用域，按提示重启。连接状态仅表示配置服务可用。</string>
+    <string name="settings_update_checking">正在检查更新…</string>
+    <string name="settings_update_latest">已是当前渠道的最新版本</string>
+    <string name="settings_update_unavailable">暂时无法获取更新</string>
+    <string name="settings_frequent_features">常用入口</string>
+    <string name="settings_auto_save_help">设置自动保存。更新模块或首次启用部分增强后，按页面说明重启对应作用域。</string>
+    <string name="settings_display_features">界面与显示</string>
+    <string name="settings_system_features">系统与安全</string>
+    <string name="settings_bottom_navigation">底部导航</string>
+    <string name="settings_bottom_bar_style">底栏样式</string>
+    <string name="settings_bottom_bar_labels">底栏标签</string>
+    <string name="settings_entry_visibility">入口与显示</string>
+    <string name="settings_show_system_settings_entry">在系统设置中显示入口</string>
+    <string name="settings_system_settings_path">设置 → 系统与更新 → ColorOS++</string>
+    <string name="settings_lsposed_scopes">LSPosed 作用域</string>
+    <string name="settings_scopes_requesting">正在申请作用域…</string>
+    <string name="settings_scopes_request">一键申请作用域</string>
+    <string name="settings_scopes_request_help">补申请此设备尚未授权的模块作用域，包括小横条转场所需的系统桌面。需在 LSPosed 确认。</string>
+    <string name="settings_scopes_enable_help">请在 LSPosed 启用本模块以连接服务。</string>
+    <string name="settings_apply_changes">应用更改</string>
+    <string name="settings_full_restart_help">SIM PIN 开机验证、安装器替换和跳过 ADB 安装确认首次加载时需要完整重启手机。</string>
+    <string name="settings_backup_restore">设置备份与恢复</string>
+    <string name="settings_backup_restore_help">导入或导出设置文件</string>
+    <string name="settings_about">关于</string>
+    <string name="settings_migrate_settings">旧版设置迁移</string>
+    <string name="settings_migrate_settings_help">自动识别旧包配置与启用状态</string>
+    <string name="settings_check_updates">检查更新</string>
+    <string name="settings_github_repository">GitHub 仓库</string>
+    <string name="settings_github_repository_help">源码、使用说明与问题反馈</string>
+    <string name="settings_coolapk_feedback">酷安反馈</string>
+    <string name="settings_qq_group">QQ 交流群</string>
+    <string name="settings_qq_group_help">模块交流与问题反馈</string>
+    <string name="settings_licenses_help">MIT · 第三方许可</string>
+    <string name="settings_configuration_read_only">配置服务未连接，当前仅供查看。</string>
+    <string name="settings_configuration_uncertain">保存状态未确认，已暂停修改。请重新连接配置服务后重试。</string>
+    <string name="settings_icon_styles_help">图标外观、网络与电池、仅下拉后显示或始终隐藏</string>
+    <string name="settings_bluetooth_visibility">蓝牙显示规则</string>
+    <string name="settings_panel_carrier">下拉面板运营商名称</string>
+    <string name="settings_lock_carrier">锁屏运营商名称</string>
+    <string name="settings_retain_system_indicators">保留系统提示</string>
+    <string name="settings_retain_system_indicators_help">在下拉面板和锁屏上保留飞行模式、无 SIM 卡、仅限紧急呼叫等提示。</string>
+    <string name="settings_apply_icon_order_help">开启上方开关后应用排序。</string>
+    <string name="settings_choose_installer">选择安装器</string>
+    <string name="settings_enable_media_visualizer_help">开启媒体实时律动后可调整此分类</string>
+    <string name="settings_installer_instructions">安装器使用说明</string>
+    <string name="settings_installer_restart_help">首次使用需重启手机。</string>
+    <string name="settings_fluid_cloud_priority_help">保持显示优先于动画补全。锁屏、息屏、隐私状态与迷你胶囊保持系统处理。</string>
+    <string name="settings_reset_group">恢复本组默认设置</string>
+    <string name="settings_reset_group_help">关闭本组增强并恢复参数默认值，保留其他分组。</string>
+    <string name="settings_navigation_inset_per_app">按应用与页面设置留白</string>
+    <string name="settings_notification_card_locations">显示位置</string>
+    <string name="settings_choose_apps">选择应用</string>
+    <string name="settings_notification_app_channel_help">选择应用后可查询渠道名称与 ID。应用尚未创建渠道时，先发一条通知再刷新。</string>
+    <string name="settings_notification_self_test">发送模块自测通知</string>
+    <string name="settings_notification_self_test_help">仅使用模块自己的通知验证内容、进度、按钮与撤销</string>
+    <string name="settings_multi_sim_signal">多卡信号显示</string>
+    <string name="settings_carrier_custom_name_help">替换整行运营商名称，最多 64 个字符。留空跟随系统。</string>
+    <string name="settings_custom_name">自定义名称</string>
+    <string name="settings_clear">清空</string>
+    <string name="settings_configuration_connecting">正在连接配置服务…</string>
+    <string name="settings_notification_too_many_rules">规则过多，请减少所选应用或渠道例外后重试。</string>
+    <string name="settings_home_tab">首页</string>
+    <string name="settings_features_tab">功能</string>
+    <string name="settings_status_tab">模块状态</string>
+    <string name="settings_manage_tab">管理</string>
+    <string name="settings_back">返回</string>
+    <string name="settings_restart_options">重启选项</string>
+    <string name="settings_clear_search">清除搜索</string>
+    <string name="settings_help_for">%1$s · 说明</string>
+    <string name="settings_found_prerelease">发现预发布版 %1$s</string>
+    <string name="settings_found_release">发现新版本 %1$s</string>
+    <string name="settings_new_prerelease">有新预发布版 %1$s</string>
+    <string name="settings_new_release">有新版本 %1$s</string>
+    <string name="settings_current_version">当前版本 %1$s</string>
+    <string name="settings_version">版本 %1$s</string>
+    <string name="settings_manual_update_options">当前版本 %1$s · 手动检查与版本选项</string>
+    <string name="settings_reset_named_group">重置%1$s</string>
+    <string name="settings_result_conflict">配置已在另一页面更改，请重新操作。</string>
+    <string name="settings_result_uncertain">保存状态未确认，请重新连接配置服务后重试。</string>
+    <string name="settings_result_unavailable">配置服务未连接，设置未保存。</string>
+    <string name="settings_result_invalid">配置已更改或数值无效，请重新操作。</string>
+    <string name="settings_result_failed">设置未保存，请重试。</string>
+    <string name="settings_state_disconnected">未连接</string>
+    <string name="settings_state_unconfirmed">状态未确认</string>
+    <string name="settings_state_enabled">已开启</string>
+    <string name="settings_state_disabled">未开启</string>
+    <plurals name="settings_unconfirmed_groups">
+        <item quantity="other">另有 %1$d 组保存状态未确认</item>
+    </plurals>
+    <plurals name="settings_denylisted_apps">
+        <item quantity="other">黑名单 · %1$d 个应用</item>
+    </plurals>
+    <plurals name="settings_allowlisted_apps">
+        <item quantity="other">白名单 · %1$d 个应用</item>
+    </plurals>
+    <string-array name="settings_preference_accents">
+        <item>蓝色</item>
+        <item>青色</item>
+        <item>绿色</item>
+        <item>紫色</item>
+        <item>玫红</item>
+        <item>橙色</item>
+        <item>无强调色</item>
+    </string-array>
+    <string-array name="settings_preference_navigation_styles">
+        <item>贴底</item>
+        <item>悬浮</item>
+        <item>液态玻璃</item>
+    </string-array>
+    <string-array name="settings_preference_navigation_labels">
+        <item>图标和文字</item>
+        <item>仅图标</item>
+        <item>仅显示选中文字</item>
+    </string-array>
+</resources>

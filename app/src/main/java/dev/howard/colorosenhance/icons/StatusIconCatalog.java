@@ -37,6 +37,12 @@ public final class StatusIconCatalog {
     private StatusIconCatalog() {}
     static boolean hasLabel(String slot) { return LABELS.containsKey(slot); }
     public static String label(String slot){return LABELS.getOrDefault(slot,"系统图标（"+slot+"）");}
+
+    public static String label(android.content.Context context, String slot) {
+        return LABELS.containsKey(slot) ? SettingsCatalog.displayLabel(context, LABELS.get(slot))
+                : dev.howard.colorosenhance.LocalizedText.fromModule(
+                        context, dev.howard.colorosenhance.R.string.icon_display_unknown, "系统图标（%1$s）", slot);
+    }
     public static List<SettingsCatalog.Item> items(Context context){return items(slots(context));}
     @android.annotation.SuppressLint("DiscouragedApi") // Slot names are firmware resources, not application IDs.
     public static List<String> slots(Context context) {

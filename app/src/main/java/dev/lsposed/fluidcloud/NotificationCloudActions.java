@@ -14,6 +14,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.service.notification.StatusBarNotification;
 import android.widget.Toast;
+import dev.howard.colorosenhance.LocalizedText;
+import dev.howard.colorosenhance.R;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudStore;
 import java.util.ArrayList;
@@ -106,6 +108,11 @@ final class NotificationCloudActions {
     void retainFloatingButtons(Set<String> liveKeys) { floatingButtons.keySet().retainAll(liveKeys); }
     static StatusBarNotification copyMember(List<NotificationCloudStore.Entry<StatusBarNotification>> group,
             NotificationShadePages.Page page) {
+        return copyMember(null, group, page);
+    }
+
+    static StatusBarNotification copyMember(Context context, List<NotificationCloudStore.Entry<StatusBarNotification>> group,
+            NotificationShadePages.Page page) {
         StatusBarNotification sbn = (page == null ? group.getFirst() : page.anchor()).value();
         StatusBarNotification rendered = sbn.clone();
         Notification n = rendered.getNotification();
@@ -114,7 +121,10 @@ final class NotificationCloudActions {
             Notification snapshot = member.value().getNotification();
             n.extras = new Bundle(snapshot.extras);
             String title = snapshot.extras.getString(Notification.EXTRA_TITLE, "");
-            n.extras.putString(Notification.EXTRA_TITLE, title.isEmpty() ? "历史消息" : title + " · 历史");
+            String heading = title.isEmpty()
+                    ? text(context, R.string.cloud_history_title, "历史消息")
+                    : text(context, R.string.cloud_history_item, "%1$s · 历史", title);
+            n.extras.putString(Notification.EXTRA_TITLE, heading);
             n.when = snapshot.when;
             n.contentIntent = n.deleteIntent = n.fullScreenIntent = null;
             n.actions = null;
@@ -131,15 +141,17 @@ final class NotificationCloudActions {
         }
         n.extras = new Bundle(n.extras);
         if (group.size() > 1 && page == null) {
-            CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE, "通知");
-            n.extras.putCharSequence(Notification.EXTRA_TITLE, title + " · " + group.size() + " 条");
+            CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE,
+                    text(context, R.string.cloud_notification_title, "通知"));
+            n.extras.putCharSequence(Notification.EXTRA_TITLE,
+                    quantity(context, R.plurals.cloud_group_title, group.size(), "%1$s · %2$d 条", title, group.size()));
         }
         return rendered;
     }
     @SuppressWarnings("deprecation")
     StatusBarNotification decorate(List<NotificationCloudStore.Entry<StatusBarNotification>> group,
             NotificationCloudRules rules, NotificationShadePages.Page page) {
-        StatusBarNotification rendered = copyMember(group, page);
+        StatusBarNotification rendered = copyMember(context, group, page);
         Notification n = rendered.getNotification();
         if (page != null && page.historical()) return rendered;
         var member = page == null ? NotificationCloudGrouping.latest(group) : page.member();
@@ -148,7 +160,7 @@ final class NotificationCloudActions {
             if (actions.size() < 2) actions.add(item);
         }
         if (feature.unlocked() && rules.floating(member.app(), feature.cloneSerial(member.value())) && supportsFloating(member.value())) {
-            actions.add(new Notification.Action.Builder((Icon) null, "浮窗打开",
+            actions.add(new Notification.Action.Builder((Icon) null, text(context, R.string.cloud_open_floating, "浮窗打开"),
                     floatingButton(member.key(), member.revision(), member.value().getNotification().contentIntent)).build());
         }
         n.actions = actions.toArray(Notification.Action[]::new);
@@ -216,12 +228,14 @@ final class NotificationCloudActions {
         if (group.isEmpty()) return List.of();
         var result = new ArrayList<MenuAction>();
         var history = feature.historicalMembers(group);
-        if (!history.isEmpty()) result.add(new MenuAction("查看历史消息 · " + history.size() + " 条",
+        if (!history.isEmpty()) result.add(new MenuAction(
+                quantity(context, R.plurals.cloud_view_history, history.size(), "查看历史消息 · %1$d 条", history.size()),
                 () -> feature.closeCard(() -> showHistory(key))));
         if (feature.historicalMenu(key)) return result;
         if (group.size() > 1 && feature.groupNavigationSupported()) {
             NotificationCloudGrouping.Identity identity = NotificationCloudGrouping.identity(group.getFirst().value());
-            result.add(new MenuAction("查看本组 " + group.size() + " 条通知", () -> feature.openCollectionGroup(identity)));
+            result.add(new MenuAction(quantity(context, R.plurals.cloud_view_group, group.size(), "查看本组 %1$d 条通知", group.size()),
+                    () -> feature.openCollectionGroup(identity)));
         }
         result.addAll(itemActions(feature.menuMember(key)));
         return result;
@@ -244,9 +258,10 @@ final class NotificationCloudActions {
                 if (!title.isBlank()) text.append(title).append("\n");
                 text.append(notification.extras.getString(Notification.EXTRA_TEXT, ""));
             }
-            dialog.setTitle("历史消息");
+            dialog.setTitle(text(context, R.string.cloud_history_title, "历史消息"));
             dialog.setMessage(text);
-            dialog.setButton(android.content.DialogInterface.BUTTON_POSITIVE, "关闭", (ignored, which) -> dialog.dismiss());
+            dialog.setButton(android.content.DialogInterface.BUTTON_POSITIVE, text(context, R.string.sim_close, "关闭"),
+                    (ignored, which) -> dialog.dismiss());
             dialog.setOnDismissListener(ignored -> { if (historyDialog == dialog) historyDialog = null; });
             historyDialog = dialog;
             dialog.show();
@@ -265,19 +280,21 @@ final class NotificationCloudActions {
         var entry = feature.store.get(key); if (entry == null) return List.of();
         Notification n = entry.value().getNotification();
         var items = new ArrayList<MenuAction>();
-        if (n.contentIntent != null) items.add(new MenuAction("打开通知", () -> { if (!feature.open(key)) feature.original(key); }));
-        if (supportsFloating(entry.value())) items.add(new MenuAction("浮窗打开", () -> openFloating(key)));
+        if (n.contentIntent != null) items.add(new MenuAction(text(context, R.string.cloud_open_notification, "打开通知"),
+                () -> { if (!feature.open(key)) feature.original(key); }));
+        if (supportsFloating(entry.value())) items.add(new MenuAction(text(context, R.string.cloud_open_floating, "浮窗打开"),
+                () -> openFloating(key)));
         if (n.actions != null) for (Notification.Action button : n.actions) if (button != null && button.actionIntent != null) {
-            items.add(new MenuAction(button.title == null ? "通知操作" : button.title.toString(), () -> {
+            items.add(new MenuAction(button.title == null ? text(context, R.string.cloud_notification_action, "通知操作") : button.title.toString(), () -> {
                 if (button.getRemoteInputs() != null || button.isAuthenticationRequired()) feature.original(key);
                 else try { button.actionIntent.send(); } catch (PendingIntent.CanceledException failure) { feature.original(key); }
             }));
         }
-        items.add(new MenuAction("移回通知中心", () -> feature.original(key)));
+        items.add(new MenuAction(text(context, R.string.cloud_move_back, "移回通知中心"), () -> feature.original(key)));
         if (n.actions != null && java.util.Arrays.stream(n.actions).anyMatch(button -> button != null && button.getRemoteInputs() != null))
-            items.add(new MenuAction("查看原通知与快捷回复", () -> feature.original(key)));
+            items.add(new MenuAction(text(context, R.string.cloud_view_original, "查看原通知与快捷回复"), () -> feature.original(key)));
         if (entry.value().isClearable()) {
-            items.add(new MenuAction("清除这条通知", () -> dismiss(key)));
+        items.add(new MenuAction(text(context, R.string.cloud_dismiss_notification, "清除这条通知"), () -> dismiss(key)));
         }
         return items;
     }
@@ -312,7 +329,8 @@ final class NotificationCloudActions {
         }
         if (!opened) {
             if (cancelReturn != null) cancelReturn.run();
-            Toast.makeText(context, "无法以浮窗打开这条通知", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, text(context, R.string.cloud_floating_unavailable, "无法以浮窗打开这条通知"),
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         feature.closeCard(() -> { });
@@ -322,6 +340,17 @@ final class NotificationCloudActions {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             feature.failure("Notification shade could not close after floating launch", unavailable);
         }
+    }
+
+    private static String quantity(Context context, int resource, int count, String fallback, Object... args) {
+        if (context == null) return String.format(java.util.Locale.ROOT, fallback, args);
+        String original = String.format(context.getResources().getConfiguration().getLocales().get(0), fallback, args);
+        return LocalizedText.quantity(context, resource, count, original, args);
+    }
+
+    private static String text(Context context, int resource, String fallback, Object... args) {
+        if (context == null) return String.format(java.util.Locale.ROOT, fallback, args);
+        return LocalizedText.fromModule(context, resource, fallback, args);
     }
     void showOriginal(String key) {
         feature.closeCard(() -> showOriginalRow(key));

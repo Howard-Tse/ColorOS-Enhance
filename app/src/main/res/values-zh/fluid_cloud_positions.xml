@@ -1,0 +1,14 @@
+<resources>
+    <string name="cloud_capsule_portrait_horizontal_position">竖屏横向位置</string>
+    <string name="cloud_capsule_portrait_vertical_position">竖屏纵向位置</string>
+    <string name="cloud_capsule_landscape_horizontal_position">横屏横向位置</string>
+    <string name="cloud_capsule_landscape_vertical_position">横屏纵向位置</string>
+    <string name="cloud_capsule_portrait_sync_spacing">竖屏左右间距同步</string>
+    <string name="cloud_capsule_portrait_left_spacing">竖屏左侧间距</string>
+    <string name="cloud_capsule_portrait_right_spacing">竖屏右侧间距</string>
+    <string name="cloud_capsule_portrait_vertical_spacing">竖屏垂直间距</string>
+    <string name="cloud_capsule_landscape_sync_spacing">横屏左右间距同步</string>
+    <string name="cloud_capsule_landscape_left_spacing">横屏左侧间距</string>
+    <string name="cloud_capsule_landscape_right_spacing">横屏右侧间距</string>
+    <string name="cloud_capsule_landscape_vertical_spacing">横屏垂直间距</string>
+</resources>

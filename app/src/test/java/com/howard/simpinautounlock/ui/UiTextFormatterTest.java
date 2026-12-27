@@ -9,9 +9,18 @@ import com.howard.simpinautounlock.core.SlotState;
 import com.howard.simpinautounlock.core.SlotStatus;
 import com.howard.simpinautounlock.pending.PendingPinState;
 import com.howard.simpinautounlock.pending.PendingPinStatus;
+import android.content.Context;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 36, qualifiers = "zh-rCN", application = android.app.Application.class)
 public final class UiTextFormatterTest {
+    private final Context context = RuntimeEnvironment.getApplication();
+
     @Test
     public void formatsMatchedArmedSlotWithoutSensitiveData() {
         SlotStatus status = new SlotStatus(
@@ -24,7 +33,7 @@ public final class UiTextFormatterTest {
                 3,
                 42);
 
-        String text = UiTextFormatter.status(status);
+        String text = UiTextFormatter.status(context, status);
 
         assertTrue(text.contains("•••• 1234"));
         assertTrue(text.contains("匹配"));
@@ -43,7 +52,7 @@ public final class UiTextFormatterTest {
                 -1,
                 42);
 
-        String text = UiTextFormatter.status(status);
+        String text = UiTextFormatter.status(context, status);
 
         assertTrue(text.contains("•••• 1234"));
         assertTrue(text.contains("•••• 5678"));
@@ -62,7 +71,7 @@ public final class UiTextFormatterTest {
                 2,
                 42);
 
-        String text = UiTextFormatter.status(status);
+        String text = UiTextFormatter.status(context, status);
 
         assertTrue(text.contains("已停用"));
         assertTrue(text.contains("失败"));
@@ -81,7 +90,7 @@ public final class UiTextFormatterTest {
                 -1,
                 -1);
 
-        String text = UiTextFormatter.status(status);
+        String text = UiTextFormatter.status(context, status);
 
         assertTrue(text.contains("未配置"));
         assertTrue(text.contains("当前 SIM：•••• 5678"));
@@ -100,7 +109,7 @@ public final class UiTextFormatterTest {
                 -1,
                 42);
 
-        String text = UiTextFormatter.status(status);
+        String text = UiTextFormatter.status(context, status);
 
         assertFalse(text.contains("8901000000000001234"));
         assertFalse(text.contains("12A4"));
@@ -108,7 +117,7 @@ public final class UiTextFormatterTest {
 
     @Test
     public void missingStatusIsSafe() {
-        String text = UiTextFormatter.status(null);
+        String text = UiTextFormatter.status(context, null);
 
         assertTrue(text.contains("状态：不可用"));
     }
@@ -122,8 +131,8 @@ public final class UiTextFormatterTest {
                 0, SlotState.NEEDS_CONFIRMATION, "1234", "1234", true,
                 SlotRecord.RESULT_FAILURE, 2, 42);
 
-        assertTrue(UiTextFormatter.status(pending).contains("等待提交结果"));
-        assertTrue(UiTextFormatter.status(confirmation).contains("需要重新保存 PIN"));
+        assertTrue(UiTextFormatter.status(context, pending).contains("等待提交结果"));
+        assertTrue(UiTextFormatter.status(context, confirmation).contains("需要重新保存 PIN"));
     }
 
     @Test
@@ -156,24 +165,24 @@ public final class UiTextFormatterTest {
                 3,
                 42);
 
-        String empty = UiTextFormatter.mergedStatus(
+        String empty = UiTextFormatter.mergedStatus(context,
                 SaveRoutingPolicy.Availability.AVAILABLE,
                 formal,
                 new PendingPinStatus(0, PendingPinState.EMPTY));
-        String staged = UiTextFormatter.mergedStatus(
+        String staged = UiTextFormatter.mergedStatus(context,
                 SaveRoutingPolicy.Availability.AVAILABLE,
                 formal,
                 new PendingPinStatus(0, PendingPinState.STAGED));
 
-        assertEquals(UiTextFormatter.status(formal), empty);
-        assertTrue(staged.startsWith(UiTextFormatter.status(formal)));
+        assertEquals(UiTextFormatter.status(context, formal), empty);
+        assertTrue(staged.startsWith(UiTextFormatter.status(context, formal)));
         assertTrue(staged.contains("存在加密暂存记录，是否已生效以电话端状态为准"));
         assertFalse(staged.contains("重启"));
         assertTrue(staged.contains("•••• 1234"));
     }
 
     @Test public void unavailableStagedStatusProvidesConditionalFirstSetupGuidance() {
-        String text=UiTextFormatter.mergedStatus(SaveRoutingPolicy.Availability.UNAVAILABLE,null,new PendingPinStatus(0,PendingPinState.STAGED));
+        String text=UiTextFormatter.mergedStatus(context, SaveRoutingPolicy.Availability.UNAVAILABLE,null,new PendingPinStatus(0,PendingPinState.STAGED));
         assertTrue(text.contains("已加密保存")); assertTrue(text.contains("电话端状态待确认"));
         assertTrue(text.contains("首次配置时")); assertTrue(text.contains("模块已启用")); assertTrue(text.contains("已勾选电话作用域"));
         assertTrue(text.contains("总开关开启")); assertTrue(text.contains("配置同步完成"));
@@ -183,16 +192,16 @@ public final class UiTextFormatterTest {
 
     @Test public void failedFormalStatusWithStagedRecordDoesNotSuggestAnotherRestart() {
         SlotStatus failed=new SlotStatus(0,SlotState.NEEDS_CONFIRMATION,"1234","1234",true,SlotRecord.RESULT_FAILURE,2,42);
-        String text=UiTextFormatter.mergedStatus(SaveRoutingPolicy.Availability.AVAILABLE,failed,new PendingPinStatus(0,PendingPinState.STAGED));
+        String text=UiTextFormatter.mergedStatus(context, SaveRoutingPolicy.Availability.AVAILABLE,failed,new PendingPinStatus(0,PendingPinState.STAGED));
         assertTrue(text.contains("状态：需要重新保存 PIN")); assertTrue(text.contains("最近结果：失败"));
         assertTrue(text.contains("存在加密暂存记录，是否已生效以电话端状态为准")); assertFalse(text.contains("重启"));
     }
 
-    private static void assertPendingOnlyText(
+    private void assertPendingOnlyText(
             SlotStatus formal,
             PendingPinState pendingState,
             String expected) {
-        String text = UiTextFormatter.mergedStatus(
+        String text = UiTextFormatter.mergedStatus(context,
                 SaveRoutingPolicy.Availability.UNAVAILABLE,
                 formal,
                 new PendingPinStatus(0, pendingState));

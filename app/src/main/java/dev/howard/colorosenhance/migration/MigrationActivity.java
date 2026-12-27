@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.migration;
 
+import dev.howard.colorosenhance.R;
+
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -29,7 +31,7 @@ public final class MigrationActivity extends AppCompatActivity {
                 if(app.migration().blocksEditing())finishAffinity();else finish();
             }
         });
-        SettingsPageHost.install(this,"旧版设置迁移",scroll,()->getOnBackPressedDispatcher().onBackPressed());
+        SettingsPageHost.install(this,getString(R.string.settings_migrate_settings),scroll,()->getOnBackPressedDispatcher().onBackPressed());
         render();
     }
     @Override public void onStart(){super.onStart();app.observe(redraw);app.migration().foreground(this);render();}
@@ -39,18 +41,18 @@ public final class MigrationActivity extends AppCompatActivity {
     private void render(){
         if(content==null)return;content.removeAllViews();var migration=app.migration();
         text(migration.message(),16);
-        text("旧包："+MigrationProtocol.LEGACY+"\n新包："+MigrationProtocol.CURRENT,12);
+        text(getString(R.string.migration_packages, MigrationProtocol.LEGACY, MigrationProtocol.CURRENT),12);
         if(migration.phase()==MigrationController.Phase.READING){content.addView(new ProgressBar(this));return;}
         if(migration.phase()==MigrationController.Phase.COMPLETE){
-            button("进入新版设置",()->{startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));finish();});
-            if(migration.imported() && migration.legacyInstalled())button("卸载旧版本",()->{
+            button(getString(R.string.migration_open_new),()->{startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));finish();});
+            if(migration.imported() && migration.legacyInstalled())button(getString(R.string.migration_uninstall_old),()->{
                 try{startActivity(new Intent(Intent.ACTION_DELETE,Uri.parse("package:"+MigrationProtocol.LEGACY)));}
-                catch(RuntimeException missing){text("请到系统应用管理中卸载旧包。",14);}
+                catch(RuntimeException missing){text(getString(R.string.migration_uninstall_fallback),14);}
             });
         }else{
-            button(migration.phase()==MigrationController.Phase.CONFLICT?"继续迁移，使用旧版设置":"重新检测／重试迁移",migration::retry);
-            text("在 LSPosed 中取消旧版启用，勾选新版与所需作用域。返回本页会自动复查；旧包只在迁移完成后再卸载。若 root 未获授权或框架尚未连接，请先处理授权与连接。",14);
-            button("查看旧包应用信息",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+MigrationProtocol.LEGACY)));}catch(RuntimeException ignored){}});
+            button(migration.phase()==MigrationController.Phase.CONFLICT?getString(R.string.migration_accept_conflict):getString(R.string.migration_retry),migration::retry);
+            text(getString(R.string.migration_instructions),14);
+            button(getString(R.string.migration_legacy_app_info),()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+MigrationProtocol.LEGACY)));}catch(RuntimeException ignored){}});
         }
     }
 }

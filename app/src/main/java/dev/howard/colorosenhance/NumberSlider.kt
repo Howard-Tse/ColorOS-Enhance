@@ -20,6 +20,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,16 +59,17 @@ internal fun NumberInputDialog(
 ) {
     var input by rememberSaveable { mutableStateOf(scale.decimal(value)) }
     var error by rememberSaveable { mutableStateOf(false) }
-    val limits = "${scale.label(scale.range.first)} – ${scale.label(scale.range.last)}，步长 ${scale.decimal(scale.step)}"
+    val range = "${scale.label(scale.range.first)} – ${scale.label(scale.range.last)}"
+    val limits = stringResource(R.string.native_number_step, range, scale.decimal(scale.step))
     WindowDialog(true, title, dismiss, limits) {
         Column(Modifier.imePadding()) {
-            TextField(input, { input = it; error = false }, "数值", Modifier.fillMaxWidth(), singleLine = true,
+            TextField(input, { input = it; error = false }, stringResource(R.string.settings_number_value), Modifier.fillMaxWidth(), singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = if (scale.range.first < 0) KeyboardType.Ascii else KeyboardType.Decimal))
-            if (error) Text("请输入范围内且符合步长的数值", Modifier.padding(top = 8.dp),
+            if (error) Text(stringResource(R.string.native_invalid_number), Modifier.padding(top = 8.dp),
                 fontSize = 12.sp, color = SettingsColors.error)
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton("取消", dismiss, Modifier.weight(1f))
-                TextButton("保存", {
+                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f))
+                TextButton(stringResource(R.string.save), {
                     val target = scale.parse(input)
                     if (target == null) error = true
                     else { save(target); dismiss() }
@@ -97,8 +99,9 @@ private fun NumberValueButton(
     }
     // Keep a full touch target without enlarging the visible pill.
     Box(Modifier.heightIn(min = 48.dp).clip(CircleShape)
-        .combinedClickable(enabled = enabled, role = Role.Button, onClickLabel = "输入数值",
-            onLongClickLabel = SettingsCatalog.RESET_NUMBER_LABEL, onLongClick = onReset, onClick = onClick),
+        .combinedClickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.settings_enter_value),
+            onLongClickLabel = SettingsCatalog.displayLabel(androidx.compose.ui.platform.LocalContext.current, SettingsCatalog.RESET_NUMBER_LABEL),
+            onLongClick = onReset, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Box(Modifier.widthIn(min = 76.dp).heightIn(min = 28.dp).background(fill, CircleShape)
             .padding(horizontal = 8.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
@@ -207,9 +210,9 @@ internal fun NumberSlider(
 @Composable
 internal fun NumberSetting(
     title: String, value: Int, scale: NumberScale, enabled: Boolean = true,
-    summary: String? = null, extra: (@Composable () -> Unit)? = null, change: (Int, Boolean) -> Unit
+    summary: String? = null, extra: (@Composable () -> Unit)? = null, tag: String = title, change: (Int, Boolean) -> Unit
 ) {
-    NumberSlider(title, scale, value, enabled, summary = summary, extra = extra, preview = { change(it, false) }) {
+    NumberSlider(title, scale, value, enabled, tag = tag, summary = summary, extra = extra, preview = { change(it, false) }) {
         change(it, true)
         true
     }

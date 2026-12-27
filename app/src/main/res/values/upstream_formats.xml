@@ -1,0 +1,8 @@
+<resources>
+    <string name="upstream_about_module">%1$s · LSPosed module for ColorOS 16 / 17</string>
+    <string name="upstream_diagnostics_heading">%1$s · Module diagnostics</string>
+    <string name="upstream_default_color">Default %1$s</string>
+    <string name="upstream_root_denied">Root access was denied. Check the KernelSU authorization for %1$s.</string>
+    <string name="upstream_refresh_interval">%1$s sec</string>
+    <string name="upstream_back_config">Back gesture · App configuration %1$s</string>
+</resources>

@@ -24,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import dev.howard.colorosenhance.R
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,7 +65,8 @@ internal fun NavigationColorDialog(
     }
     val valid = NavigationAppearance.normalizeColor(input)
 
-    WindowDialog(true, option.title(), dismiss) {
+    WindowDialog(true, dev.howard.colorosenhance.SettingsCatalog.displayLabel(
+        androidx.compose.ui.platform.LocalContext.current, option.title()), dismiss) {
         Column(
             Modifier.imePadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -96,18 +99,18 @@ internal fun NavigationColorDialog(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (valid == null) {
-                Text("请输入六位十六进制色值", fontSize = 12.sp, color = SettingsColors.error)
+                Text(stringResource(R.string.inset_invalid_hex), fontSize = 12.sp, color = SettingsColors.error)
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TextButton(if (dockColor.isEmpty()) "跟随系统" else "恢复默认", {
+                TextButton(if (dockColor.isEmpty()) stringResource(R.string.appearance_follow_system) else stringResource(R.string.restore_defaults), {
                     input = ""
                     color = defaultColor
                 }, Modifier.weight(1.5f), enabled = valid != "")
-                TextButton("取消", dismiss, Modifier.weight(1f))
-                TextButton("保存", {
+                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f))
+                TextButton(stringResource(R.string.save), {
                     if (valid != null) {
                         dismiss()
                         save(valid)
@@ -127,14 +130,14 @@ private fun HandleColorSliders(color: HandleHsv, default: HandleHsv, change: (Ha
     val degree = NumberScale(0..3600, (default.hue * 10).roundToInt(), "°", divisor = 10)
     val percent = NumberScale(0..1000, (default.saturation * 1000).roundToInt(), "%", divisor = 10)
     Column {
-        NumberSliderLayout("色相", degree, (color.hue * 10).roundToInt(), true, compact = true,
+        NumberSliderLayout(stringResource(R.string.inset_hue), degree, (color.hue * 10).roundToInt(), true, compact = true,
             commit = { changeHue(it / 3600f) }, reset = { change(color.copy(hue = default.hue)) }) {
             if (material) {
                 MaterialColorSlider(color.hueFraction, 0f..1f, Color(HandleHsv(color.hue, 1f, 1f).argb()), changeHue)
             } else HsvHueSlider(color.hue, changeHue, haptics)
         }
 
-        NumberSliderLayout("饱和度", percent, (color.saturation * 1000).roundToInt(), true, compact = true,
+        NumberSliderLayout(stringResource(R.string.inset_saturation), percent, (color.saturation * 1000).roundToInt(), true, compact = true,
             commit = { change(color.copy(saturation = it / 1000f)) }) {
             if (material) {
                 MaterialColorSlider(color.saturation, 0f..1f, Color(color.copy(value = 1f).argb())) {
@@ -143,7 +146,7 @@ private fun HandleColorSliders(color: HandleHsv, default: HandleHsv, change: (Ha
             } else HsvSaturationSlider(color.hue, color.saturation, { change(color.copy(saturation = it)) }, haptics)
         }
 
-        NumberSliderLayout("亮度", percent.copy(default = (default.value * 1000).roundToInt()),
+        NumberSliderLayout(stringResource(R.string.inset_brightness), percent.copy(default = (default.value * 1000).roundToInt()),
             (color.value * 1000).roundToInt(), true, compact = true, commit = { change(color.copy(value = it / 1000f)) }) {
             if (material) {
                 MaterialColorSlider(color.value, 0f..1f, Color(color.argb())) {

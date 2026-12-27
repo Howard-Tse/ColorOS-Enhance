@@ -35,7 +35,8 @@ public final class DockPreview extends View {
 
     public DockPreview(Context context) {
         super(context);
-        setContentDescription("四图标示意，点按预览锁屏与解锁，长按预览最近任务转场");
+        setContentDescription(dev.howard.colorosenhance.SettingsCatalog.displayLabel(
+                getContext(), "四图标示意，点按预览锁屏与解锁，长按预览最近任务转场"));
         icons=new Drawable[]{ContextCompat.getDrawable(context,android.R.drawable.ic_menu_call),
                 ContextCompat.getDrawable(context,android.R.drawable.ic_menu_compass),
                 ContextCompat.getDrawable(context,android.R.drawable.ic_dialog_email),
@@ -141,7 +142,7 @@ public final class DockPreview extends View {
             paint.setTextSize(15*getResources().getDisplayMetrics().density);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setColor(Color.WHITE);
-            canvas.drawText("使用原厂 Dock",getWidth()/2f,getHeight()*.55f,paint);
+            canvas.drawText(dev.howard.colorosenhance.SettingsCatalog.displayLabel(getContext(), "使用原厂 Dock"),getWidth()/2f,getHeight()*.55f,paint);
             canvas.restoreToCount(save);
             return;
         }

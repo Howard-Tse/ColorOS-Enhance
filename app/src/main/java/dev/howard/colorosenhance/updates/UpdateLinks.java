@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.updates;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
@@ -27,6 +29,6 @@ public final class UpdateLinks {
     private static void launch(Context context, Intent intent) {
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { context.startActivity(intent); }
-        catch (RuntimeException unavailable) { Toast.makeText(context, "暂时无法打开，请确认模块和浏览器已安装并启用。", Toast.LENGTH_LONG).show(); }
+        catch (RuntimeException unavailable) { Toast.makeText(context, SettingsCatalog.displayLabel(context, "暂时无法打开，请确认模块和浏览器已安装并启用。"), Toast.LENGTH_LONG).show(); }
     }
 }

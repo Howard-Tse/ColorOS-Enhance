@@ -77,7 +77,8 @@ public class WaveBandAxisViewTest {
         assertNull(changed.get());
     }
 
-    @Test public void programmaticUpdatesRefreshTheAccessibleRangesWithoutSendingEdits() {
+    @Test @Config(qualifiers = "zh-rCN")
+    public void programmaticUpdatesRefreshTheAccessibleRangesWithoutSendingEdits() {
         WaveBandAxisView axis = axis();
         var changed = new AtomicReference<MediaWaveBands>();
         axis.setOnBandsChanged(changed::set);

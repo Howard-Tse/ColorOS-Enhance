@@ -74,6 +74,8 @@ public final class HookEntry extends XposedModule {
         if (!allowed || initialized || !param.isFirstPackage() || !SYSTEM_UI.equals(param.getPackageName())) return;
         if (!ProcessCrashGuard.allowHooks(this, param)) return;
         initialized = true;
+        dev.howard.colorosenhance.LocalizedText.useRemoteLanguage(
+                () -> getRemotePreferences(dev.howard.colorosenhance.AppLanguage.REMOTE_GROUP));
         try {
             observePreferences();
             if (requiresAdapter(config)) {

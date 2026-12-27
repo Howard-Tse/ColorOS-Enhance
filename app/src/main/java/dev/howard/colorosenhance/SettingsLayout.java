@@ -11,7 +11,42 @@ import java.util.Set;
 public final class SettingsLayout {
     public static final String SIDE_BACK = "side_back";
     public static final String DOCK_ADVANCED = "dock_advanced";
-    public record Page(String route,String group,String title,String summary,String parent) { }
+    public record Page(String route,String group,String title,String summary,String parent) {
+        public String displayTitle(Context context) {
+            return pageText(context, route, true, title);
+        }
+
+        public String displaySummary(Context context) {
+            return pageText(context, route, false, summary);
+        }
+    }
+
+    private static String pageText(Context context, String route, boolean title, String fallback) {
+        int resource = switch (route) {
+            case "cloud_notifications" -> title ? R.string.page_cloud_notifications_title : R.string.page_cloud_notifications_summary;
+            case "cloud_notification_apps" -> title ? R.string.page_cloud_notification_apps_title : R.string.page_cloud_notification_apps_summary;
+            case "cloud_media" -> title ? R.string.page_cloud_media_title : R.string.page_cloud_media_summary;
+            case "cloud_capsule" -> title ? R.string.page_cloud_capsule_title : R.string.page_cloud_capsule_summary;
+            case "cloud_cards" -> title ? R.string.page_cloud_cards_title : R.string.page_cloud_cards_summary;
+            case "cloud_scenes" -> title ? R.string.page_cloud_scenes_title : R.string.page_cloud_scenes_summary;
+            case "cloud_portrait" -> title ? R.string.page_cloud_portrait_title : R.string.page_cloud_portrait_summary;
+            case "cloud_landscape" -> title ? R.string.page_cloud_landscape_title : R.string.page_cloud_landscape_summary;
+            case "icons_appearance" -> title ? R.string.page_icons_appearance_title : R.string.page_icons_appearance_summary;
+            case "icons_styles" -> title ? R.string.page_icons_styles_title : R.string.page_icons_styles_summary;
+            case "icons_order" -> title ? R.string.page_icons_order_title : R.string.page_icons_order_summary;
+            case "side_back" -> title ? R.string.page_side_back_title : R.string.page_side_back_summary;
+            case "battery" -> title ? R.string.page_battery_title : R.string.page_battery_summary;
+            case "icons" -> title ? R.string.page_icons_title : R.string.page_icons_summary;
+            case "navigation" -> title ? R.string.page_navigation_title : R.string.page_navigation_summary;
+            case "control_center" -> title ? R.string.page_control_center_title : R.string.page_control_center_summary;
+            case "aod" -> title ? R.string.page_aod_title : R.string.page_aod_summary;
+            case "cloud" -> title ? R.string.page_cloud_title : R.string.page_cloud_summary;
+            case "sim" -> title ? R.string.page_sim_title : R.string.page_sim_summary;
+            case "installer" -> title ? R.string.page_installer_title : R.string.page_installer_summary;
+            default -> 0;
+        };
+        return resource == 0 ? SettingsCatalog.displayLabel(context, fallback) : LocalizedText.fromModule(context, resource, fallback);
+    }
     private static final List<Page> PAGES=List.of(
             new Page(DOCK_ADVANCED, DockOption.GROUP, "高级设置", "Dock 布局、玻璃光影、动画与显示场景", DockOption.GROUP),
             new Page("cloud_notifications","cloud","通知转流体云","应用与渠道、通知种类、收纳和卡片交互","cloud"),
@@ -43,11 +78,25 @@ public final class SettingsLayout {
     }
     public static boolean known(String route){return "home".equals(route)||page(route)!=null;}
     public static String group(String route){Page page=page(route);return page==null?route:page.group();}
+    static String displayPageName(Context context, String original) {
+        for (Page page : PAGES) {
+            if (page.title().equals(original)) return page.displayTitle(context);
+        }
+        for (SettingsCatalog.Group group : SettingsCatalog.GROUPS) {
+            if (group.title().equals(original)) return page(group.key()).displayTitle(context);
+        }
+        return original;
+    }
     public static List<Page> children(String route){return PAGES.stream().filter(page->page.parent().equals(route)).toList();}
     public static String masterSummary(SettingsCatalog.Group group) {
         return NavigationFollowModule.GROUP.equals(group.key())
                 ? "首次使用需在 LSPosed 勾选系统框架、系统界面和系统桌面，并重启手机。"
                 : group.summary();
+    }
+    public static String displayMasterSummary(Context context, SettingsCatalog.Group group) {
+        return NavigationFollowModule.GROUP.equals(group.key())
+                ? LocalizedText.fromModule(context, R.string.catalog_navigation_master_help, masterSummary(group))
+                : page(group.key()).displaySummary(context);
     }
     public static boolean showGroupReset(String route) {
         if("cloud".equals(route))return false;

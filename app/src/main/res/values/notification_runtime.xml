@@ -1,0 +1,26 @@
+<resources>
+    <string name="cloud_history_title">Notification history</string>
+    <string name="cloud_history_item">%1$s · History</string>
+    <string name="cloud_notification_title">Notification</string>
+    <plurals name="cloud_group_title">
+        <item quantity="one">%1$s · %2$d notification</item>
+        <item quantity="other">%1$s · %2$d notifications</item>
+    </plurals>
+    <string name="cloud_open_floating">Open in floating window</string>
+    <plurals name="cloud_view_history">
+        <item quantity="one">View notification history · %1$d item</item>
+        <item quantity="other">View notification history · %1$d items</item>
+    </plurals>
+    <plurals name="cloud_view_group">
+        <item quantity="one">View %1$d notification in this group</item>
+        <item quantity="other">View %1$d notifications in this group</item>
+    </plurals>
+    <string name="cloud_open_notification">Open notification</string>
+    <string name="cloud_notification_action">Notification action</string>
+    <string name="cloud_move_back">Move back to the Notification Panel</string>
+    <string name="cloud_view_original">View the original notification and quick reply</string>
+    <string name="cloud_dismiss_notification">Dismiss this notification</string>
+    <string name="cloud_floating_unavailable">Could not open this notification in a floating window</string>
+    <string name="cloud_clone_badge">Clone</string>
+    <string name="cloud_clone_instance">Clone %1$d</string>
+</resources>

@@ -1,0 +1,28 @@
+<resources>
+    <string name="update_launch_reminder">Show new-version reminders at startup</string>
+    <string name="update_launch_reminder_help">Show a dialog when an update is available.</string>
+    <string name="update_prefer_prereleases">Include prereleases</string>
+    <string name="update_prefer_prereleases_help">When enabled, check the GitHub source repository for prereleases and stable releases. Otherwise, check stable releases only.</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_check_incomplete">Update check incomplete</string>
+    <string name="update_none">No update available</string>
+    <string name="update_recheck">Check again</string>
+    <string name="update_download_browser">Download APK in browser</string>
+    <string name="update_release_notes">Release notes</string>
+    <string name="update_publication_page">View release page</string>
+    <string name="update_source_repository">GitHub · Source repository</string>
+    <string name="update_module_repository">GitHub · LSPosed module repository</string>
+    <string name="update_about">About update checks</string>
+    <string name="update_manual_help">Manual checks also show skipped versions.</string>
+    <string name="update_privacy">Update checks connect to GitHub over HTTPS. GitHub receives the request IP address. Module settings and device identifiers are not sent. Download APKs in the browser and confirm installation in the installer.</string>
+    <string name="update_versions_prerelease">Current version %1$s · Available prerelease %2$s</string>
+    <string name="update_versions_stable">Current version %1$s · Available stable version %2$s</string>
+    <string name="update_release_not_found">No stable version was found. Try again later or check the release page.</string>
+    <string name="update_rate_limited">GitHub is rate limiting requests. Try again later or check the release page.</string>
+    <string name="update_http_error">GitHub is temporarily unavailable (HTTP %1$d). Try again later.</string>
+    <string name="update_cancelled">Update check cancelled.</string>
+    <string name="update_timeout">The GitHub connection timed out. Check your connection and try again.</string>
+    <string name="update_connection_error">Could not connect to GitHub. Check your connection and try again, or open the release page in a browser.</string>
+    <string name="update_invalid_release">Release information is incomplete or in an unexpected format. Check the version on the release page.</string>
+    <string name="update_truncated_notes">\n…See the release page for the full notes.</string>
+</resources>

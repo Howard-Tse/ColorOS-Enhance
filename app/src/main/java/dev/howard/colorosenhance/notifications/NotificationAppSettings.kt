@@ -12,9 +12,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import dev.howard.colorosenhance.*
+import dev.howard.colorosenhance.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -35,6 +37,7 @@ private val conversion = NotificationCloudRules.Mode.entries.map(NotificationClo
 @Composable
 internal fun NotificationApplicationList(rules: NotificationCloudRules, writable: Boolean, open: (String) -> Unit,
                                          modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var onlyConfigured by rememberSaveable { mutableStateOf(false) }
     val installed by installedSettingsApplications()
@@ -56,20 +59,20 @@ internal fun NotificationApplicationList(rules: NotificationCloudRules, writable
     LazyColumn(modifier.imePadding(), contentPadding = PaddingValues(SettingsAppListGutter, 8.dp, SettingsAppListGutter, 28.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item("search") {
-            SettingsSearchBar(query, { query = it }, "搜索应用名称或包名")
+            SettingsSearchBar(query, { query = it }, SettingsCatalog.displayLabel(context, "搜索应用名称或包名"))
         }
         item("filter") {
-            SettingsTabs(listOf("全部应用", "已配置"), if (onlyConfigured) 1 else 0, { onlyConfigured = it == 1 })
+            SettingsTabs(listOf(SettingsCatalog.displayLabel(context, "全部应用"), SettingsCatalog.displayLabel(context, "已配置")), if (onlyConfigured) 1 else 0, { onlyConfigured = it == 1 })
         }
         if (entries.isEmpty()) item("empty") {
-            BasicComponent(if (onlyConfigured && query.isBlank()) "还没有已配置的应用" else "没有匹配的应用")
+            BasicComponent(if (onlyConfigured && query.isBlank()) SettingsCatalog.displayLabel(context, "还没有已配置的应用") else SettingsCatalog.displayLabel(context, "没有匹配的应用"))
         }
         items(entries, key = { it.pkg }) { app ->
             Card(Modifier.fillMaxWidth()) {
                 BasicComponent(app.name, app.pkg.takeUnless { it == app.name }, enabled = writable,
                     startAction = { SettingsApplicationIcon(app.pkg) }, onClick = { open(app.pkg) },
                     endActions = {
-                        if (app.pkg in configured) Text("已配置", color = SettingsColors.onSurfaceVariantSummary)
+                        if (app.pkg in configured) Text(SettingsCatalog.displayLabel(context, "已配置"), color = SettingsColors.onSurfaceVariantSummary)
                         Text("›", color = SettingsColors.onSurfaceVariantSummary)
                     })
             }
@@ -79,6 +82,8 @@ internal fun NotificationApplicationList(rules: NotificationCloudRules, writable
 
 @Composable
 internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: () -> Unit, save: (String) -> Unit) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val installed by installedSettingsApplications()
     val initial: Set<String> = if (rules.denylist()) rules.denied() else rules.allowed()
     var selected by remember(rules) { mutableStateOf(initial) }
@@ -92,12 +97,12 @@ internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: (
             .sortedBy { it.pkg !in initial }
     }
     val dialogBodyHeight = (LocalConfiguration.current.screenHeightDp * .68f).dp.coerceAtMost(476.dp)
-    WindowDialog(true, if (rules.denylist()) "选择黑名单应用" else "选择白名单应用", close) {
+    WindowDialog(true, if (rules.denylist()) SettingsCatalog.displayLabel(context, "选择黑名单应用") else SettingsCatalog.displayLabel(context, "选择白名单应用"), close) {
         Column(Modifier.fillMaxWidth().height(dialogBodyHeight)) {
-            SettingsSearchBar(query, { query = it }, "搜索应用名称或包名")
+            SettingsSearchBar(query, { query = it }, SettingsCatalog.displayLabel(context, "搜索应用名称或包名"))
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (installed == null) SettingsProgress()
-                else if (entries.isEmpty()) BasicComponent("没有匹配的应用")
+                else if (entries.isEmpty()) BasicComponent(SettingsCatalog.displayLabel(context, "没有匹配的应用"))
                 else LazyColumn(Modifier.fillMaxSize()) {
                     items(entries, key = { it.pkg }) { app ->
                         val checked = app.pkg in selected
@@ -108,10 +113,10 @@ internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: (
                     }
                 }
             }
-            if (tooMany) Text("规则过多，请减少所选应用后重试。", color = SettingsColors.error)
+            if (tooMany) Text(SettingsCatalog.displayLabel(context, "规则过多，请减少所选应用后重试。"), color = SettingsColors.error)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton("取消", close, Modifier.weight(1f))
-                TextButton("保存", {
+                TextButton(resources.getString(R.string.cancel), close, Modifier.weight(1f))
+                TextButton(resources.getString(R.string.save), {
                     try {
                         val key = if (rules.denylist()) "denied" else "allowed"
                         save(rules.with(key, org.json.JSONArray(selected.sorted())).encode())
@@ -166,7 +171,7 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
                 Card(Modifier.fillMaxWidth()) {
                     BasicComponent(NotificationAppLabels.label(context, pkg), pkg,
                         startAction = { SettingsApplicationIcon(pkg) })
-                    if (known.size > 1) SettingsChoice("应用实例", known.map { it.label }, selected.coerceAtLeast(0), {
+                    if (known.size > 1) SettingsChoice(SettingsCatalog.displayLabel(context, "应用实例"), known.map { if (it.serial == NotificationCloudRules.MAIN_APP) SettingsCatalog.displayLabel(context, it.label) else it.label }, selected.coerceAtLeast(0), {
                         channelEditor = null
                         requestedSerial = known[it].serial
                     })
@@ -175,34 +180,34 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
                             val instance = if (!follows && clone == null)
                                 rule.copy(capsule = NotificationCloudRules.CapsuleAppearance.INHERIT) else rule
                             update(instance, follows)
-                        }, "跟随本体配置", enabled = writable)
+                        }, SettingsCatalog.displayLabel(context, "跟随本体配置"), enabled = writable)
                 }
             }
             if (!inherit) {
                 item("rules") {
-                    SectionHeading("转换规则")
+                    SectionHeading(SettingsCatalog.displayLabel(context, "转换规则"))
                     Card(Modifier.fillMaxWidth()) {
-                        val list = if (draft.denylist()) "全局使用黑名单" else "全局使用白名单"
+                        val list = if (draft.denylist()) SettingsCatalog.displayLabel(context, "全局使用黑名单") else SettingsCatalog.displayLabel(context, "全局使用白名单")
                         SwitchPreference(rule.allowed(), { update(rule.copy(allowed = it)) },
-                            "加入白名单", enabled = writable, summary = list.takeUnless { draft.denylist() })
+                            SettingsCatalog.displayLabel(context, "加入白名单"), enabled = writable, summary = list.takeUnless { draft.denylist() })
                         SwitchPreference(rule.denied(), { update(rule.copy(denied = it)) },
-                            "加入黑名单", enabled = writable, summary = list.takeIf { draft.denylist() })
-                        SettingsChoice("默认转换方式", listOf("按通知种类") + conversion, (rule.mode()?.ordinal ?: -1) + 1,
+                            SettingsCatalog.displayLabel(context, "加入黑名单"), enabled = writable, summary = list.takeIf { draft.denylist() })
+                        SettingsChoice(SettingsCatalog.displayLabel(context, "默认转换方式"), listOf(SettingsCatalog.displayLabel(context, "按通知种类")) + SettingsCatalog.displayLabels(context, conversion), (rule.mode()?.ordinal ?: -1) + 1,
                             { update(rule.copy(mode = NotificationCloudRules.Mode.entries.getOrNull(it - 1))) }, enabled = writable)
-                        SettingsChoice("卡片浮窗按钮", listOf("跟随全局", "开启", "关闭"), (rule.floating()?.ordinal ?: -1) + 1,
+                        SettingsChoice(SettingsCatalog.displayLabel(context, "卡片浮窗按钮"), listOf(SettingsCatalog.displayLabel(context, "跟随全局"), SettingsCatalog.displayLabel(context, "开启"), SettingsCatalog.displayLabel(context, "关闭")), (rule.floating()?.ordinal ?: -1) + 1,
                             { update(rule.copy(floating = NotificationCloudRules.Floating.entries.getOrNull(it - 1))) }, enabled = writable)
                     }
                 }
                 item("capsule_appearance") {
-                    SectionHeading("胶囊外观")
+                    SectionHeading(SettingsCatalog.displayLabel(context, "胶囊外观"))
                     Card(Modifier.fillMaxWidth()) {
                         val capsule = rule.capsule()
-                        SettingsChoice("胶囊左侧图标", listOf("跟随全局") + NotificationSettingsOptions.CAPSULE_ICONS,
+                        SettingsChoice(SettingsCatalog.displayLabel(context, "胶囊左侧图标"), listOf(SettingsCatalog.displayLabel(context, "跟随全局")) + SettingsCatalog.displayLabels(context, NotificationSettingsOptions.CAPSULE_ICONS),
                             (capsule.icon()?.ordinal ?: -1) + 1, {
                                 update(rule.copy(capsule = NotificationCloudRules.CapsuleAppearance(
                                     NotificationCloudRules.CapsuleIcon.entries.getOrNull(it - 1), capsule.text())))
                             }, enabled = writable)
-                        SettingsChoice("胶囊右侧内容", listOf("跟随全局") + NotificationSettingsOptions.CAPSULE_TEXT,
+                        SettingsChoice(SettingsCatalog.displayLabel(context, "胶囊右侧内容"), listOf(SettingsCatalog.displayLabel(context, "跟随全局")) + SettingsCatalog.displayLabels(context, NotificationSettingsOptions.CAPSULE_TEXT),
                             (capsule.text()?.ordinal ?: -1) + 1, {
                                 update(rule.copy(capsule = NotificationCloudRules.CapsuleAppearance(
                                     capsule.icon(), NotificationCloudRules.CapsuleText.entries.getOrNull(it - 1))))
@@ -210,23 +215,23 @@ internal fun NotificationApplicationDetail(pkg: String, initial: NotificationClo
                     }
                 }
                 item("channels") {
-                    SectionHeading("通知渠道")
+                    SectionHeading(SettingsCatalog.displayLabel(context, "通知渠道"))
                     Card(Modifier.fillMaxWidth()) {
-                        BasicComponent("添加渠道规则", "渠道规则优先于应用默认设置", enabled = writable,
+                        BasicComponent(SettingsCatalog.displayLabel(context, "添加渠道规则"), SettingsCatalog.displayLabel(context, "渠道规则优先于应用默认设置"), enabled = writable,
                             onClick = { channelEditor = "" }, endActions = { Text("+", color = SettingsColors.primary) })
-                        BasicComponent("刷新通知渠道", data?.message ?: "正在查询…", onClick = { refresh++ })
+                        BasicComponent(SettingsCatalog.displayLabel(context, "刷新通知渠道"), data?.message ?: SettingsCatalog.displayLabel(context, "正在查询…"), onClick = { refresh++ })
                     }
                 }
                 items(rule.channels().entries.sortedBy { it.key }, key = { it.key }) { (id, mode) ->
                     val label = data?.channels?.firstOrNull { it.id == id }?.name
                     Card(Modifier.fillMaxWidth()) {
-                        BasicComponent(label ?: id, if (label != null && label != id) "$id · ${NotificationCloudRules.label(mode)}"
-                            else NotificationCloudRules.label(mode), enabled = writable, onClick = { channelEditor = id })
+                        BasicComponent(label ?: id, if (label != null && label != id) "$id · ${SettingsCatalog.displayLabel(context, NotificationCloudRules.label(mode))}"
+                            else SettingsCatalog.displayLabel(context, NotificationCloudRules.label(mode)), enabled = writable, onClick = { channelEditor = id })
                     }
                 }
             }
         }
-        TextButton("保存", { onSave(draft) }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        TextButton(context.getString(R.string.save), { onSave(draft) }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
             enabled = writable && draft != initial)
     }
     channelEditor?.takeIf { selected >= 0 }?.let { id ->
@@ -254,29 +259,31 @@ private fun NotificationCloudRules.AppRule.copy(
 private fun ChannelRuleDialog(pkg: String, id: String, current: NotificationCloudRules.Mode?, channels: List<Channel>,
                               writable: Boolean, close: () -> Unit, save: (String, NotificationCloudRules.Mode) -> Unit,
                               remove: () -> Unit) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     var field by remember(id) { mutableStateOf(id) }
     var mode by remember(id) { mutableIntStateOf(current?.ordinal ?: NotificationCloudRules.Mode.CAPSULE.ordinal) }
     var error by remember { mutableStateOf<String?>(null) }
-    WindowDialog(true, if (id.isEmpty()) "添加渠道规则" else "编辑渠道规则", close) {
+    WindowDialog(true, if (id.isEmpty()) SettingsCatalog.displayLabel(context, "添加渠道规则") else SettingsCatalog.displayLabel(context, "编辑渠道规则"), close) {
         Column(Modifier.imePadding().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (channels.isNotEmpty()) SettingsChoice("选择渠道", listOf("手动输入") + channels.mapIndexed { index, channel ->
-                channel.name ?: "未命名渠道 ${index + 1}"
+            if (channels.isNotEmpty()) SettingsChoice(SettingsCatalog.displayLabel(context, "选择渠道"), listOf(SettingsCatalog.displayLabel(context, "手动输入")) + channels.mapIndexed { index, channel ->
+                channel.name ?: resources.getString(R.string.notification_app_unnamed_channel, index + 1)
             }, channels.indexOfFirst { it.id == field } + 1, { index ->
                 if (index > 0) field = channels[index - 1].id
                 error = null
             })
-            TextField(field, { field = it; error = null }, "渠道 ID", Modifier.fillMaxWidth(), singleLine = true)
-            SettingsChoice("渠道转换方式", conversion, mode, { mode = it })
+            TextField(field, { field = it; error = null }, SettingsCatalog.displayLabel(context, "渠道 ID"), Modifier.fillMaxWidth(), singleLine = true)
+            SettingsChoice(SettingsCatalog.displayLabel(context, "渠道转换方式"), SettingsCatalog.displayLabels(context, conversion), mode, { mode = it })
             error?.let { Text(it, color = SettingsColors.error) }
-            if (id.isNotEmpty()) TextButton("移除规则", remove, Modifier.fillMaxWidth(), enabled = writable)
+            if (id.isNotEmpty()) TextButton(SettingsCatalog.displayLabel(context, "移除规则"), remove, Modifier.fillMaxWidth(), enabled = writable)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton("取消", close, Modifier.weight(1f))
-                TextButton("确定", {
+                TextButton(resources.getString(R.string.cancel), close, Modifier.weight(1f))
+                TextButton(resources.getString(R.string.settings_confirm), {
                     val text = field.trim()
                     error = when {
-                        text.isEmpty() -> "请选择或填写渠道 ID"
-                        pkg.length + text.length > 590 -> "渠道 ID 过长"
+                        text.isEmpty() -> SettingsCatalog.displayLabel(context, "请选择或填写渠道 ID")
+                        pkg.length + text.length > 590 -> SettingsCatalog.displayLabel(context, "渠道 ID 过长")
                         else -> null
                     }
                     if (error == null) save(text, NotificationCloudRules.Mode.entries[mode])
@@ -307,11 +314,11 @@ private fun channelMetadata(context: Context, pkg: String, serial: Int, refresh:
                 val names = reply.getStringArray("clone_labels").orEmpty()
                 val instances = (reply.getIntArray("clone_serials") ?: IntArray(0)).toList().zip(names) { id, text -> Instance(id, text) }
                     .filter { it.serial >= 0 }
-                value = ChannelData(channels, instances, if (channels.isEmpty()) "暂无渠道，可让应用发送通知后刷新"
-                    else source)
+                value = ChannelData(channels, instances, if (channels.isEmpty()) SettingsCatalog.displayLabel(context, "暂无渠道，可让应用发送通知后刷新")
+                    else SettingsCatalog.displayLabel(context, source))
                 return@produceState
             }
             if (attempt < 12) delay(300)
         }
-        value = ChannelData(emptyList(), emptyList(), "未收到渠道列表，可以手动输入 ID")
+        value = ChannelData(emptyList(), emptyList(), SettingsCatalog.displayLabel(context, "未收到渠道列表，可以手动输入 ID"))
     }

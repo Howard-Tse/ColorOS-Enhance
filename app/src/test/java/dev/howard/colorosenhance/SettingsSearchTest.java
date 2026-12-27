@@ -49,6 +49,7 @@ public class SettingsSearchTest {
         assertTrue(SettingsSearch.search(context(), "双卡堆叠").stream().anyMatch(result -> result.tab() == 6));
     }
 
+    @Config(qualifiers="en")
     @Test public void pinSearchLeadsToTheCombinedPageAndFlashOption(){
         var results=SettingsSearch.search(context(),"PIN");
         assertTrue(results.size()>=2);

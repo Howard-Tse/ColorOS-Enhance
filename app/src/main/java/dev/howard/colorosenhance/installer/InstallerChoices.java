@@ -1,5 +1,7 @@
 package dev.howard.colorosenhance.installer;
 
+import dev.howard.colorosenhance.LocalizedText;
+import dev.howard.colorosenhance.R;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.*;
@@ -39,13 +41,17 @@ public final class InstallerChoices {
         return apps.values().stream().sorted(Comparator.comparing(Choice::label).thenComparing(Choice::packageName)).toList();
     }
     public static String describe(Context context,String selected) {
-        if(selected==null || selected.isEmpty())return "未选择 · 跟随系统";
+        if(selected==null || selected.isEmpty())return LocalizedText.fromModule(
+                context, R.string.native_default_installer, "未选择 · 跟随系统");
         try {
             ApplicationInfo app=context.getPackageManager().getApplicationInfo(selected,
                     PackageManager.ApplicationInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS));
-            String suffix=app.enabled && (app.flags&ApplicationInfo.FLAG_SUSPENDED)==0 ? "" : "（已停用，使用系统流程）";
+            String suffix=app.enabled && (app.flags&ApplicationInfo.FLAG_SUSPENDED)==0 ? ""
+                    : LocalizedText.fromModule(context, R.string.installer_disabled_suffix, "（已停用，使用系统流程）");
             return app.loadLabel(context.getPackageManager())+suffix+"\n"+selected;
-        } catch(PackageManager.NameNotFoundException | RuntimeException failure) {return selected+"（不可用，使用系统流程）";}
+        } catch(PackageManager.NameNotFoundException | RuntimeException failure) {
+            return selected+LocalizedText.fromModule(context, R.string.installer_unavailable_suffix, "（不可用，使用系统流程）");
+        }
     }
     private InstallerChoices() {}
 }

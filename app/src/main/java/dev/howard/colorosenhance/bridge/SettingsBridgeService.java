@@ -69,6 +69,16 @@ public final class SettingsBridgeService extends Service {
                 return response;
             }
             case "management_status": return managementState("ok");
+            case "locale_status": {
+                Bundle response = status("ok");
+                response.putString(AppLanguage.KEY, AppLanguage.current(app).tag());
+                return response;
+            }
+            case "settings_language": {
+                AppLanguage language = AppLanguage.validated(request.get(AppLanguage.KEY));
+                if (language == null) return status("invalid");
+                return managementState(app.setAppLanguage(language) ? "ok" : "failed");
+            }
             case "settings_style": {
                 String style = request.getString("style");
                 if (!SettingsPresentation.MIUIX.equals(style) && !SettingsPresentation.MATERIAL.equals(style))
@@ -185,6 +195,7 @@ public final class SettingsBridgeService extends Service {
     }
     static Bundle status(String value) { Bundle b = new Bundle(); b.putString("status",value); return b; }
     private void appearance(Bundle response) {
+        response.putString(AppLanguage.KEY, AppLanguage.current(app).tag());
         response.putString("settings_style", app.settingsStyle());
         response.putBoolean("settings_system_accent", app.usesSystemAccent());
         response.putInt("settings_accent", app.settingsAccent());

@@ -1,0 +1,25 @@
+<resources>
+    <string name="migration_checking">Checking for the previous version…</string>
+    <string name="migration_activation_restored">Module activation has been restored. Restart the device to apply the enhancements.</string>
+    <string name="migration_framework">The previous version was detected. Let LSPosed recognize the new package, then open the new app and wait for its configuration service to connect. The new enhancements are still inactive.</string>
+    <string name="migration_primary_user_only">Automatic migration supports only the primary device user. The previous data is unchanged.</string>
+    <string name="migration_no_legacy">No previous package was detected. The new version uses its default settings.</string>
+    <string name="migration_certificate_mismatch">The previous and new packages have different signatures, so automatic migration is unavailable. Keep the previous data and verify the installation source.</string>
+    <string name="migration_read_incomplete">The last automatic read did not finish. The previous data is still available. Grant root access to the new app and try again.</string>
+    <string name="migration_reading">Reading settings from the previous version. The new app needs root access for migration. Respond to the KernelSU or root manager prompt. The previous package and LSPosed database are unchanged.</string>
+    <string name="migration_conflict">The new version already has settings. Continue migration to use the previous settings, or keep the current configuration.</string>
+    <string name="migration_waiting_old">Settings were copied automatically, but the previous module is still enabled in LSPosed. The new enhancements are still inactive.\n\nDisable the previous package in LSPosed, keep the new package enabled, and return here. The app will check again and complete the handoff. Keep the previous package data until then.</string>
+    <string name="migration_launcher_failed">\nLauncher icon visibility could not be synced. You can set it manually on the Manage page.</string>
+    <string name="migration_ready">The new version is ready.</string>
+    <string name="migration_complete">Settings migration is complete. Confirmed SIM PIN credentials and the current boot attempt record remain in the phone process.\n\nMake sure LSPosed has enabled only the new package and its required scopes, then perform one full restart. After confirming the new version works, you can uninstall the previous package.</string>
+    <string name="migration_staged_pin">\n\nAn unconfirmed staged PIN was detected. It was excluded from export and migration, and SIM enhancements are temporarily disabled. Save the PIN again in the new version and verify the SIM slot.</string>
+    <string name="migration_failed">Automatic migration did not finish. The previous package and its data are unchanged. Keep it installed, check root access and the LSPosed connection for the new version, and try again. If it still fails, report the module and framework versions.</string>
+    <string name="migration_packages">Previous package: %1$s\nNew package: %2$s</string>
+    <string name="migration_open_new">Open new settings</string>
+    <string name="migration_uninstall_old">Uninstall the previous version</string>
+    <string name="migration_uninstall_fallback">Open system app management to uninstall the previous package.</string>
+    <string name="migration_accept_conflict">Continue migration with the previous settings</string>
+    <string name="migration_retry">Check again or retry migration</string>
+    <string name="migration_instructions">Disable the previous version in LSPosed, and enable the new version and its required scopes. Return here for an automatic check. Uninstall the previous package only after migration is complete. If root access or the framework connection is still pending, resolve that first.</string>
+    <string name="migration_legacy_app_info">View app info for the previous package</string>
+</resources>

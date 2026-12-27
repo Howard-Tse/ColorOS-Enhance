@@ -34,7 +34,7 @@ final class FreeTileAddMenu {
         content.setPadding(dp(16),dp(6),dp(16),dp(16));
         content.setBackground(surface(0xfa25262c,26));
         var title=new TextView(root.getContext());
-        title.setText("添加磁贴");
+        title.setText(dev.howard.colorosenhance.SettingsCatalog.displayLabel(root.getContext(), "添加磁贴"));
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         title.setTextSize(17);
@@ -69,7 +69,7 @@ final class FreeTileAddMenu {
         row.setOnClickListener(v->{close();root.post(action);});
         for (int i=0;i<2;i++) {
             var text=new TextView(root.getContext());
-            text.setText(i==0?name:description);
+            text.setText(dev.howard.colorosenhance.SettingsCatalog.displayLabel(root.getContext(), i==0?name:description));
             text.setTextSize(i==0?16:13);
             text.setTextColor(i==0?Color.WHITE:0xbcffffff);
             row.addView(text);

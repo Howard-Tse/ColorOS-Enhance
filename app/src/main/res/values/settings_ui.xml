@@ -1,0 +1,134 @@
+<resources>
+    <string name="settings_style_save_failed">Could not save the interface style. Try again.</string>
+    <string name="settings_accent_save_failed">Could not save the accent color. Try again.</string>
+    <string name="settings_bottom_bar_style_save_failed">Could not save the bottom bar style. Try again.</string>
+    <string name="settings_bottom_bar_labels_save_failed">Could not save the bottom bar labels. Try again.</string>
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="settings_confirm">Confirm</string>
+    <string name="settings_got_it">Got it</string>
+    <string name="settings_skip_release">Skip this version</string>
+    <string name="settings_later">Later</string>
+    <string name="settings_view_update">View update</string>
+    <string name="settings_confirmed_enhancements">Confirmed enabled enhancements</string>
+    <string name="settings_enabled_enhancements">Enabled enhancements</string>
+    <string name="settings_configuration_connected">Configuration service connected</string>
+    <string name="settings_configuration_waiting">Waiting for the configuration service</string>
+    <string name="settings_connect_lsposed">Connect LSPosed to configure features</string>
+    <string name="settings_connect_lsposed_help">Enable this module in LSPosed, confirm its scopes and restart as instructed. The connection status indicates that the configuration service is available.</string>
+    <string name="settings_update_checking">Checking for updates…</string>
+    <string name="settings_update_latest">You have the latest version for this channel</string>
+    <string name="settings_update_unavailable">Updates are temporarily unavailable</string>
+    <string name="settings_frequent_features">Common features</string>
+    <string name="settings_auto_save_help">Settings save automatically. When updating the module or enabling some features for the first time, restart the scopes indicated on each page.</string>
+    <string name="settings_display_features">Interface and display</string>
+    <string name="settings_system_features">System and security</string>
+    <string name="settings_bottom_navigation">Bottom navigation</string>
+    <string name="settings_bottom_bar_style">Bottom bar style</string>
+    <string name="settings_bottom_bar_labels">Bottom bar labels</string>
+    <string name="settings_entry_visibility">Entry points and visibility</string>
+    <string name="settings_show_system_settings_entry">Show an entry in system settings</string>
+    <string name="settings_system_settings_path">Settings → System &amp; updates → ColorOS++</string>
+    <string name="settings_lsposed_scopes">LSPosed scopes</string>
+    <string name="settings_scopes_requesting">Requesting scopes…</string>
+    <string name="settings_scopes_request">Request scopes</string>
+    <string name="settings_scopes_request_help">Request missing scopes for this device, including the system launcher for navigation gesture transitions. Confirm in LSPosed.</string>
+    <string name="settings_scopes_enable_help">Enable this module in LSPosed to connect to the service.</string>
+    <string name="settings_apply_changes">Apply changes</string>
+    <string name="settings_full_restart_help">Automatic SIM PIN verification at startup, installer replacement, and skipping ADB install confirmation require a full device restart the first time.</string>
+    <string name="settings_backup_restore">Settings backup and restore</string>
+    <string name="settings_backup_restore_help">Import or export a settings file</string>
+    <string name="settings_about">About</string>
+    <string name="settings_migrate_settings">Migrate older settings</string>
+    <string name="settings_migrate_settings_help">Detect configurations and enabled features from older packages</string>
+    <string name="settings_check_updates">Check for updates</string>
+    <string name="settings_github_repository">GitHub repository</string>
+    <string name="settings_github_repository_help">Source code, instructions and issue reports</string>
+    <string name="settings_coolapk_feedback">Feedback on Coolapk</string>
+    <string name="settings_qq_group">QQ discussion group</string>
+    <string name="settings_qq_group_help">Discuss the module and report issues</string>
+    <string name="settings_licenses_help">MIT · Third-party licenses</string>
+    <string name="settings_configuration_read_only">The configuration service is disconnected. Settings are read-only.</string>
+    <string name="settings_configuration_uncertain">Save status is unconfirmed. Changes are paused. Reconnect to the configuration service and try again.</string>
+    <string name="settings_icon_styles_help">Icon appearance, network and battery, shade-only visibility and hiding</string>
+    <string name="settings_bluetooth_visibility">Bluetooth visibility rules</string>
+    <string name="settings_panel_carrier">Notification Panel carrier name</string>
+    <string name="settings_lock_carrier">Lock Screen carrier name</string>
+    <string name="settings_retain_system_indicators">Keep system indicators</string>
+    <string name="settings_retain_system_indicators_help">Keep indications such as airplane mode, no SIM and emergency calls only on the Notification Panel and Lock Screen.</string>
+    <string name="settings_apply_icon_order_help">Turn on the switch above to apply the icon order.</string>
+    <string name="settings_choose_installer">Choose installer</string>
+    <string name="settings_enable_media_visualizer_help">Enable the media audio visualizer to adjust this category.</string>
+    <string name="settings_installer_instructions">Installer instructions</string>
+    <string name="settings_installer_restart_help">Restart the device before first use.</string>
+    <string name="settings_fluid_cloud_priority_help">Keeping Fluid Cloud visible takes priority over restoring animations. The system continues to handle the Lock Screen, Always-On Display, privacy states and mini capsules.</string>
+    <string name="settings_reset_group">Restore defaults for this group</string>
+    <string name="settings_reset_group_help">Turn off enhancements in this group and restore its default settings. Other groups keep their settings.</string>
+    <string name="settings_navigation_inset_per_app">Set spacing by app and page</string>
+    <string name="settings_notification_card_locations">Display locations</string>
+    <string name="settings_choose_apps">Choose apps</string>
+    <string name="settings_notification_app_channel_help">Select an app to see its channel names and IDs. If it has no channels yet, send a notification and then refresh.</string>
+    <string name="settings_notification_self_test">Send a module test notification</string>
+    <string name="settings_notification_self_test_help">Use a notification from this module to verify its content, progress, buttons and cancellation.</string>
+    <string name="settings_multi_sim_signal">Multi-SIM signal display</string>
+    <string name="settings_carrier_custom_name_help">Replace the entire carrier name with up to 64 characters. Leave blank to follow the system.</string>
+    <string name="settings_custom_name">Custom name</string>
+    <string name="settings_clear">Clear</string>
+    <string name="settings_configuration_connecting">Connecting to the configuration service…</string>
+    <string name="settings_notification_too_many_rules">Too many rules. Reduce the number of selected apps or channel exceptions and try again.</string>
+    <string name="settings_home_tab">Home</string>
+    <string name="settings_features_tab">Features</string>
+    <string name="settings_status_tab">Module status</string>
+    <string name="settings_manage_tab">Manage</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_restart_options">Restart options</string>
+    <string name="settings_clear_search">Clear search</string>
+    <string name="settings_help_for">%1$s · Help</string>
+    <string name="settings_found_prerelease">Prerelease found · %1$s</string>
+    <string name="settings_found_release">New version found · %1$s</string>
+    <string name="settings_new_prerelease">New prerelease %1$s</string>
+    <string name="settings_new_release">New version %1$s</string>
+    <string name="settings_current_version">Current version %1$s</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="settings_manual_update_options">Current version %1$s · Check manually and choose update options</string>
+    <string name="settings_reset_named_group">Reset %1$s</string>
+    <string name="settings_result_conflict">Settings changed on another page. Try again.</string>
+    <string name="settings_result_uncertain">Save status is unconfirmed. Reconnect to the configuration service and try again.</string>
+    <string name="settings_result_unavailable">The configuration service is disconnected. Settings were not saved.</string>
+    <string name="settings_result_invalid">Settings changed or the value is invalid. Try again.</string>
+    <string name="settings_result_failed">Settings were not saved. Try again.</string>
+    <string name="settings_state_disconnected">Disconnected</string>
+    <string name="settings_state_unconfirmed">Status unconfirmed</string>
+    <string name="settings_state_enabled">Enabled</string>
+    <string name="settings_state_disabled">Disabled</string>
+    <plurals name="settings_unconfirmed_groups">
+        <item quantity="one">Save status is unconfirmed for %1$d other group</item>
+        <item quantity="other">Save status is unconfirmed for %1$d other groups</item>
+    </plurals>
+    <plurals name="settings_denylisted_apps">
+        <item quantity="one">Denylist · %1$d app</item>
+        <item quantity="other">Denylist · %1$d apps</item>
+    </plurals>
+    <plurals name="settings_allowlisted_apps">
+        <item quantity="one">Allowlist · %1$d app</item>
+        <item quantity="other">Allowlist · %1$d apps</item>
+    </plurals>
+    <string-array name="settings_preference_accents">
+        <item>Blue</item>
+        <item>Cyan</item>
+        <item>Green</item>
+        <item>Purple</item>
+        <item>Magenta</item>
+        <item>Orange</item>
+        <item>No accent color</item>
+    </string-array>
+    <string-array name="settings_preference_navigation_styles">
+        <item>Docked</item>
+        <item>Floating</item>
+        <item>Liquid Glass</item>
+    </string-array>
+    <string-array name="settings_preference_navigation_labels">
+        <item>Icons and text</item>
+        <item>Icons only</item>
+        <item>Selected label only</item>
+    </string-array>
+</resources>

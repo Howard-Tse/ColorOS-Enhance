@@ -1,0 +1,32 @@
+<resources>
+    <string name="diagnostic_state_active">已生效</string>
+    <string name="diagnostic_state_waiting_for_activation">待触发</string>
+    <string name="diagnostic_state_inactive">未生效</string>
+    <string name="diagnostic_state_partially_active">部分未生效</string>
+    <string name="diagnostic_state_handled_by_the_system">交由系统</string>
+    <string name="diagnostic_state_awaiting_reload">待重载</string>
+    <string name="diagnostic_state_unconfirmed">待确认</string>
+    <string name="diagnostic_state_disabled">未启用</string>
+    <string name="diagnostic_state_previous_report">上次报告</string>
+    <string name="diagnostic_state_partially_confirmed">部分已确认</string>
+    <string name="diagnostic_state_module_version">模块版本</string>
+    <string name="diagnostic_state_coloros_version">ColorOS 版本</string>
+    <string name="diagnostic_state_ota_firmware_version">OTA 固件版本</string>
+    <string name="diagnostic_state_system_build_display">系统版本显示</string>
+    <string name="diagnostic_state_android_version_api">Android 版本 / API</string>
+    <string name="diagnostic_state_incremental_version_build_id">内部版本 / Build ID</string>
+    <string name="diagnostic_state_security_patch">安全补丁</string>
+    <string name="diagnostic_state_model_device_codename">机型 / 设备代号</string>
+    <string name="diagnostic_state_currently_loaded_in_system_ui">" · SystemUI 当前加载"</string>
+    <string name="diagnostic_state_system_ui_archive_unloaded">" · SystemUI 原厂归档（未加载）"</string>
+    <string name="diagnostic_state_not_registered_as_an_installed_package">未注册为可查询的软件包</string>
+    <string name="diagnostic_state_seedling_sdk_collection">Seedling SDK 采集</string>
+    <string name="diagnostic_state_unknown">未知</string>
+    <string name="diagnostic_state_read_from_the_sdk_currently_loaded_in">已从 SystemUI 当前加载的 SDK 读取</string>
+    <string name="diagnostic_state_the_sdk_is_unloaded_read_from_the">SDK 未加载，已从 SystemUI 的原厂 SDK 归档读取</string>
+    <string name="diagnostic_state_system_ui_has_not_loaded_the_seedling">SystemUI 尚未加载 Seedling SDK</string>
+    <string name="diagnostic_state_the_system_ui_collection_entry_is_not">SystemUI 采集入口未就绪，请检查作用域</string>
+    <string name="diagnostic_state_the_sdk_archive_loaded_in_system_ui">SystemUI 当前加载的 SDK 归档不可读或无法识别</string>
+    <string name="diagnostic_state_the_sdk_loading_interface_is_unavailable_on">当前固件的 SDK 加载接口不可用</string>
+    <string name="diagnostic_state_timed_out_waiting_for_system_ui">等待 SystemUI 采集超时</string>
+</resources>

@@ -1,0 +1,46 @@
+<resources>
+    <string name="backup_exporting">Exporting settings…</string>
+    <string name="backup_write_error">Could not write the file. Choose a different location and try again.</string>
+    <string name="backup_exported">Settings exported.</string>
+    <string name="backup_restoring">Restoring settings…</string>
+    <string name="backup_read_error">Could not read the settings file.</string>
+    <string name="backup_no_settings">The file has no settings that can be restored.</string>
+    <string name="backup_picker_unavailable">Could not open the system file picker.</string>
+    <string name="backup_export">Export settings</string>
+    <string name="backup_export_help">Backups can contain custom images, text and per-app rules. Keep the file secure.</string>
+    <string name="backup_import">Import settings</string>
+    <string name="backup_import_help">Choose a file and overwrite the settings this version recognizes.</string>
+    <string name="backup_choose_file">Choose file</string>
+    <string name="backup_select_normal">Select all general settings</string>
+    <string name="backup_per_app_mode">Import mode for per-app rules</string>
+    <string name="backup_normal_settings">General settings</string>
+    <string name="backup_select_export_scopes">Select settings to export</string>
+    <string name="backup_continue">Continue</string>
+    <string name="backup_select_all">Select all</string>
+    <string name="backup_navigation_scope">App and page spacing rules</string>
+    <string name="backup_notification_scope">Per-app Fluid Cloud notification settings</string>
+    <string name="backup_scope_cloud">Fluid Cloud and global notification rules</string>
+    <string name="backup_scope_battery">Battery Indicator text and position</string>
+    <string name="backup_scope_icons">Status Bar icons, including battery styles, images and parts</string>
+    <string name="backup_scope_ui">App appearance and bottom navigation</string>
+    <string name="backup_scope_integration">System settings entry</string>
+    <string name="backup_scope_launcher">Launcher icon</string>
+    <string name="backup_scope_updates">Update preferences</string>
+    <string name="backup_skip_rules">Skip import</string>
+    <string name="backup_replace_rules">Replace</string>
+    <string name="backup_merge_local">Merge · Prefer local rules</string>
+    <string name="backup_merge_file">Merge · Prefer file rules</string>
+    <string name="backup_skip_rules_help">Keep the existing rules.</string>
+    <string name="backup_replace_rules_help">Replace rules for this scope with the file contents, including empty lists.</string>
+    <string name="backup_merge_local_help">Keep rules unique to each set. Use the local rule when they conflict.</string>
+    <string name="backup_merge_file_help">Keep rules unique to each set. Use the file rule when they conflict.</string>
+    <string name="backup_restore_partial">Items restored: %1$d. Items not imported: %2$d.</string>
+    <plurals name="backup_restored">
+        <item quantity="one">Restored %1$d item.</item>
+        <item quantity="other">Restored %1$d items.</item>
+    </plurals>
+    <plurals name="backup_export_partial">
+        <item quantity="one">Partial export. Skipped %1$d item.</item>
+        <item quantity="other">Partial export. Skipped %1$d items.</item>
+    </plurals>
+</resources>

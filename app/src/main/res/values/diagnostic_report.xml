@@ -1,0 +1,22 @@
+<resources>
+    <string name="diagnostic_report_icons">Icons · iOS 27 %1$d, SVG %2$d, bitmap %3$d, tinted %4$d</string>
+    <string name="diagnostic_report_visibility">Visibility · Shade only %1$d, always hidden %2$d, %3$s</string>
+    <string name="diagnostic_report_order">Order · Left %1$d, right %2$d, Lock Screen order %3$s, Lock Screen visibility %4$s</string>
+    <string name="diagnostic_report_network">Network · %1$s, %2$s, custom labels %3$s</string>
+    <string name="diagnostic_report_carrier">Carrier · Panel override %1$s, Lock Screen override %2$s, keep prompts %3$s</string>
+    <string name="diagnostic_report_speed">Network speed · %1$s / %2$s / %3$s, decimal places %4$d</string>
+    <string name="diagnostic_report_bluetooth">Bluetooth · Mode %1$d, headphones %2$s, AirPods %3$s, arrows %4$s, battery %5$s</string>
+    <string name="diagnostic_report_parts">Battery parts %1$d, Bluetooth parts %2$d</string>
+    <string name="diagnostic_report_avoidance">Icon avoidance · %1$s</string>
+    <string name="diagnostic_report_clearance">Clearance (left / right / vertical) · Portrait %1$s, landscape %2$s, protect clock and battery %3$s</string>
+    <string name="diagnostic_report_off">Off</string>
+    <string name="diagnostic_report_immediate">Immediately</string>
+    <string name="diagnostic_report_seconds">%1$d s</string>
+    <string name="diagnostic_report_auto_hide">Notification capsule auto-hide · %1$s, after scrolling %2$s, while stationary %3$s, cycles %4$d, types %5$s</string>
+    <string name="diagnostic_report_notification_capsule">Notification capsule · Minimum %1$d dp, maximum %2$d dp, fixed dimensions %3$s</string>
+    <string name="diagnostic_report_marquee">Scrolling · %1$s, follow icon %2$s, avoid cutout %3$s, width %4$d dp</string>
+    <string name="diagnostic_report_rules">Notification rules · Apps on lists %1$d, overrides %2$d, clones %3$d, convert system notifications %4$s</string>
+    <string name="diagnostic_report_environment">Module %1$s · Android %2$s (API %3$d)\nColorOS %4$s · %5$s</string>
+    <string name="diagnostic_report_system_components">\nSystem component versions\n</string>
+    <string name="diagnostic_report_custom_artwork">Custom images</string>
+</resources>

@@ -20,6 +20,37 @@ public final class SettingsSearch {
     public record Result(String route,String title,String summary,int tab,String iconSlot) {
         public Result(String route,String title,String summary,int tab) { this(route,title,summary,tab,null); }
         public Result(String route,String title,String summary) { this(route,title,summary,0); }
+
+        public String displayTitle(Context context) {
+            if (isWaveBands()) return context.getString(R.string.wave_bands_title);
+            var page = SettingsLayout.page(route);
+            return page != null && page.title().equals(title) ? page.displayTitle(context)
+                    : SettingsCatalog.displayLabel(context, title);
+        }
+
+        public String displaySummary(Context context) {
+            if (isWaveBands()) return context.getString(R.string.wave_bands_search_summary);
+            var page = SettingsLayout.page(route);
+            if (page != null && page.summary().equals(summary)) return page.displaySummary(context);
+            if (summary == null) return null;
+            int newline = summary.indexOf('\n');
+            if (newline < 0) return SettingsCatalog.displayLabel(context, summary);
+            String location = java.util.Arrays.stream(summary.substring(0, newline).split(" · "))
+                    .map(part -> SettingsCatalog.displaySection(context, part))
+                    .collect(java.util.stream.Collectors.joining(" · "));
+            String description = summary.substring(newline + 1);
+            String speedHints = " · 网速布局、单排、双排、字体、字重、小数位、自定义单位、Mbps";
+            if (description.endsWith(speedHints)) {
+                return location + "\n" + SettingsCatalog.displayLabel(context,
+                        description.substring(0, description.length() - speedHints.length()))
+                        + SettingsCatalog.displayLabel(context, speedHints);
+            }
+            return location + "\n" + SettingsCatalog.displayLabel(context, description);
+        }
+
+        private boolean isWaveBands() {
+            return "cloud_media".equals(route) && SettingsCatalog.WAVE_BANDS_TITLE.equals(title);
+        }
     }
     private record ItemKey(String group,String key) { }
     private static final List<Result> ACTIONS=List.of(
@@ -50,20 +81,22 @@ public final class SettingsSearch {
         if(needle.isEmpty())return List.of();
         Objects.requireNonNull(context,"context");
         var results=new ArrayList<Result>();
+        var localizedResults=new ArrayList<Result>();
         var pages=orderedPages();
         // Keep feature groups ahead of their options: PIN must first offer the SIM and slot pages.
-        for(var page:pages.values())addMatch(results,new Result(page.route(),page.title(),page.summary()),needle);
-        for(var action:ACTIONS)addMatch(results,action,needle);
+        for (var page : pages.values())
+            addMatch(context, results, localizedResults, new Result(page.route(), page.title(), page.summary()), needle);
+        for(var action:ACTIONS)addMatch(context, results, localizedResults, action,needle);
         for (var color : dev.howard.colorosenhance.dock.DockConfig.COLORS)
-            addMatch(results,new Result(SettingsLayout.DOCK_ADVANCED,color.title(),"桌面 Dock 栏 · 高级设置 · 颜色与外观",DockOption.THEME.tab()),needle);
+            addMatch(context, results, localizedResults, new Result(SettingsLayout.DOCK_ADVANCED,color.title(),"桌面 Dock 栏 · 高级设置 · 颜色与外观",DockOption.THEME.tab()),needle);
         var navigation = SettingsCatalog.find(NavigationFollowModule.GROUP);
         var navigationTabs = SettingsPresentation.tabs(navigation.key());
         for (int index = 0; index < navigationTabs.size(); index++)
-            addMatch(results,new Result(navigation.key(),navigationTabs.get(index),navigation.title(),index),needle);
-        addMatch(results,new Result(navigation.key(),SettingsCatalog.masterTitle(navigation),
+            addMatch(context, results, localizedResults, new Result(navigation.key(),navigationTabs.get(index),navigation.title(),index),needle);
+        addMatch(context, results, localizedResults, new Result(navigation.key(),SettingsCatalog.masterTitle(navigation),
                 "导航小横条 · 应用转场",SettingsPresentation.NAVIGATION_TRANSITION_TAB),needle);
         for (var color : NavigationAppearance.COLORS)
-            addMatch(results,new Result(navigation.key(),color.title(),"导航小横条 · 外观与布局",
+            addMatch(context, results, localizedResults, new Result(navigation.key(),color.title(),"导航小横条 · 外观与布局",
                     SettingsPresentation.NAVIGATION_APPEARANCE_TAB),needle);
 
         var seen=new LinkedHashSet<ItemKey>();
@@ -82,14 +115,16 @@ public final class SettingsSearch {
                     String slot = item.key().substring(StatusIconConfig.PREFIX.length());
                     if (SpeedStyle.slot(slot)) summary += " · 网速布局、单排、双排、字体、字重、小数位、自定义单位、Mbps";
                     // Clock has visibility settings but no replaceable artwork.
-                    addMatch(results,new Result(page.route(),item.title(),summary,IconStyleCatalog.SHADE_TAB,
+                    addMatch(context, results, localizedResults, new Result(page.route(),item.title(),summary,IconStyleCatalog.SHADE_TAB,
                             slot.equals("clock") ? null : slot),needle);
-                } else addMatch(results,new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item)),needle);
+                } else addMatch(context, results, localizedResults, new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item)),needle);
             }
         }
         for (var option : dev.howard.colorosenhance.notifications.NotificationSettingsOptions.ALL)
-            addMatch(results, new Result("cloud_notifications", option.title(), "通知转流体云 · " + option.section() +
+            addMatch(context, results, localizedResults, new Result("cloud_notifications", option.title(), "通知转流体云 · " + option.section() +
                     "\n" + option.summary(), SettingsPresentation.notificationTab(option.section(), option.key())), needle);
+        // Keep the upstream ordering for existing matches, even when a translation adds a match.
+        results.addAll(localizedResults);
         return List.copyOf(results);
     }
 
@@ -112,12 +147,17 @@ public final class SettingsSearch {
             if(pages.putIfAbsent(child.route(),child)==null)putChildren(pages,child.route());
         }
     }
-    private static void addMatch(List<Result> results,Result candidate,String needle){
+    private static void addMatch(Context context, List<Result> results, List<Result> localizedResults,
+                                 Result candidate, String needle) {
         boolean previousBandTitle = SettingsCatalog.WAVE_BANDS_TITLE.equals(candidate.title()) && "六频段设置".contains(needle);
         String text = normalize(candidate.title()+" "+candidate.summary());
         boolean shadeAlias = candidate.title().equals("仅下拉后显示") && "图标仅下拉显示".contains(needle);
-        if (previousBandTitle || shadeAlias || text.contains(needle) || text.contains("ios27") && text.replace("ios27","ios").contains(needle))
+        if (previousBandTitle || shadeAlias || text.contains(needle)
+                || text.contains("ios27") && text.replace("ios27","ios").contains(needle)) {
             results.add(candidate);
+        } else if (normalize(candidate.displayTitle(context) + " " + candidate.displaySummary(context)).contains(needle)) {
+            localizedResults.add(candidate);
+        }
     }
     private static String normalize(String value){
         if(value==null)return "";

@@ -1,0 +1,158 @@
+<resources>
+    <string name="icon_text_clock">Clock</string>
+    <string name="icon_text_battery_indicator">Battery Indicator</string>
+    <string name="icon_text_bluetooth">Bluetooth</string>
+    <string name="icon_text_notification_icons">Notification icons</string>
+    <string name="icon_text_mobile_signal">Mobile signal</string>
+    <string name="icon_text_airplane_mode">Airplane mode</string>
+    <string name="icon_text_alarm">Alarm</string>
+    <string name="icon_text_silent_or_vibrate">Silent or vibrate</string>
+    <string name="icon_text_silent_separate_slot">Silent (separate slot)</string>
+    <string name="icon_text_do_not_disturb">Do Not Disturb</string>
+    <string name="icon_text_rotation_lock">Rotation lock</string>
+    <string name="icon_text_wired_headphones">Wired headphones</string>
+    <string name="icon_text_location">Location</string>
+    <string name="icon_text_personal_hotspot">Personal hotspot</string>
+    <string name="icon_text_ethernet">Ethernet</string>
+    <string name="icon_text_cast">Cast</string>
+    <string name="icon_text_network_speed">Network speed</string>
+    <string name="icon_text_data_saver">Data Saver</string>
+    <string name="icon_text_work_profile">Work profile</string>
+    <string name="icon_text_speakerphone">Speakerphone</string>
+    <string name="icon_text_input_method">Input method</string>
+    <string name="icon_text_call_forwarding">Call forwarding</string>
+    <string name="icon_text_syncing">Syncing</string>
+    <string name="icon_text_sync_failed">Sync failed</string>
+    <string name="icon_text_wi_fi_calling">Wi-Fi Calling</string>
+    <string name="icon_text_hd_calling">HD Calling</string>
+    <string name="icon_text_high_performance_mode">High performance mode</string>
+    <string name="icon_text_super_power_saving">Super Power Saving</string>
+    <string name="icon_text_sensors_off">Sensors off</string>
+    <string name="icon_text_connected_display">Connected display</string>
+    <string name="icon_text_logging">Logging</string>
+    <string name="icon_text_emergency_sos">Emergency SOS</string>
+    <string name="icon_text_microphone_indicator">Microphone indicator</string>
+    <string name="icon_text_camera_indicator">Camera indicator</string>
+    <string name="icon_text_cdma_roaming">CDMA roaming</string>
+    <string name="icon_text_data_connection">Data connection</string>
+    <string name="icon_text_evdo_signal_legacy">EVDO signal (legacy)</string>
+    <string name="icon_text_cellular_signal_legacy">Cellular signal (legacy)</string>
+    <string name="icon_text_secure_connection">Secure connection</string>
+    <string name="icon_text_satellite_communication">Satellite communication</string>
+    <string name="icon_text_satellite_connection">Satellite connection</string>
+    <string name="icon_text_scene_assistant">Scene assistant</string>
+    <string name="icon_text_stacked_mobile_signal">Stacked mobile signal</string>
+    <string name="icon_text_no_sim_inserted">No SIM inserted</string>
+    <string name="icon_text_sim_1_missing">SIM 1 missing</string>
+    <string name="icon_text_sim_2_missing">SIM 2 missing</string>
+    <string name="icon_text_dynamic_information">Dynamic information</string>
+    <string name="icon_text_payment_protection">Payment protection</string>
+    <string name="icon_text_call_privacy_protection">Call privacy protection</string>
+    <string name="icon_text_incognito_mode">Incognito mode</string>
+    <string name="icon_text_icon_order">Icon order</string>
+    <string name="icon_text_customize_status_bar_icon_order">Customize Status Bar icon order</string>
+    <string name="icon_text_arrange_system_icons_on_either_side_of">Arrange system icons on either side of the Status Bar. Notification icons can be reordered on the left. The clock and Battery Indicator are fixed. In the shade, left-side system icons appear after the carrier name.</string>
+    <string name="icon_text_show_the_notification_count_when_space_runs">Show the notification count when space runs out</string>
+    <string name="icon_text_show_the_system_notification_count_in_place">Show the system notification count in place of the overflow dot when the icons do not fit.</string>
+    <string name="icon_text_lock_screen">Lock Screen</string>
+    <string name="icon_text_use_icon_hiding_rules_on_the_lock">Use icon hiding rules on the Lock Screen</string>
+    <string name="icon_text_the_lock_screen_status_bar_follows_system">The Lock Screen Status Bar follows system hiding, Bluetooth conditions and icon display settings. Shade-only icons appear when Control Center opens. Always-hidden icons remain hidden. This does not affect the large Lock Screen clock or Always-On Display.</string>
+    <string name="icon_text_use_the_custom_icon_order_on_the">Use the custom icon order on the Lock Screen</string>
+    <string name="icon_text_use_the_standard_status_bar_placement_and">Use the standard Status Bar placement and order on the Lock Screen. Left-side icons follow the carrier name.</string>
+    <string name="icon_text_compensate_for_lock_screen_wake_dimming">Compensate for Lock Screen wake dimming</string>
+    <string name="icon_text_follow_the_system_wake_animation_to_adjust">Follow the system wake animation to adjust dim iOS 27 signal and Wi-Fi bars and the battery background. This reduces brief darkening. Keep the system values if animation progress is unavailable.</string>
+    <string name="icon_text_show_hd_calling_in_the_standard_status">Show HD Calling in the standard Status Bar</string>
+    <string name="icon_text_allow_volte_in_the_standard_status_bar">Allow VoLTE in the standard Status Bar when the network supports it and Android displays the icon. The VoLTE shade-only setting takes precedence.</string>
+    <string name="icon_text_display_mode">Display mode</string>
+    <string name="icon_text_follow_the_system_show_only_in_the">Follow the system, show only in the shade or always hide.</string>
+    <string name="icon_text_this_also_applies_to_the_stacked_dual">" This also applies to the stacked dual-SIM style."</string>
+    <string name="icon_text_icon_identifier">" Icon identifier: "</string>
+    <string name="icon_text_font_weight">Font weight</string>
+    <string name="icon_text_font_size">Font size</string>
+    <string name="icon_text_horizontal_offset">Horizontal offset</string>
+    <string name="icon_text_vertical_offset">Vertical offset</string>
+    <string name="icon_text_spacing_after_the_clock">Spacing after the clock</string>
+    <string name="icon_text_system_icon_spacing">System icon spacing</string>
+    <string name="icon_text_notification_icon_area_spacing">Notification icon area spacing</string>
+    <string name="icon_text_notification_icon_size">Notification icon size</string>
+    <string name="icon_text_set_to_0_to_follow_the_system">Set to 0 to follow the system. Higher values make the digits heavier.</string>
+    <string formatted="false" name="icon_text_set_to_100_to_use_the_system">Set to 100% to use the system font size.</string>
+    <string name="icon_text_negative_values_move_left_and_positive_values">Negative values move left and positive values move right.</string>
+    <string name="icon_text_negative_values_move_up_and_positive_values">Negative values move up and positive values move down.</string>
+    <string name="icon_text_adjust_the_distance_from_the_clock_to">Adjust the distance from the clock to the next item.</string>
+    <string name="icon_text_adjust_the_space_between_system_icons_reducing">Adjust the space between system icons. Reducing the spacing still leaves room to prevent overlap.</string>
+    <string name="icon_text_adjust_the_space_between_the_notification_icon">Adjust the space between the notification icon area and adjacent system icons.</string>
+    <string name="icon_text_scale_notification_icons_around_their_original_positions">Scale notification icons around their original positions.</string>
+    <string name="icon_text_icon_size_and_spacing">Icon size and spacing</string>
+    <string name="icon_text_system_default">System default</string>
+    <string name="icon_text_network_type_label">Network type label</string>
+    <string name="icon_text_voice_isolation">Voice isolation</string>
+    <string name="icon_text_stacked_dual_sim_signal">Stacked dual-SIM signal</string>
+    <string name="icon_text_single_sim_signal">Single-SIM signal</string>
+    <string name="icon_text_voice_isolation_call_noise_reduction_privacy_noise">voice isolation call noise reduction privacy_noise</string>
+    <string name="icon_text_combine_network_labels_font_weight_font_size">"combine network labels font weight font size character width spacing suffix gap "</string>
+    <string name="icon_text_cellular_mobile_network_badge_hide_system_network">cellular mobile network badge hide system network type data arrows SOS spacing</string>
+    <string name="icon_text_wireless_combine_version_number_data_arrows_badge">wireless combine version number data arrows badge connection warning exclamation no internet spacing</string>
+    <string name="icon_text_battery_percentage_hide_text_digits_charging_full">battery percentage hide text digits charging full paused Battery Saver low battery spacing parts shell fill bolt SVG</string>
+    <string name="icon_text_headphones_over_ear_airpods_connection_arrows_accessory">headphones over-ear AirPods connection arrows accessory battery transfer main image parts shell fill SVG</string>
+    <string name="icon_text_network_speed_rate_font_font_size_font">network speed rate typeface font size font weight units decimals single row double row KB/s MB/s Mbps</string>
+    <string name="icon_text_custom_parts">Custom parts</string>
+    <string name="icon_text_double_row">Double row</string>
+    <string name="icon_text_single_row">Single row</string>
+    <string name="icon_text_imported_svg">Imported SVG</string>
+    <string name="icon_text_imported">Imported</string>
+    <string formatted="false" name="icon_text_68_normal">68% · Normal</string>
+    <string formatted="false" name="icon_text_15_low_battery">15% · Low battery</string>
+    <string formatted="false" name="icon_text_86_charging">86% · Charging</string>
+    <string formatted="false" name="icon_text_42_battery_saver">42% · Battery Saver</string>
+    <string formatted="false" name="icon_text_99_charging">99% · Charging</string>
+    <string formatted="false" name="icon_text_100_still_charging">100% · Still charging</string>
+    <string formatted="false" name="icon_text_100_fully_charged_and_plugged_in">100% · Fully charged and plugged in</string>
+    <string formatted="false" name="icon_text_100_unplugged">100% · Unplugged</string>
+    <string formatted="false" name="icon_text_80_charging_paused">80% · Charging paused</string>
+    <string formatted="false" name="icon_text_15_low_battery_while_charging">15% · Low battery while charging</string>
+    <string formatted="false" name="icon_text_42_battery_saver_while_charging">42% · Battery Saver while charging</string>
+    <string name="icon_text_connection_warning">Connection warning</string>
+    <string name="icon_text_disconnected">Disconnected</string>
+    <string name="icon_text_device">Device</string>
+    <string name="icon_text_device_and_battery">Device and battery</string>
+    <string name="icon_text_headphones">Headphones</string>
+    <string name="icon_text_headphones_and_battery">Headphones and battery</string>
+    <string name="icon_text_transfer">Transfer</string>
+    <string name="icon_text_collapse_states">Collapse states</string>
+    <string name="icon_text_wi_fi_no_internet_access">Wi-Fi · No internet access</string>
+    <string name="icon_text_ios_27_combination_preview">iOS 27 combination preview</string>
+    <string name="icon_text_system_preview">System preview</string>
+    <string name="icon_text_single">Single</string>
+    <string name="icon_text_combination">Combination</string>
+    <string name="icon_text_change_preview_zoom">Change preview zoom</string>
+    <string name="icon_text_exit_search">Exit search</string>
+    <string name="icon_text_search_icons">Search icons</string>
+    <string name="icon_text_network_and_battery">Network and battery</string>
+    <string name="icon_text_connections_and_devices">Connections and devices</string>
+    <string name="icon_text_system_status">System status</string>
+    <string name="icon_text_other_system_icons">Other system icons</string>
+    <string name="icon_text_icon_styles">Icon styles</string>
+    <string name="icon_text_search_icons_or_rules">Search icons or rules</string>
+    <string name="icon_text_enable_status_bar_icon_enhancements">Enable Status Bar icon enhancements</string>
+    <string name="icon_text_settings_apply_to_the_status_bar_lock">Settings apply to the Status Bar, Lock Screen and shade. App notification icons keep their original appearance.</string>
+    <string name="icon_text_shade_only_icon_animation">Shade-only icon animation</string>
+    <string name="icon_text_apply_ios_27_preset">Apply iOS 27 preset</string>
+    <string name="icon_text_restore_system_style">Restore system style</string>
+    <string name="icon_text_the_preset_combines_network_indicators_stacks_dual">The preset combines network indicators, stacks dual-SIM signal, hides four badges and enables battery text. Switching keeps imported images, manual adjustments, icon order and shade display rules.</string>
+    <string name="icon_text_no_matching_icons">No matching icons</string>
+    <string name="icon_text_try_battery_badge_or_headphones">Try “battery”, “badge” or “headphones”.</string>
+    <string name="icon_text_clock_network_and_battery">Clock, network and battery</string>
+    <string name="icon_text_voice_isolation_and_other_system_events">Voice isolation and other system events</string>
+    <string name="icon_text_system">System</string>
+    <string name="icon_text_shade_only">Shade only</string>
+    <string name="icon_text_hide">Hide</string>
+    <string name="icon_visibility_counts">Shade only: %1$d · Always hidden: %2$d. The Lock Screen follows the Lock Screen icon hiding setting.</string>
+    <plurals name="icon_expand_states">
+        <item quantity="one">Show %1$d state</item>
+        <item quantity="other">Show all %1$d states</item>
+    </plurals>
+    <string name="icon_style_left_offset">Left %1$s</string>
+    <string name="icon_style_right_offset">Right %1$s</string>
+    <string name="icon_style_vertical_offset">Offset %1$s</string>
+</resources>

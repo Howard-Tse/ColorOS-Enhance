@@ -1,5 +1,7 @@
 package dev.lsposed.fluidcloud;
 
+import dev.howard.colorosenhance.SettingsCatalog;
+
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -182,7 +184,7 @@ final class NativeNotificationCollectionEntry {
 
         int tint = primaryText(context);
         TextView title = notificationTitle(context, body);
-        title.setText("已转为流体云");
+        title.setText(SettingsCatalog.displayLabel(context, "已转为流体云"));
         title.setTextColor(tint);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);

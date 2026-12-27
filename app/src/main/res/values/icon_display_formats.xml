@@ -1,0 +1,8 @@
+<resources>
+    <string name="icon_display_unknown">System icon (%1$s)</string>
+    <string name="icon_display_fixed">%1$s (fixed)</string>
+    <string name="icon_display_reorder">%1$s, %2$s. Touch and hold, then drag to reorder.</string>
+    <string name="icon_display_parts_count">Parts · %1$d</string>
+    <string name="icon_display_custom_count">Custom · %1$s</string>
+    <string name="icon_display_voice_preview">Voice</string>
+</resources>

@@ -9,12 +9,21 @@ import com.howard.simpinautounlock.core.SlotState;
 import com.howard.simpinautounlock.core.SlotStatus;
 import com.howard.simpinautounlock.pending.PendingPinState;
 import com.howard.simpinautounlock.pending.PendingPinStatus;
+import android.content.Context;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 36, qualifiers = "zh-rCN", application = android.app.Application.class)
 public final class SlotPresentationTest {
+    private final Context context = RuntimeEnvironment.getApplication();
+
     @Test
     public void unavailableEmptySlotOffersEncryptedStagingWithoutIccidOrActions() {
-        SlotPresentation presentation = SlotPresentation.create(
+        SlotPresentation presentation = SlotPresentation.create(context,
                 SaveRoutingPolicy.Availability.UNAVAILABLE,
                 formalStatus(SlotState.ARMED),
                 pendingStatus(PendingPinState.EMPTY));
@@ -29,7 +38,7 @@ public final class SlotPresentationTest {
 
     @Test
     public void unavailableStagedSlotCanClearAndShowsSameSlotWarning() {
-        SlotPresentation presentation = SlotPresentation.create(
+        SlotPresentation presentation = SlotPresentation.create(context,
                 SaveRoutingPolicy.Availability.UNAVAILABLE,
                 formalStatus(SlotState.ARMED),
                 pendingStatus(PendingPinState.STAGED));
@@ -46,7 +55,7 @@ public final class SlotPresentationTest {
 
     @Test
     public void unavailableClaimedSlotCanClearAndExplainsRestaging() {
-        SlotPresentation presentation = SlotPresentation.create(
+        SlotPresentation presentation = SlotPresentation.create(context,
                 SaveRoutingPolicy.Availability.UNAVAILABLE,
                 formalStatus(SlotState.ARMED),
                 pendingStatus(PendingPinState.CLAIMED));
@@ -65,12 +74,12 @@ public final class SlotPresentationTest {
     public void availableEmptyPendingStatePreservesFormalPresentation() {
         SlotStatus formal = formalStatus(SlotState.ARMED);
 
-        SlotPresentation presentation = SlotPresentation.create(
+        SlotPresentation presentation = SlotPresentation.create(context,
                 SaveRoutingPolicy.Availability.AVAILABLE,
                 formal,
                 pendingStatus(PendingPinState.EMPTY));
 
-        assertEquals(UiTextFormatter.status(formal), presentation.displayText());
+        assertEquals(UiTextFormatter.status(context, formal), presentation.displayText());
         assertTrue(presentation.toggleEnabled());
         assertTrue(presentation.toggleState());
         assertTrue(presentation.clearEnabled());
@@ -83,7 +92,7 @@ public final class SlotPresentationTest {
                 PendingPinState.STAGED,
                 PendingPinState.CLAIMED
         }) {
-            SlotPresentation presentation = SlotPresentation.create(
+            SlotPresentation presentation = SlotPresentation.create(context,
                     SaveRoutingPolicy.Availability.AVAILABLE,
                     formalStatus(SlotState.ARMED),
                     pendingStatus(state));
@@ -105,7 +114,7 @@ public final class SlotPresentationTest {
 
     @Test public void stagedRecordCannotOverrideConfirmedFailureOrDemandAnotherRestart() {
         SlotStatus failure=new SlotStatus(0,SlotState.NEEDS_CONFIRMATION,"1234","1234",true,SlotRecord.RESULT_FAILURE,2,42);
-        SlotPresentation presentation=SlotPresentation.create(SaveRoutingPolicy.Availability.AVAILABLE,failure,pendingStatus(PendingPinState.STAGED));
+        SlotPresentation presentation=SlotPresentation.create(context, SaveRoutingPolicy.Availability.AVAILABLE,failure,pendingStatus(PendingPinState.STAGED));
         assertTrue(presentation.displayText().contains("需要重新保存 PIN"));
         assertTrue(presentation.displayText().contains("最近结果：失败"));
         assertTrue(presentation.displayText().contains("存在加密暂存记录，是否已生效以电话端状态为准"));

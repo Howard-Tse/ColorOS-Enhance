@@ -55,7 +55,7 @@ import kotlin.math.floor
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], manifest = Config.NONE, application = Application::class)
+@Config(sdk = [36], manifest = Config.NONE, application = Application::class, qualifiers = "zh-rCN")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsNavigationInteractionTest {
     @get:Rule val composeTeardown = ComposeTeardownRule()
@@ -329,7 +329,7 @@ class SettingsNavigationInteractionTest {
                 it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text.contains("36") } == true
             }
             assertTrue(expand.config[SemanticsActions.OnClick].action!!.invoke())
-            val title = stateTitle(slot, "sos-0")
+            val title = stateTitle(activity, slot, "sos-0")
             assertTrue(root().button(title).config[SemanticsActions.OnClick].action!!.invoke())
             assertEquals("sos-0", selected.value)
             assertEquals(1, collapsed)
@@ -358,8 +358,9 @@ class SettingsNavigationInteractionTest {
                     }
                     val root = activity.layoutFrame()
                     val semantics = checkNotNull(root.composeRoot()).semanticsOwner.rootSemanticsNode
-                    val back = semantics.button("返回").boundsInWindow
-                    val menu = semantics.button("重启选项").boundsInWindow
+                    val resources = activity.resources
+                    val back = semantics.button(resources.getString(R.string.settings_back)).boundsInWindow
+                    val menu = semantics.button(resources.getString(R.string.settings_restart_options)).boundsInWindow
                     val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
                     try {
                         root.draw(Canvas(bitmap))
