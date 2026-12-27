@@ -22,6 +22,8 @@ final class NativeMediaShadeText {
                             String showingLyrics, String immersive, String lyricLines,
                             String view, String notification, String alternateFlow) { }
     private static final Firmware CURRENT = new Firmware("x1", "l", "P", "d", "8$2", "11$2", "Q", "L", "g0", "R", "p", "h", "o", "g");
+    // Both x1 variants have p(). Only the one whose collectors call R/M uses it for notifications.
+    private static final Firmware SHIFTED = new Firmware("x1", "l", "P", "d", "8$2", "11$2", "R", "M", "g0", "R", "p", "h", "p", "g");
     private static final Firmware EARLIER = new Firmware("s1", "k", "O", "c", "7$2", "10$2", "O", "J", "d0", "Q", "o", "h", "o", "g");
     private static final Firmware FLATTENED = new Firmware("g2", "l", "P", "d", "8$2", "11$2", "R", "L", "f0", "R", "p", "g", "p", "n");
 
@@ -45,7 +47,7 @@ final class NativeMediaShadeText {
     static NativeMediaShadeText install(HookEntry module, ClassLoader loader, List<XposedInterface.HookHandle> handles)
             throws ReflectiveOperationException {
         ReflectiveOperationException failure = null;
-        for (Firmware firmware : List.of(CURRENT, EARLIER, FLATTENED)) {
+        for (Firmware firmware : List.of(CURRENT, EARLIER, FLATTENED, SHIFTED)) {
             NativeMediaShadeText adapter;
             try { adapter = new NativeMediaShadeText(module, loader, firmware); }
             catch (ReflectiveOperationException unavailable) { failure = unavailable; continue; }

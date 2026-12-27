@@ -67,13 +67,13 @@ public class FreeTileLayoutTest {
         return List.copyOf(items);
     }
 
-    @Test public void requiresBothSwitchesAndPortrait() {
+    @Test public void bothSwitchesEnableFollowInEitherOrientation() {
         for (boolean master : List.of(true, false)) for (boolean enabled : List.of(true, false)) {
             var config = ControlCenterConfig.from(Map.of("enabled", master, "free_edit", enabled));
             assertEquals(master && enabled, config.freeTiles(false));
-            assertFalse(config.freeTiles(true));
+            assertEquals(master && enabled,config.freeTiles(true));
             assertEquals(master && enabled, config.vertical(false));
-            assertFalse(config.vertical(true));
+            assertEquals(master && enabled,config.vertical(true));
             assertFalse(config.wideMedia());
         }
         assertFalse(ControlCenterConfig.from(Map.of("enabled", true)).freeTiles(false));

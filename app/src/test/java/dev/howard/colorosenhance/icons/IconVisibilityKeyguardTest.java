@@ -63,6 +63,72 @@ public class IconVisibilityKeyguardTest {
         assertEquals(IconDrawPlan.Transform.NONE,adapter.mirrored(largeClock));assertEquals(View.VISIBLE,largeClock.getVisibility());
         prefs.put("keyguard_follow",false);frame=adapter.begin(top);assertEquals(IconDrawPlan.Transform.NONE,adapter.transform(top,clock));adapter.end(frame);
     }
+    @Test public void stockClockHideListDoesNotHideTheCarrierWithDefaultModuleSettings() {
+        prefs.clear();
+        prefs.put("enabled", true);
+        var hidden = new HashSet<String>();
+        adapter.group(row, "KEYGUARD", new NativeIconPolicy(List.of(hidden), true));
+        var start = new LinearLayout(context);
+        var shared = new RelativeLayout(context);
+        var carrier = new TextView(context);
+        var clock = new TextView(context);
+        start.addView(shared);
+        shared.addView(carrier);
+        shared.addView(clock);
+        shared.layout(0, 0, 180, 30);
+        carrier.layout(0, 0, 180, 30);
+        clock.layout(0, 0, 60, 30);
+        clock.setVisibility(View.INVISIBLE);
+        adapter.seamless(true);
+        adapter.special(clock, "clock", "KEYGUARD");
+        assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(shared));
+
+        hidden.add("clock");
+        for (boolean follow : new boolean[]{true, false, true}) {
+            if (follow) prefs.remove("keyguard_follow");
+            else prefs.put("keyguard_follow", false);
+            adapter.refresh();
+            for (int state : new int[]{View.INVISIBLE, View.VISIBLE}) {
+                clock.setVisibility(state);
+                assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(shared));
+                assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(carrier));
+                if (state == View.VISIBLE) assertEquals(follow ? 0 : 1, adapter.mirrored(clock).alpha(), 0);
+            }
+        }
+        hidden.clear();
+        assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(clock));
+    }
+
+    @Test public void overlayClockRulesNeverMoveOrFadeOtherLockscreenContent() {
+        var start = new LinearLayout(context);
+        var shared = new RelativeLayout(context);
+        var clock = new TextView(context);
+        var carrier = new TextView(context);
+        start.addView(shared);
+        shared.addView(clock);
+        shared.addView(carrier);
+        shared.layout(0, 0, 180, 30);
+        clock.layout(0, 0, 60, 30);
+        carrier.layout(12, 0, 180, 30);
+        adapter.seamless(true);
+        adapter.special(clock, "clock", "KEYGUARD");
+        prefs.put("shade_only.clock", true);
+        for (float progress : new float[]{0, .5f, 1, 0}) {
+            adapter.keyguardFraction(progress);
+            assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(shared));
+            assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(carrier));
+            assertEquals(progress, adapter.mirrored(clock).alpha(), 0);
+        }
+        prefs.put("hidden.clock", true);
+        adapter.refresh();
+        assertEquals(View.GONE, clock.getVisibility());
+        assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(shared));
+        assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(carrier));
+        prefs.put("keyguard_follow", false);
+        adapter.refresh();
+        assertEquals(View.VISIBLE, clock.getVisibility());
+        assertEquals(IconDrawPlan.Transform.NONE, adapter.mirrored(clock));
+    }
     @Test public void separatelyWrappedLockscreenBatteryRespectsOptOutAndUsesTheSameProgress() {
         var parent=new FrameLayout(context);var icons=new LinearLayout(context);var wrapper=new FrameLayout(context);var battery=new View(context);
         parent.addView(icons);parent.addView(wrapper);wrapper.addView(battery);

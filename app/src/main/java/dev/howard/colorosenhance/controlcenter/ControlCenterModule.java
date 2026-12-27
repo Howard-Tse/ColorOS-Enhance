@@ -23,13 +23,21 @@ public final class ControlCenterModule extends XposedModule {
     private final Map<Object,ControlCenterSession> sessions=new IdentityHashMap<>();
     private final ControlCenterMedia media=new ControlCenterMedia(()->config);
     private final ControlCenterBackground background=new ControlCenterBackground();
-    private ControlCenterGlass glass;
+    private volatile ControlCenterGlass glass;
+    private CloudCardTintRenderer cardTint;
+    private XposedInterface.HookHandle blurDraw;
+    private boolean tileDrawInstalled;
+    private TileIcons tileIcons;
     private final ArrayList<XposedInterface.HookHandle> hooks=new ArrayList<>();
     private SharedPreferences preferences;
+    private SharedPreferences cloudPreferences;
+    private final SharedPreferences.OnSharedPreferenceChangeListener cloudListener=(prefs,key)->{
+        if(key==null || key.equals("enabled") || key.equals(CloudCardTint.TINT_ENABLED) || key.equals(CloudCardTint.TINT))
+            main.post(this::reloadCardTint);
+    };
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
     private boolean allowed,initialized;
     @Override public void onModuleLoaded(ModuleLoadedParam param){
-        if(!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences))return;
         allowed=!param.isSystemServer() && "com.android.systemui".equals(param.getProcessName());
     }
     @Override public void onPackageReady(PackageReadyParam param){
@@ -38,6 +46,16 @@ public final class ControlCenterModule extends XposedModule {
         initialized=true;
         try {
             preferences=getRemotePreferences(ControlCenterConfig.GROUP);listener=(prefs,key)->reload();
+            cardTint=new CloudCardTintRenderer(this,param.getClassLoader());
+            try{
+                cloudPreferences=getRemotePreferences(dev.lsposed.fluidcloud.CloudConfig.GROUP);
+                cloudPreferences.registerOnSharedPreferenceChangeListener(cloudListener);
+            }catch(RuntimeException error){
+                cloudPreferences=null;
+                DiagnosticReporter.failure(DiagnosticPoint.NOTIFICATION_CLOUD_TINT,error);
+            }
+            main.post(this::reloadCardTint);
+            tileIcons=TileIcons.install(this,param.getClassLoader());
             preferences.registerOnSharedPreferenceChangeListener(listener);reload();
             // SystemUI caches themed resources. Apply the whole setting once per process.
             SystemUiTheme.install(this, param.getClassLoader(), config.keepThemeInDarkMode());
@@ -153,7 +171,34 @@ public final class ControlCenterModule extends XposedModule {
         }
     }
     private ControlCenterSession forRoot(View root){for(var session:sessions.values())if(session.root==root)return session;return null;}
-    private void reload(){ControlCenterConfig previous=config;try{config=ControlCenterConfig.from(preferences.getAll());}catch(RuntimeException error){config=ControlCenterConfig.from(Map.of());warn(error);}
+    synchronized void ensureBlurDraw(java.lang.reflect.Method method,boolean tiles) {
+        if (blurDraw==null) {
+            blurDraw=hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain->{
+                var target=cardTint.target(chain);
+                if(target!=null) return cardTint.draw(chain,target);
+                var current=glass;
+                return current==null ? chain.proceed() : current.draw(chain);
+            });
+        }
+        tileDrawInstalled|=tiles;
+    }
+    synchronized void endTintDraw() {
+        if (!tileDrawInstalled && blurDraw!=null) {
+            blurDraw.unhook();
+            blurDraw=null;
+        }
+    }
+    private void reloadCardTint(){
+        Map<String,?> cloud=Map.of();
+        try{if(cloudPreferences!=null)cloud=cloudPreferences.getAll();}
+        catch(RuntimeException error){DiagnosticReporter.failure(DiagnosticPoint.NOTIFICATION_CLOUD_TINT,error);}
+        cardTint.configure(CloudCardTint.from(cloud));
+    }
+    private void reload(){ControlCenterConfig previous=config;
+        Map<String,?> values;
+        try{values=preferences.getAll();}catch(RuntimeException error){values=Map.of();warn(error);}
+        config=ControlCenterConfig.from(values);
+        if(tileIcons!=null)tileIcons.configure(preferences,config.enabled());
         if(!previous.equals(config))log(Log.INFO,"ControlCenter","Configuration changed: "+config);
         main.post(()->{
             if (glass!=null) glass.configure(config.glassEnabled());

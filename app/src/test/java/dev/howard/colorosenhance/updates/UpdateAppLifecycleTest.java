@@ -29,7 +29,7 @@ public class UpdateAppLifecycleTest {
         assertNull(f.checks.pending());
         lifecycle.onActivityStarted(null);f.checks.check();f.complete();assertEquals(2,f.requests);
     }
-    @Test public void openingOnlyAManualUpdateOrMigrationPageDoesNotLaunchAnAutomaticRequest() {
+    @Test public void openingOnlyTheManualUpdatePageDoesNotLaunchAnAutomaticRequest() {
         var f=new LaunchUpdateCheckTest.Fixture();
         var lifecycle=new UpdateAppLifecycle(new Handler(Looper.getMainLooper()),f.checks);
         lifecycle.onActivityStarted(null);assertTrue(f.worker.isEmpty());

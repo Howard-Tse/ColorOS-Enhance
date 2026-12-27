@@ -19,7 +19,7 @@
     <string name="backup_select_all">Select all</string>
     <string name="backup_navigation_scope">App and page spacing rules</string>
     <string name="backup_notification_scope">Per-app Fluid Cloud notification settings</string>
-    <string name="backup_scope_cloud">Fluid Cloud and global notification rules</string>
+    <string name="backup_scope_cloud">Fluid Cloud and notification rules, including folders and keywords</string>
     <string name="backup_scope_battery">Battery Indicator text and position</string>
     <string name="backup_scope_icons">Status Bar icons, including battery styles, images and parts</string>
     <string name="backup_scope_ui">App appearance and bottom navigation</string>

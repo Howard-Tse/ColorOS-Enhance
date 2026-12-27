@@ -138,10 +138,6 @@ final class NotificationIconDeferral {
         for (StatusBarNotification notification : notifications) {
             String key = notification.getKey();
             live.add(key);
-            if (NotificationCloudPresentation.summary(notification)) {
-                next.add(key);
-                continue;
-            }
             if (!enabled && restoring.isEmpty()) continue;
             boolean confirmed = enabled && replaced.test(key);
             if (confirmed) restoring.remove(key);

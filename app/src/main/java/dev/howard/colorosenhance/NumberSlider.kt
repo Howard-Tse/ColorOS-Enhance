@@ -67,13 +67,13 @@ internal fun NumberInputDialog(
                 keyboardOptions = KeyboardOptions(keyboardType = if (scale.range.first < 0) KeyboardType.Ascii else KeyboardType.Decimal))
             if (error) Text(stringResource(R.string.native_invalid_number), Modifier.padding(top = 8.dp),
                 fontSize = 12.sp, color = SettingsColors.error)
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f))
+            AdaptiveButtonRow(Modifier.padding(top = 16.dp)) {
+                TextButton(stringResource(R.string.cancel), dismiss)
                 TextButton(stringResource(R.string.save), {
                     val target = scale.parse(input)
                     if (target == null) error = true
                     else { save(target); dismiss() }
-                }, Modifier.weight(1f))
+                })
             }
         }
     }

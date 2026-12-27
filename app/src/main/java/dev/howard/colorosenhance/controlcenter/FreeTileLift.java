@@ -126,7 +126,7 @@ final class FreeTileLift extends Drawable {
     }
 
     private static int left(FreeTileGrid grid,FreeTileLayout.Tile tile) {
-        return grid.left+tile.cell()%4*grid.cell+(2*grid.cell-grid.innerSide)/2;
+        return grid.x(tile)+(2*grid.cell-grid.innerSide)/2;
     }
 
     private static int top(FreeTileGrid grid,FreeTileLayout.Tile tile) {
@@ -213,7 +213,7 @@ final class FreeTileLift extends Drawable {
             endY=top(grid,tile)+grid.innerSide*FreeTileRow.center(row)-side*.5f;
             endScale=grid.innerSide*.218f/side;
         } else {
-            endX=grid.left+(tile.cell()%4+.5f)*grid.cell-side*.5f;
+            endX=grid.x(tile)+grid.cell*.5f-side*.5f;
             endY=grid.rows.top(tile.cell()/4)+(grid.rows.height(tile)-side)*.5f;
             endScale=1;
         }

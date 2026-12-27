@@ -38,15 +38,30 @@ final class MediaWaves {
     private Link link;
     private boolean failed, observed;
 
-    private static final class Track {
+    private static final class Track implements Runnable {
         final WeakReference<Object> owner;
         final WeakReference<WideMediaCard> card;
         final MediaWaveform wave = new MediaWaveform();
+        final WeakReference<AbsSeekBar> view;
         float fraction;
-        boolean running, seeking;
-        Track(Object owner, WideMediaCard card) {
+        int duration;
+        boolean running, seeking, pending;
+        Track(AbsSeekBar bar, Object owner, WideMediaCard card) {
+            view = new WeakReference<>(bar);
             this.owner = new WeakReference<>(owner);
             this.card = card==null ? null : new WeakReference<>(card);
+        }
+        void schedule(AbsSeekBar bar, int delay) {
+            if (delay<16) bar.postInvalidateOnAnimation();
+            else if (!pending) {
+                pending=true;
+                bar.postOnAnimationDelayed(this,delay);
+            }
+        }
+        @Override public void run() {
+            pending=false;
+            var bar=view.get();
+            if (bar!=null && bar.isShown()) bar.invalidate();
         }
     }
 
@@ -59,6 +74,7 @@ final class MediaWaves {
         final boolean expanding;
         boolean moving = true;
         float fraction;
+        int duration;
         boolean playing;
         Link(Object animator, View container, Track card, boolean expanding, AbsSeekBar simple, AbsSeekBar detail) {
             this.animator = new WeakReference<>(animator);
@@ -182,7 +198,7 @@ final class MediaWaves {
     void register(AbsSeekBar bar, Object owner, WideMediaCard card) {
         Track old = bars.get(bar);
         if (old==null || old.owner.get()!=owner || (old.card==null ? null : old.card.get())!=card)
-            bars.put(bar,new Track(owner,card));
+            bars.put(bar,new Track(bar,owner,card));
     }
 
     void changed() {
@@ -205,6 +221,7 @@ final class MediaWaves {
             Track to = expanding ? detail : card;
             to.wave.follow(from.wave);
             next.fraction = from.fraction;
+            next.duration = from.duration;
             next.playing = from.running;
             link = next;
             entry.getKey().invalidate();
@@ -248,7 +265,7 @@ final class MediaWaves {
     }
 
     // Negative skips the frame entirely. Zero keeps the original straight track
-    // while still observing resets, without a saveLayer or a continuous draw loop.
+    // and only extends its cap, without a saveLayer.
     private float prepareFrame(AbsSeekBar bar, Track item, long frame) {
         Object owner = item.owner.get();
         boolean moving = joined(bar,item);
@@ -289,18 +306,23 @@ final class MediaWaves {
         Object s = call(state,bar);
         if (s==null || !(boolean)call(progress,s) || !(call(bounds,bar) instanceof RectF rect) || rect.isEmpty()) return;
         track.set(rect);
-        item.fraction = joined(bar,item) ? link.fraction : (float)call(scale,s);
+        boolean moving = joined(bar,item);
+        boolean hasThumb = (boolean)call(thumb,s);
+        item.fraction = moving ? link.fraction : (float)call(scale,s);
+        item.duration = moving ? link.duration : bar.getMax()-bar.getMin();
+        int playingDuration = item.running && !hasThumb ? item.duration : 0;
         float position = item.seeking ? item.fraction
-                : item.wave.playhead(frame,item.fraction,ValueAnimator.getDurationScale(),height==0);
+                : item.wave.playhead(frame,item.fraction,ValueAnimator.getDurationScale(),height==0,playingDuration);
         if (height==0) {
-            if (item.wave.rewinding() && !(boolean)call(thumb,s)) {
-                item.wave.drawStraight(canvas,track,position,(int)call(color,s),
+            if (!item.seeking && !hasThumb) {
+                if (position>item.fraction) item.wave.drawStraight(canvas,track,position,(int)call(color,s),
                         bar.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL);
-                if (joined(bar,item) || onScreen(bar)) bar.postInvalidateOnAnimation();
+                int delay = item.wave.straightDelay(frame,track.width()-track.height());
+                if (delay>=0 && (moving || onScreen(bar))) item.schedule(bar,delay);
             }
             return;
         }
-        float thumbSize = (boolean)call(thumb,s) ? (float)call(radius,s) : 0f;
+        float thumbSize = hasThumb ? (float)call(radius,s) : 0f;
         int tint = (int)call(color,s);
         if (item.card==null && (tint>>>24)<230) tint = (tint & 0xffffff) | 0xe6000000;
         item.wave.draw(canvas,track,position,thumbSize,bar.getResources().getDisplayMetrics().density,

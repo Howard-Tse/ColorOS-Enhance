@@ -36,6 +36,10 @@ import kotlinx.coroutines.withContext
 
 /** Shared manual update screen for both frontends. */
 class UpdateActivity : AppCompatActivity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(dev.howard.colorosenhance.AppLanguage.forModule(base))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

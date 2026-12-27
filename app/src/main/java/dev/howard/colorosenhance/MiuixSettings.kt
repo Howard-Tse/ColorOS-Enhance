@@ -2,6 +2,7 @@ package dev.howard.colorosenhance
 
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
 import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot
+import dev.howard.colorosenhance.controlcenter.FreeTileProfiles
 import dev.howard.colorosenhance.icons.IconStyleCatalog
 
 import android.content.Context
@@ -97,6 +98,7 @@ internal sealed interface SettingsModal {
     data class HandleColor(val group: String, val option: NavigationAppearance.ColorOption, val revision: Long, val value: String) : SettingsModal
     data class Bands(val revision: Long, val bands: MediaWaveBands) : SettingsModal
     data class Confirm(val title: String, val message: String, val confirm: () -> Unit) : SettingsModal
+    data class Layouts(val saved: String?, val revision: Long) : SettingsModal
     data class Notifications(val revision: Long, val rules: dev.howard.colorosenhance.notifications.NotificationCloudRules) : SettingsModal
     data object Licenses : SettingsModal
 }
@@ -108,8 +110,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
     val preferences = remember { app.getSharedPreferences(SettingsPresentation.PREFERENCES, Context.MODE_PRIVATE) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var navigationStyle by rememberSaveable {
-        mutableIntStateOf(preferences.getInt(SettingsPresentation.NAVIGATION_STYLE,
-            if (preferences.getBoolean("liquid_navigation", false)) 2 else 0).coerceIn(0, 2))
+        mutableIntStateOf(preferences.getInt(SettingsPresentation.NAVIGATION_STYLE, 0).coerceIn(0, 2))
     }
     var navigationLabels by rememberSaveable {
         mutableIntStateOf(preferences.getInt(SettingsPresentation.NAVIGATION_LABELS, 0).coerceIn(0, 2))
@@ -119,8 +120,7 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
     val style = remember(update) { app.settingsStyle() }
     var appearance by rememberSaveable { mutableIntStateOf(preferences.getInt("appearance", 0).coerceIn(0, 2)) }
     LaunchedEffect(update) {
-        navigationStyle = preferences.getInt(SettingsPresentation.NAVIGATION_STYLE,
-            if (preferences.getBoolean("liquid_navigation", false)) 2 else 0).coerceIn(0, 2)
+        navigationStyle = preferences.getInt(SettingsPresentation.NAVIGATION_STYLE, 0).coerceIn(0, 2)
         navigationLabels = preferences.getInt(SettingsPresentation.NAVIGATION_LABELS, 0).coerceIn(0, 2)
         appearance = preferences.getInt("appearance", 0).coerceIn(0, 2)
     }
@@ -180,22 +180,40 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
             val glass = root && navigationStyle == 2 && LocalView.current.isHardwareAccelerated
             val recording = if (glass) Modifier.layerBackdrop(backdrop) else Modifier
             CompositionLocalProvider(LocalFloatingSettingsBar provides floatingBar) {
-                Scaffold(
+                val restartMenu: @Composable () -> Unit = {
+                    SettingsRestartMenu(route, !restarting) { action ->
+                        modal = SettingsModal.Confirm(action.menuTitle(activity), action.confirmation(activity)) {
+                            restartRequested = app.restart(action)
+                        }
+                    }
+                }
+                if (route == SettingsLayout.FOLDERS) {
+                    val state = remember(revisionSignal) { controller.state("cloud") }
+                    val pages = remember(activity) {
+                        androidx.lifecycle.ViewModelProvider(activity)[dev.howard.colorosenhance.notifications.FolderPages::class.java]
+                    }
+                    dev.howard.colorosenhance.notifications.FolderSettings(state, pages, activity::finish, restartMenu) { data, revision ->
+                        val encoded = data.encode()
+                        if (!data.fits(encoded.length)) {
+                            toast(activity, activity.getString(R.string.folder_icon_limit))
+                            return@FolderSettings false
+                        }
+                        val result = controller.put("cloud", dev.howard.colorosenhance.notifications.NotificationFolders.KEY,
+                            encoded, revision)
+                        feedback(result)
+                        result == "ok"
+                    }
+                } else Scaffold(
                     modifier = Modifier.fillMaxSize().then(recording),
                     containerColor = SettingsColors.surface,
                     topBar = {
-                        SettingsToolbar(if (root && rootTab == 0) stringResource(R.string.app_name)
-                            else if (root) stringResource(rootTabs[rootTab].first) else title,
+                        SettingsToolbar(if (root) stringResource(rootTabs[rootTab].title) else title,
                             onBack = if (root) null else activity::finish,
                             contentGutter = if (route == "icons_order" || route == "cloud_notification_apps")
                                 SettingsAppListGutter else SettingsPageGutter) {
                             if (route == "icons_styles" && iconSlot == null)
                                 IconSearchAction(searchIcons) { searchIcons = !searchIcons }
-                            if (!root) SettingsRestartMenu(route, !restarting) { action ->
-                                modal = SettingsModal.Confirm(action.menuTitle(activity), action.confirmation(activity)) {
-                                    restartRequested = app.restart(action)
-                                }
-                            }
+                            if (!root) restartMenu()
                         }
                     },
                     bottomBar = {
@@ -233,8 +251,8 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                                                 toast(activity, activity.getString(R.string.settings_accent_save_failed))
                                         },
                                         onNavigationStyle = { mode ->
-                                            if (preferences.edit().putInt(SettingsPresentation.NAVIGATION_STYLE, mode)
-                                                    .putBoolean("liquid_navigation", mode == 2).commit()) navigationStyle = mode
+                                            if (preferences.edit().putInt(SettingsPresentation.NAVIGATION_STYLE, mode).commit())
+                                                navigationStyle = mode
                                             else toast(activity, activity.getString(R.string.settings_bottom_bar_style_save_failed))
                                         },
                                         onNavigationLabels = { mode ->
@@ -247,6 +265,10 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                                 }
                             }
                         }
+                    } else if (route == SettingsLayout.TILE_ICONS) {
+                        val state = remember(revisionSignal) { controller.state(ControlCenterConfig.GROUP) }
+                        if (state.revision() < 0) Box(modifier, contentAlignment = Alignment.Center) { SettingsProgress() }
+                        else TileIconPage(activity, controller, state, modifier, ::feedback)
                     } else if (route == "icons_styles" || route == "battery") {
                         val state = remember(revisionSignal) { controller.state("icons") }
                         val battery = remember(revisionSignal) { controller.state("battery") }
@@ -292,10 +314,18 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
                 feedback(controller.put(current.group, current.option.key(), it, current.revision))
             }
             is SettingsModal.Bands -> WaveBandsDialog(current, controller, { modal = null }, ::feedback)
-            is SettingsModal.Confirm -> WindowDialog(show = true, title = current.title, summary = current.message, onDismissRequest = { modal = null }) {
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(stringResource(R.string.cancel), { modal = null }, Modifier.weight(1f))
-                    TextButton(stringResource(R.string.settings_confirm), { modal = null; current.confirm() }, Modifier.weight(1f))
+            is SettingsModal.Layouts -> TileLayoutSheet(FreeTileProfiles.actions(current.saved), { modal = null }) { action ->
+                modal = SettingsModal.Confirm(SettingsCatalog.displayLabel(activity, action.title),
+                    SettingsCatalog.displayLabel(activity, action.message)) {
+                    val next = action.apply(current.saved)
+                    if (next == null) feedback("invalid")
+                    else feedback(controller.put(ControlCenterConfig.GROUP, FreeTileSnapshot.KEY, next, current.revision))
+                }
+            }
+            is SettingsModal.Confirm -> WindowDialog(true, current.title, { modal = null }) {
+                SettingsConfirmation(current.message, { modal = null }) {
+                    modal = null
+                    current.confirm()
                 }
             }
             is SettingsModal.Notifications -> dev.howard.colorosenhance.notifications.NotificationSelectionDialog(
@@ -326,12 +356,12 @@ private fun SettingsApp(activity: MainActivity, route: String, initialTab: Int, 
             }
             TextButton(stringResource(R.string.settings_skip_release), { app.skipRelease(launchRelease.versionCode()) },
                 Modifier.fillMaxWidth().padding(top = 12.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(stringResource(R.string.settings_later), { app.launchUpdates().dismiss() }, Modifier.weight(1f))
+            AdaptiveButtonRow(Modifier.padding(top = 8.dp)) {
+                TextButton(stringResource(R.string.settings_later), { app.launchUpdates().dismiss() })
                 TextButton(stringResource(R.string.settings_view_update), {
                     app.launchUpdates().dismiss()
                     dev.howard.colorosenhance.updates.UpdateLinks.check(activity)
-                }, Modifier.weight(1f))
+                })
             }
         }
     }
@@ -546,11 +576,6 @@ private fun Management(app: EnhanceApplication, controller: SettingsUiController
             }
         }
         item("about_title") { SectionHeading(stringResource(R.string.settings_about)) }
-        item("migration") { Card(Modifier.fillMaxWidth()) {
-            NavigationRow(stringResource(R.string.settings_migrate_settings), stringResource(R.string.settings_migrate_settings_help), {
-                activity.startActivity(Intent(activity, dev.howard.colorosenhance.migration.MigrationActivity::class.java))
-            })
-        } }
         item("about") {
             Card(Modifier.fillMaxWidth()) {
                 BasicComponent(title = stringResource(R.string.app_name), summary = stringResource(R.string.upstream_about_module, BuildConfig.VERSION_NAME))
@@ -585,7 +610,7 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
     }
     val sections = settings.groupBy { it.section() }
     val children = SettingsLayout.children(page.route()).filter {
-        it.route() != "cloud_notification_apps" && it.route() != "icons_order"
+        it.route() != "cloud_notification_apps" && it.route() != "icons_order" && it.route() != SettingsLayout.TILE_ICONS
                 && (it.route() != "cloud_landscape" || state.values()["landscape_follow_portrait"] != true)
     }
     val listState = rememberLazyListState()
@@ -703,6 +728,14 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
                                 if (navigationPage && section == SettingsCatalog.NAVIGATION_LAYOUT_SECTION) {
                                     { dev.howard.colorosenhance.settings.SettingsRoutes.openNavigationInsetRules(activity) }
                                 } else null)
+                            if (page.route() == ControlCenterConfig.GROUP && section == "磁贴布局") {
+                                val icons = SettingsLayout.page(SettingsLayout.TILE_ICONS)
+                                SectionHeading(icons.displayTitle(activity))
+                                Card(Modifier.fillMaxWidth()) {
+                                    NavigationRow(SettingsCatalog.displayLabel(activity, "自定义磁贴图标"),
+                                        icons.displaySummary(activity), { open(icons.route()) })
+                                }
+                            }
                         }
                     }
                     if (page.route() == SettingsLayout.DOCK_ADVANCED && tab == 3) {
@@ -731,14 +764,6 @@ private fun FeaturePage(activity: MainActivity, page: SettingsLayout.Page, contr
         }
         if (scenePage) item("scene_help") {
             Text(stringResource(R.string.settings_fluid_cloud_priority_help), Modifier.padding(10.dp), fontSize = 12.sp, color = SettingsColors.onSurfaceVariantSummary)
-        }
-        if (page.route() == ControlCenterConfig.GROUP) item("align_free_tiles") {
-            TextButton(SettingsCatalog.displayLabel(activity, FreeTileSnapshot.RESET_TITLE), {
-                onModal(SettingsModal.Confirm(SettingsCatalog.displayLabel(activity, FreeTileSnapshot.RESET_TITLE),
-                    SettingsCatalog.displayLabel(activity, FreeTileSnapshot.RESET_MESSAGE)) {
-                    onStatus(controller.put(page.group(), FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY, state.revision()))
-                })
-            }, Modifier.fillMaxWidth(), enabled = state.writable())
         }
         if (SettingsLayout.showGroupReset(page.route())) item("reset") {
             Spacer(Modifier.height(10.dp))
@@ -772,6 +797,11 @@ private fun FeatureSection(page: SettingsLayout.Page, items: List<SettingsCatalo
     val context = LocalContext.current
     Card(Modifier.fillMaxWidth()) {
         items.forEach { item -> key(item.key()) { SettingItem(page.group(), item, state, controller, onModal, onStatus) } }
+        if (page.route() == ControlCenterConfig.GROUP && items.any { it.key() == ControlCenterConfig.LANDSCAPE_MODE }) {
+            NavigationRow(SettingsCatalog.displayLabel(context, "布局管理"), null, {
+                onModal(SettingsModal.Layouts(state.values()[FreeTileSnapshot.KEY] as? String, state.revision()))
+            }, enabled = state.writable() && state.values()["enabled"] == true)
+        }
         if (openInsetRules != null) {
             BasicComponent(stringResource(R.string.settings_navigation_inset_per_app),
                 SettingsCatalog.displayLabel(context, SettingsCatalog.NAVIGATION_INSET_RULES_HELP),
@@ -836,6 +866,9 @@ private fun NotificationCategory(activity: MainActivity, tab: Int, state: Settin
                         onStatus(controller.put("cloud", dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY,
                             option.change(rules, index).encode(), state.revision()))
                     }, enabled = state.writable() && option.available(rules))
+                    if (option.key() == "original" && rules.original() == dev.howard.colorosenhance.notifications.NotificationCloudRules.Original.COLLECT)
+                        BasicComponent(stringResource(R.string.folder_manage), dev.howard.colorosenhance.notifications.NotificationFolders.from(state.values()).hint(activity),
+                            onClick = { open(SettingsLayout.FOLDERS) })
                     if (option.key() == "denylist") {
                         val count = if (rules.denylist()) rules.denied().size else rules.allowed().size
                         val countLabel = if (rules.denylist()) R.plurals.settings_denylisted_apps else R.plurals.settings_allowlisted_apps
@@ -862,7 +895,7 @@ private fun NotificationCategory(activity: MainActivity, tab: Int, state: Settin
 internal fun SettingItem(group: String, item: SettingsCatalog.Item, state: SettingsCoordinator.State,
                         controller: SettingsUiController, onModal: (SettingsModal) -> Unit, onStatus: (String) -> Unit) {
     val context = LocalContext.current
-    val title = SettingsCatalog.displayTitle(context, group, item)
+    val title = SettingsPresentation.rowTitle(context, group, item)
     val enabled = state.writable() && SettingsCatalog.controlEnabled(group, item.key(), state.values())
     val options = SettingsCatalog.displayLabels(context, item.options())
     if (options.isNotEmpty()) {
@@ -870,7 +903,7 @@ internal fun SettingItem(group: String, item: SettingsCatalog.Item, state: Setti
             { index -> onStatus(controller.put(group, item.key(), index, state.revision())) },
             modifier = Modifier.testTag(item.key()), enabled = enabled,
             summary = if (item.key() == NavigationFollowModule.BACK_MATERIAL)
-                options[item.selectedOption(state.values())] + "\n" + SettingsCatalog.SIDE_BACK_HINT else null)
+                options[item.selectedOption(state.values())] + "\n" + SettingsCatalog.displayLabel(context, SettingsCatalog.SIDE_BACK_HINT) else null)
         if (item.key() == NavigationLongPress.ACTION) {
             NavigationLongPress.help(item.selectedOption(state.values()))?.let { help ->
                 BasicComponent(SettingsCatalog.displayLabel(context, NavigationLongPress.SETTINGS_TITLE), SettingsCatalog.displayLabel(context, help),
@@ -885,6 +918,10 @@ internal fun SettingItem(group: String, item: SettingsCatalog.Item, state: Setti
     val tip = SettingsCatalog.displayDescription(context, group, item,
         SettingsPresentation.help(item.key(), description))
     val toggle: (Boolean) -> Unit = { onStatus(controller.toggle(group, item.key(), it)) }
+    if (group == ControlCenterConfig.GROUP && item.key() == ControlCenterConfig.TILE_GLASS) {
+        GlassSwitch(title, summary, tip, item.checked(state.values()), enabled, toggle)
+        return
+    }
     if (!item.adjustable()) {
         SwitchPreference(item.checked(state.values()), toggle, title, summary = summary, tip = tip,
             enabled = enabled, modifier = Modifier.testTag(item.key()))
@@ -928,13 +965,13 @@ private fun CarrierDialog(dialog: SettingsModal.Carrier, controller: SettingsUiC
         Column(Modifier.imePadding()) {
             TextField(value = input, onValueChange = { if (MobileDisplay.valid(dialog.key, it)) input = it },
                 label = stringResource(R.string.settings_custom_name), singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f))
-                TextButton(stringResource(R.string.settings_clear), { input = "" }, Modifier.weight(1f))
+            AdaptiveButtonRow(Modifier.padding(top = 16.dp)) {
+                TextButton(stringResource(R.string.cancel), dismiss)
+                TextButton(stringResource(R.string.settings_clear), { input = "" })
                 TextButton(stringResource(R.string.save), {
                     feedback(controller.put("icons", dialog.key, input.trim(), dialog.revision))
                     dismiss()
-                }, Modifier.weight(1f))
+                })
             }
         }
     }
@@ -996,14 +1033,13 @@ private fun WaveBandsDialog(dialog: SettingsModal.Bands, controller: SettingsUiC
                 }
             }
             if (error || parsed == null) Text(stringResource(R.string.wave_bands_invalid), Modifier.padding(top = 8.dp), fontSize = 12.sp, color = Color(0xffc24747))
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(stringResource(R.string.restore_defaults), { save(MediaWaveBands.DEFAULTS.expandedTo(dialog.bands.count())) }, Modifier.weight(1.6f))
-                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f))
+            AdaptiveButtonRow(Modifier.padding(top = 12.dp), firstWeight = 1.6f, gap = 8.dp) {
+                TextButton(stringResource(R.string.restore_defaults), { save(MediaWaveBands.DEFAULTS.expandedTo(dialog.bands.count())) })
+                TextButton(stringResource(R.string.cancel), dismiss)
                 TextButton(stringResource(R.string.save), {
                     val bands = MediaWaveBands.parse(inputs.joinToString(","))
                     if (bands == null) error = true else save(bands)
-                }, Modifier.weight(1f))
+                })
             }
         }
     }

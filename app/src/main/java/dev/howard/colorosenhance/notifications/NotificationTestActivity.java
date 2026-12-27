@@ -1,7 +1,5 @@
 package dev.howard.colorosenhance.notifications;
 
-import dev.howard.colorosenhance.R;
-
 import android.Manifest;
 import android.os.Bundle;
 import android.widget.Button;
@@ -12,6 +10,10 @@ import dev.howard.colorosenhance.R;
 import dev.howard.colorosenhance.SettingsPageHost;
 
 public final class NotificationTestActivity extends AppCompatActivity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(dev.howard.colorosenhance.AppLanguage.forModule(base));
+    }
+
     @Override public void onCreate(Bundle state) {
         SettingsPageHost.applyAppearance(this);
         super.onCreate(state);

@@ -20,8 +20,9 @@ final class NativeCapsuleTasks {
         normal = ColorOs16Plugin.state(state.getType(), "NORMAL");
         Class<?> vm = owner.getType();
         selected = cycle.selectionField(vm);
+        var templates = ColorOs16Plugin.templates(type);
         Class<?> item = lookup.load(CapsulePluginContract.flattened(type) ? CapsulePluginContract.FLATTENED + "el"
-                : ColorOs16Plugin.capsule(type) ? "h4.a" : legacy ? "v4.a"
+                : templates != null ? templates.data + "a" : legacy ? "v4.a"
                 : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
         id = Reflect.field(item, "a", String.class);
         service = Reflect.field(item, "v", String.class);

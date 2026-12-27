@@ -79,6 +79,9 @@
     <string name="settings_features_tab">功能</string>
     <string name="settings_status_tab">模块状态</string>
     <string name="settings_manage_tab">管理</string>
+    <string name="settings_nav_features">功能</string>
+    <string name="settings_nav_status">状态</string>
+    <string name="settings_nav_manage">管理</string>
     <string name="settings_back">返回</string>
     <string name="settings_restart_options">重启选项</string>
     <string name="settings_clear_search">清除搜索</string>

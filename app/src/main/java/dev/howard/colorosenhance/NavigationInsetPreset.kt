@@ -212,12 +212,12 @@ internal fun InsetPresetPreview(model: NavigationInsetPresetModel, state: Naviga
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(resources.getString(R.string.cancel), model::dismiss, Modifier.weight(1f), enabled = !state.working)
+        AdaptiveButtonRow(Modifier.padding(top = 12.dp), gap = 8.dp) {
+            TextButton(resources.getString(R.string.cancel), model::dismiss, enabled = !state.working)
             if (conflicts.isNotEmpty())
-                TextButton(SettingsCatalog.displayLabel(context, "跳过"), { model.apply(false) }, Modifier.weight(1f), enabled = !state.working)
+                TextButton(SettingsCatalog.displayLabel(context, "跳过"), { model.apply(false) }, enabled = !state.working)
             TextButton(SettingsCatalog.displayLabel(context, if (conflicts.isEmpty()) "导入" else "覆盖"), { model.apply(true) },
-                Modifier.weight(1f), enabled = !state.working)
+                enabled = !state.working)
         }
     }
 }

@@ -12,7 +12,6 @@ import android.graphics.drawable.LayerDrawable;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.concurrent.ConcurrentHashMap;
 import static dev.howard.colorosenhance.controlcenter.GlassOptics.Shape;
 
 /** ColorOS 17 blur adapter. Never retain a replacement in the shared native paint. */
@@ -23,8 +22,8 @@ final class GlassMaterials {
     private final Field input,auto;
     private Field common;
     private Method cornerParams,cornerType;
-    private final ConcurrentHashMap<Thread,GlassOptics[]> shaders=new ConcurrentHashMap<>();
-    private static final int COUNT=Shape.values().length;
+    private final ThreadLocal<GlassOptics[]> shaders=ThreadLocal.withInitial(
+            ()->new GlassOptics[Shape.values().length+1]);
 
     GlassMaterials(ClassLoader l) throws ReflectiveOperationException {
         Class<?> base=l.loadClass("com.oplus.posteffect.drawable.BaseDrawable");
@@ -78,8 +77,6 @@ final class GlassMaterials {
         catch (ReflectiveOperationException | RuntimeException | LinkageError e) { ControlCenterGlass.partial(); }
     }
 
-    void clear() { shaders.clear(); }
-
     private boolean follow(GlassOptics o,Object state,Rect bounds) throws ReflectiveOperationException {
         if (common==null) return false;
         Object cp=cornerParams.invoke(state);
@@ -90,15 +87,15 @@ final class GlassMaterials {
         return true;
     }
 
-    private GlassOptics optics(Shape shape) {
-        var cache=shaders.computeIfAbsent(Thread.currentThread(),thread->new GlassOptics[COUNT]);
-        int index=shape.ordinal();
-        if (cache[index]==null) cache[index]=new GlassOptics(shape);
+    private GlassOptics optics(Shape shape,boolean special) {
+        var cache=shaders.get();
+        int index=special?cache.length-1:shape.ordinal();
+        if(cache[index]==null)cache[index]=new GlassOptics(shape,special);
         return cache[index];
     }
 
     Object draw(XposedInterface.Chain chain,Drawable obj,GlassSurface surface,
-                GlassSurface.Grid grid,GlassOptics.Circle output) throws Throwable {
+                GlassSurface.Grid grid,GlassOptics.Circle output,PanelState table) throws Throwable {
         Rect b=obj.getBounds();
         if (b.height()<64 || b.width()<64 || !((Canvas)chain.getArg(0)).isHardwareAccelerated())
             return chain.proceed();
@@ -106,6 +103,11 @@ final class GlassMaterials {
         BitmapShader original=null;
         Paint brush=null;
         boolean installed=false,lit=false;
+        PanelState.Entry entry=table.lookup(obj,surface);
+        PanelState.Frame frame=entry==null?null:entry.frame;
+        if(surface!=GlassSurface.ROUND || b.width()!=b.height() || b.width()!=grid.small())frame=null;
+        PanelState.Disks disks=entry==null?PanelState.Disks.EMPTY:entry.disks;
+        GlassOptics bound=null;
         try {
             brush=(Paint)paint.invoke(obj);
             if (brush!=null && brush.getShader() instanceof RuntimeShader filter) {
@@ -113,17 +115,30 @@ final class GlassMaterials {
                 Object state=shader.invoke(obj);
                 original=(BitmapShader)input.get(state);
                 Shape kind=surface.shape(grid,b.height(),output.r()>0);
-                GlassOptics o=optics(kind);
+                GlassOptics o=optics(kind,frame!=null);
                 float[] values=o.values;
                 ((Matrix)matrix.invoke(obj)).getValues(values);
                 if (original!=null && GlassSurface.validMatrix(values)
                         && (kind!=Shape.MORPH || follow(o,state,b))) {
                     o.size(b,grid.small()*.5f,output);
-                    o.lens.setInputShader("source",original);
-                    o.lens.setFloatUniform("toLocal",values[0],values[4],values[2],values[5]);
-                    nativeShader.setInputShader("uniBDFBitmap",o.lens);
-                    installed=true;
-                    o.rim.setInputShader("nativeBase",nativeShader);
+                    if (frame!=null) {
+                        o.small(frame,b.width(),values);
+                        bound=o;
+                        o.rim.setInputShader("source",original);
+                    } else {
+                        bound=o;
+                        if (kind==Shape.CARD) o.members(disks);
+                        if (kind==Shape.MORPH) {
+                            PanelState.Disks children=PanelState.Disks.forHost(surface,disks,output,b.width(),b.height(),grid);
+                            float amount=GlassOptics.childWeight(grid.side(),b.height());
+                            o.transition(children,amount);
+                        }
+                        o.lens.setInputShader("source",original);
+                        o.lens.setFloatUniform("toLocal",values[0],values[4],values[2],values[5]);
+                        nativeShader.setInputShader("uniBDFBitmap",o.lens);
+                        installed=true;
+                        o.rim.setInputShader("nativeBase",nativeShader);
+                    }
                     brush.setShader(o.rim);
                     lit=true;
                 }
@@ -140,6 +155,11 @@ final class GlassMaterials {
         } finally {
             if (lit) try { brush.setShader(nativeShader); }
             catch (RuntimeException | LinkageError e) { ControlCenterGlass.partial(); }
+            if (bound!=null) try { bound.detachSource(); }
+            catch (RuntimeException | LinkageError e) {
+                shaders.remove();
+                ControlCenterGlass.partial();
+            }
             if (installed) try { nativeShader.setInputShader("uniBDFBitmap",original); }
             catch (RuntimeException | LinkageError e) { ControlCenterGlass.partial(); }
         }

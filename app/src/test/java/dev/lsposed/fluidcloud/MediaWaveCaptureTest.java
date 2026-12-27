@@ -54,6 +54,45 @@ public class MediaWaveCaptureTest {
     }
     private static final MediaWaveCapture.Request SINGLE = new MediaWaveCapture.Request(
             10352,77,39,1,true,false,MediaWaveOutput.SPEAKER,false,true);
+    private static final MediaWaveCapture.Request SPATIAL = new MediaWaveCapture.Request(
+            10352,77,39,1,true,false,MediaWaveOutput.BLUETOOTH,true,true,0,null,true);
+
+    @Test public void spatialReadFailureStopsWithoutOpeningAnyFallbackAndMixerCanResumeOnSamePort() {
+        var f = new Fixture();
+        f.backend.sessionCopy = true;
+        f.capture.request(SPATIAL);
+        f.clock.next();
+        f.backend.failCopy = true;
+        f.clock.next();
+        assertEquals(List.of("open77","close"),f.backend.events);
+        assertEquals(1,f.backend.checks);
+        assertEquals(1,f.fallbacks);
+        assertTrue(f.clock.tasks.isEmpty());
+        var mixer = new MediaWaveCapture.Request(10352,77,39,1,false,false,MediaWaveOutput.BLUETOOTH,true,true);
+        assertNotEquals(mixer,SPATIAL);
+        var copies = new AndroidMediaWaveBackend.CopyAttempts();
+        copies.failed(SPATIAL,77);
+        assertFalse(copies.select(SPATIAL,77));
+        assertTrue(copies.select(mixer,77));
+        f.capture.request(mixer);
+        f.clock.next();
+        assertEquals(2,f.outputs);
+        assertEquals(2,f.backend.opens);
+    }
+
+    @Test public void spatialCannotPromoteAGroupCopyOrFallBackToTheOutputMix() {
+        var group = new MediaWaveCapture.Request(10352,77,39,0,false,false,MediaWaveOutput.BLUETOOTH,true,
+                true,0,MediaWaveTracksTest.group(77,77).group());
+        assertFalse(group.sameCopyScope(SPATIAL));
+        assertFalse(SPATIAL.sameCopyScope(group));
+        var f = new Fixture();
+        f.backend.outputMix = true;
+        f.capture.request(SPATIAL);
+        f.clock.next();
+        assertEquals(0,f.backend.opens);
+        assertEquals(1,f.fallbacks);
+        assertTrue(f.clock.tasks.isEmpty());
+    }
 
     @Test public void steadySingleTrackDoesNotPollRoutesOrAddWorkAtAnyInterval() {
         for (int interval : new int[]{20,80,1000}) {

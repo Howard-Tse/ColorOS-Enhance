@@ -204,4 +204,5 @@
     <plurals name="icon_reset_images">
         <item quantity="other">将移除此图标的 %1$d 张导入图片，其他图标不受影响。</item>
     </plurals>
+    <string name="icon_custom_unit_default">{unit}/秒</string>
 </resources>

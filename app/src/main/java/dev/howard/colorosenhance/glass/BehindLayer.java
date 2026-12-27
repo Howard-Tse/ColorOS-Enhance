@@ -17,6 +17,7 @@ import java.lang.reflect.Modifier;
 public final class BehindLayer implements AutoCloseable {
     private static final int BEHIND=1;
     private final String name;
+    private final String program;
     private SurfaceControl layer, parent;
     private Method unregister, post, roundCrop;
     private IBinder shader;
@@ -27,7 +28,9 @@ public final class BehindLayer implements AutoCloseable {
     public record Bounds(float x,float y,int width,int height,float sx,float sy,int reserveWidth,
                          float clipRadius) {}
 
-    public BehindLayer(String name) { this.name=name; }
+    public BehindLayer(String name) { this(name,GlassShaders.BEHIND); }
+    private BehindLayer(String name,String program) { this.name=name; this.program=program; }
+    public static BehindLayer folders(String name) { return new BehindLayer(name,GlassShaders.FOLDERS); }
     public boolean visible() { return visible && parent.isValid() && layer.isValid(); }
     public boolean registered() { return shader!=null; }
     public boolean tracking() { return anchor!=null; }
@@ -61,7 +64,7 @@ public final class BehindLayer implements AutoCloseable {
                 !Modifier.isStatic(unregister.getModifiers()) || unregister.getReturnType()!=void.class ||
                 Modifier.isStatic(post.getModifiers()) || post.getReturnType()!=tx ||
                 tx.getField("SAMPLE_BEHIND").getInt(null)!=BEHIND) throw new NoSuchMethodException();
-        shader=(IBinder)register.invoke(null,"ColorOSEnhance."+name,GlassShaders.BEHIND);
+        shader=(IBinder)register.invoke(null,"ColorOSEnhance."+name,program);
         if (shader==null) throw new IllegalStateException("registration failed");
         layer=new SurfaceControl.Builder().setName("ColorOSEnhance-"+name).setParent(root)
                 .setFormat(PixelFormat.RGBA_8888).setOpaque(false).setHidden(true).build();

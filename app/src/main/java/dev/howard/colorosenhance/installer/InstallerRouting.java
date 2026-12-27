@@ -12,7 +12,8 @@ import java.util.Comparator;
 public final class InstallerRouting {
     public static final String STOCK = "com.android.packageinstaller";
     public static final String APK = "application/vnd.android.package-archive";
-    public record Origin(int uid, String packageName, boolean pendingIntent) {}
+    public enum Source { DIRECT, SYSTEM_UI_NOTIFICATION }
+    public record Origin(int uid, String packageName, Source source) {}
     @FunctionalInterface public interface Resolver {
         ResolveInfo resolve(Intent intent) throws Throwable;
         default List<ResolveInfo> query(Intent intent) throws Throwable {return List.of();}
@@ -51,11 +52,14 @@ public final class InstallerRouting {
         }
     }
     private static boolean eligible(Intent intent,String type,int user,Origin origin,String target) {
-        if (intent == null || intent.getData() == null || intent.getSelector() != null
-                || origin == null || origin.pendingIntent() || origin.uid() < 0 || user < 0
+        if (origin == null || origin.source() == null || origin.uid() < 0 || user < 0
                 || origin.uid()/100000 != user || origin.uid()%100000 < 10000
                 || origin.packageName() == null || origin.packageName().isEmpty()
                 || target.equals(origin.packageName()) || STOCK.equals(origin.packageName())) return false;
+        return apkRequest(intent, type);
+    }
+    static boolean apkRequest(Intent intent, String type) {
+        if (intent == null || intent.getData() == null || intent.getSelector() != null) return false;
         String action = intent.getAction();
         if (!Intent.ACTION_VIEW.equals(action) && !Intent.ACTION_INSTALL_PACKAGE.equals(action)) return false;
         String mime = type != null ? type : intent.getType();
@@ -68,7 +72,7 @@ public final class InstallerRouting {
                 || !(STOCK+".InstallStart").equals(explicit.getClassName()))) return false;
         return intent.getPackage() == null || STOCK.equals(intent.getPackage());
     }
-    private static boolean stockEntry(ResolveInfo result) {
+    static boolean stockEntry(ResolveInfo result) {
         return result != null && result.activityInfo != null && STOCK.equals(result.activityInfo.packageName)
                 && (STOCK+".InstallStart").equals(result.activityInfo.name);
     }

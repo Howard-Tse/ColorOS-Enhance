@@ -4,7 +4,6 @@ import android.content.Context;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /** Only ordinary settings participate in rollback. Credential deletion must be a separate, final step. */
@@ -43,10 +42,7 @@ final class SettingsReset {
             for (var session : sessions) {
                 synchronized (session) {
                     var before = session.snapshot();
-                    // Older installs may still have the activation marker in the integration group.
-                    var change = session == entry
-                            ? session.clearKeysAtRevision(session.revision(), Set.of("show_entry"))
-                            : session.resetAtRevision(session.revision());
+                    var change = session.resetAtRevision(session.revision());
                     if (change != PreferenceSession.Change.SAVED)
                         return rollback(written, change == PreferenceSession.Change.UNCONFIRMED);
                     written.add(new Undo(session, session.revision(), before));

@@ -24,13 +24,9 @@ final class DockDepthLayer {
         }
     }
 
-    // Launcher 17.6.3 selects between two native blur animations while
+    // Launcher selects between two native blur animations while
     // constructing predictive back. No other UniRender query should change.
     record BackMethods(Method start, Method unified) {
-        static boolean supported(String pkg,long version) {
-            return "com.android.launcher".equals(pkg) && version==170060003L;
-        }
-
         static BackMethods resolve(Class<?> controller,Class<?> targets,Class<?> callback,Class<?> effects)
                 throws NoSuchMethodException {
             Method start=controller.getDeclaredMethod("o",targets,callback,long.class);

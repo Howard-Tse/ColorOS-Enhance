@@ -43,17 +43,8 @@ public enum DockOption {
     SAMPLE_RATE("液态玻璃","独立采样帧率上限","自适应","30 FPS","60 FPS","90 FPS","120 FPS"),
     SAMPLE_SCALE("液态玻璃","独立采样分辨率","原尺寸的 25%","原尺寸的 50%"),
     LENS("液态玻璃","折射模型","曲面透镜","经典边缘"),
-    // Retain retired transition keys for existing settings backups.
-    FOLLOW_WALL("液态玻璃","跟随应用转场壁纸",true),
     WALL_CONTAINER("液态玻璃","优先采样壁纸容器",true),
-    QUICK_SAMPLE("液态玻璃","转场低延迟采样",true),
-    PHASED_LENS("液态玻璃","转场抑制双影",true),
-    BEND_START("液态玻璃","开始恢复折射",45,0,90,"%"),
     ADAPTIVE("液态玻璃","自适应光影",true),
-    MIRROR_GAIN("液态玻璃","壁纸缩放跟随强度",100,0,150,"%"),
-    TRANSFER("液态玻璃","转场透出系统背景",95,0,100,"%"),
-    CONTAINER_MS("液态玻璃","容器折射回稳过渡",180,0,1500,"ms"),
-    SETTLE_MS("液态玻璃","壁纸回稳过渡",650,0,1500,"ms"),
     LENS_FILL("液态玻璃","透镜主体混合",100,0,100,"%"),
     MAGNIFY("液态玻璃","中心放大",25,0,150,"%",10),
     CURVE_DEPTH("液态玻璃","曲面陡峭程度",65,0,100,"%"),
@@ -174,13 +165,6 @@ public enum DockOption {
         };
     }
 
-    public boolean retired() {
-        return switch (this) {
-            case FOLLOW_WALL, QUICK_SAMPLE, PHASED_LENS, BEND_START, MIRROR_GAIN, TRANSFER, CONTAINER_MS, SETTLE_MS -> true;
-            default -> false;
-        };
-    }
-
     public int read(Map<String,?> values) {
         Object value = values.get(key);
         if (flag) return value instanceof Boolean b ? b ? 1 : 0 : initial;
@@ -188,7 +172,7 @@ public enum DockOption {
     }
 
     public boolean available() {
-        return !retired() && (this!=INNER_LAND || DockDevice.CURRENT==DockDevice.FOLD);
+        return this!=INNER_LAND || DockDevice.CURRENT==DockDevice.FOLD;
     }
 
     public boolean visible(Map<String,?> v) {

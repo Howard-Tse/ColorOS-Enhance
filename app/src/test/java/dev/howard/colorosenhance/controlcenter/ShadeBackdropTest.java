@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.KeyguardManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.view.View;
@@ -69,10 +71,19 @@ public class ShadeBackdropTest {
     }
     private static final class Surface extends Canvas {
         int alpha = -1;
+        final ColorMatrix color = new ColorMatrix();
         @Override public boolean isHardwareAccelerated() { return true; }
         @Override public int getWidth() { return 100; }
         @Override public int getHeight() { return 200; }
-        @Override public void drawBitmap(Bitmap image, Matrix matrix, Paint paint) { alpha = paint.getAlpha(); }
+        @Override public void drawBitmap(Bitmap image, Matrix matrix, Paint paint) {
+            alpha = paint.getAlpha();
+            ((ColorMatrixColorFilter) paint.getColorFilter()).getColorMatrix(color);
+        }
+
+        float gray(float sharp, float blurred) {
+            float[] m = color.getArray();
+            return sharp + (blurred * (m[5] + m[6] + m[7]) + m[9] - sharp) * alpha / 255;
+        }
     }
 
     @Before public void install() {
@@ -122,7 +133,7 @@ public class ShadeBackdropTest {
             var config = new Blur();
             pull(qs, config);
             assertEquals("native", call(platform, "applyBlurConfig", new Blur(), 1f));
-            assertEquals(ShadeMaterial.request(1), call(platform, "applyBlurConfig", config, 1f));
+            assertEquals(ShadeMaterial.request(1, true), call(platform, "applyBlurConfig", config, 1f));
             var canvas = new Surface();
             assertEquals("native", call(new Blend(), "onDrawContent", canvas));
             platform.blend.original.setScale(.94f, .94f, 50, 100);
@@ -159,7 +170,7 @@ public class ShadeBackdropTest {
         var config = new Blur();
         backdrop.panel(false, .10889787f, true);
         blur(config);
-        assertEquals(ShadeMaterial.request(1), call(platform, "applyBlurConfig", config, 1f));
+        assertEquals(ShadeMaterial.request(1, true), call(platform, "applyBlurConfig", config, 1f));
         backdrop.panel(false, .99913794f, true);
         backdrop.panel(false, .99913794f, false);
         backdrop.panel(false, 0, false);
@@ -178,7 +189,9 @@ public class ShadeBackdropTest {
             pull(false, config);
             assertEquals("native", call(platform, "applyBlurConfig", config, 1f));
             pull(true, config);
-            assertEquals(ShadeMaterial.request(1), call(platform, "applyBlurConfig", config, 1f));
+            assertEquals(ShadeMaterial.request(1, false), call(platform, "applyBlurConfig", config, 1f));
+            blur(config, .1f);
+            assertEquals(39, (int) (250 * (float) call(platform, "applyBlurConfig", config, .1f)));
             behind.state = State.BOUNCER;
             assertEquals("native", call(platform.blend, "onDrawContent", new Surface()));
             assertEquals("native", call(platform, "applyBlurConfig", config, 1f));
@@ -201,6 +214,66 @@ public class ShadeBackdropTest {
         }
     }
 
+    @Test public void earlyTintKeepsTheSharpGlassEdgeOnBothSidesAndReleasesItOnClose() throws Throwable {
+        for (boolean qs : new boolean[]{false, true}) {
+            var config = new Blur();
+            var canvas = new Surface();
+            backdrop.panel(qs, .48f, true);
+            blur(config, .1f);
+            assertEquals(15, (int) (250 * (float) call(platform, "applyBlurConfig", config, .1f)));
+            assertNull(call(platform.blend, "onDrawContent", canvas));
+            assertEquals(12, canvas.alpha);
+            for (int i = 0; i < 5; i++) assertNull(call(platform.blend, "onDrawContent", canvas));
+            float opening = canvas.gray(240, 160);
+            assertEquals(12, canvas.alpha);
+            assertEquals(.004f, canvas.gray(0, 0), .001f);
+            assertEquals(243.767f, canvas.gray(250, 250), .01f);
+            // A thin highlight and its neighbour have almost the same blurred sample.
+            assertEquals(160 * (1 - 12 / 255f), opening - canvas.gray(80, 160), .001f);
+
+            blur(config, 1f);
+            assertNull(call(platform.blend, "onDrawContent", canvas));
+            assertEquals(255, canvas.alpha);
+            assertEquals(102, canvas.gray(255, 255), .001f);
+            // The sharp rim is already returning at mid-pull.
+            blur(config, .5f);
+            assertNull(call(platform.blend, "onDrawContent", canvas));
+            assertEquals(189, canvas.alpha);
+            assertEquals(23.212f, canvas.gray(24, 40), .001f);
+            blur(config, .1f);
+            assertNull(call(platform.blend, "onDrawContent", canvas));
+            assertEquals(opening, canvas.gray(240, 160), .001f);
+            backdrop.panel(qs, 0, false);
+            assertEquals("native", call(platform.blend, "onDrawContent", canvas));
+        }
+    }
+
+    @Test public void shortPullDoesNotWashOutFineTextOnLightOrDarkPages() throws Throwable {
+        var config = new Blur();
+        var canvas = new Surface();
+        backdrop.panel(false, .4f, true);
+        for (float p : new float[]{.05f, .1f, .15f, .2f, .3f, .2f, .15f, .1f, .05f}) {
+            blur(config, p);
+            assertEquals(ShadeMaterial.request(p, true), call(platform, "applyBlurConfig", config, p));
+            for (int i = 0; i < 4; i++) assertNull(call(platform.blend, "onDrawContent", canvas));
+            // Model narrow strokes whose blurred sample is midway between paper and ink.
+            float darkInk = canvas.gray(24, 137);
+            float lightInk = canvas.gray(250, 137);
+            assertTrue(lightInk - darkInk >= 145);
+            if (p <= .2f) {
+                assertTrue(canvas.gray(250, 250) > 223);
+                assertTrue(lightInk - darkInk > 186);
+                assertTrue(canvas.gray(24, 100) - canvas.gray(24, 24) < 7);
+            }
+            if (p <= .1f) {
+                assertTrue(canvas.gray(250, 250) > 242);
+                assertTrue(darkInk < 26);
+                assertTrue(lightInk > 240);
+                assertTrue(canvas.gray(24, 100) - canvas.gray(24, 24) < 2);
+            }
+        }
+    }
+
     @Test public void bothPanelsUseTheSameMaterialInDayAndNightWithLateImageArrival() throws Throwable {
         for (String mode : new String[]{"notnight", "night"}) {
             RuntimeEnvironment.setQualifiers("port-" + mode);
@@ -208,11 +281,11 @@ public class ShadeBackdropTest {
                 var config = new Blur();
                 var canvas = new Surface();
                 backdrop.panel(qs, .48f, true);
-                int[] expected = {20, 40, 115, 255, 28};
+                int[] expected = {1, 3, 91, 255, 1};
                 int index = 0;
                 for (float w : new float[]{.025f, .05f, .45f, 1f, .02f}) {
                     blur(config, w);
-                    assertEquals(ShadeMaterial.request(w), call(platform, "applyBlurConfig", config, w));
+                    assertEquals(ShadeMaterial.request(w, true), call(platform, "applyBlurConfig", config, w));
                     platform.blend.released = true;
                     assertEquals("native", call(platform.blend, "onDrawContent", canvas));
                     platform.blend.released = false;

@@ -61,11 +61,28 @@ public class DesktopGlassTest {
         assertTrue(DesktopGlassHost.hierarchyAlpha(plate)<0);
     }
 
+    @Test public void bothRectangularFoldersUseTheShortSideForRadiusValidation() {
+        assertRectangularPreview(1,2,196,514);
+        assertRectangularPreview(2,1,514,196);
+    }
+
+    private static void assertRectangularPreview(int x,int y,int width,int height) {
+        String drawable="com.android.launcher3.uioverrides.states.blurdrawable.RenderEffectDrawable";
+        assertTrue(FolderPreviewGlass.supported(x,y,drawable));
+        assertFalse(FolderPreviewGlass.supported(x,y,"android.graphics.drawable.BitmapDrawable"));
+        assertTrue(DesktopLens.valid(width,height,90));
+        assertTrue(DesktopLens.valid(width,height,98));
+        assertFalse(DesktopLens.valid(width,height,99));
+    }
+
     @Test public void unsupportedPreviewShapesRetainStockBackground() {
         String drawable="com.android.launcher3.uioverrides.states.blurdrawable.RenderEffectDrawable";
         assertTrue(FolderPreviewGlass.supported(1,1,drawable));
         assertTrue(FolderPreviewGlass.supported(2,2,drawable));
-        assertFalse(FolderPreviewGlass.supported(2,1,drawable));
+        assertFalse(FolderPreviewGlass.supported(0,2,drawable));
+        assertFalse(FolderPreviewGlass.supported(1,3,drawable));
+        assertFalse(FolderPreviewGlass.supported(3,1,drawable));
+        assertFalse(FolderPreviewGlass.supported(2,0,drawable));
         assertFalse(FolderPreviewGlass.supported(2,2,"android.graphics.drawable.BitmapDrawable"));
         assertTrue(DesktopLens.valid(1132,1948,105));
         assertFalse(DesktopLens.valid(0,514,98));

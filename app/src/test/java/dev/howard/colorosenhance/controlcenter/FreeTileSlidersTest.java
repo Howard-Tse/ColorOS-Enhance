@@ -44,6 +44,23 @@ public class FreeTileSlidersTest {
                 List.of(new Tile("a",0,2,2),new Tile("b",8,1,1)),1,2,3,Map.of(),null,Map.of());
     }
 
+    @Test public void landscapePairCanSwitchBanksAndKeepItsOwnDirection() {
+        var portrait=make();
+        bottom.layout(440,0,840,800);
+        var right=new FreeTileGrid(portrait.items,portrait.original,1,2,3,
+                Map.of("a",8,"b",0,"horizontal_a",1,FreeTileProfiles.BREAK,2),null,Map.of(),true,0);
+        assertFalse(portrait.horizontal);
+        assertTrue(right.horizontal);
+        right.apply(right.saved);
+        assertEquals(440,holder.getLeft());
+        assertEquals(0,holder.getTop());
+        var hidden=right.withPositions(right.toggleVisibility(0,-1));
+        assertNull(hidden.pair);
+        var visible=hidden.withPositions(hidden.toggleVisibility(0,8));
+        assertTrue(visible.horizontal);
+        assertSame(pair,visible.pair);
+    }
+
     @Test public void directionUsesOneNativeIdAndSurvivesReflowAndBackup() {
         var grid=make();
         assertFalse(grid.horizontal);

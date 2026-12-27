@@ -29,14 +29,20 @@ public class DockSettingsTest {
         }
     }
 
-    @Test public void retiredTransitionSettingsAreOnlyForBackupCompatibility() {
-        var prefs=Map.of(INDEPENDENT.key,true,WALL_CONTAINER.key,true,FOLLOW_WALL.key,true);
-        for (var o:List.of(FOLLOW_WALL,QUICK_SAMPLE,PHASED_LENS,BEND_START,MIRROR_GAIN,TRANSFER,CONTAINER_MS,SETTLE_MS)) {
-            assertFalse(o.visible(prefs));
-            assertFalse(o.visible(Map.of(INDEPENDENT.key,true,WALL_CONTAINER.key,false)));
-            assertSame(o,DockOption.find(o.key));
+    @Test public void retiredTransitionSettingsAreNotReadOrBackedUp() {
+        var data = new HashMap<String,Object>();
+        for (String key : List.of("dock_follow_wall", "dock_quick_sample", "dock_phased_lens", "dock_bend_start",
+                "dock_mirror_gain", "dock_transfer", "dock_container_ms", "dock_settle_ms")) {
+            assertNull(DockOption.find(key));
+            data.put(key, true);
         }
-        assertTrue(LIVE_FADE.visible(prefs));
+        data.put(WALL_CONTAINER.key, false);
+        var backup = SettingsBackup.encode(Map.of(GROUP, data), Set.of(GROUP), List.of());
+        var restored = SettingsBackup.decode(backup);
+        assertTrue(restored.issues().isEmpty());
+        assertEquals(false, restored.groups().get(GROUP).get(WALL_CONTAINER.key));
+        for (String key : data.keySet()) if (!key.equals(WALL_CONTAINER.key)) assertFalse(backup.contains(key));
+        assertTrue(LIVE_FADE.visible(Map.of(INDEPENDENT.key, true, WALL_CONTAINER.key, true)));
     }
 
     @Test public void adaptiveOptionsAreScopedToTheirOwnInputs() {
@@ -74,7 +80,6 @@ public class DockSettingsTest {
         assertFalse(WALL_CONTAINER.visible(Map.of()));
         assertEquals(1,WALL_CONTAINER.read(Map.of()));
         assertTrue(WALL_CONTAINER.visible(Map.of(INDEPENDENT.key,true)));
-        assertTrue(WALL_CONTAINER.visible(Map.of(INDEPENDENT.key,true,FOLLOW_WALL.key,false)));
         assertFalse(WALL_CONTAINER.visible(Map.of(INDEPENDENT.key,true,LIVE.key,false)));
         assertFalse(WALL_CONTAINER.visible(Map.of(INDEPENDENT.key,true,RENDER.key,1)));
     }
@@ -116,7 +121,7 @@ public class DockSettingsTest {
         assertFalse(LIGHT.visible(Map.of(RENDER.key,1)));
     }
 
-    @Test public void searchOpensTheRightPageAndSkipsRetiredControls() {
+    @Test public void searchOpensTheRightPageForAvailableControls() {
         var context=RuntimeEnvironment.getApplication();
         for (var option:List.of(SIZE,LIGHT,PROFILE,ADAPTIVE,OUTER_BEND,CREST,SOFT_REFLECTION,SIDE_SHADE,GESTURE,HIDE_DOTS)) {
             var target=option.commonSection()==null ? SettingsLayout.DOCK_ADVANCED : GROUP;
@@ -125,7 +130,6 @@ public class DockSettingsTest {
         }
         assertTrue(SettingsSearch.search(context,"浅色底板颜色").stream().anyMatch(r ->
                 r.route().equals(SettingsLayout.DOCK_ADVANCED) && r.tab()==1));
-        assertFalse(SettingsSearch.search(context,FOLLOW_WALL.title).stream().anyMatch(r -> r.title().equals(FOLLOW_WALL.title)));
         assertEquals(INNER_LAND.visible(Map.of()),SettingsSearch.search(context,INNER_LAND.title).stream()
                 .anyMatch(r -> r.route().equals(SettingsLayout.DOCK_ADVANCED) && r.title().equals(INNER_LAND.title)));
     }

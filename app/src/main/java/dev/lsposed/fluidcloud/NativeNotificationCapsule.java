@@ -176,7 +176,9 @@ final class NativeNotificationCapsule {
 
     private void installWidthAnimation(ClassLoader loader, Class<?> capsule, boolean flattened, boolean original) throws ReflectiveOperationException {
         String base = "com.oplus.systemui.plugins.seedling.capsule.";
-        Class<?> callback = Reflect.type(loader, original ? "w4.d" : flattened ? CapsulePluginContract.FLATTENED + "f8" : base + "data.repo.d");
+        Class<?> callback = original ? Reflect.type(loader, "w4.d")
+                : flattened ? Reflect.type(loader, CapsulePluginContract.FLATTENED + "f8")
+                : CapsuleRepository.callback(name -> Reflect.type(loader, name));
         var owner = original ? Reflect.field(callback, "b", Reflect.type(loader, "v4.f"))
                 : flattened ? Reflect.field(callback, "f", Object.class)
                 : Reflect.field(callback, "c", Reflect.type(loader, base + "data.model.e"));

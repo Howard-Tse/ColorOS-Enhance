@@ -17,14 +17,25 @@
 - Credentials, signing material and device captures belong only in ignored module-specific locations. Never print PINs or signing secrets. Never share the old modules' credential storage or keystore aliases.
 - Run `scripts/Audit-Publish.ps1` before staging or publishing. It checks candidate Git files without staging them. Author name Howard and the existing package namespaces are deliberately public; device identifiers, private paths, credentials and diagnostic captures are not.
 
+## Design decisions
+
+- Reassess the design when it proves unreliable, fixes repeatedly cause regressions, or each fix adds more hooks, dependencies or workarounds. Identify the root cause and compare alternatives against the same requirements. If a more reliable, simpler approach meets the agreed requirements and constraints, you may replace the existing design. Explain the evidence for the change and verify that it resolves the original problem without breaking existing behavior.
+- When switching approaches, migrate callers and remove all obsolete code, hooks, hook registrations, patches and workarounds in the same change. Preserve compatibility logic still required by supported older versions and use capability checks to select the appropriate path. Verify that the old and new implementations cannot both handle the same operation and that older versions retain the behavior they need.
+- Question assumptions, including the user's and your own. Explain any concern and the evidence behind it. Check what you can verify directly. If the intended behavior, constraints or an important trade-off remain unclear, ask the user before making a decision that depends on the answer. Do not guess.
+
 ## Development and verification
 
-- Use `app/src/main/resources/META-INF/xposed/java_init.list` to locate module entry points. Check `SettingsCatalog`, the standalone and embedded settings UIs, backup and restore, diagnostics and scope requirements when changing user-facing behavior. See `docs/NOTIFICATION_CLOUD.md` for notification conversion and `docs/MIGRATION.md` for package migration.
+- Keep all user-facing changes bilingual. Pair English defaults in `res/values` with Simplified Chinese in `res/values-zh`, including formatted messages, counts, accessibility labels, search, diagnostics and backup prompts. Use module resources for embedded Settings and System UI without changing the host locale. Preserve preference keys, routes, user text and rule values. Test both languages, primary phone language fallback and saved app language choices.
+
+- Use `app/src/main/resources/META-INF/xposed/java_init.list` to locate module entry points. Check `SettingsCatalog`, the standalone and embedded settings UIs, backup and restore, diagnostics and scope requirements when changing user-facing behavior. See `docs/NOTIFICATION_CLOUD.md` for notification conversion.
 - Resolve SystemUI and plugin capabilities separately. Check actual signatures and enum meanings across supported layouts. Preserve the native path on unsupported firmware. Distinguish static matching, installed hooks and observed behavior in diagnostics and user reports.
+- If a module feature depends on an interface whose availability or behavior is uncertain, explain the uncertainty and propose a minimal test on the user's current phone. Obtain explicit approval for the test before running it. Start implementing the dependent feature only after the test confirms that the interface works in the intended scenario and meets the feature requirements. If testing is unavailable or the result is inconclusive or negative, report the limitation and pause work that depends on that interface.
 - Select checks that cover the change. Common offline checks are `./gradlew :app:testDebugUnitTest :app:lintDebug --offline` or the equivalent `gradlew.bat` command on Windows. Check the exit status and reports. Keep local test packages separate from published downloads.
 - Device permissions are scoped to the approved actions and device. Follow the shared device rules for each new test. Record temporary changes, restore them as agreed, and never infer device approval from a historical handoff.
 
 ## Release approval workflow
+
+- Keep the Chinese README and its linked `README.en.md` in sync in both repositories. For each new release, write the full Chinese entry first and the English translation second in `CHANGELOG.md` and on GitHub.
 
 - Follow the workspace release rules, including the `release-notes` skill for drafting, reviewing or publishing release notes and the required approval of the complete text, channel and destinations.
 

@@ -54,8 +54,9 @@ final class NativeCapsuleAppearance {
         contentState = CapsulePluginContract.state(container, old);
         stateChanged = CapsulePluginContract.bind(container, old, lookup);
         // The flattened callback is shared with other OEM callbacks. Only its CapsuleView branch is used.
-        Class<?> callback=alternate?null:lookup.load(flattened?CapsulePluginContract.FLATTENED+"f8":
-                old?"w4.d":"com.oplus.systemui.plugins.seedling.capsule.data.repo.d");
+        Class<?> callback=alternate?null:flattened?lookup.load(CapsulePluginContract.FLATTENED+"f8"):
+                old?lookup.load(ColorOs16Plugin.templates(container) == ColorOs16Plugin.Templates.PAD ? "e4.d" : "w4.d")
+                        :CapsuleRepository.callback(lookup);
         colorChanged=callback==null?null:Reflect.method(callback,flattened?"l":old?"b":"m",void.class,Bundle.class);
         callbackView=callback==null?null:Reflect.field(callback,flattened?"f":old?"b":"c",Object.class);
         if(inflated.getDeclaringClass()!=capsule||dark.getDeclaringClass()!=capsule||moons.getDeclaringClass()!=container)

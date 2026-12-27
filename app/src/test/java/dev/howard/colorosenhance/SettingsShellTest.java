@@ -28,21 +28,38 @@ public class SettingsShellTest {
         assertEquals(name,SettingsRoutes.title("home"));
         assertTrue(info.loadDescription(manager).toString().startsWith(name));
         assertTrue(app.getString(R.string.navigation_inset_accessibility_title).startsWith(name));
-        assertTrue(app.getString(R.string.sim_app_name).startsWith(name));
         assertTrue(app.getString(R.string.sim_error_module_unavailable).contains(name));
         String instructions=app.getString(R.string.notification_test_instructions,name,42);
         assertTrue(instructions.contains(name));
         assertTrue(instructions.contains("42"));
     }
+    @Test public void uiBackupDoesNotInferNavigationStyleFromAnObsoleteFlag() {
+        var app = (EnhanceApplication) RuntimeEnvironment.getApplication();
+        var prefs = app.getSharedPreferences(SettingsPresentation.PREFERENCES, android.content.Context.MODE_PRIVATE);
+        String key = SettingsPresentation.NAVIGATION_STYLE;
+        assertTrue(prefs.edit().remove(key).putBoolean("liquid_navigation", true).commit());
+        var backup = SettingsBackup.export(app, Set.of(SettingsBackup.UI));
+        assertFalse(backup.contains("liquid_navigation"));
+        var plan = SettingsBackup.decode(backup);
+        var ui = plan.groups().get(SettingsBackup.UI);
+        assertTrue(ui.containsKey(key));
+        assertNull(ui.get(key));
+        assertFalse(prefs.contains(key));
+
+        assertTrue(prefs.edit().putInt(key, 1).commit());
+        var result = SettingsBackup.restore(app, plan);
+        assertTrue(result.issues().toString(), result.issues().isEmpty());
+        assertFalse(prefs.contains(key));
+        assertTrue(prefs.getBoolean("liquid_navigation", false));
+    }
     @Test public void retiredAndUnknownSavedRoutesRestoreToHome(){
-        for(String route:new String[]{null,"memory","unknown","../cloud","cloud/settings"})
+        for(String route:new String[]{null,"memory","sim_slots","icons_visibility","unknown","../cloud","cloud/settings"})
             assertEquals("home",MainActivity.normalizeRoute(route));
         assertFalse(SettingsLayout.routes().contains("memory"));
     }
     @Test public void everyFeatureAndNestedSavedRouteRestoresToThatExactPage(){
         for(String route:SettingsLayout.routes())assertEquals(route,MainActivity.normalizeRoute(route));
         assertEquals("cloud_portrait",MainActivity.normalizeRoute("cloud_portrait"));
-        assertEquals("sim",MainActivity.normalizeRoute("sim_slots"));
     }
     @Test public void offlineFeatureStatesRemainReadableButNeverWritable(){
         var f=new SettingsUiControllerTest.Fixture();f.source=null;
@@ -71,9 +88,7 @@ public class SettingsShellTest {
         }
         assertEquals("cloud",SettingsLayout.group("cloud_media"));
         assertEquals("cloud",SettingsLayout.group("cloud_landscape"));
-        assertEquals("icons",SettingsLayout.group("icons_visibility"));
-        assertEquals("icons_styles",MainActivity.normalizeRoute("icons_visibility"));
-        assertFalse(SettingsLayout.routes().contains("icons_visibility"));
+        assertEquals("icons",SettingsLayout.group("icons_styles"));
         assertEquals(1,SettingsLayout.children("icons").stream().filter(p->p.route().equals("icons_styles")).count());
         var rules=SettingsLayout.items(RuntimeEnvironment.getApplication(),"icons_styles");
         assertTrue(rules.stream().allMatch(item->item.key().startsWith("shade_only.")));

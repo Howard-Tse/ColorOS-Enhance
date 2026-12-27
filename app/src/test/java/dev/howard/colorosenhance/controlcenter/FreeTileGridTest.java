@@ -424,6 +424,188 @@ public class FreeTileGridTest {
         return new FreeTileGrid(items, tiles, 3, 3, pageRows, saved, null, Map.of());
     }
 
+    private FreeTileGrid landscape() {
+        panel.addView(top);
+        panel.addView(bottom);
+        panel.layout(0,0,980,560);
+        top.layout(0,60,480,460);
+        bottom.layout(500,60,980,660);
+        add(top,40,0,new Tile("a",0,2,2));
+        add(top,240,0,new Tile("b",2,2,2));
+        for (int i=0;i<16;i++) add(bottom,40+i%4*100,i/4*100,new Tile(Integer.toHexString(i+16),8+i,1,1));
+        var binding=new FreeTileSizes.Binding(List.of(11,21,22),v->{});
+        return new FreeTileGrid(items,tiles,2,2,4,Map.of(),null,Map.of(2,binding,3,binding,4,binding),true,0);
+    }
+
+    @Test public void landscapeSheetUsesViewportInsteadOfTallPanelAndReleasesNativeHeights() {
+        var pencil=new View(panel.getContext());
+        pencil.setVisibility(View.GONE);
+        var sheet=new FrameLayout(panel.getContext());
+        var content=new View(panel.getContext());
+        panel.addView(sheet,new FrameLayout.LayoutParams(-1,-1));
+        sheet.addView(content,new FrameLayout.LayoutParams(-1,67));
+        panel.layout(0,0,2772,1272);
+        var toolbar=new FreeTileToolbar(panel,pencil,top,top,bottom,bottom,sheet);
+        toolbar.reveal();
+        assertEquals(View.VISIBLE,pencil.getVisibility());
+        toolbar.arrange(304,2468,false,true);
+        assertEquals(992,sheet.getLayoutParams().height);
+        assertEquals(992,content.getLayoutParams().height);
+        toolbar.arrange(304,2468,true,false);
+        assertEquals(-1,sheet.getLayoutParams().height);
+        assertEquals(67,content.getLayoutParams().height);
+        toolbar.arrange(304,2468,false,true);
+        content.getLayoutParams().height=1010;
+        toolbar.clear(true);
+        assertEquals(1010,content.getLayoutParams().height);
+        assertEquals(-1,sheet.getLayoutParams().height);
+        assertEquals(View.GONE,pencil.getVisibility());
+    }
+
+    @Test public void wideToolbarKeepsThePortraitPencilAndAnAlreadyUsableSheet() {
+        var pencil=new View(panel.getContext());
+        var sheet=new FrameLayout(panel.getContext());
+        var content=new View(panel.getContext());
+        panel.addView(sheet,new FrameLayout.LayoutParams(-1,-1));
+        sheet.addView(content,new FrameLayout.LayoutParams(-1,500));
+        panel.layout(0,0,980,560);
+        var toolbar=new FreeTileToolbar(panel,pencil,top,top,bottom,bottom,sheet);
+        toolbar.arrange(220,760,false,true);
+        assertEquals(-1,sheet.getLayoutParams().height);
+        assertEquals(500,content.getLayoutParams().height);
+        toolbar.clear(false);
+        assertEquals(View.VISIBLE,pencil.getVisibility());
+    }
+
+    @Test public void gutterBelongsOnlyToTheVisibleDoubleBankRows() {
+        var grid=landscape();
+        grid.apply(grid.saved);
+        assertTrue(grid.inGutter(490,60,false));
+        assertFalse(grid.inGutter(490,59,false));
+        assertFalse(grid.inGutter(439,100,false));
+        assertFalse(grid.inGutter(540,100,false));
+        assertFalse(grid.inGutter(490,360,false));
+        assertTrue(grid.inGutter(490,360,true));
+        assertFalse(grid.inGutter(490,460,true));
+        var portrait=new FreeTileGrid(items,tiles,2,2,4,Map.of(),null,grid.sizes);
+        assertFalse(portrait.inGutter(490,100,true));
+    }
+
+    @Test public void landscapeTargetsAndHostsRoundTripAcrossBothBanks() {
+        var grid=landscape();
+        assertTrue(FreeTileGrid.fitsBanks(top,bottom,items.get(0).nativeRect(),tiles.get(0),items.get(2).nativeRect()));
+        assertFalse(FreeTileGrid.fitsBanks(bottom,top,items.get(0).nativeRect(),tiles.get(0),items.get(2).nativeRect()));
+        assertEquals(3,grid.rows.split);
+        grid.apply(grid.saved);
+        assertEquals(360,grid.namedEnd(false));
+        assertEquals(460,grid.namedEnd(true));
+        for (int i=0;i<tiles.size();i++) {
+            var item=items.get(i);
+            float x=item.view().getX()+item.owner().getLeft()+item.view().getWidth()*.5f;
+            float y=item.view().getY()+item.owner().getTop()+item.view().getHeight()*.5f;
+            assertEquals(tiles.get(i).cell(),grid.target(tiles.get(i),x,y));
+        }
+        int target=grid.target(tiles.get(0),640,160);
+        assertEquals(12,target);
+        var moved=grid.layout.move(grid.saved,0,target);
+        grid.apply(moved);
+        assertSame(top,items.get(0).view().getParent());
+        assertEquals(540,items.get(0).view().getLeft());
+        assertTrue(grid.hit(top,600,70));
+        var saved=FreeTileSnapshot.decode(FreeTileSnapshot.encode(grid.capture(moved)));
+        var next=new FreeTileGrid(items,tiles,2,2,4,saved,null,grid.sizes,true,0);
+        assertEquals(moved,next.saved);
+        assertEquals(3,next.rows.split);
+        var portrait=new FreeTileGrid(items,tiles,2,2,4,saved,null,grid.sizes);
+        assertEquals(moved,portrait.saved);
+        assertEquals(0,portrait.rows.split);
+    }
+
+    @Test public void landscapeGroupHitAndVacantCellUsePhysicalBankDuringEditing() {
+        var grid=landscape();
+        var board=grid.board.create(grid.layout,12).place(grid.layout,"10",0)
+                .place(grid.layout,"11",1).place(grid.layout,"12",2);
+        var next=grid.withPositions(grid.capture(board));
+        assertEquals(3,next.rows.split);
+        assertEquals("11",FreeTileGroups.hit(next,650,151).id());
+        assertNull(FreeTileGroups.hit(next,150,151));
+        var slots=new FreeTileSlots(panel);
+        slots.show(next);
+        assertEquals(8,slots.hit(90,310));
+        assertEquals(-1,slots.hit(590,110));
+        assertEquals(-1,slots.hit(490,110));
+        int last=FreeTileLayout.height(next.saved);
+        assertEquals(4*last,slots.hit(590,next.rows.top(last)+50));
+        assertNull(next.toggleVisibility(2,-1));
+        slots.clear();
+    }
+
+    @Test public void landscapeMediaResizesInsideRightBankAndKeepsBothBanksOnReopen() throws Exception {
+        var initial=landscape();
+        var frame=new MediaFrame();
+        var holder=items.get(0).view();
+        var media=new FreeMediaSize.Card(0,holder,frame,1,2,MediaFrame.class.getDeclaredMethod("getCurSize"),
+                MediaFrame.class.getDeclaredMethod("setCurSize",int.class));
+        var moved=initial.layout.move(initial.saved,0,14);
+        var grid=new FreeTileGrid(items,tiles,2,2,4,initial.capture(moved),media,initial.sizes,true,0);
+        var large=grid.resize(0,42);
+        assertEquals(12,large.get(0).cell());
+        assertTrue(grid.layout.valid(large));
+        grid.apply(large);
+        assertEquals(540,holder.getLeft());
+        assertEquals(400,holder.getWidth());
+        assertEquals(2,frame.width);
+        grid.apply(grid.saved);
+        assertEquals(740,holder.getLeft());
+        assertEquals(200,holder.getWidth());
+        assertEquals(1,frame.width);
+        var values=FreeTileSnapshot.decode(FreeTileSnapshot.encode(grid.capture(large)));
+        var reopened=new FreeTileGrid(items,tiles,2,2,4,values,media,initial.sizes,true,0);
+        assertEquals(large,reopened.saved);
+        assertEquals(3,reopened.rows.split);
+        assertEquals(12,reopened.target(large.get(0),740,160));
+    }
+
+    @Test public void addedTileConfirmedOnceOnlyAfterItsAdapterBinds() {
+        var grid=landscape();
+        var changes=new FreeTileChanges();
+        changes.expect("ff");
+        assertTrue(changes.confirmed(grid).isEmpty());
+        changes.remember(grid);
+        changes.expect("10");
+        assertTrue(changes.confirmed(grid).isEmpty());
+        add(bottom,40,400,new Tile("ff",24,1,1));
+        var after=new FreeTileGrid(items,tiles,2,2,5,Map.of(),null,grid.sizes,true,grid.rows.split);
+        assertEquals(Map.of("ff",11),changes.confirmed(after));
+        changes.reconcile(after,false);
+        assertEquals(Map.of("ff",11),changes.confirmed(after));
+        changes.reconcile(after);
+        assertTrue(changes.confirmed(after).isEmpty());
+    }
+
+    @Test public void hiddenViewsLeaveNoHitOrAccessibilityNodeAndRestoreOnDirectionChange() {
+        var grid=landscape();
+        var item=items.get(2).view();
+        var visibility=new FreeTileVisibility();
+        int a11y=item.getImportantForAccessibility();
+        var hidden=grid.withPositions(grid.toggleVisibility(2,-1));
+        visibility.sync(hidden);
+        hidden.apply(hidden.saved);
+        assertEquals(View.INVISIBLE,item.getVisibility());
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,item.getImportantForAccessibility());
+        assertTrue(hidden.masked(2));
+        assertEquals(-1,hidden.board.index("10"));
+        assertNotNull(FreeTileSnapshot.encode(hidden.capture(hidden.board)));
+        var again=hidden.withPositions(hidden.toggleVisibility(2,8));
+        visibility.sync(again);
+        assertEquals(grid.saved,again.saved);
+        assertEquals(View.VISIBLE,item.getVisibility());
+        assertEquals(a11y,item.getImportantForAccessibility());
+        visibility.sync(hidden);
+        visibility.clear();
+        assertEquals(View.VISIBLE,item.getVisibility());
+    }
+
     @Test public void dropAndCancellationKeepViewsInOriginalAdapters() {
         var grid = grid(3, Map.of());
         int target = grid.target(tiles.get(2), 234, 564);

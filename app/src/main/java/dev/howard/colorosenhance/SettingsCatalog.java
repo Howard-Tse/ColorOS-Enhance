@@ -11,6 +11,7 @@ import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.navigation.NativeNavigationOcrHold;
 import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
+import dev.howard.colorosenhance.controlcenter.CloudCardTint;
 import dev.howard.colorosenhance.dock.DockOption;
 import dev.howard.colorosenhance.dock.SearchGlass;
 import dev.howard.colorosenhance.installer.InstallerPreferences;
@@ -86,6 +87,7 @@ public final class SettingsCatalog {
         public List<String> options() {
             if (SearchGlass.STYLE.equals(key)) return SearchGlass.STYLES;
             if (ControlCenterConfig.MEDIA_STYLE.equals(key)) return List.of("封面渐变", "左侧大封面", "全幅封面");
+            if (ControlCenterConfig.LANDSCAPE_MODE.equals(key)) return List.of("原厂布局", "跟随竖屏", "独立布局");
             if (key.startsWith("dock_") && DockOption.find(key)!=null) return DockOption.find(key).choices;
             if (NotificationAutoHideOptions.ACTION.equals(key)) return NotificationAutoHideOptions.ACTIONS;
             if (LockCapsuleOptions.MODE.equals(key)) return LockCapsuleOptions.MODES;
@@ -112,6 +114,12 @@ public final class SettingsCatalog {
             return values.get(key) instanceof Boolean enabled ? enabled : defaultFlag;
         }
         public boolean visible(Map<String, ?> values) {
+            if ("vertical_portrait".equals(key) && Boolean.TRUE.equals(values.get(ControlCenterConfig.FREE_EDIT))) return false;
+            if ("edge_haptics".equals(key)) return Boolean.TRUE.equals(values.get(ControlCenterConfig.FREE_EDIT))
+                    || Boolean.TRUE.equals(values.get("vertical_portrait")) || Boolean.TRUE.equals(values.get("vertical_landscape"));
+            if (("vertical_landscape".equals(key) || "fade_landscape".equals(key))
+                    && Boolean.TRUE.equals(values.get(ControlCenterConfig.FREE_EDIT))
+                    && !Integer.valueOf(ControlCenterConfig.NATIVE).equals(values.get(ControlCenterConfig.LANDSCAPE_MODE))) return false;
             if (key.startsWith("dock_") && DockOption.find(key)!=null) return DockOption.find(key).visible(values);
             if (key.startsWith(NotificationAutoHideOptions.PREFIX)) return NotificationAutoHideOptions.visible(key, values);
             if (LockCapsuleOptions.INTERVAL.equals(key) && Integer.valueOf(0).equals(values.get(LockCapsuleOptions.MODE))) return false;
@@ -131,6 +139,8 @@ public final class SettingsCatalog {
             return Boolean.TRUE.equals(values.get(visibility.key())) == visibility.value();
         }
         public String summary(Map<String, ?> values) {
+            if (ControlCenterConfig.TILE_GLASS.equals(key) && !Boolean.TRUE.equals(values.get(ControlCenterConfig.FREE_EDIT)))
+                return "需先在「磁贴与媒体」中开启自由编辑磁贴。";
             if (sceneSummary == null) return description;
             String mode = Boolean.TRUE.equals(values.get(sceneSummary.keepKey())) ? "场景期间保持显示"
                     : Boolean.TRUE.equals(values.get(sceneSummary.animationKey())) ? "使用收缩/展开动画"
@@ -250,10 +260,7 @@ public final class SettingsCatalog {
         int resource = switch (section) {
             case "内显文字" -> R.string.catalog_section_inside_text;
             case "文字位置" -> R.string.catalog_section_text_position;
-            case "面板外观" -> R.string.catalog_section_panel_appearance;
             case "磁贴布局" -> R.string.catalog_section_tile_layout;
-            case "滑动触感" -> R.string.catalog_section_scroll_haptics;
-            case "分页过渡" -> R.string.catalog_section_page_transitions;
             case "触摸" -> R.string.catalog_section_touch;
             case "亮度与背景" -> R.string.catalog_section_brightness_background;
             case "隐藏元素" -> R.string.catalog_section_hidden_elements;
@@ -492,6 +499,9 @@ public final class SettingsCatalog {
                 "左右滑动切换后，取消系统几秒后的自动切回。来电及新提醒仍按系统规则处理。"));
         items.add(flag("点击交互","block_capsule_click_top","防止点击流体云触发回顶",
                 "点击流体云时只执行原生流体云操作，不同时让当前应用回到顶部；状态栏其他区域保持系统处理。"));
+        items.add(value("通知中心",CloudCardTint.TINT_ENABLED,"流体云卡片底色浓度",
+                "只调节通知中心内流体云卡片的附加底色。0% 去除底色，100% 保留原色。",
+                CloudCardTint.TINT,CloudCardTint.DEFAULT_TINT,0,100,1,1,"%"));
         items.add(flag("展开卡片","selected_card_first","当前胶囊卡片优先置顶",
                 "展开时将当前小胶囊对应卡片放在最上面；左右滑动切换胶囊后同步重排，其余卡片保留相对顺序。关闭后恢复原厂排序。"));
         items.add(flag("展开卡片","camera_card_expansion","从摄像头区域展开",
@@ -584,7 +594,19 @@ public final class SettingsCatalog {
         addScene(items,orientation+" · 其他隐藏场景",prefix+"other_keep",prefix+"other_animation",
                 "实验性：仅处理通过安全检查且能够配对恢复的未知隐藏请求。",true);
     }
+    private static boolean independentControl(String key) {
+        return switch (key) {
+            case ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, ControlCenterConfig.IOS_SHADE_BACKGROUND,
+                    ControlCenterConfig.KEEP_THEME_IN_DARK_MODE -> true;
+            default -> false;
+        };
+    }
     public static boolean controlEnabled(String group,String key,Map<String,?> values) {
+        if (ControlCenterConfig.GROUP.equals(group)) {
+            if ("enabled".equals(key) || independentControl(key)) return true;
+            return Boolean.TRUE.equals(values.get("enabled")) &&
+                    (!ControlCenterConfig.TILE_GLASS.equals(key) || Boolean.TRUE.equals(values.get(ControlCenterConfig.FREE_EDIT)));
+        }
         if (PreferenceKeys.GROUP.equals(group) && PreferenceKeys.HIDE_INSIDE_TEXT.equals(key))
             return Boolean.TRUE.equals(values.get(PreferenceKeys.ENABLED));
         if ("icons".equals(group)) return Boolean.TRUE.equals(values.get("enabled"))
@@ -597,6 +619,8 @@ public final class SettingsCatalog {
         }
         if (!"cloud".equals(group)) return true;
         if (!Boolean.TRUE.equals(values.get("enabled"))) return false;
+        if (CloudCardTint.TINT_ENABLED.equals(key)) return true;
+        if (CloudCardTint.TINT.equals(key)) return Boolean.TRUE.equals(values.get(CloudCardTint.TINT_ENABLED));
         if (key.startsWith(CapsuleAvoidance.PREFIX)) return CapsuleAvoidance.visible(key, values);
         if (PersistentCapsuleOptions.ENABLED.equals(key)) return true;
         boolean persistentCapsule = Boolean.TRUE.equals(values.get(PersistentCapsuleOptions.ENABLED));
@@ -767,7 +791,7 @@ public final class SettingsCatalog {
                 )),
         new Group(DockOption.GROUP, "桌面 Dock 栏", "iOS 27 液态玻璃为实验版，效果尚未完善。可调整图标布局与锁屏解锁动画。需勾选系统桌面作用域。", DockOption.items()),
         new Group(SearchGlass.GROUP, "桌面液态玻璃（实验版）",
-                "效果尚未完善，暂支持 ColorOS 17 系统桌面 17.6.3 竖屏。为搜索与页面指示器共用的胶囊添加壁纸折射。文件夹、描边和应用建议可独立开启。需勾选系统桌面作用域并重载桌面。", List.of(
+                "效果尚未完善，适用于 ColorOS 17 系统桌面 17.6.3 和 17.6.4 竖屏。为搜索与页面指示器共用的胶囊添加壁纸折射。文件夹、描边和应用建议可独立开启。需勾选系统桌面作用域并重载桌面。", List.of(
             value("搜索胶囊", SearchGlass.STYLE, "玻璃预设",
                     "可沿用 Dock 曲面透镜的折射和高光参数。无需启用 Dock，使用其他渲染模式时采用标准参数。",
                     SearchGlass.STYLE, SearchGlass.DEFAULT.preset(), 0, SearchGlass.STYLES.size()-1, 1, 1, ""),
@@ -777,46 +801,51 @@ public final class SettingsCatalog {
                     SearchGlass.SOFTNESS, SearchGlass.DEFAULT.softness(), 0, 100, 1, 1, "%"),
             value("搜索胶囊", SearchGlass.TINT, "底色浓度", "壁纸较亮或纹理复杂时，可加深底色以便阅读。",
                     SearchGlass.TINT, SearchGlass.DEFAULT.tint(), 0, 100, 1, 1, "%"),
-            flag("文件夹", "folder_glass", "小文件夹与大文件夹", "只替换桌面上 1×1、2×2 文件夹的背景，保留原有缩略图和角标。"),
+            flag("文件夹", "folder_glass", "小文件夹与大文件夹", "只替换桌面上 1×1、2×1、1×2、2×2 文件夹的背景，保留原有缩略图和角标。"),
             flag("文件夹", "open_folder_glass", "展开后的文件夹", "为打开的普通文件夹内容区域添加折射，保留标题、图标和翻页操作。"),
             flag("玻璃描边", "icon_glass_rim", "桌面图标", "沿桌面应用图标轮廓显示高光，不改变图标、名称或 Dock。"),
             flag("玻璃描边", "folder_icon_glass_rim", "大文件夹内图标", "为收起的大文件夹内的独立应用图标描边，保留通知角标和右下角的小图组合。"),
             flag("玻璃描边", "widget_glass_rim", "小组件与卡片", "分别沿独立卡片和组合卡中的子卡绘制。无法确认轮廓时保留原样。"),
             flag("小布建议", "suggest_glass", "应用建议背景", "适用于组合卡中的 2×2 应用建议，保留应用图标和点击操作。4×2 暂用原厂背景。若关闭后仍有缓存，可重载桌面。")
         )),
-        new Group(ControlCenterConfig.GROUP, "控制中心", "磁贴布局、背景动画与深色模式主题", List.of(
-            flag("面板外观", ControlCenterConfig.KEEP_THEME_IN_DARK_MODE, "深色模式下保留第三方主题",
-                    "让控制中心、通知栏和状态栏继续使用主题素材，包括电池和设备卡片。无需开启控制中心增强。更改后需重启系统界面。"),
-            flag("面板外观", ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "禁止下拉面板背景缩放",
-                    "打开或切换通知中心、控制中心时，背景保持原大小，仍会模糊。"),
-            flag("面板外观", ControlCenterConfig.IOS_SHADE_BACKGROUND, "iOS 27 风格下拉背景",
-                    "桌面和应用内横竖屏下拉时，通知中心和控制中心共用全屏模糊背景。锁屏时仅用于系统允许下拉的控制中心。无需开启控制中心增强。"),
-            flag("磁贴布局", ControlCenterConfig.MEDIA_RESIZE, "媒体控件支持 4×2",
-                    "拖动媒体卡右下角手柄切换 2×2 和 4×2。竖屏自由编辑时其他磁贴自动让位。使用系统布局时，需将媒体卡放在左侧并留出右侧两列。想恢复小卡请先缩回再关闭。"),
-            new Item("磁贴布局", ControlCenterConfig.MEDIA_STYLE, "4×2 媒体样式",
+        new Group(ControlCenterConfig.GROUP, "控制中心", "磁贴布局、媒体控件与面板外观", List.of(
+            flag("磁贴布局", ControlCenterConfig.FREE_EDIT, "自由编辑磁贴",
+                    "竖屏四列，横屏可用双栏。长按拖动，拉右下角缩放，点「＋」添加磁贴。两种排列随控制中心设置备份。关闭后显示系统排列。"),
+            new Item("磁贴布局",ControlCenterConfig.LANDSCAPE_MODE,"横屏布局",
+                    "跟随竖屏时，两边的编辑会同步。首次选择独立布局会复制竖屏排列，切换模式保留已保存的排列。系统磁贴列表仍然共用。",
+                    false,ControlCenterConfig.LANDSCAPE_MODE,ControlCenterConfig.FOLLOW,
+                    ControlCenterConfig.NATIVE,ControlCenterConfig.INDEPENDENT,1,1,"",
+                    new Visibility(ControlCenterConfig.FREE_EDIT,true),null),
+            flag("磁贴图标", dev.howard.colorosenhance.controlcenter.TileStyles.ENABLED, "自定义磁贴图标",
+                    "使用 iOS 27 图标和切换动画，或为各尺寸的系统及第三方磁贴导入图片。背景沿用当前设置。"),
+            flag("滚动与翻页","vertical_portrait","竖屏磁贴纵向展开","将下方磁贴连成可上下滚动的列表，编辑时也保持展开。浏览时滚到底后再次上滑，或从屏幕底部上滑可收起。"),
+            flag("滚动与翻页","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),
+            new Item("滚动与翻页","fade_landscape","横屏分页边缘渐隐","在原厂左右翻页时，让分页外侧的越界磁贴渐变淡出；静止时不遮挡正常磁贴，外侧范围按相邻控件间距限制。",false,
+                    null,0,0,0,1,1,"",new Visibility("vertical_landscape",false),null),
+            flag("滚动与翻页","edge_haptics","滚动到边界时震动","仅磁贴纵向展开时生效。拖动或惯性滑动到顶部、底部时使用系统列表触感；回弹不重复震动，跟随系统触感设置。"),
+            flag("媒体控件", ControlCenterConfig.MEDIA_RESIZE, "媒体控件支持 4×2",
+                    "拖动媒体卡右下角手柄切换 2×2 和 4×2。自由编辑时其他磁贴自动让位。使用系统布局时，需将媒体卡放在左侧并留出右侧两列。想恢复小卡请先缩回再关闭。"),
+            new Item("媒体控件", ControlCenterConfig.MEDIA_STYLE, "4×2 媒体样式",
                     "可选封面渐变、左侧大封面或全幅封面。未播放时保留所选布局，换歌时封面背景会淡入淡出。",
                     false, ControlCenterConfig.MEDIA_STYLE, ControlCenterConfig.GRADIENT,
                     ControlCenterConfig.GRADIENT, ControlCenterConfig.FULL_ART, 1, 1, "",
                     new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
-            new Item("磁贴布局", ControlCenterConfig.MEDIA_SYSTEM_BACKGROUND, "使用系统背景材质",
+            new Item("媒体控件", ControlCenterConfig.MEDIA_SYSTEM_BACKGROUND, "使用系统背景材质",
                     "开启后，4×2 媒体卡始终使用系统材质。关闭后，有封面时使用专辑背景，暂停时保留。无曲目或无封面时自动使用系统材质。",
                     false, null, 0, 0, 0, 1, 1, "",
                     new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
-            new Item("磁贴布局", ControlCenterConfig.MEDIA_WAVE, "波浪进度条",
+            new Item("媒体控件", ControlCenterConfig.MEDIA_WAVE, "波浪进度条",
                     "播放时，4×2 媒体卡及其详情页的已播放部分显示流动波浪。暂停或拖动时收平。不支持的系统保留原厂进度条。",
                     false, null, 0, 0, 0, 1, 1, "",
                     new Visibility(ControlCenterConfig.MEDIA_RESIZE, true), null),
-            flag("磁贴布局", ControlCenterConfig.FREE_EDIT, "自由编辑磁贴",
-                    "竖屏使用四列网格，可上下滚动。长按拖动，拉右下角缩放。点页首或空格的「＋」可添加大小磁贴。位置和尺寸随控制中心设置备份。关闭后显示系统排列。"),
-            new Item("磁贴布局", ControlCenterConfig.TILE_GLASS, "控制中心液态玻璃（实验版）",
-                    "适用于部分 ColorOS 17 设备。解锁后竖屏下拉，为磁贴、媒体卡、滑条和详情页添加边缘折射与高光。可能增加耗电或出现掉帧。",
-                    false, null, 0, 0, 0, 1, 1, "",
-                    new Visibility(ControlCenterConfig.FREE_EDIT, true), null),
-            flag("磁贴布局","vertical_portrait","竖屏磁贴纵向展开","将下方磁贴连成可上下滚动的列表，编辑时也保持展开。浏览时滚到底后再次上滑，或从屏幕底部上滑可收起。"),
-            flag("磁贴布局","vertical_landscape","横屏磁贴纵向展开","保留原生分栏，将右侧磁贴向下展开并纵向滚动。底部上滑可收起，编辑模式保持原厂处理。"),
-            flag("滑动触感","edge_haptics","滚动到边界时震动","仅磁贴纵向展开时生效。拖动或惯性滑动到顶部、底部时使用系统列表触感；回弹不重复震动，跟随系统触感设置。"),
-            new Item("分页过渡","fade_landscape","横屏分页边缘渐隐","在原厂左右翻页时，让分页外侧的越界磁贴渐变淡出；静止时不遮挡正常磁贴，外侧范围按相邻控件间距限制。",false,
-                    null,0,0,0,1,1,"",new Visibility("vertical_landscape",false),null)
+            flag("下拉面板", ControlCenterConfig.IOS_SHADE_BACKGROUND, "iOS 27 风格下拉背景",
+                    "桌面和应用内横竖屏下拉时，通知中心和控制中心共用全屏模糊背景。锁屏时仅用于系统允许下拉的控制中心。无需开启控制中心增强。"),
+            flag("下拉面板", ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "禁止下拉面板背景缩放",
+                    "打开或切换通知中心、控制中心时，背景保持原大小，仍会模糊。"),
+            flag("液态玻璃", ControlCenterConfig.TILE_GLASS, "控制中心液态玻璃（实验版）",
+                    "适用于部分 ColorOS 17 设备。解锁后为磁贴、媒体卡、滑条和详情页添加边缘折射与高光。支持竖屏和横屏双栏自由布局。可能增加耗电或出现掉帧。"),
+            flag("主题兼容", ControlCenterConfig.KEEP_THEME_IN_DARK_MODE, "深色模式下保留第三方主题",
+                    "让控制中心、通知栏和状态栏继续使用主题素材，包括电池和设备卡片。无需开启控制中心增强。更改后需重启系统界面。")
         )),
         new Group("aod", "全景息屏", "防误触、亮度、背景与隐藏元素", List.of(
             flag("触摸","block_tap","单击防误触，双击唤醒","仅全景息屏生效，保留系统指纹解锁。"),

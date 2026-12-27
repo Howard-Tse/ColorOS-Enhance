@@ -5,6 +5,8 @@ import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
+import dev.howard.colorosenhance.controlcenter.FreeTileProfiles;
+import dev.howard.colorosenhance.controlcenter.TileStyles;
 import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
@@ -26,12 +28,11 @@ public final class SettingsCoordinator {
     public record Result(String status, State state) {}
     private final Supplier<Source> source;
     private final Runnable changed;
-    private final java.util.function.BooleanSupplier canonicalRinger;
     private final Map<String,PreferenceSession> sessions = new HashMap<>();
     private Object identity;
-    public SettingsCoordinator(Supplier<Source> source, Runnable changed) { this(source,changed,()->false); }
-    public SettingsCoordinator(Supplier<Source> source,Runnable changed,java.util.function.BooleanSupplier canonicalRinger) {
-        this.source=source;this.changed=changed;this.canonicalRinger=canonicalRinger;
+    public SettingsCoordinator(Supplier<Source> source, Runnable changed) {
+        this.source = source;
+        this.changed = changed;
     }
     public synchronized PreferenceSession session(String group) {
         if (!knownGroup(group)) return null;
@@ -42,29 +43,13 @@ public final class SettingsCoordinator {
             if (next == null) return null;
             PreferenceSession existing = sessions.get(group);
             if (existing != null) return existing;
-            PreferenceSession.Store store=current.open(group);
-            if ("installer".equals(group)) dev.howard.colorosenhance.installer.InstallerPreferences.initialize(store);
-            if ("icons".equals(group) && canonicalRinger.getAsBoolean()) dev.howard.colorosenhance.icons.StatusIconPreferences.initialize(store);
-            PreferenceSession created = new PreferenceSession(store,changed,
-                    switch (group) {
-                        case ControlCenterConfig.GROUP -> Map.of(FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY);
-                        case "installer" -> Map.of("target_package", "");
-                        case NavigationFollowModule.GROUP -> Map.of(NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, false);
-                        default -> Map.of();
-                    });
+            PreferenceSession created = new PreferenceSession(current.open(group), changed,
+                    ControlCenterConfig.GROUP.equals(group) ? Map.of(FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY) : Map.of());
             sessions.put(group,created);
-            if (NavigationFollowModule.GROUP.equals(group)) restoreControlCenterHandle(created);
             return created;
         } catch (RuntimeException error) { return null; }
     }
 
-    private void restoreControlCenterHandle(PreferenceSession navigation) {
-        String key = NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
-        if (navigation.snapshot().containsKey(key)) return;
-        PreferenceSession previous = session(ControlCenterConfig.GROUP);
-        if (previous != null && previous.snapshot().get(key) instanceof Boolean value)
-            navigation.save(key, value);
-    }
     public synchronized State read(String group) {
         PreferenceSession session = session(group);
         if (session == null) return null;
@@ -76,6 +61,18 @@ public final class SettingsCoordinator {
             value = NavigationAppearance.normalizeColor((String) value);
         PreferenceSession session = session(group);
         if (session == null) return new Result("unavailable",null);
+        if (ControlCenterConfig.GROUP.equals(group) && ControlCenterConfig.LANDSCAPE_MODE.equals(key)
+                && Integer.valueOf(ControlCenterConfig.INDEPENDENT).equals(value)) {
+            synchronized (session) {
+                String current=(String)session.snapshot().get(FreeTileSnapshot.KEY);
+                if (!FreeTileProfiles.initialized(current)) {
+                    String copy=FreeTileProfiles.Action.COPY.apply(current);
+                    if (copy==null) return new Result("invalid",read(group));
+                    return result(group,session.saveAllAtRevision(expectedRevision,
+                            Map.of(key,value,FreeTileSnapshot.KEY,copy)));
+                }
+            }
+        }
         if ("cloud".equals(group) && Boolean.TRUE.equals(value)
                 && (CapsuleSize.ENABLED.equals(key) || CapsuleSize.FIXED_ENABLED.equals(key))) {
             String other = CapsuleSize.ENABLED.equals(key) ? CapsuleSize.FIXED_ENABLED : CapsuleSize.ENABLED;
@@ -151,6 +148,8 @@ public final class SettingsCoordinator {
                 || "dock".equals(group) && dev.howard.colorosenhance.dock.DockConfig.isColor(key);
     }
     public static boolean validValue(String group,String key,Object value) {
+        if (ControlCenterConfig.GROUP.equals(group) && TileStyles.KEY.equals(key))
+            return TileStyles.valid(value);
         if (ControlCenterConfig.GROUP.equals(group) && FreeTileSnapshot.KEY.equals(key))
             return FreeTileSnapshot.valid(value);
         if ("integration".equals(group)) return "show_entry".equals(key) && value instanceof Boolean;
@@ -169,6 +168,8 @@ public final class SettingsCoordinator {
             MediaWaveBands bands = value instanceof String text ? MediaWaveBands.parse(text) : null;
             return bands != null && bands.count() == columns;
         }
+        if ("cloud".equals(group) && dev.howard.colorosenhance.notifications.NotificationFolders.KEY.equals(key))
+            return value instanceof String text && dev.howard.colorosenhance.notifications.NotificationFolders.parse(text) != null;
         if ("cloud".equals(group) && dev.howard.colorosenhance.notifications.NotificationCloudRules.KEY.equals(key))
             return value instanceof String text && dev.howard.colorosenhance.notifications.NotificationCloudRules.parse(text) != null;
         if ("installer".equals(group) && "target_package".equals(key)) return value instanceof String text

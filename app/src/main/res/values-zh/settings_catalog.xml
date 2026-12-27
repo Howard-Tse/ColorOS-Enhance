@@ -47,10 +47,7 @@
     <string name="catalog_installer_skip_confirmation_help">仅跳过 APK 转交所选安装器时的“想要打开”提示，仍需在安装器中确认安装。</string>
     <string name="catalog_section_inside_text">内显文字</string>
     <string name="catalog_section_text_position">文字位置</string>
-    <string name="catalog_section_panel_appearance">面板外观</string>
     <string name="catalog_section_tile_layout">磁贴布局</string>
-    <string name="catalog_section_scroll_haptics">滑动触感</string>
-    <string name="catalog_section_page_transitions">分页过渡</string>
     <string name="catalog_section_touch">触摸</string>
     <string name="catalog_section_brightness_background">亮度与背景</string>
     <string name="catalog_section_hidden_elements">隐藏元素</string>

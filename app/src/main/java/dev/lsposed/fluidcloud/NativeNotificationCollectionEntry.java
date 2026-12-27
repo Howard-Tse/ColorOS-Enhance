@@ -1,5 +1,7 @@
 package dev.lsposed.fluidcloud;
 
+import dev.howard.colorosenhance.R;
+import dev.howard.colorosenhance.LocalizedText;
 import dev.howard.colorosenhance.SettingsCatalog;
 
 import android.content.Context;
@@ -21,17 +23,16 @@ import java.util.List;
 
 /** A native ColorOS custom row at the end of the shade's render tree. */
 final class NativeNotificationCollectionEntry {
-    static final int MAX_ICONS = 4;
+    private final java.util.Map<String, Item> rows = new java.util.LinkedHashMap<>();
+    private record Item(Object controller, View view, TextView title, SummaryView icons) { }
+    private final java.util.Set<Object> views = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private final Constructor<?> node, controller, entry;
     private final Field container;
     private final Class<?> rootType;
     private final Method parent, inflate, rowView, content;
     private final NotificationCloudFeature feature;
     private ViewGroup stack;
-    private View entryRow;
-    private Object owner;
-    private LinearLayout icons;
-    private List<String> displayed = List.of();
+
     private Field emptyRow, emptyVisible;
     private Method setEmptyVisible;
     private View maskedEmpty;
@@ -84,7 +85,7 @@ final class NativeNotificationCollectionEntry {
         feature.module.hook(bounds).setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     Object result = chain.proceed();
-                    if (entryRow == null || chain.getArg(0) != entryRow || result == null
+                    if (!(chain.getArg(0) instanceof View entryRow) || !views.contains(entryRow) || result == null
                             || !wholeRow.getBoolean(entryRow)) return result;
                     return nativeClip.local(result, (int) entryRow.getTranslationX());
                 });
@@ -119,16 +120,36 @@ final class NativeNotificationCollectionEntry {
     }
 
     @SuppressWarnings("unchecked")
-    boolean append(Object root, Object spec, List<?> children, List<String> packages) throws ReflectiveOperationException {
-        if (packages.isEmpty()) return false;
-        ViewGroup list = listFor(root);
-        if (list == null) return false;
-        if (owner == null || stack != list) create(list);
-        if (!displayed.equals(packages)) {
-            updateIcons(packages);
-            displayed = List.copyOf(packages);
+    boolean append(ViewGroup list, Object spec, List<?> children, NotificationFolderIndex index,
+                   boolean side) throws ReflectiveOperationException {
+        if (list == null || index.sections().isEmpty()) { rows.clear(); return false; }
+        if (stack != list) { restoreEmptyShade(); rows.clear(); stack = list; }
+        if (side) {
+            rows.clear();
+            // Empty sidebar destinations have no notification rows to replace.
+            if (index.destinations().isEmpty()) restoreEmptyShade();
+            else hideEmptyShade();
+            return true;
         }
-        ((List<Object>) children).add(node.newInstance(spec, owner));
+        var retained = new java.util.HashSet<String>();
+        var additions = new java.util.ArrayList<Object>();
+        for (var section : index.sections()) {
+            // A failed sidebar mount falls back to the original list entries.
+            if (section.members().isEmpty()) continue;
+            retained.add(section.id());
+            Item item = rows.get(section.id());
+            if (item == null) {
+                item = create(list,section.id());
+                rows.put(section.id(),item);
+            }
+            String name = section.folder().displayName(item.title.getContext());
+            if (!name.contentEquals(item.title.getText())) item.title.setText(name);
+            item.icons.bind(section);
+            additions.add(node.newInstance(spec, item.controller));
+        }
+        rows.keySet().retainAll(retained);
+        if (additions.isEmpty()) return false;
+        ((List<Object>) children).addAll(additions);
         hideEmptyShade();
         return true;
     }
@@ -165,6 +186,11 @@ final class NativeNotificationCollectionEntry {
         }
     }
 
+    void releaseRows() {
+        rows.clear();
+        restoreEmptyShade();
+        stack = null;
+    }
     void restoreEmptyShade() {
         if (maskedEmpty == null) return;
         View previous = maskedEmpty;
@@ -172,7 +198,7 @@ final class NativeNotificationCollectionEntry {
         Reflect.call(setEmptyVisible, previous, emptyRequested, false, null);
     }
 
-    private void create(ViewGroup list) throws ReflectiveOperationException {
+    private Item create(ViewGroup list, String id) throws ReflectiveOperationException {
         Context context = list.getContext();
         LinearLayout body = new LinearLayout(context);
         body.setLayoutParams(new android.widget.FrameLayout.LayoutParams(-1, -2));
@@ -180,16 +206,15 @@ final class NativeNotificationCollectionEntry {
         body.setMinimumHeight(dp(context, 60));
         body.setPaddingRelative(dp(context, 18), dp(context, 8), dp(context, 14), dp(context, 8));
         body.setFocusable(true);
-        body.setOnClickListener(view -> feature.openCollection(view, list));
+        body.setOnClickListener(view -> feature.openCollection(view, list, id));
 
         int tint = primaryText(context);
         TextView title = notificationTitle(context, body);
-        title.setText(SettingsCatalog.displayLabel(context, "已转为流体云"));
         title.setTextColor(tint);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         body.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout apps = new LinearLayout(context);
+        SummaryView apps = new SummaryView(context,title,dp(context,28));
         apps.setGravity(Gravity.CENTER_VERTICAL);
         apps.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         body.addView(apps, new LinearLayout.LayoutParams(-2, -2));
@@ -202,33 +227,97 @@ final class NativeNotificationCollectionEntry {
         arrowSpace.setMarginStart(dp(context, 6));
         body.addView(arrow, arrowSpace);
 
-        String key = "coloros_enhance_collection_entry";
+        String key = "coloros_enhance_collection_entry_" + id;
         Object data = entry.newInstance(key, body, List.of(), 0,
                 context.getPackageName(), key, false, false, "", false);
         Object nativeController = controller.newInstance(context);
         Reflect.call(inflate, nativeController, list, data);
         View row = (View) Reflect.call(rowView, nativeController);
-        entryRow = row;
+        views.add(row);
         Reflect.call(content, row, body);
         if (material != null) row.addOnAttachStateChangeListener(material);
-        stack = list;
-        owner = nativeController;
-        icons = apps;
-        displayed = List.of();
+        return new Item(nativeController,row,title,apps);
     }
 
-    private void updateIcons(List<String> packages) {
-        icons.removeAllViews();
-        Context context = icons.getContext();
-        PackageManager manager = context.getPackageManager();
-        for (String pkg : packages) {
-            ImageView icon = new ImageView(context);
-            try { icon.setImageDrawable(manager.getApplicationIcon(pkg)); }
-            catch (PackageManager.NameNotFoundException unavailable) { continue; }
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(context, 22), dp(context, 22));
-            params.setMarginStart(dp(context, 4));
-            icons.addView(icon, params);
-            if (icons.getChildCount() == MAX_ICONS) break;
+    static final class SummaryView extends LinearLayout {
+        private NotificationFolderIndex.Section current;
+        private final TextView count;
+        private int total;
+        private final int cell;
+        private final TextView title;
+        private final int trailing;
+        SummaryView(Context context,TextView title,int trailing) {
+            super(context);
+            this.title = title;
+            this.trailing = trailing;
+            cell = dp(context,26);
+            setGravity(Gravity.CENTER_VERTICAL);
+            count = new TextView(context);
+            count.setSingleLine();
+            count.setTextSize(14);
+            count.setTextColor(primaryText(context));
+        }
+        void setInk(int color) {
+            count.setTextColor(color);
+        }
+        private String compactCount;
+        private java.util.Locale locale;
+        void bind(NotificationFolderIndex.Section section) {
+            java.util.Locale displayLocale = LocalizedText.locale(getContext());
+            if (section.equals(current) && displayLocale.equals(locale)) return;
+            locale = displayLocale;
+            current = section;
+            removeAllViews();
+            String label = section.label(getContext());
+            total = 0;
+            if (label == null) {
+                var sources = section.sources();
+                total = sources.size();
+                compactCount = NotificationFolderText.count(getContext(), section.folder().summary() ==
+                        dev.howard.colorosenhance.notifications.NotificationFolders.Summary.APPS, total);
+                int max = Math.max(1,getResources().getDisplayMetrics().widthPixels / cell);
+                for (var n : sources) {
+                    if (getChildCount() >= max) break;
+                    ImageView icon = new ImageView(getContext());
+                    try {
+                        var small = n.getNotification().getSmallIcon();
+                        if (section.folder().summary() == dev.howard.colorosenhance.notifications.NotificationFolders.Summary.ICONS
+                                && small != null && small.getType() == android.graphics.drawable.Icon.TYPE_RESOURCE) {
+                            icon.setImageDrawable(small.loadDrawable(getContext()));
+                            if (icon.getDrawable() != null) icon.setColorFilter(primaryText(getContext()));
+                        }
+                        if (icon.getDrawable() == null)
+                            icon.setImageDrawable(getContext().getPackageManager().getApplicationIcon(n.getPackageName()));
+                    } catch (PackageManager.NameNotFoundException | RuntimeException missing) { continue; }
+                    var params = new LinearLayout.LayoutParams(dp(getContext(),22), dp(getContext(),22));
+                    params.setMarginStart(dp(getContext(),4));
+                    addView(icon,params);
+                }
+            }
+            count.setText(label);
+            addView(count);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            setContentDescription(label != null ? label : NotificationFolderText.notifications(getContext(), section.members().size()));
+        }
+        @Override protected void onMeasure(int width, int height) {
+            int available = MeasureSpec.getSize(width);
+            if (MeasureSpec.getMode(width) == MeasureSpec.UNSPECIFIED) available = getResources().getDisplayMetrics().widthPixels;
+            // The title has weight 1. Reserve its actual text width, leaving room for the arrow and summary.
+            int room = Math.max(0,available-trailing);
+            int name = (int)Math.ceil(title.getPaint().measureText(title.getText().toString()))
+                    + title.getCompoundPaddingLeft() + title.getCompoundPaddingRight() + dp(getContext(),8);
+            int limit = room-Math.min(room/2,name);
+            if (total > 0) {
+                int capacity = Math.min(getChildCount()-1,limit/cell);
+                if (capacity < total) {
+                    int overflow = (int)Math.ceil(count.getPaint().measureText(" +" + total));
+                    capacity = Math.min(capacity,Math.max(0,(limit-overflow)/cell));
+                }
+                for (int i=0;i<getChildCount()-1;i++) getChildAt(i).setVisibility(i<capacity ? VISIBLE : GONE);
+                String tail = capacity == 0 ? compactCount : capacity < total ? " +"+(total-capacity) : "";
+                if (!tail.contentEquals(count.getText())) count.setText(tail);
+            }
+            super.onMeasure(MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST),height);
         }
     }
 
@@ -252,7 +341,7 @@ final class NativeNotificationCollectionEntry {
     }
 
     @android.annotation.SuppressLint("DiscouragedApi")
-    private static int primaryText(Context context) {
+    static int primaryText(Context context) {
         int id = context.getResources().getIdentifier("notification_material_blur_text_color_common", "color", "com.android.systemui");
         return context.getColor(id != 0 ? id : android.R.color.white);
     }

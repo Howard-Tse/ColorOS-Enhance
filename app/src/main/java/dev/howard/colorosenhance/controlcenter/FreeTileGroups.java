@@ -59,7 +59,7 @@ final class FreeTileGroups {
                     if (surface!=null) face.leader=row;
                 }
             }
-            int x=grid.left+t.cell()%4*grid.cell+(2*grid.cell-grid.innerSide)/2;
+            int x=grid.x(t)+(2*grid.cell-grid.innerSide)/2;
             int y=grid.placed.top(t.cell()/4)+grid.innerTop;
             face.top=y;
             face.rowsView=container==null?null:(FreeTileRows)container.content;
@@ -192,7 +192,7 @@ final class FreeTileGroups {
     static Hit hit(FreeTileGrid g,float x,float y) {
         for (var card:g.hosts.groups) {
             var t=card.tile;
-            float u=(x-g.left)/g.cell-t.cell()%4;
+            float u=(x-g.x(t))/g.cell;
             int top=g.rows.top(t.cell()/4);
             float dy=y-top-g.innerTop-g.innerSide/2f;
             float v=1+dy/g.rows.compact;

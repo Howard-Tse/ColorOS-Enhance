@@ -9,7 +9,11 @@ import java.util.function.ToIntFunction;
 final class MediaWaveCapture {
     record Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
                    MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision,
-                   MediaWaveTracks group) {
+                   MediaWaveTracks group,boolean spatialized) {
+        Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
+                MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision,MediaWaveTracks group) {
+            this(uid,session,route,player,allowOutputMix,legacyPrivate,output,routedToA2dp,allowPlaybackCopy,revision,group,false);
+        }
         Request(int uid,int session,int route,int player,boolean allowOutputMix,boolean legacyPrivate,
                 MediaWaveOutput output,boolean routedToA2dp,boolean allowPlaybackCopy,int revision) {
             this(uid,session,route,player,allowOutputMix,legacyPrivate,output,routedToA2dp,allowPlaybackCopy,revision,null);
@@ -26,16 +30,18 @@ final class MediaWaveCapture {
         Request {
             if(uid<0 || session<0 || session==0 && (!allowPlaybackCopy || legacyPrivate))
                 throw new IllegalArgumentException("A scoped media source is required");
-            if (group != null && (legacyPrivate || !allowPlaybackCopy || group.blocker() != null
+            if (group != null && (spatialized || legacyPrivate || !allowPlaybackCopy || group.blocker() != null
                     || session != group.tracks().getFirst().session()))
                 throw new IllegalArgumentException("Invalid scoped playback group");
-            if(legacyPrivate || session==0 || group!=null)allowOutputMix=false;
+            if(legacyPrivate || session==0 || group!=null || spatialized)allowOutputMix=false;
         }
+        boolean requiresSessionCopy() { return group != null || spatialized; }
         String summary() {
+            if (spatialized) return "tracks=1 sessions=1 mode=spatial-copy";
             return group == null ? "tracks=1 sessions=1 mode=single" : group.summary();
         }
         boolean sameCopyScope(Request next) {
-            if (next == null || group == null && next.group == null || uid != next.uid
+            if (next == null || spatialized != next.spatialized || group == null && next.group == null || uid != next.uid
                     || session <= 0 || session != next.session || revision != next.revision
                     || route != next.route || output == MediaWaveOutput.UNKNOWN || output != next.output
                     || routedToA2dp != next.routedToA2dp || !allowPlaybackCopy || !next.allowPlaybackCopy
@@ -219,8 +225,8 @@ final class MediaWaveCapture {
                 interrupted.accept(ticket);
             }
             stop();
-            if (error instanceof CopyFailed && requested.group() != null) {
-                fail(ticket, "group PCM unavailable: " + error.getMessage());
+            if (error instanceof CopyFailed && requested.requiresSessionCopy()) {
+                fail(ticket, (requested.spatialized() ? "spatial" : "group") + " PCM unavailable: " + error.getMessage());
             } else if (ticket == generation && error instanceof CopyFailed && requested.session() > 0) {
                 // A change of source is independent of the bounded startup retries.
                 pending = () -> acquire(ticket, requested, null);

@@ -34,6 +34,7 @@ import dev.howard.colorosenhance.SectionHeading
 import dev.howard.colorosenhance.SettingsAppListGutter
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsIcon
+import dev.howard.colorosenhance.AdaptiveButtonRow
 import dev.howard.colorosenhance.TextButton
 import dev.howard.colorosenhance.Text
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -206,9 +207,9 @@ internal fun IconOrderContent(current: IconOrder, slots: List<String>, modifier:
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "恢复原厂顺序"), { draft = "" }, Modifier.weight(1f), enabled = writable)
-            TextButton(androidx.compose.ui.res.stringResource(dev.howard.colorosenhance.R.string.save), { draft?.let(save) }, Modifier.weight(1f), enabled = writable && draft != null)
+        AdaptiveButtonRow(Modifier.padding(vertical = 8.dp), gap = 8.dp) {
+            TextButton(dev.howard.colorosenhance.SettingsCatalog.displayLabel(localizedContext, "恢复原厂顺序"), { draft = "" }, enabled = writable)
+            TextButton(androidx.compose.ui.res.stringResource(dev.howard.colorosenhance.R.string.save), { draft?.let(save) }, enabled = writable && draft != null)
         }
     }
 }

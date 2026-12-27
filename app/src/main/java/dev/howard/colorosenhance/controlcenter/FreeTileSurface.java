@@ -12,7 +12,7 @@ final class FreeTileSurface {
     final Content content;
     private final ViewGroup panel;
     private final FrameLayout.LayoutParams layout;
-    private int left,top,inset,editStart,shownTop;
+    private int left,top,inset,editStart,shownTop,bank;
     private ViewGroup pager;
     private View reference;
     private float rowY,rowScale=1,rowAlpha=1;
@@ -41,7 +41,8 @@ final class FreeTileSurface {
 
     void place(FreeTileGrid grid,Tile tile) {
         if (!(panel.getParent() instanceof FrameLayout root)) throw new IllegalStateException("Missing card parent");
-        left=grid.left+tile.cell()%4*grid.cell+(tile.width()*grid.cell-grid.innerSide)/2;
+        bank=grid.bank(tile.cell()/4);
+        left=grid.x(tile)+(tile.width()*grid.cell-grid.innerSide)/2;
         inset=grid.innerTop;
         content.rowTop=grid.placed.top(tile.cell()/4);
         top=content.rowTop+inset;
@@ -127,7 +128,7 @@ final class FreeTileSurface {
         float origin=top-inset-pager.getTop()-pager.getPivotY();
         float y=rowY+dy+(origin+rowY)*(scale-1);
         if (target.getTranslationY()!=y) target.setTranslationY(y);
-        FreeTileMotion.scale(target,grid.left+2f*grid.cell-left,-inset,rowScale*scale,rowAlpha);
+        FreeTileMotion.scale(target,bank+2f*grid.cell-left,-inset,rowScale*scale,rowAlpha);
     }
 
     void changeMode() {

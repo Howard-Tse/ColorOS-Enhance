@@ -101,9 +101,6 @@ public class DockDepthLayerTest {
     }
 
     @Test public void separateWallpaperRequiresVerifiedBackContract() throws Exception {
-        assertTrue(DockDepthLayer.BackMethods.supported("com.android.launcher",170060003));
-        assertFalse(DockDepthLayer.BackMethods.supported("com.android.launcher",170050004));
-        assertFalse(DockDepthLayer.BackMethods.supported("com.android.systemui",170060003));
         assertThrows(NoSuchMethodException.class,()->DockDepthLayer.BackMethods.resolve(
                 WrongBack.class,Object[].class,Runnable.class,Effects.class));
         assertThrows(NoSuchMethodException.class,()->DockDepthLayer.BackMethods.resolve(

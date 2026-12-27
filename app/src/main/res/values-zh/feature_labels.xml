@@ -1,0 +1,26 @@
+<resources>
+    <string name="cc_stock">原厂布局</string>
+    <string name="cc_follow">跟随竖屏</string>
+    <string name="cc_independent">独立布局</string>
+    <string name="cc_cloud_tint">流体云卡片底色浓度</string>
+    <string name="cc_cloud_tint_help">只调节通知中心内流体云卡片的附加底色。0% 去除底色，100% 保留原色。</string>
+    <string name="cc_desktop_help">效果尚未完善，适用于 ColorOS 17 系统桌面 17.6.3 和 17.6.4 竖屏。为搜索与页面指示器共用的胶囊添加壁纸折射。文件夹、描边和应用建议可独立开启。需勾选系统桌面作用域并重载桌面。</string>
+    <string name="cc_folder_help">只替换桌面上 1×1、2×1、1×2、2×2 文件夹的背景，保留原有缩略图和角标。</string>
+    <string name="cc_tile_icons">磁贴图标</string>
+    <string name="cc_custom_icons">自定义磁贴图标</string>
+    <string name="cc_custom_icons_help">使用 iOS 27 图标和切换动画，或为各尺寸的系统及第三方磁贴导入图片。背景沿用当前设置。</string>
+    <string name="cc_media_help">拖动媒体卡右下角手柄切换 2×2 和 4×2。自由编辑时其他磁贴自动让位。使用系统布局时，需将媒体卡放在左侧并留出右侧两列。想恢复小卡请先缩回再关闭。</string>
+    <string name="cc_layout_help">竖屏四列，横屏可用双栏。长按拖动，拉右下角缩放，点「＋」添加磁贴。两种排列随控制中心设置备份。关闭后显示系统排列。</string>
+    <string name="cc_landscape">横屏布局</string>
+    <string name="cc_landscape_help">跟随竖屏时，两边的编辑会同步。首次选择独立布局会复制竖屏排列，切换模式保留已保存的排列。系统磁贴列表仍然共用。</string>
+    <string name="cc_glass_control_help">适用于部分 ColorOS 17 设备。解锁后为磁贴、媒体卡、滑条和详情页添加边缘折射与高光。支持竖屏和横屏双栏自由布局。可能增加耗电或出现掉帧。</string>
+    <string name="page_folders">通知收纳</string>
+    <string name="page_folders_summary">自定义收纳夹、条件、优先级和左侧翻页</string>
+    <string name="page_tile_icons_summary">iOS 27 图标、开关动画、按状态和尺寸导入图片</string>
+    <string name="diagnostic_tile_icons">磁贴图标和动画</string>
+    <string name="diagnostic_folders">通知收纳与切页</string>
+    <string name="diagnostic_lsposed_connected">LSPosed 服务已连接</string>
+    <string name="native_page_unavailable">无法打开此设置页面。</string>
+    <string name="backup_reset_unavailable">无法读取全部设置，未执行重置。请确认 LSPosed 配置服务已连接后重试。</string>
+    <string name="side_back_behavior">需开启系统全面屏手势，使用左右侧滑返回时生效。完全隐藏仅关闭指示器，侧滑返回仍可使用。</string>
+</resources>

@@ -5,11 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.os.PowerManager;
 import android.view.Display;
 import android.view.Surface;
@@ -17,6 +14,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.ImageView;
+import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -33,6 +31,7 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
     private final DesktopGlassHooks hooks;
     private final ViewGroup workspace;
     private final View root;
+    final DesktopBlur blur;
     private final FolderPreviewGlass previews;
     private DesktopCards cards;
     private final Rect visible = new Rect();
@@ -46,7 +45,8 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
     private boolean sampledFolderMask;
     private OpenFolder openApi;
     private FolderPanel panel;
-    private DesktopLens expanded;
+    private FolderPlate expanded;
+    private String lastPanelReason;
     private boolean registered, active, dirty = true;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -61,18 +61,14 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
         this.previews = previews;
         this.cards = hooks.on(WIDGET_RIM) || hooks.on(SUGGEST_GLASS) ? cards : null;
         root = ws.getRootView();
+        blur = new DesktopBlur(ws);
         power = ws.getContext().getSystemService(PowerManager.class);
         lock = ws.getContext().getSystemService(KeyguardManager.class);
     }
 
     void attach() throws ReflectiveOperationException {
         Context context = workspace.getContext();
-        String name = context.getPackageName();
-        try {
-            if (!"com.android.launcher".equals(name) || context.getPackageManager().getPackageInfo(name,
-                    PackageManager.PackageInfoFlags.of(0)).getLongVersionCode() != 170060003L)
-                throw new NoSuchMethodException("Workspace renderer");
-        } catch (PackageManager.NameNotFoundException e) { throw new ReflectiveOperationException(e); }
+        LauncherBuild.resolve(context);
         if (hooks.on(ICON_RIM)) {
             try { iconApi = new DesktopRim.Icons(hooks.bubble); }
             catch (ReflectiveOperationException | RuntimeException | LinkageError e) { hooks.disable(ICON_RIM, e); }
@@ -105,9 +101,10 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
     float coverage(View v) {
         if (!active || v.getRootView() != root) return -1;
         boolean shown = v.isShown();
-        if (!shown && panel != null) return 0;
-        if (!v.getGlobalVisibleRect(visible)) return -1;
-        return shown ? hierarchyAlpha(v) : 0;
+        // Page clips are temporary. Keep a confirmed preview parked within
+        // the existing slot budget rather than rebuilding it on every swipe.
+        if (!shown || !v.getGlobalVisibleRect(visible)) return 0;
+        return hierarchyAlpha(v);
     }
 
     static float hierarchyAlpha(View v) {
@@ -136,16 +133,17 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
                 return true;
             }
             active = true;
+            if (openApi!=null || hooks.on(FOLDER_GLASS)) blur.update();
             boolean layout = dirty;
             if (layout) {
                 dirty = false;
                 sampledFolderMask = false;
+                DesktopRim oldMask=folderRim;
                 discover(workspace, 0);
+                if (folderRim!=oldMask) folders.forEach(View::invalidate);
                 if (openApi != null) {
                     try {
-                        ViewGroup next = findPanel(root);
-                        if (next==null) panel=null;
-                        else if (panel==null || panel.root!=next) panel=new FolderPanel(next);
+                        selectPanel(findPanel(root));
                     }
                     catch (IllegalAccessException e) {
                         closePanel();
@@ -154,7 +152,7 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
                     }
                 }
             }
-            if (previews != null && hooks.on(FOLDER_GLASS)) previews.update(this);
+            if (previews != null && hooks.on(FOLDER_GLASS)) previews.update(this,layout,hooks.container);
             if (openApi != null) updatePanel();
             if (iconApi != null) updateIcons(layout);
             if (cards != null) {
@@ -196,13 +194,10 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
             if (cards != null && child instanceof ViewGroup card) cards.discover(card);
             if ((folderApi != null || hooks.on(FOLDER_GLASS)) && child instanceof ViewGroup g &&
                     child.getClass().getName().equals(BASE + "folder.FlexibleFolderIcon")) {
-                if (folderApi != null) {
-                    folders.add(g);
-                    g.invalidate();
-                }
-                if (!hooks.on(FOLDER_GLASS)) continue;
+                if (folderApi != null && folders.add(g)) g.invalidate();
+                if (previews==null || !hooks.on(FOLDER_GLASS)) continue;
                 for (int j = 0; j < g.getChildCount(); j++)
-                    if (g.getChildAt(j) instanceof ImageView image) image.invalidate();
+                    if (g.getChildAt(j) instanceof ImageView image) previews.discover(image);
             }
         }
     }
@@ -250,7 +245,7 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
         }
     }
 
-    private record OpenFolder(Class<?> type, Field content, Field background, Field animation) {
+    record OpenFolder(Class<?> type, Field content, Field background, Field animation) {
         OpenFolder(ClassLoader loader) throws ReflectiveOperationException {
             this(Class.forName(BASE + "folder.OplusFolder", false, loader));
         }
@@ -265,11 +260,21 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
             f.setAccessible(true);
             return f;
         }
+
+        ViewGroup contentForPages(ViewGroup pages, View window) throws IllegalAccessException {
+            if (pages.getRootView()!=window || !(pages.getParent() instanceof ViewGroup target)
+                    || !(target.getParent() instanceof View folder) || folder.getClass()!=type
+                    || content.get(folder)!=target) return null;
+            return target;
+        }
     }
 
     private ViewGroup findPanel(View v) throws IllegalAccessException {
-        if (v == workspace || !(v instanceof ViewGroup group)) return null;
-        if (v.getClass() == openApi.type) return (ViewGroup) openApi.content.get(v);
+        if (v == workspace || !(v instanceof ViewGroup group) || v.getVisibility()!=View.VISIBLE) return null;
+        if (v.getClass() == openApi.type) {
+            ViewGroup target=(ViewGroup) openApi.content.get(v);
+            return target!=null && target.getParent()==v && target.isShown() ? target : null;
+        }
         for (int i = group.getChildCount() - 1; i >= 0; i--) {
             ViewGroup match = findPanel(group.getChildAt(i));
             if (match != null) return match;
@@ -277,33 +282,51 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
         return null;
     }
 
+    private void selectPanel(ViewGroup next) {
+        if (panel!=null && panel.root==next) return;
+        closePanel();
+        panel=next==null ? null : new FolderPanel(next);
+        lastPanelReason=null;
+    }
+
+    private void skipPanel(String reason) {
+        closePanel();
+        if (reason.equals(lastPanelReason)) return;
+        lastPanelReason=reason;
+        DiagnosticReporter.detail(OPEN_FOLDER_GLASS,State.WAITING,"panel="+reason+
+                " size="+panel.root.getWidth()+"x"+panel.root.getHeight());
+    }
+
     private void updatePanel() {
+        if (panel==null) return;
         try {
-            View target = panel==null ? null : panel.root;
-            if (target==null || !root.hasWindowFocus() || target.getRootView()!=root ||
-                    !target.isShown() || !target.getGlobalVisibleRect(visible) ||
+            View target = panel.root;
+            // Window focus can belong to the shade while Launcher is still visible.
+            // The host handles screen-off, keyguard and window visibility separately.
+            if (target.getRootView()!=root || !target.isShown() ||
                     target.getParent()==null || target.getParent().getClass()!=openApi.type) {
-                closePanel();
+                selectPanel(null);
                 return;
             }
+            if (!target.getGlobalVisibleRect(visible)) { skipPanel("clipped"); return; }
             var bg = (ImageView) openApi.background.get(target.getParent());
             var animation = (ImageView) openApi.animation.get(target.getParent());
-            if (bg == null || animation == null || bg.getAlpha() != 0 || animation.getVisibility() == View.VISIBLE) {
-                closePanel();
+            if (bg == null || animation == null) { skipPanel("missing-background"); return; }
+            if ((bg.isShown() && bg.getAlpha()>0) || (animation.isShown() && animation.getAlpha()>0)) {
+                skipPanel("native-background");
                 return;
             }
-            var d = bg.getBackground();
-            if (d instanceof InsetDrawable inset) d = inset.getDrawable();
-            float r = d instanceof GradientDrawable gradient ? gradient.getCornerRadius() : 0;
-            if (r <= 0 && animation.getBackground() instanceof GradientDrawable other) r = other.getCornerRadius();
-            int h=panel.height(bg);
             float opacity=panel.opacity();
-            if (opacity<=0 || !DesktopLens.valid(target.getWidth(),h,r)) { closePanel(); return; }
+            if (opacity<=0) { skipPanel("transparent"); return; }
+            float r=panel.radius(bg,animation);
+            int h=panel.height(bg,hooks.container);
+            if (!DesktopLens.valid(target.getWidth(),h,r)) {
+                skipPanel(r>0 ? "bounds" : "radius");
+                return;
+            }
             if (expanded != null && !expanded.matches(target,r,h)) closePanel();
-            if (expanded == null) {
-                expanded = new DesktopLens(target,r,OPEN_FOLDER_GLASS,h,opacity);
-                target.getOverlay().add(expanded);
-            } else expanded.opacity(opacity);
+            if (expanded == null) expanded=FolderPlate.open(target,r,h);
+            expanded.sync(blur,panel.titleAlpha(),opacity);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             closePanel();
             openApi = null;
@@ -312,7 +335,24 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
     }
 
     FolderPanel movingPanel(ViewGroup pages) {
-        return expanded!=null && expanded.ready() && panel!=null && panel.betweenPages(pages) ? panel : null;
+        if (openApi==null || !active) return null;
+        if (panel==null || pages.getParent()!=panel.root) {
+            // A reused folder may start drawing after the last global layout. Bind
+            // only the actual pager of an ordinary folder, outside its draw pass.
+            try {
+                ViewGroup target=openApi.contentForPages(pages,root);
+                if (target!=null && target.isShown()) {
+                    selectPanel(target);
+                    target.postInvalidateOnAnimation();
+                }
+            } catch (IllegalAccessException | RuntimeException | LinkageError error) {
+                selectPanel(null);
+                openApi=null;
+                hooks.disable(OPEN_FOLDER_GLASS,error);
+            }
+            return null;
+        }
+        return expanded!=null && expanded.ready() && panel.betweenPages(pages) ? panel : null;
     }
 
     private void closePanel() {
@@ -327,6 +367,7 @@ final class DesktopGlassHost implements View.OnAttachStateChangeListener, ViewTr
 
     private void pauseLenses() {
         active = false;
+        blur.clear();
         dirty = true;
         closePanel();
         panel = null;

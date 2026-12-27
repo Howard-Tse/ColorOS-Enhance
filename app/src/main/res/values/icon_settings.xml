@@ -205,4 +205,5 @@
         <item quantity="one">This removes %1$d imported image for this icon. Other icons keep their images.</item>
         <item quantity="other">This removes %1$d imported images for this icon. Other icons keep their images.</item>
     </plurals>
+    <string name="icon_custom_unit_default">{unit}/s</string>
 </resources>

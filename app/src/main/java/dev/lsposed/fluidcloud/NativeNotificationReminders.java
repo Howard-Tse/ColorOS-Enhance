@@ -39,7 +39,9 @@ final class NativeNotificationReminders {
         boolean flat = wrapped.getName().startsWith(r8);
         boolean original = wrapped.getName().equals("o5.j");
         Class<?> card = Reflect.type(loader, original ? "c5.a" : flat ? r8 + "wp" : plugin + "seedling.card.data.model.a");
-        Class<?> action = Reflect.type(loader, original ? "d5.b" : flat ? r8 + "bn" : plugin + "seedling.capsule.data.repo.c");
+        // Named builds expose the action as the card's view creator, also used by NativeNotificationCards.
+        Class<?> action = original ? Reflect.type(loader, "d5.b") : flat ? Reflect.type(loader, r8 + "bn")
+                : Reflect.field(card, "i", Object.class).getType();
         Field actionModel = Reflect.field(action, "a", wrapped);
         Field sourceModel = Reflect.field(wrapped, "a", Reflect.type(loader, original ? "p4.o" : flat ? r8 + "rl0" : plugin + "livealert.lib.m"));
         Constructor<?> constructor = null;

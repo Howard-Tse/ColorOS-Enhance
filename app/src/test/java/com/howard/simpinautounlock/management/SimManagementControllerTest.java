@@ -56,6 +56,9 @@ public class SimManagementControllerTest {
         int detachedCount = first.size();
         bridge.save.onResult(result(ConfigContract.RESULT_MODULE_UNAVAILABLE));
         assertEquals(PendingPinState.STAGED, repository.status(0).state());
+        assertEquals(1, repository.writes);
+        assertEquals(1, bridge.actions);
+        assertTrue(bridge.queries.isEmpty());
         assertEquals(detachedCount, first.size());
         assertFalse(second.isEmpty());
         assertTrue(second.getLast().slots().getFirst().presentation().pendingWarningVisible());

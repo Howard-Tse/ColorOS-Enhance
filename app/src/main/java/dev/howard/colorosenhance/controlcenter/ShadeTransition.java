@@ -4,9 +4,7 @@ package dev.howard.colorosenhance.controlcenter;
  * The system's animated scrim amount drives the material in both directions. */
 final class ShadeTransition {
     private static final float RECIPE_OPAQUE_AT = .05f;
-    // Only the handover from the sharp image needs easing. The color and
-    // blur radius follow the full scrim range, including during a fast pull.
-    private static final float HANDOVER = .35f;
+    private static final float HANDOVER = .75f;
     private static final int CATCH_UP = 20, FAST_STEP = 35;
     private static final class Panel {
         float fraction;
@@ -14,7 +12,7 @@ final class ShadeTransition {
     }
     private final Panel notifications = new Panel(), controls = new Panel();
     private Panel owner;
-    private float progress;
+    private float progress, tone;
     private int visible;
     private boolean pending, closing;
     private float lastDraw;
@@ -43,6 +41,10 @@ final class ShadeTransition {
 
     synchronized void blur(float amount) {
         progress = active() && Float.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0;
+        // The cubic starts gently enough to keep the RGB correction within
+        // the available coverage, then rejoins the scrim at its original speed.
+        float u = Math.min(1, progress / HANDOVER);
+        tone = progress * u * (3 - u * u) * .5f;
         if (progress == 0) clearImage();
     }
 
@@ -64,7 +66,9 @@ final class ShadeTransition {
         }
         int original = recipe(source);
         float u = Math.min(1, progress / HANDOVER);
-        int target = Math.min(original, Math.round(255f * u * (2 - u)));
+        // Ease the blurred image in and out without immediately spreading
+        // the paper colour into fine strokes or hiding the sharp glass rim.
+        int target = Math.min(original, Math.round(255f * u * u * (3 - 2 * u)));
         int step = lastDraw == 0 ? CATCH_UP :
                 Math.clamp(Math.round(255f * (progress - lastDraw) / HANDOVER), CATCH_UP, FAST_STEP);
         // A reversal cancels outstanding catch-up instead of blurring a closing panel.
@@ -72,7 +76,7 @@ final class ShadeTransition {
         if (closing) target = Math.min(target, visible);
         // The matrix can contribute at most its full strength. Give it enough
         // coverage even when the first valid image arrives late.
-        int minimum = (int) Math.ceil(original * progress);
+        int minimum = (int) Math.ceil(original * tone);
         visible = Math.max(minimum, Math.min(target, visible + step));
         pending = visible < target;
         lastDraw = progress;
@@ -81,10 +85,25 @@ final class ShadeTransition {
 
     boolean pending() { return pending; }
 
-    // On a uniform background the applied color change is opacity times matrix weight.
-    // Keep that product at the recipe value throughout the handover.
-    float colorWeight(int source, int alpha) {
+    // Compensate for the coverage of the blurred layer. This also keeps the
+    // recipe's black level independent of how late the first image arrived.
+    float baseWeight(int source, int alpha, boolean unlocked) {
+        if (!unlocked) return progress;
         int original = recipe(source);
-        return alpha <= 0 || alpha == original ? progress : Math.min(1, progress * original / alpha);
+        return alpha <= 0 || alpha == original ? tone : Math.min(1, tone * original / alpha);
+    }
+
+    float rgbWeight(float base, boolean unlocked) {
+        if (!unlocked) return base;
+        // Blur keeps spreading highlights after the desktop handover ends.
+        // Ease the extra attenuation out over the full scrim animation.
+        float remaining = 1 - tone;
+        return Math.min(1, base * (1 + remaining * remaining));
+    }
+
+    float biasWeight(float base, boolean unlocked) {
+        // Delay the positive RGB offset so it doesn't lift the blurred shadows
+        // while the panel opens or linger as it closes.
+        return unlocked ? base * tone : base;
     }
 }

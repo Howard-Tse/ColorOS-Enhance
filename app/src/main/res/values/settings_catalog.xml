@@ -47,10 +47,7 @@
     <string name="catalog_installer_skip_confirmation_help">Skip the prompt to open an APK with the selected installer. Installation still requires confirmation in that installer.</string>
     <string name="catalog_section_inside_text">Text inside the battery</string>
     <string name="catalog_section_text_position">Text position</string>
-    <string name="catalog_section_panel_appearance">Panel appearance</string>
     <string name="catalog_section_tile_layout">Quick Settings tile layout</string>
-    <string name="catalog_section_scroll_haptics">Scroll haptics</string>
-    <string name="catalog_section_page_transitions">Page transitions</string>
     <string name="catalog_section_touch">Touch</string>
     <string name="catalog_section_brightness_background">Brightness and background</string>
     <string name="catalog_section_hidden_elements">Hidden elements</string>

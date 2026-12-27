@@ -20,7 +20,7 @@ import static dev.howard.colorosenhance.installer.InstallerRouting.*;
 public class InstallerRoutingTest {
     private static final String TARGET="org.example.installer";
     private static final ComponentName COMPONENT=new ComponentName(TARGET,TARGET+".Install");
-    private final Origin caller = new Origin(10123,"example.files",false);
+    private final Origin caller = new Origin(10123,"example.files",Source.DIRECT);
     private final ResolveInfo stock = info(STOCK,STOCK+".InstallStart",10020);
     private final ResolveInfo target = info(TARGET,COMPONENT.getClassName(),10234);
     private final AtomicInteger unexpectedResolutions=new AtomicInteger();
@@ -110,17 +110,18 @@ public class InstallerRoutingTest {
         nativeOnly(apk().setComponent(new ComponentName(STOCK,STOCK+".InstallStaging")));
         Intent selector=apk(); selector.setSelector(new Intent(Intent.ACTION_VIEW)); nativeOnly(selector);
     }
-    @Test public void neverRedirectsShellRootInstallerFallbackOrPendingIntents() {
-        for(Origin origin:new Origin[]{new Origin(0,"root",false),new Origin(2000,"com.android.shell",false),
-                new Origin(1000,"android",false),
-                new Origin(10123,TARGET,false),new Origin(10020,STOCK,false),new Origin(10123,null,false),
-                new Origin(10123,"example.files",true),new Origin(-1,"example.files",false)}) {
-            assertSame(stock,InstallerRouting.route(true,TARGET,apk(),APK,0,origin,stock,this::unexpectedResolver));
+    @Test public void neverRedirectsShellRootInstallerFallbackOrUnknownOrigins() {
+        for (Source source : Source.values()) {
+            for (Origin origin : new Origin[]{new Origin(0,"root",source),new Origin(2000,"com.android.shell",source),
+                    new Origin(1000,"android",source),new Origin(10123,TARGET,source),new Origin(10020,STOCK,source),
+                    new Origin(10123,null,source),new Origin(10123,"example.files",null),new Origin(-1,"example.files",source)}) {
+                assertSame(stock,InstallerRouting.route(true,TARGET,apk(),APK,0,origin,stock,this::unexpectedResolver));
+            }
         }
     }
     @Test public void keepsUsersIsolatedAndAllowsSameUserWhenTargetResolvesThere() {
         assertSame(stock,InstallerRouting.route(true,TARGET,apk(),APK,10,caller,stock,this::unexpectedResolver));
-        Origin workCaller=new Origin(1010123,"example.files",false);
+        Origin workCaller=new Origin(1010123,"example.files",Source.DIRECT);
         assertSame(stock,InstallerRouting.route(true,TARGET,apk(),APK,10,workCaller,stock,i->target));
         ResolveInfo workTarget=info(TARGET,COMPONENT.getClassName(),1010234);
         assertSame(workTarget,InstallerRouting.route(true,TARGET,apk(),APK,10,workCaller,stock,i->workTarget));

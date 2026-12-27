@@ -46,7 +46,6 @@ public final class StatusIconsModule extends XposedModule {
     private ShadeIconOrder shadeOrdering;
     private final Map<Object, java.lang.ref.WeakReference<View>> controlMirrors=new WeakHashMap<>();
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         allowed = !param.isSystemServer() && "com.android.systemui".equals(param.getProcessName());
     }
     @Override public void onPackageReady(PackageReadyParam param) {

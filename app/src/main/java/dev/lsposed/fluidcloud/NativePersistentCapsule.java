@@ -47,7 +47,7 @@ final class NativePersistentCapsule implements ComponentCallbacks {
     private volatile boolean published;
     private boolean failed;
 
-    // Both 16 plugins cast l() to a concrete callback on show, hide and size changes.
+    // The 16 plugins cast l() to a concrete callback on show, hide and size changes.
     // The callback in turn casts its owner, so both must come from the native common model.
     record CommonLifecycle(Constructor<?> model, Method source, Method callback, Class<?> implementation,
                            boolean withTemplateData) {
@@ -84,8 +84,9 @@ final class NativePersistentCapsule implements ComponentCallbacks {
     record Contract(boolean legacy, boolean flattened, Class<?> model, Class<?> wrapper, Class<?> lifecycle,
                     CommonLifecycle commonLifecycle, Class<?> actionProvider, Object entry, Object source,
                     Object type, Object size, Field repository, Constructor<?> listener, Method publish) {
-        static Contract resolve(ClassLoader loader, boolean legacy, boolean flattened, boolean original)
+        static Contract resolve(ClassLoader loader, ColorOs16Plugin.Templates templates, boolean flattened, boolean original)
                 throws ReflectiveOperationException {
+            boolean legacy = original || templates != null;
             String api = original ? "p4." : "x3.";
             Class<?> entryType = original ? ColorOs16Plugin.originalEntry(loader)
                     : Reflect.type(loader, legacy ? "x3.a" : LIB + "EntryType");
@@ -122,9 +123,9 @@ final class NativePersistentCapsule implements ComponentCallbacks {
                 return new Contract(true, false, raw, view, lifecycle, common, action, entry, source, type, size,
                         binding.singleton(), binding.listener(), binding.publish());
             }
-            if (legacy) {
-                Class<?> repository = Reflect.type(loader, "a5.h");
-                Class<?> listenerType = Reflect.type(loader, "a5.c");
+            if (templates != null) {
+                Class<?> repository = Reflect.type(loader, templates.repository + "h");
+                Class<?> listenerType = Reflect.type(loader, templates.repository + "c");
                 var factory = listenerType.getDeclaredConstructor(repository, entryType);
                 Class<?> action = Reflect.type(loader, "x3.k");
                 Class<?> callback = Reflect.type(loader, "h3.a");
@@ -150,21 +151,21 @@ final class NativePersistentCapsule implements ComponentCallbacks {
         ClassLoader loader = rootType.getClassLoader();
         containerType = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
         boolean original = ColorOs16Plugin.originalCapsule(containerType);
-        boolean legacy = original || ColorOs16Plugin.capsule(containerType);
+        var templates = ColorOs16Plugin.templates(containerType);
         boolean flattened = CapsulePluginContract.flattened(containerType);
-        contract = Contract.resolve(loader, legacy, flattened, original);
+        contract = Contract.resolve(loader, templates, flattened, original);
         userId = (int) Reflect.call(Reflect.method(UserHandle.class, "getIdentifier", int.class),
                 android.os.Process.myUserHandle());
         desiredHeight = Reflect.method(containerType, "getDesiredCapsuleViewHeight", int.class);
         blankWidth = Reflect.method(containerType, "getBlankWidth", int.class);
 
-        String actions = original ? "y4." : legacy ? "k4." : "com.oplus.systemui.plugins.seedling.capsule.ui.model.";
+        String actions = original ? "y4." : templates != null ? templates.ui : "com.oplus.systemui.plugins.seedling.capsule.ui.model.";
         Class<?> tap = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "wj" : actions + "a");
         Class<?> hold = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "xj" : actions + "b");
         Class<?> actionType = tap.getSuperclass();
         if (hold.getSuperclass() != actionType) throw new NoSuchMethodException("Capsule touch actions");
         Method dispatch = original ? Reflect.method(containerType.getDeclaredField("y").getType(), "j", void.class, actionType)
-                : legacy ? Reflect.signature(Reflect.type(loader, ColorOs16Plugin.CAPSULE_MODEL),
+                : templates != null ? Reflect.signature(Reflect.type(loader, templates.vm + "q"),
                 void.class, actionType) : CapsulePluginContract.dispatch(tap, containerType);
         Field tapKey = actionKey(tap);
         Field holdKey = actionKey(hold);

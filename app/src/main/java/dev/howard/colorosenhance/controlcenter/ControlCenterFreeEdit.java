@@ -26,9 +26,11 @@ final class ControlCenterFreeEdit {
     private final Class<?> input;
     private final FreeMediaSize media;
     FreeTilePicker picker;
+    FreeTileToolbar.Access toolbar;
     FreeTileSliderApi sliders;
     private FreeTileCardApi cards;
     final FreeTileSync sync;
+    final FreeTileDraft.Rotation rotation=new FreeTileDraft.Rotation();
 
     private ControlCenterFreeEdit(NativeControlCenter api, ClassLoader loader, ControlCenterMedia cards,
                                   SharedPreferences preferences) throws ReflectiveOperationException {
@@ -93,6 +95,7 @@ final class ControlCenterFreeEdit {
             edit.picker = FreeTilePicker.install(module,edit,api,loader,sessions);
             if (edit.picker!=null) edit.sliders=FreeTileSliderApi.install(module,loader);
             if (edit.picker!=null) {
+                edit.toolbar=FreeTileToolbar.install(module,loader,sessions);
                 if (edit.sizes!=null)
                     edit.cards=FreeTileCardApi.install(module,loader,api.size.getReturnType(),sessions);
                 installCardBounds(module,loader,edit.cards==null);

@@ -25,7 +25,6 @@ public final class InstallerModule extends XposedModule {
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) return;
         systemServer = param.isSystemServer();
     }
 
@@ -67,26 +66,31 @@ public final class InstallerModule extends XposedModule {
             hook(resolve).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
                 Object original = chain.proceed(); // Native failures propagate unchanged and are never retried.
                 Configuration config=configuration;
-                if (!config.enabled()) return original;
+                if (!config.enabled() || config.target().isEmpty()) return original;
                 try {
+                    if (!InstallerRouting.stockEntry((ResolveInfo) original)) return original;
                     Intent intent = (Intent)chain.getArg(0);
+                    String type = (String) chain.getArg(1);
                     int user = (int)chain.getArg(2);
-                    InstallerRouting.Origin origin = scope.originFor(intent,user,(int)chain.getArg(3),(int)chain.getArg(4));
+                    InstallerRouting.Origin origin = scope.originFor(intent, type, user, (int) chain.getArg(3),
+                            (int) chain.getArg(4), chain.getThisObject());
                     if (origin == null) return original;
-                    ResolveInfo routed=InstallerRouting.route(config.enabled(),config.target(),intent,(String)chain.getArg(1),user,origin,(ResolveInfo)original,
+                    ResolveInfo routed=InstallerRouting.route(config.enabled(),config.target(),intent,type,user,origin,(ResolveInfo)original,
                             new InstallerRouting.Resolver() {
                                 public ResolveInfo resolve(Intent candidate) throws Throwable {
                                     Object[] args = chain.getArgs().toArray(); args[0] = candidate;
                                     return (ResolveInfo)chain.proceed(args);
                                 }
                                 public java.util.List<ResolveInfo> query(Intent candidate) throws ReflectiveOperationException {
-                                    return InstallerHandlerQuery.query(chain.getThisObject(),candidate,(String)chain.getArg(1),user);
+                                    return InstallerHandlerQuery.query(chain.getThisObject(),candidate,type,user);
                                 }
                             });
-                    if (routed != original) {
-                        launchScope.mark(intent,origin,user);
-                        DiagnosticPoint.INSTALLER.observed();
-                    }
+                    if (routed == original) return original;
+                    if (origin.source() == InstallerRouting.Source.DIRECT) launchScope.mark(intent,origin,user);
+                    DiagnosticPoint.INSTALLER.observed();
+                    if (origin.source() == InstallerRouting.Source.SYSTEM_UI_NOTIFICATION)
+                        DiagnosticReporter.detail(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.ACTIVE,
+                                "SystemUI APK handoff");
                     return routed;
                 } catch (Throwable failure) { warn("resolution",failure); return original; }
             });
@@ -96,7 +100,11 @@ public final class InstallerModule extends XposedModule {
             });
             installConfirmationHook(loader,launchScope);
             DiagnosticReporter.report(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.INSTALLED);
-            log(Log.INFO,"ColorOSEnhance","Installer routing hook loaded (default off; configuration controls routing)");
+            if (!scope.supportsNotifications())
+                DiagnosticReporter.detail(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.PARTIAL,
+                        "PendingIntentRecord unavailable");
+            log(Log.INFO,"ColorOSEnhance","Installer routing hook loaded, notification contract matched="
+                    + scope.supportsNotifications());
         } catch (Throwable failure) { DiagnosticReporter.report(DiagnosticPoint.INSTALLER, DiagnosticPoint.State.UNSUPPORTED); warn("initialization",failure); }
     }
     private void installConfirmationHook(ClassLoader loader,InstallerLaunchScope scope) {
@@ -135,10 +143,8 @@ public final class InstallerModule extends XposedModule {
     private void reload() {
         try {
             var values=preferences.getAll();
-            Object selected=values.get("target_package");
-            String target=selected instanceof String text ? text : values.containsKey("enabled") ? InstallerPreferences.LEGACY_TARGET : "";
             configuration=new Configuration(Boolean.TRUE.equals(values.get("enabled")),
-                    Boolean.TRUE.equals(values.get("skip_confirmation")),InstallerPreferences.validPackage(target)?target:"",
+                    Boolean.TRUE.equals(values.get("skip_confirmation")),InstallerPreferences.target(values),
                     Boolean.TRUE.equals(values.get(InstallerPreferences.SKIP_ADB_CONFIRMATION)));
         } catch (RuntimeException failure) {
             configuration=OFF;

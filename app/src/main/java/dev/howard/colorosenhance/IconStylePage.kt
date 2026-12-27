@@ -476,17 +476,17 @@ private fun SpeedControls(s: SpeedStyle, enabled: Boolean, sample: Int, selectSa
     if (s.suffix() == SpeedStyle.Suffix.CUSTOM)
         BasicComponent(resources.getString(R.string.icon_custom_unit_text), s.custom(), enabled = enabled, onClick = { editing = true })
     if (editing) {
-        var input by rememberSaveable { mutableStateOf(s.custom().ifBlank { "{unit}/秒" }) }
+        var input by rememberSaveable { mutableStateOf(s.custom().ifBlank { resources.getString(R.string.icon_custom_unit_default) }) }
         WindowDialog(true, resources.getString(R.string.icon_custom_unit_text), { editing = false },
             resources.getString(R.string.icon_up_to_16_characters_unit_represents_kb)) {
             Column(Modifier.imePadding()) {
                 TextField(input, { input = it }, resources.getString(R.string.icon_unit_text), Modifier.fillMaxWidth(), singleLine = true)
-                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(resources.getString(R.string.icon_cancel), { editing = false }, Modifier.weight(1f))
+                AdaptiveButtonRow(Modifier.padding(top = 16.dp)) {
+                    TextButton(resources.getString(R.string.icon_cancel), { editing = false })
                     TextButton(resources.getString(R.string.icon_save), {
                         update(suffix = SpeedStyle.Suffix.CUSTOM, custom = input)
                         editing = false
-                    }, Modifier.weight(1f), enabled && input.isNotBlank() && SpeedStyle.validText(input))
+                    }, enabled = enabled && input.isNotBlank() && SpeedStyle.validText(input))
                 }
             }
         }
@@ -588,10 +588,10 @@ private fun GapControl(savedGap: Int, enabled: Boolean, commitGap: (Int, Boolean
     NumberSetting(resources.getString(R.string.icon_network_and_battery_indicator_spacing), savedGap, NumberScale(0..48, IconStyles.DEFAULT_GAP, "dp", divisor = 4), enabled,
         summary = resources.getString(R.string.icon_adjust_the_space_between_signal_the_network),
         extra = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(resources.getString(R.string.icon_compact_5), { commitGap(20, true) }, Modifier.weight(1f), enabled)
-                TextButton(resources.getString(R.string.icon_standard_6), { commitGap(IconStyles.DEFAULT_GAP, true) }, Modifier.weight(1f), enabled)
-                TextButton(resources.getString(R.string.icon_spacious_8), { commitGap(32, true) }, Modifier.weight(1f), enabled)
+            AdaptiveButtonRow(gap = 6.dp) {
+                TextButton(resources.getString(R.string.icon_compact_5), { commitGap(20, true) }, enabled = enabled)
+                TextButton(resources.getString(R.string.icon_standard_6), { commitGap(IconStyles.DEFAULT_GAP, true) }, enabled = enabled)
+                TextButton(resources.getString(R.string.icon_spacious_8), { commitGap(32, true) }, enabled = enabled)
             }
         }, change = commitGap, tag = "网络与电池间距")
 }

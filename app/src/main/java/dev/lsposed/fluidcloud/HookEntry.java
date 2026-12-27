@@ -39,12 +39,6 @@ public final class HookEntry extends XposedModule {
     private SharedPreferences.OnSharedPreferenceChangeListener preferenceListener;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!dev.howard.colorosenhance.migration.PackageActivation.allowed(this::getRemotePreferences)) {
-            if (!param.isSystemServer() && SYSTEM_UI.equals(param.getProcessName())) {
-                info("SystemUI scope loaded, but module activation is not ready; check initialization or migration");
-            }
-            return;
-        }
         systemServer = param.isSystemServer();
         allowed = !systemServer && SYSTEM_UI.equals(param.getProcessName());
     }

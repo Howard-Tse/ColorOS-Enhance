@@ -19,17 +19,19 @@ final class NativeCapsuleForeground {
         this.enabled = enabled;
         String prefix = "com.oplus.systemui.plugins.";
         Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
-        boolean alternate = ColorOs16Plugin.capsule(container);
+        var templates = ColorOs16Plugin.templates(container);
+        boolean alternate = templates != null;
         boolean original = ColorOs16Plugin.originalCapsule(container);
         boolean flattened = CapsulePluginContract.flattened(container);
         Class<?> entryType = original ? ColorOs16Plugin.originalEntry(loader)
                 : Reflect.type(loader, alternate ? "x3.a" : prefix + "livealert.lib.EntryType");
         var binding = alternate ? null : NotificationPluginRepository.resolve(loader, entryType);
-        Class<?> model = alternate ? Reflect.type(loader, "a5.i") : binding.wrapped();
+        Class<?> model = alternate ? Reflect.type(loader, templates.repository + "i") : binding.wrapped();
+        boolean pad = templates == ColorOs16Plugin.Templates.PAD;
         String filters = prefix + "seedling.data.interceptor.";
         Class<?> multiplex = flattened ? Reflect.type(loader, CapsulePluginContract.FLATTENED + "y7") : null;
         FrontFilter front = flattened ? new FrontFilter(multiplex, Reflect.field(multiplex, "a", byte.class))
-                : original || alternate ? new FrontFilter(Reflect.type(loader, original ? "p5.a" : "b5.a"), null)
+                : original || alternate ? new FrontFilter(Reflect.type(loader, original ? "p5.a" : pad ? "x4.a" : "b5.a"), null)
                 : FrontFilter.resolve(Reflect.type(loader, filters + "a"), Reflect.type(loader, filters + "b"),
                         Reflect.type(loader, filters + "c"));
         Method filter = Reflect.uniqueMethod(front.owner(), method -> method.getName().equals("a")
@@ -39,10 +41,11 @@ final class NativeCapsuleForeground {
         statusBar = ColorOs16Plugin.state(entryType, "ENTRY_STATUS_BAR");
         Method entry = flattened ? Reflect.signature(model, entryType) : Reflect.method(model, "k", entryType);
         Field suppressed = Reflect.field(model, "e", boolean.class);
-        if (original && filter.getParameterTypes()[1] != Reflect.type(loader, "p5.d"))
+        if (original && filter.getParameterTypes()[1] != Reflect.type(loader, "p5.d")
+                || pad && filter.getParameterTypes()[1] != Reflect.type(loader, "x4.d"))
             throw new NoSuchMethodException("Native app-front chain");
         Method proceed = Reflect.method(filter.getParameterTypes()[1], flattened ? "f" : alternate || original ? "c" : "g", boolean.class, model);
-        Class<?> repositoryType = alternate ? Reflect.type(loader, "a5.h") : binding.singleton().getType();
+        Class<?> repositoryType = alternate ? Reflect.type(loader, templates.repository + "h") : binding.singleton().getType();
         repository = alternate ? Reflect.uniqueField(repositoryType,
                 field -> !Reflect.instance(field) && field.getType() == repositoryType) : binding.singleton();
         refreshEntry = Reflect.method(repositoryType, "c", void.class, entryType, boolean.class);

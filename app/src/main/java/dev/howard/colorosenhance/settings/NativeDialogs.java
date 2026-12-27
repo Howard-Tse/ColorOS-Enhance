@@ -31,7 +31,7 @@ final class NativeDialogs {
         this.context=context; this.host=host; this.error=error;
     }
     void number(SettingsCatalog.Item item,int current,IntConsumer save) {
-        number(item, item.title(), current, save);
+        number(item, SettingsCatalog.displayLabel(context, item.title()), current, save);
     }
 
     void number(SettingsCatalog.Item item, String title, int current, IntConsumer save) {
@@ -39,7 +39,7 @@ final class NativeDialogs {
         try {
             EditText input=input(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED | InputType.TYPE_NUMBER_FLAG_DECIMAL);
             input.setText(format(current,item.divisor())); input.selectAll();
-            String range = format(item.min(), item.divisor()) + "–" + format(item.max(), item.divisor()) + " " + item.unit();
+            String range = format(item.min(), item.divisor()) + "–" + format(item.max(), item.divisor()) + " " + SettingsCatalog.displayLabel(context, item.unit());
             range = LocalizedText.fromModule(context, R.string.native_number_step, "%1$s，步长 %2$s",
                     range, format(item.step(), item.divisor()));
             show(title,range,container(input),()-> {

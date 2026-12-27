@@ -261,15 +261,17 @@ public class SettingsUiControllerTest {
         assertFalse(SettingsCoordinator.validValue("installer", key, "true"));
         assertEquals("ok", f.ui.toggle("installer", key, true));
         var enabled = f.ui.state("installer");
-        assertEquals(Map.of("target_package", "", key, true), enabled.values());
+        assertEquals(Map.of(key, true), enabled.values());
         assertEquals("ok", f.ui.reset("installer", enabled.revision()));
         assertFalse(option.checked(f.ui.state("installer").values()));
     }
-    @Test public void installerChoiceUsesTheCoordinatorMigrationAndResetDefaults(){
-        var f=new Fixture();var initial=f.ui.state("installer");assertEquals("",initial.values().get("target_package"));
+    @Test public void installerResetClearsSelectionEvenAfterEnablingAgain(){
+        var f=new Fixture();var initial=f.ui.state("installer");assertTrue(initial.values().isEmpty());
         assertEquals("ok",f.ui.put("installer","target_package","com.example.installer",initial.revision()));
+        assertEquals("com.example.installer",f.ui.state("installer").values().get("target_package"));
         assertEquals("ok",f.ui.reset("installer",f.ui.state("installer").revision()));
-        assertEquals(Map.of("target_package",""),f.ui.state("installer").values());
+        assertEquals("ok",f.ui.toggle("installer","enabled",true));
+        assertEquals(Map.of("enabled",true),f.ui.state("installer").values());
     }
 
     static SettingsCatalog.Item item(String group,String key){

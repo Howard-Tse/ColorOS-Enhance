@@ -318,7 +318,6 @@
     <string name="upstream_glass_outline">Glass outline</string>
     <string name="upstream_glass_preset">Glass preset</string>
     <string name="upstream_adjust_wallpaper_distortion_relative_to_th">Adjust wallpaper distortion relative to the selected preset.</string>
-    <string name="upstream_tile_layout_background_animations_and_dark">Tile layout, background animations, and dark mode themes</string>
     <string name="upstream_use_a_scrollable_four_column_grid_in_portr">Use a scrollable four-column grid in portrait. Touch and hold to move tiles, drag the bottom-right corner to resize, and tap the plus at the top or in an empty slot to add tiles. Control Center backups include positions and sizes. Turn off to restore the stock layout.</string>
     <string name="upstream_background_softening">Background softening</string>
     <string name="upstream_free_tile_layout">Free tile layout</string>
@@ -341,7 +340,7 @@
     <string name="upstream_layout">Layout</string>
     <string name="upstream_convert_notifications_from_android_system">Convert notifications from Android System and SystemUI according to the list. Silent system notifications show only a capsule by default.</string>
     <string name="upstream_glass">Glass</string>
-    <string name="upstream_applies_to_control_center_the_notification">Applies to Control Center, the Notification Panel, and the Status Bar. Control Center enhancements can remain off. Restart SystemUI after making changes.</string>
+    <string name="upstream_applies_to_control_center_the_notification">Restart SystemUI after changing this setting.</string>
     <string name="upstream_home_screen_dock_advanced_settings_color_a">Home screen Dock · Advanced settings · Color and appearance</string>
     <string name="upstream_add_tiles">Add tiles</string>
     <string name="upstream_arrange_three_quick_toggles_in_one_card">Arrange three quick toggles in one card</string>

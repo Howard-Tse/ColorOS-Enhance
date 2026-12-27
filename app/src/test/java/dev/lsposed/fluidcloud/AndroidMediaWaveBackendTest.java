@@ -24,6 +24,8 @@ public class AndroidMediaWaveBackendTest {
         checkRule(MediaWaveTracksTest.group(77,77), 77, List.of(77));
         checkRule(MediaWaveTracksTest.group(88,77,77), 77, List.of(77,88));
         checkRule(new MediaWaveCapture.Request(10352,77,39), 77, List.of(77));
+        checkRule(new MediaWaveCapture.Request(10352,77,39,4,true,false,
+                MediaWaveOutput.BLUETOOTH,true,true,0,null,true), 77, List.of(77));
         checkRule(new MediaWaveCapture.Request(10352,0,39,4,false,false,
                 MediaWaveOutput.SPEAKER,false,true), 99, List.of(99));
     }

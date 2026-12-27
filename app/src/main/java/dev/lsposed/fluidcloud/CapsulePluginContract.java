@@ -20,22 +20,25 @@ record CapsulePluginContract(Field state, Field key, Field owner, Method bind) {
 
     static CapsulePluginContract resolve(Class<?> container, boolean legacy,
                                          NativeCapsuleAppearance.Lookup lookup) throws ReflectiveOperationException {
-        boolean alternate = ColorOs16Plugin.capsule(container);
+        var templates = ColorOs16Plugin.templates(container);
         boolean flattened = flattened(container);
         Field owner = flattened ? instanceField(container, dispatch(lookup.load(FLATTENED + "wj"), container).getDeclaringClass())
-                : Reflect.field(container, alternate ? "w" : legacy ? "y" : "n", Object.class);
+                : templates != null ? Reflect.field(container, templates.slots.owner(), lookup.load(templates.vm + "q"))
+                : Reflect.field(container, legacy ? "y" : "n", Object.class);
         return new CapsulePluginContract(state(container, legacy), key(container, legacy), owner,
                 bind(container, legacy, lookup));
     }
 
     static Field state(Class<?> container, boolean legacy) throws NoSuchFieldException {
         if (flattened(container)) return layoutState(container);
-        return Reflect.field(container, ColorOs16Plugin.capsule(container) ? "v" : legacy ? "x" : "m", Enum.class);
+        var templates = ColorOs16Plugin.templates(container);
+        return Reflect.field(container, templates != null ? templates.slots.state() : legacy ? "x" : "m", Enum.class);
     }
 
     static Field key(Class<?> container, boolean legacy) throws NoSuchFieldException {
         if (flattened(container)) return instanceField(container, String.class);
-        return Reflect.field(container, ColorOs16Plugin.capsule(container) ? "u" : legacy ? "w" : "l", String.class);
+        var templates = ColorOs16Plugin.templates(container);
+        return Reflect.field(container, templates != null ? templates.slots.key() : legacy ? "w" : "l", String.class);
     }
 
     private static Field layoutState(Class<?> container) throws NoSuchFieldException {
@@ -52,8 +55,9 @@ record CapsulePluginContract(Field state, Field key, Field owner, Method bind) {
                     && method.getParameterTypes()[1] == boolean.class
                     && hasState(method.getParameterTypes()[0], state));
         }
-        Class<?> ui = lookup.load(ColorOs16Plugin.capsule(container) ? "k4.f" : legacy ? "y4.f" : ACTIONS + "f");
-        return Reflect.method(container, legacy ? "i" : "h", void.class, ui, boolean.class);
+        var templates = ColorOs16Plugin.templates(container);
+        Class<?> ui = lookup.load(templates != null ? templates.ui + "f" : legacy ? "y4.f" : ACTIONS + "f");
+        return Reflect.method(container, templates != null || legacy ? "i" : "h", void.class, ui, boolean.class);
     }
 
     static Method dispatch(Class<?> tap, Class<?> container) throws NoSuchFieldException, NoSuchMethodException {

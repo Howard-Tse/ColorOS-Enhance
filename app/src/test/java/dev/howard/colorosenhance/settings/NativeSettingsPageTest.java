@@ -25,6 +25,75 @@ import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class,qualifiers="zh-rCN")
 public class NativeSettingsPageTest {
+    @Test public void landscapeChoiceAndCopyAppearOnLiveSettingsPage() throws Exception {
+        Fixture f=new Fixture("control_center");
+        f.page.start();
+        f.backend.connected();
+        Bundle initial=config(7,true);
+        initial.getBundle("values").putBoolean("free_edit",true);
+        f.backend.reply("snapshot",initial);
+        var screen=f.host.screen;
+        assertNull(screen.findPreference("align_free_tiles_COPY"));
+        var manage=(SettingsSimpleJumpPreference)screen.findPreference("manage_tile_layouts");
+        assertTrue(manage.isVisible());
+        manage.getOnPreferenceClickListener().onPreferenceClick(manage);
+        var single=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals(1,single.getListView().getAdapter().getCount());
+        single.cancel();
+        assertFalse(((COUISwitchPreference)screen.findPreference("vertical_landscape")).isVisible());
+        var mode=(SettingsSimpleJumpPreference)screen.findPreference("free_landscape_mode");
+        assertTrue(mode.isVisible());
+        mode.getOnPreferenceClickListener().onPreferenceClick(mode);
+        var dialog=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        org.robolectric.Shadows.shadowOf(dialog).clickOnItem(2);
+        Bundle write=f.backend.find("put").request;
+        assertEquals("free_landscape_mode",write.getString("key"));
+        assertEquals(2,write.getInt("value"));
+        assertEquals(7,write.getLong("revision"));
+        Bundle done=config(8,true);
+        done.getBundle("values").putBoolean("free_edit",true);
+        done.getBundle("values").putInt("free_landscape_mode",2);
+        done.getBundle("values").putString("free_layout","v4|0::v1|a=1;2::v1|a=9");
+        f.backend.reply("put",done);
+        assertSame(screen,f.host.screen);
+        manage.getOnPreferenceClickListener().onPreferenceClick(manage);
+        var menu=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals(4,menu.getListView().getAdapter().getCount());
+        org.robolectric.Shadows.shadowOf(menu).clickOnItem(0);
+        var confirm=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        confirm.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        Bundle update=f.backend.find("put").request;
+        assertEquals("free_layout",update.getString("key"));
+        assertEquals("v4|0::v1|a=1;0::v1|a=1",update.getString("value"));
+        assertEquals(8,update.getLong("revision"));
+    }
+
+    @Test public void controlCenterTabsKeepTheMasterAndGroupEachGlassCard() throws Exception {
+        Fixture f=new Fixture("control_center");
+        f.page.start();
+        f.backend.connected();
+        Bundle state=config(7,false);
+        f.backend.reply("snapshot",state);
+        var left=f.page.embeddedGroups();
+        var leftKeys=left.stream().flatMap(group->group.getRows().stream()).map(row->row.getKey()).toList();
+        assertEquals(List.of("enabled","feature_tabs","free_edit","open_tile_icons","vertical_portrait",
+                "vertical_landscape","fade_landscape","media_resize"),leftKeys.stream().filter(key->!"status".equals(key)).toList());
+        assertFalse(f.switchAt("media_resize").isEnabled());
+        f.page.selectTab(1);
+        var right=f.page.embeddedGroups();
+        var rightKeys=right.stream().flatMap(group->group.getRows().stream()).map(row->row.getKey()).toList();
+        assertEquals(List.of("enabled","feature_tabs","ios_shade_background","disable_background_zoom","tile_glass",
+                "keep_theme_in_dark_mode"),rightKeys.stream().filter(key->!"status".equals(key)).toList());
+        assertTrue(right.stream().anyMatch(group->group.getRows().size()==1 && group.getRows().get(0).getKey().equals("tile_glass")));
+        assertFalse(f.switchAt("tile_glass").isEnabled());
+        assertTrue(f.switchAt("tile_glass").getSummary().toString().contains("自由编辑"));
+        for (String key:List.of("ios_shade_background","disable_background_zoom","keep_theme_in_dark_mode"))
+            assertTrue(key,f.switchAt(key).isEnabled());
+        f.page.selectTab(0);
+        assertEquals(leftKeys,f.page.embeddedGroups().stream().flatMap(group->group.getRows().stream()).map(row->row.getKey()).toList());
+    }
+
     @Test public void darkThemeSwitchWritesOnlyItsOwnSettingWithMasterOff() throws Exception {
         String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
         Fixture f = new Fixture("control_center");
@@ -57,8 +126,8 @@ public class NativeSettingsPageTest {
             assertEquals(route,SettingsRoutes.route(next.getBundleExtra(":settings:show_fragment_args")));
         }
     }
-    @Test public void oldVisibilityRouteUsesMergedEditorAndWritesToOriginalIconsGroup()throws Exception{
-        Fixture f=new Fixture("icons_visibility");f.page.start();f.backend.connected();
+    @Test public void iconStyleEditorWritesVisibilityToIconsGroup()throws Exception{
+        Fixture f=new Fixture("icons_styles");f.page.start();f.backend.connected();
         assertNotNull(f.host.screen.findPreference("edit_icon_styles"));
         Bundle state=config(7,true);state.getBundle("values").putBoolean("shade_only.clock",true);f.backend.reply("snapshot",state);
         assertNull(f.host.screen.findPreference("enabled"));assertNull(f.host.screen.findPreference("bluetooth_mode"));
@@ -539,6 +608,19 @@ public class NativeSettingsPageTest {
         f.backend.reply("put",uncertain);
         assertFalse(master.isChecked()); assertFalse(master.isEnabled());
         assertTrue(f.host.screen.findPreference("status").getSummary().toString().contains("未确认"));
+    }
+    @Test public void notificationTintLivesOnTheCloudPage() throws Exception {
+        Fixture f=new Fixture("cloud");
+        f.page.start();
+        f.backend.connected();
+        Bundle state=config(7,true);
+        state.getBundle("values").putBoolean("notification_card_tint_enabled",true);
+        state.getBundle("values").putInt("notification_glass_tint",37);
+        f.backend.reply("snapshot",state);
+        var tint=(com.coui.appcompat.preference.COUIPreference)f.host.screen.findPreference("notification_glass_tint");
+        assertTrue(f.switchAt("notification_card_tint_enabled").isChecked());
+        assertTrue(tint.isVisible() && tint.isEnabled());
+        assertTrue(tint.getSummary().toString().contains("37"));
     }
     @Test public void groupResetIsOnlyShownForGroupsWithSeveralNumericSettings()throws Exception{
         for(String route:List.of("battery","aod","navigation")){

@@ -26,19 +26,26 @@ public final class EnhanceApplication extends ModuleApplication {
             new dev.howard.colorosenhance.updates.LaunchUpdateCheck(
                     task->new Thread(task,"coloros-update-check").start(),main::post,
                     this::prefersPrereleases,this::updatePromptsEnabled,this::skippedRelease,new GitHubUpdateClient()::check,BuildConfig.VERSION_CODE,this::notifyViews);
-    private final dev.howard.colorosenhance.migration.MigrationController migration = new dev.howard.colorosenhance.migration.MigrationController(this);
-    private final SettingsCoordinator settings = new SettingsCoordinator(this::settingsSource,this::notifyViews,
-            ()->dev.howard.colorosenhance.icons.StatusIconCatalog.usesColorOsRingerSlot(dev.howard.colorosenhance.icons.StatusIconCatalog.slots(this)));
+    private final SettingsCoordinator settings = new SettingsCoordinator(this::settingsSource, this::notifyViews);
     boolean restarting;
     SystemUiRestarter.Result restartResult;
     private long managementRevision;
     private ScopeRequestController scopeRequest;
+    private volatile android.content.res.Resources localized;
+    @Override public android.content.res.Resources getResources() {
+        var resources = localized;
+        return resources == null ? super.getResources() : resources;
+    }
+    private void updateResources() {
+        localized = AppLanguage.forModule(getBaseContext()).getResources();
+    }
     private AppLanguage lastLanguage;
     private XposedService languageService;
     private AppLanguage publishedLanguage;
     private final ScopeRestartController scopeRestart=new ScopeRestartController(
             task->new Thread(task,"coloros-scope-restart").start(),main::post,this::runScopeRestart,this::managementChanged);
     @Override public void onCreate() {
+        updateResources();
         scopeRequest = new ScopeRequestController(main, getPackageManager(), this::managementChanged);
         super.onCreate();
         DynamicColors.applyToActivitiesIfAvailable(this, new DynamicColorsOptions.Builder()
@@ -47,6 +54,7 @@ public final class EnhanceApplication extends ModuleApplication {
         syncLanguage();
     }
     @Override public void onConfigurationChanged(Configuration configuration) {
+        updateResources();
         super.onConfigurationChanged(configuration);
         syncLanguage();
     }
@@ -54,12 +62,12 @@ public final class EnhanceApplication extends ModuleApplication {
         settings.refresh();
         notifyViews();
         main.post(this::syncLanguage);
-        migration.frameworkChanged();
         if (scopeRequest != null) main.post(() -> scopeRequest.serviceChanged(service));
     }
     public boolean setAppLanguage(AppLanguage language) {
         try {
             language.apply(this);
+            updateResources();
             return syncLanguage() == language;
         } catch (RuntimeException unavailable) {
             return false;
@@ -90,7 +98,6 @@ public final class EnhanceApplication extends ModuleApplication {
         return language;
     }
     public void requestScopes() { scopeRequest.request(frameworkService()); }
-    public dev.howard.colorosenhance.migration.MigrationController migration(){return migration;}
     public dev.howard.colorosenhance.updates.LaunchUpdateCheck launchUpdates(){return launchUpdates;}
     public boolean prefersPrereleases() { return updatePreferences().getBoolean(PREFER_PRERELEASES, false); }
     public void setPreferPrereleases(boolean prefer) {
@@ -121,7 +128,6 @@ public final class EnhanceApplication extends ModuleApplication {
             notifyViews();
         });
     }
-    public void migrationChanged(){settings.refresh();notifyViews();}
     public void observe(Runnable observer) { observers.addIfAbsent(observer); }
     public void removeObserver(Runnable observer) { observers.remove(observer); }
     public SettingsCoordinator settings() { return settings; }
@@ -180,7 +186,7 @@ public final class EnhanceApplication extends ModuleApplication {
         } catch(Exception failed) { return ScopeRestarter.failure(ScopeRestarter.Code.FAILED); }
     }
     private SettingsCoordinator.Source settingsSource() {
-        if (migration.blocksEditing()) return null;
+        if (android.os.Process.myUid() / 100000 != 0) return null;
         XposedService service = frameworkService();
         if (service == null) return null;
         return new SettingsCoordinator.Source() {

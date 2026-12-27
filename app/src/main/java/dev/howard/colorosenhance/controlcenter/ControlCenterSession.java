@@ -54,12 +54,22 @@ final class ControlCenterSession {
     boolean wide(){return root.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;}
     boolean editing(){return suspended || Boolean.TRUE.equals(get(api.editing,component)) || Boolean.TRUE.equals(get(api.adding,component));}
     private boolean editorLayout(){
-        return editorRows && !closed && !faulted && !suspended && !wide() && config.get().vertical(false)
+        return editorRows && !closed && !faulted && !suspended
+                && (wide()?landscapeGrid():config.get().vertical(false))
                 && Boolean.TRUE.equals(get(api.editing,component))
                 && (!adding() || free!=null && free.previewing());
     }
     boolean adding(){return Boolean.TRUE.equals(get(api.adding,component));}
     boolean verticalEditor(){return editorLayout() && !adding();}
+    boolean landscapeGrid(){
+        return editorRows && config.get().freeTiles(true) && free!=null && free.banksReady()
+                && (!(leftTiles instanceof ViewGroup third) || third.getVisibility()!=View.VISIBLE
+                        || third.getChildCount()==0);
+    }
+    private boolean scrolling(){
+        var prefs=config.get();
+        return wide() && prefs.freeTiles(true)?landscapeGrid() || prefs.landscape():prefs.vertical(wide());
+    }
     boolean flattened(){return scroller!=null && (!editing() || editorLayout());}
     int editorRowCount(Object manager){
         return manager==layout && scroller!=null && verticalEditor() ? appliedRows : 0;
@@ -80,7 +90,7 @@ final class ControlCenterSession {
     }
     private void apply()throws ReflectiveOperationException {
         updateFades();
-        if(!config.get().vertical(wide()) || editing() && !editorLayout()){restore();return;}
+        if(!scrolling() || editing() && !editorLayout()){restore();return;}
         // The native add sheet is a sibling of the tile panel. Scrolling their
         // common root would lift the sheet off its bottom anchor.
         ViewGroup content=editorLayout() && free!=null && free.scrollPanel(panel) ? panel : root;
@@ -149,7 +159,7 @@ final class ControlCenterSession {
         }finally{applying=false;}
     }
     private int gridEnd(){
-        return free!=null && !wide() ? free.gridEnd() : 0;
+        return free!=null && config.get().freeTiles(wide()) ? free.gridEnd() : 0;
     }
     private int extraHeight(int nativeRows,int rows,int cell){
         int extra=ControlCenterLayout.extraHeight(nativeRows,rows,cell);
@@ -205,7 +215,12 @@ final class ControlCenterSession {
         return keep;
     }
     boolean ownsTouch(){return eligibleGesture && scroller!=null && scroller.dragging();}
-    boolean verticalTiles(){return !closed && !faulted && scroller!=null && config.get().vertical(wide()) && !editing();}
+    boolean canScrollGrid(){return eligibleGesture && scroller!=null && scroller.hasRange();}
+    boolean readyToEdit(){
+        return !closed && !faulted && !editing() && root.isShown() && wide() && landscapeGrid()
+                && !Boolean.TRUE.equals(get(api.closing,component)) && transition.ready();
+    }
+    boolean verticalTiles(){return !closed && !faulted && scroller!=null && scrolling() && !editing();}
     void hidePages(){if(indicator!=null && indicator.getVisibility()!=View.GONE)indicator.setVisibility(View.GONE);}
     boolean blocksTileScrolling(View view){return (verticalTiles() || scroller!=null && editorLayout()) && (view==tiles || view==leftTiles);}
     boolean scrollTouch(MotionEvent event){return scroller!=null && scroller.touch(event);}
@@ -243,5 +258,5 @@ final class ControlCenterSession {
             try{if(!closed)call(api.animationRowsChanged,get(api.tileComponent,component),lastColumns,originalRows);}finally{applying=false;}
         }
     }
-    void close(){closed=true;root.removeCallbacks(refresh);root.removeOnLayoutChangeListener(resized);if(root.getViewTreeObserver().isAlive())root.getViewTreeObserver().removeOnGlobalLayoutListener(changed);pageFade.close();if(free!=null)free.close();restore();}
+    void close(){closed=true;root.removeCallbacks(refresh);root.removeOnLayoutChangeListener(resized);if(root.getViewTreeObserver().isAlive())root.getViewTreeObserver().removeOnGlobalLayoutListener(changed);pageFade.close();if(free!=null)free.detach();restore();}
 }

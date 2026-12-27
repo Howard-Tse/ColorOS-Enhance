@@ -27,7 +27,7 @@ final class FreeTileHandles {
         });
         for (int i=0;i<grid.items.size();i++) {
             var v=grid.items.get(i).view();
-            if (grid.grouped(i) || grid.choices(i).size()<2 || nativeGrip(v)) {
+            if (grid.masked(i) || grid.grouped(i) || grid.choices(i).size()<2 || nativeGrip(v)) {
                 var old=added.remove(v);
                 if (old!=null) v.getOverlay().remove(old);
                 continue;

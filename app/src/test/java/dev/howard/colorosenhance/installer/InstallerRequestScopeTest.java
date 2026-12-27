@@ -18,7 +18,7 @@ public class InstallerRequestScopeTest {
     private final InstallerRequestScope scope;
     public InstallerRequestScopeTest() throws Exception { scope=new InstallerRequestScope(Request.class); }
     private InstallerRouting.Origin origin(Request request) throws Exception {
-        return scope.originFor(request.intent,request.userId,0,request.realCallingUid);
+        return scope.originFor(request.intent,null,request.userId,0,request.realCallingUid,null);
     }
     @Test public void onlyExposesCurrentRequestAndRemovesItAfterReturn() throws Throwable {
         Request request=new Request(); assertNull(origin(request));
@@ -44,18 +44,21 @@ public class InstallerRequestScopeTest {
     @Test public void ignoresOtherIntentUserRetryFlagsAndDelegatedUids() throws Throwable {
         Request request=new Request();
         scope.within(request,()->{
-            assertNull(scope.originFor(new Intent(),0,0,10123));
-            assertNull(scope.originFor(request.intent,10,0,10123));
-            assertNull(scope.originFor(request.intent,0,1,10123));
-            assertNull(scope.originFor(request.intent,0,0,10456));
+            assertNull(scope.originFor(new Intent(),null,0,0,10123,null));
+            assertNull(scope.originFor(request.intent,null,10,0,10123,null));
+            assertNull(scope.originFor(request.intent,null,0,1,10123,null));
+            assertNull(scope.originFor(request.intent,null,0,0,10456,null));
             request.callingUid=10456; assertNull(origin(request));
             request.callingUid=10123; assertNotNull(origin(request)); return null;
         });
     }
-    @Test public void marksPendingIntentAndDoesNotLeakToAnotherThread() throws Throwable {
+    @Test public void unknownPendingLayoutFailsClosedAndDirectRequestStaysThreadLocal() throws Throwable {
         Request request=new Request(); request.originatingPendingIntent=new Object();
         scope.within(request,()->{
-            assertTrue(origin(request).pendingIntent());
+            assertFalse(scope.supportsNotifications());
+            assertNull(origin(request));
+            request.originatingPendingIntent = null;
+            assertEquals(InstallerRouting.Source.DIRECT, origin(request).source());
             java.util.concurrent.atomic.AtomicReference<Object> seen=new java.util.concurrent.atomic.AtomicReference<>();
             Thread thread=new Thread(()->{try{seen.set(origin(request));}catch(Exception failure){seen.set(failure);}});
             thread.start(); thread.join(); assertNull(seen.get()); return null;

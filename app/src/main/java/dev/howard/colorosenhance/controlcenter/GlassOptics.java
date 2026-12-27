@@ -8,7 +8,7 @@ import android.graphics.RuntimeShader;
 
 /** Each drawing thread owns its mutable shaders. The source is always the current native blur. */
 final class GlassOptics {
-    enum Shape { CIRCLE, PILL, CARD, MEDIA, SHEET, TRACK, MORPH }
+    enum Shape { CIRCLE, PILL, CARD, MEDIA, SHEET, TRACK, MORPH, SLIDER_PILL }
 
     // xy = outward unit normal, z = normalized distance below the edge.
     private static final String CIRCLE="""
@@ -32,7 +32,7 @@ final class GlassOptics {
     private static final String CARD="""
         float3 edgeAt(float2 xy) {
             float2 p=xy-halfSize;
-            float radius=halfSize.y*.565685;
+            float radius=halfSize.y*.569358;
             float2 q=abs(p)-halfSize+radius;
             float2 a=max(q,float2(0.0))/radius;
             float k=pow(max(.0000001,dot(a*a,a)),.33333333);
@@ -69,7 +69,8 @@ final class GlassOptics {
             float power=max(2.0,corner.y);
             float2 q=abs(p)-halfSize+r;
             float2 a=max(q,float2(0.0))/r;
-            float2 grad=pow(a,float2(power-1.0));
+            // At the cubic endpoint use the same gradient as CARD in both passes.
+            float2 grad=power==3.0?a*a:pow(a,float2(power-1.0));
             float2 n=(a.x+a.y<.005)?(q.x>q.y?float2(1,0):float2(0,1)):normalize(grad);
             n*=sign(p);
             float depth=max(q.x,q.y)<=0.0?r-max(q.x,q.y):r*(1.0-pow(max(.000000001,dot(a,grad)),1.0/power));
@@ -85,85 +86,152 @@ final class GlassOptics {
             return float3(n,depth/unit);
         }
         """;
+    // Native controls own their colour, content, outline, disabled colour and
+    // slider level. Only bend their blur input, then light their existing paint.
     private static final String LENS="""
         uniform shader source;
         uniform float4 toLocal;
         uniform float2 halfSize;
         GEOMETRY
         half4 main(float2 uv) {
-            float3 edge=edgeAt(uv*toLocal.xy+toLocal.zw);
-
-            float2 n=edge.xy;
-            float u=clamp(1.0-edge.z/.445,0.0,1.0);
-            float si=u*(1.98-0.98*u);
-            float ci=sqrt(max(0.0,1.0-si*si));
-            float sr=si*0.666667;
-            float cr=sqrt(max(0.0,1.0-sr*sr));
-            float slope=(si*cr-ci*sr)/max(0.666667,ci*cr+si*sr);
-            float offset=1.24*slope*smoothstep(0.0,0.94,u);
-            float2 hit=uv-n*(DEPTH)*(offset/toLocal.xy);
-            return source.eval(hit);
+            float2 localPos=uv*toLocal.xy+toLocal.zw;
+            float3 e=edgeAt(localPos);
+            float d=-e.z*(DEPTH)/3.5;
+            float D=SPAN/3.5;
+            float height=.116667*D;
+            if(d<=-min(height,20.0))return source.eval(uv);
+            float t=clamp(-d/min(height,20.0),0.0,1.0);
+            float bend=1.0-sqrt(t*(2.0-t));
+            float2 axis=e.xy*(3.5/toLocal.xy);
+            float2 hit=uv+axis*(max(-D,-60.0)*bend);
+            half4 innerColor=source.eval(hit);
+            float share=SHARE;
+            if(d<=-1.0)return share>=1.0?innerColor:mix(source.eval(uv),innerColor,half(share));
+            float outerT=clamp(-d/height,0.0,1.0);
+            float outerBend=1.0-sqrt(outerT*(2.0-outerT));
+            half4 outerColor=source.eval(uv+axis*(.173333*D*outerBend));
+            half4 bent=mix(innerColor,outerColor,half(.30*clamp(1.0+d,0.0,1.0)));
+            return share>=1.0?bent:mix(source.eval(uv),bent,half(share));
         }
         """;
-    // Native state, stroke, clip and blur are still combined by the OEM shader.
-    // Add the two specular lobes after that combination, below the native glyph.
-    // Convert normalized edge distance to design units for the highlight profile.
+    // Keep the same light direction on the native silhouette and nested disks.
+    // The outer highlight has a separate tilted axis, in local coordinates.
+    private static final String HOST_DIRECTION="""
+            bool hostEdge=HOST_EDGE;
+            float incidence=hostEdge?abs(dot(n,float2(.37,.92903175))):p;
+        """;
+    private static final String DISK_LIGHT="c+=(1.0-c)*sat((key+diffuse)*.72);";
+    // Only the two compact horizontal sliders use this program. A normal
+    // pointing up and right selects a smooth arc and excludes both tangents.
+    // Match the narrow glint footprint so the wider wash and silhouette stay put.
+    private static final String SLIDER_GLINT="""
+            float upperRight=smoothstep(0.0,.35,n.x)*smoothstep(.18,.94,-n.y);
+            glint+=lobe(z,w,.76,.75,upperRight*(.66-.34*adaptation));
+        """;
+    private static final String HOST_LIGHT="""
+        if(hostEdge) {
+            float y=dot(c,float3(.2126,.7152,.0722));
+            float adaptation=smoothstep(.035,.72,y);
+            float gain=.235+.33*adaptation;
+            float2 s=(xy-halfSize)/halfSize;
+            float falloff=.98+.50*clamp(s.x*n.y+s.y*n.x,-1.0,1.0);
+            // Zero on straight runs. Boost only the narrow reflection on bends,
+            // with less extra energy when the backdrop is already bright.
+            float bendWeight=smoothstep(.0,.80,2.0*abs(n.x*n.y));
+            float glint=key*(1.0+(.22-.10*adaptation)*bendWeight);
+        EXTRA_GLINT
+            c+=(1.0-c)*sat(gain*falloff*(glint+.82*diffuse));
+        } else {
+            DISK_LIGHT
+        }
+        """.replace("DISK_LIGHT",DISK_LIGHT).stripTrailing();
+
     private static final String RIM="""
         uniform shader nativeBase;
         uniform float2 halfSize;
         GEOMETRY
+        float sat(float x){return clamp(x,0.0,1.0);}
+        float direct(float t,float s){return sat((t-s)/(1.0-s));}
+        """+PanelOptics.LIGHT+"""
         half4 main(float2 xy) {
-            half4 sampleColor=nativeBase.eval(xy);
-            float3 edge=edgeAt(xy);
-            if(edge.z>=.445)return sampleColor;
-            float2 n=edge.xy;
-            float z=clamp(edge.z*108.5,0.0,108.5);
-            TANGENT
-            float facing=dot(n,float2(-0.56468,-0.82532));
-            float h=facing*facing;
-            float h4=h*h;
-            float lightSide=max(facing,0.0);
-            float bounceSide=max(-facing,0.0);
-            float mainArc=lightSide*h4;
-            float returnArc=bounceSide*h4*h;
-            float grazing=1.0-smoothstep(0.15,3.35+1.2*h4,z);
-            float spec=1.0-smoothstep(0.32,1.60+0.5*h4,abs(z-1.56));
-            float glow=1.0-smoothstep(0.4,12.0+5.0*h4,z);
-            float shoulder=smoothstep(0.0,8.5,z)*(1.0-smoothstep(9.0,36.5,z));
-            float core=smoothstep(0.0,4.0,z)*(1.0-smoothstep(4.0,19.0,z));
-            float dim=(0.10+0.11*(1.0-h)+.055*lightSide)*shoulder+0.10*core;
-            float4 base=float4(sampleColor);
-            float edgeBend=1.0-smoothstep(12.0,48.0,z);
-            float luminance=dot(base.rgb,float3(.2126,.7152,.0722));
-            float3 body=base.rgb+0.36*(base.rgb-float3(luminance))*edgeBend;
-            body*=1.0-dim;
-            float diffuse=(.018+.082*mainArc+.066*returnArc)*glow;
-            float hard=(.008+.34*mainArc+.245*returnArc)*spec;
-            float soft=(.015+.21*mainArc+.134*returnArc+.038*h)*grazing;
-            float beam=(diffuse+hard+soft)*(1.0-.40*smoothstep(.38,.92,luminance));
-            float3 outColor=mix(body,float3(.965,.985,1.0)*base.a,beam);
-            return half4(clamp(outColor,float3(0.0),float3(base.a)),base.a);
+            half4 base=nativeBase.eval(xy);
+            if(base.a<=.001)return base;
+            float2 localPos=xy;
+            float3 e=edgeAt(xy);
+            float z=e.z*(DEPTH)/3.5;
+            if(z>=8.0 || z<-.6)return base;
+            float2 n=e.xy/max(length(e.xy),.001);
+            float w=max(.0001,(abs(n.x)+abs(n.y))/3.5);
+            float p=abs(dot(n,float2(-.104426,-.994532)));
+            float spread=1.3962634+.17453293*sat(((SPAN)/3.5-96.0)/96.0);
+        DIRECTION
+            float key=lobe(z,w,.76,.75,direct(INCIDENCE,cos(spread)));
+            float q=lobe(z,w,5.0,1.0,direct(INCIDENCE,cos(.65*spread)));
+            float diffuse=q/(1.0+11.333333*(1.0-q));
+            float cover=sat(.5+z/w);
+            float stroke=(1.0-cover)*sat(.5+(z+.457143)/w)*direct(p,.258819045);
+            float h=stroke/(1.0+.5*(1.0-stroke));
+            float a=float(base.a);
+            float3 c=clamp(float3(base.rgb)/a,0.0,1.0);
+            c*=1.0-.35*h*(3.0-2.0*c);
+            APPLY_LIGHT
+            return mix(base,half4(clamp(c,0.0,1.0)*a,a),half(SHARE));
         }
         """;
-    // The output control has a glyph and a translucent disk, no separate OEM blur.
-    // Sample the same live media texture in a second, local lens under that disk.
-    private static final String MEDIA=CARD.replace("edgeAt","outerEdge")+"""
-        uniform float3 disk;
-        bool inDisk(float2 xy){
-            float2 delta=xy-disk.xy;
-            return dot(delta,delta)<disk.z*disk.z;
-        }
-        float3 edgeAt(float2 xy){
-            if(!inDisk(xy))return outerEdge(xy);
-            float2 p=(xy-disk.xy)/max(1.,disk.z);
-            float r=length(p);
-            return float3(p/max(r,.001),1.-r);
-        }
-        """;
-    private static final String BEND=LENS.replace("DEPTH",
-            "inDisk(uv*toLocal.xy+toLocal.zw)?disk.z:halfSize.y*.449275");
-    private static final String TILT="n=normalize(n+.32*(xy-halfSize)/halfSize+float2(.00001));";
-    private static final String MEDIA_RIM=RIM.replace("TANGENT","if(!inDisk(xy)){"+TILT+"}");
+
+    // One shape for the host, an optional child lighting mask in the same local
+    // coordinates. The host G2 curve and native clipping stay live throughout.
+    private static String nested(String outer,String unit,boolean media,boolean moving) {
+        String disks=media ? """
+            uniform float3 disk;
+            float3 memberAt(float2 xy){return insideDisk(xy,disk)?disk:float3(0.0);}
+            """ : """
+            uniform float3 ca;
+            uniform float3 cb;
+            uniform float3 cc;
+            float3 memberAt(float2 xy){
+                if(insideDisk(xy,ca))return ca;
+                if(insideDisk(xy,cb))return cb;
+                if(insideDisk(xy,cc))return cc;
+                return float3(0.0);
+            }
+            """;
+        String face=outer.replace("edgeAt","outerEdge");
+        return face+(moving?"uniform float childWeight;\n":"")+"""
+            bool insideDisk(float2 xy,float3 disk){
+                float2 v=xy-disk.xy;
+                return disk.z>0.0 && dot(v,v)<(disk.z+.75)*(disk.z+.75);
+            }
+            """+disks+"""
+            float memberSpan(float2 xy){
+                float r=memberAt(xy).z;
+                return r>0.0?2.0*r:min(halfSize.x,halfSize.y)*2.0;
+            }
+            float memberShare(float2 xy){
+                float3 disk=memberAt(xy);
+                if(disk.z<=0.0)return 1.0;
+                float2 p=xy-disk.xy;
+                float len=length(p);
+                float width=max(1.0,(abs(p.x)+abs(p.y))/max(.001,len));
+                return FADE*clamp(.5+(disk.z-len)/width,0.0,1.0);
+            }
+            float3 edgeAt(float2 xy){
+                float3 disk=memberAt(xy);
+                if(disk.z<=0.0)return outerEdge(xy);
+                float2 p=xy-disk.xy;
+                float r=length(p);
+                return float3(p/max(r,.001),(disk.z-r)/(UNIT));
+            }
+            """.replace("UNIT",unit).replace("FADE",moving?"childWeight":"1.0");
+    }
+
+    // Fold the embedded circle into the expanding parent; a reversal of the
+    // gesture uses exactly the same geometry. No timer or stored image.
+    static float childWeight(int side,int height) {
+        if(side<=0 || height<=0)return 0f;
+        float t=Math.min(1f,Math.abs(height-side)/(.64f*side));
+        return 1f-t*t*(3f-2f*t);
+    }
 
     record Circle(float x,float y,float r) {
         static final Circle EMPTY=new Circle(0,0,0);
@@ -173,36 +241,99 @@ final class GlassOptics {
     final RuntimeShader lens, rim;
     final float[] values=new float[9];
     private final Shape shape;
+    private final RuntimeShader blank;
+    private float sx=Float.NaN,sy,tx,ty;
+    void detachSource() {
+        if(lens==null)rim.setInputShader("source",blank);
+        else {
+            lens.setInputShader("source",blank);
+            rim.setInputShader("nativeBase",blank);
+        }
+    }
     private int w,h;
     private float radius,weight,unit;
     private Circle disk;
+    private PanelState.Disks last;
+    private float childWeight=-1;
+    void transition(PanelState.Disks next,float value) {
+        members(value==0 ? PanelState.Disks.EMPTY : next);
+        if(childWeight==value)return;
+        lens.setFloatUniform("childWeight",value);
+        rim.setFloatUniform("childWeight",value);
+        childWeight=value;
+    }
+    void members(PanelState.Disks next) {
+        if(last==next)return;
+        member("ca",next.a());member("cb",next.b());member("cc",next.c());
+        last=next;
+    }
+    private void member(String name,Circle c) {
+        lens.setFloatUniform(name,c.x(),c.y(),c.r());
+        rim.setFloatUniform(name,c.x(),c.y(),c.r());
+    }
 
-    GlassOptics(Shape shape) {
+    GlassOptics(Shape shape) { this(shape,false); }
+
+    GlassOptics(Shape shape,boolean smallTile) {
         this.shape=shape;
-        String curve=switch(shape) {
-            case CIRCLE -> CIRCLE;
-            case PILL -> PILL;
-            case CARD -> CARD;
-            case MEDIA -> MEDIA;
-            case SHEET -> SHEET;
-            case TRACK -> TRACK;
-            case MORPH -> MORPH;
-        };
+        blank=new RuntimeShader("half4 main(float2 xy) { return half4(0.0); }");
+        if (smallTile && shape!=Shape.CIRCLE) throw new IllegalArgumentException();
+        if (smallTile) {
+            lens=null;
+            rim=new RuntimeShader(PanelOptics.PROGRAM);
+            return;
+        }
+        lens=new RuntimeShader(program(shape,false));
+        rim=new RuntimeShader(program(shape,true));
+    }
+
+    static String program(Shape shape,boolean light) {
         String depth=switch(shape) {
             case SHEET, TRACK, MORPH -> "unit";
-            case CARD -> "min(halfSize.x,halfSize.y)*.449275";
+            case CARD, MEDIA -> "(halfSize.y*.449275)";
             default -> "min(halfSize.x,halfSize.y)";
         };
-        String ray=shape==Shape.MEDIA?BEND:LENS.replace("DEPTH",depth);
-        String light=shape==Shape.MEDIA?MEDIA_RIM:RIM.replace("TANGENT",shape==Shape.CIRCLE?"":TILT);
-        lens=new RuntimeShader(ray.replace("GEOMETRY",curve));
-        rim=new RuntimeShader(light.replace("GEOMETRY",curve));
+        String geometry=switch(shape) {
+            case CIRCLE -> CIRCLE;
+            case PILL, SLIDER_PILL -> PILL;
+            case CARD, MEDIA -> nested(CARD,depth,shape==Shape.MEDIA,false);
+            case SHEET -> SHEET;
+            case TRACK -> TRACK;
+            case MORPH -> nested(MORPH,depth,false,true);
+        };
+        boolean members=shape==Shape.CARD || shape==Shape.MEDIA || shape==Shape.MORPH;
+        String span=members?"memberSpan(localPos)":"(2.0*min(halfSize.x,halfSize.y))";
+        String share=members?"memberShare(localPos)":"1.0";
+        String program=LENS;
+        if(light) {
+            // Track and morph follow their card throughout native resizing.
+            // The standalone sheet and circular controls keep the old program.
+            boolean card=shape!=Shape.CIRCLE && shape!=Shape.SHEET;
+            String direction=card?HOST_DIRECTION.replace("HOST_EDGE",
+                    members?"memberAt(localPos).z<=0.0":"true"):"";
+            String extra=shape==Shape.SLIDER_PILL?SLIDER_GLINT:"";
+            program=RIM.replace("DIRECTION\n",direction)
+                    .replace("INCIDENCE",card?"incidence":"p")
+                    .replace("APPLY_LIGHT",card?HOST_LIGHT.replace("EXTRA_GLINT\n",extra):DISK_LIGHT);
+        }
+        return program.replace("DEPTH",depth).replace("SPAN",span)
+                .replace("SHARE",share).replace("GEOMETRY",geometry);
+    }
+
+    static String artProgram() {
+        String bend=program(Shape.MEDIA,false);
+        String ray=bend.substring(bend.indexOf("half4 main")).replace("half4 main","half4 bend")
+                .replace("uv*toLocal.xy+toLocal.zw","uv").replace("3.5/toLocal.xy","float2(3.5)")
+                .replace("source.eval","nativeBase.eval");
+        String light=program(Shape.MEDIA,true);
+        int entry=light.indexOf("half4 main");
+        return light.substring(0,entry)+ray+light.substring(entry).replace("nativeBase.eval(xy)","bend(xy)");
     }
 
     void size(Rect bounds,float base,Circle output) {
         if (w!=bounds.width() || h!=bounds.height()) {
             float x=bounds.width()*.5f,y=bounds.height()*.5f;
-            lens.setFloatUniform("halfSize",x,y);
+            if (lens!=null) lens.setFloatUniform("halfSize",x,y);
             rim.setFloatUniform("halfSize",x,y);
             w=bounds.width();
             h=bounds.height();
@@ -216,6 +347,31 @@ final class GlassOptics {
             lens.setFloatUniform("unit",base);
             rim.setFloatUniform("unit",base);
             unit=base;
+        }
+    }
+
+    private float distance=-1,active=-1,pressed=-1;
+    void small(PanelState.Frame frame,int diameter,float[] scale) {
+        float d=PanelOptics.distance(diameter/frame.density());
+        if (distance!=d) {
+            // A single isolated disk is also its largest connected area.
+            float l=d;
+            rim.setFloatUniform("logical",d);
+            rim.setFloatUniform("rays",PanelOptics.height(d),PanelOptics.inner(d),
+                    PanelOptics.EDGE*l,PanelOptics.OUTER*l);
+            float spread=PanelOptics.spread(d);
+            rim.setFloatUniform("lobes",PanelOptics.cosine(spread),PanelOptics.cosine(.65f*spread),
+                    PanelOptics.strength(.5f),PanelOptics.strength(.075f));
+            distance=d;
+        }
+        if (sx!=scale[0] || sy!=scale[4] || tx!=scale[2] || ty!=scale[5]) {
+            sx=scale[0];sy=scale[4];tx=scale[2];ty=scale[5];
+            rim.setFloatUniform("toLocal",sx,sy,tx,ty);
+        }
+        if (active!=frame.active() || pressed!=frame.push()) {
+            rim.setFloatUniform("motion",frame.active(),frame.push());
+            active=frame.active();
+            pressed=frame.push();
         }
     }
 
@@ -246,11 +402,7 @@ final class GlassOptics {
             try {
                 if (node==null || node.getWidth()!=w || node.getHeight()!=h || disk!=output) {
                     disk=output;
-                    String ray=BEND.substring(BEND.indexOf("half4 main")).replace("half4 main","half4 bend")
-                            .replace("uv*toLocal.xy+toLocal.zw","uv").replace("offset/toLocal.xy","offset")
-                            .replace("source.eval","nativeBase.eval");
-                    String program=MEDIA_RIM.replace("GEOMETRY",MEDIA+ray).replace("nativeBase.eval(xy)","bend(xy)");
-                    var effect=new RuntimeShader(program);
+                    var effect=new RuntimeShader(artProgram());
                     disk.bind(effect);
                     effect.setFloatUniform("halfSize",w*.5f,h*.5f);
                     node=new RenderNode("Media material");

@@ -95,7 +95,7 @@ public final class IconArtwork {
         } catch (RuntimeException unavailable) { return null; }
     }
 
-    private Mark imported(IconStyles.Image custom) {
+    public Mark imported(IconStyles.Image custom) {
         if (custom == null) return null;
         if (custom.svg()) {
             Mark result = importedVectors.get(custom);

@@ -8,7 +8,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
-/** Launcher 17.6.3 builds non-predictive closes in its content animator.
+/** Launcher builds non-predictive closes in its content animator.
  * In one setup call it selects both the wallpaper animator and the property
  * that controls whether icon blur captures the wallpaper a second time. */
 final class DockHomeReturn {
@@ -50,11 +50,11 @@ final class DockHomeReturn {
     }
 
     // Called only after the predictive hook and its package/version gate succeeded.
-    void install(XposedModule module,ClassLoader loader,DockDepthLayer depth,Method unified) {
+    void install(XposedModule module,ClassLoader loader,LauncherBuild.Home names,DockDepthLayer depth,Method unified) {
         HookHandle property=null;
         try {
-            Binding b=Binding.resolve(loader.loadClass("cp5"),loader.loadClass("cp6"),
-                    loader.loadClass("hf2"),loader.loadClass("jt2"),loader.loadClass("mt2"));
+            Binding b=Binding.resolve(loader.loadClass(names.manager()),loader.loadClass(names.animation()),
+                    loader.loadClass(names.config()),loader.loadClass(names.animator()),loader.loadClass(names.properties()));
             if (!module.deoptimize(b.start())) return;
             queries=new DockDepthLayer.BackMethods(b.start(),unified);
             property=module.hook(b.property()).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain->{

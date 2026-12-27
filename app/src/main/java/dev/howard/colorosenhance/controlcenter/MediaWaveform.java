@@ -19,6 +19,12 @@ final class MediaWaveform {
     private long sampledAt = -1, rewindAt = -1;
     private float target, displayed, origin, rewindDuration, rewindMix;
     private int rewindCycles;
+    // SystemUI polls at 500 ms. Some players only publish whole seconds.
+    private static final int MAX_COAST_MS = 1100;
+    private static final int POLL_JITTER_MS = 64;
+    private long changedAt, rateAt;
+    private int duration;
+    private float rateBase, rate, lead, forward, phase;
 
     MediaWaveform() {
         line.setStyle(Paint.Style.STROKE);
@@ -32,7 +38,11 @@ final class MediaWaveform {
 
     void reset() { level = 0; last = -1; forgetPosition(); }
 
-    void forgetPosition() { sampledAt = rewindAt = -1; }
+    void forgetPosition() {
+        sampledAt = rewindAt = -1;
+        duration = 0;
+        forward = phase = 0;
+    }
 
     void follow(MediaWaveform source) {
         level = source.level;
@@ -46,20 +56,29 @@ final class MediaWaveform {
         rewindDuration = source.rewindDuration;
         rewindMix = source.rewindMix;
         rewindCycles = source.rewindCycles;
+        changedAt = source.changedAt;
+        duration = source.duration;
+        rateAt = source.rateAt;
+        rateBase = source.rateBase;
+        rate = source.rate;
+        lead = source.lead;
+        phase = source.phase;
+        forward = 0;
     }
 
     // Observe the actual reset, independent of which player changed the song
     // or when its artwork arrived. Never seek the player or animate a stale frame.
     boolean rewinding() { return rewindAt>=0; }
 
-    float playhead(long frame, float fraction, float durationScale, boolean straight) {
+    float playhead(long frame, float fraction, float durationScale, boolean straight, int playingDuration) {
         if (!Float.isFinite(fraction) || fraction<0 || fraction>1 || durationScale<=0) {
             forgetPosition();
             return fraction;
         }
         // A straight bar may only be drawn on the OEM's 500 ms player poll.
         long maxAge = straight && !rewinding() ? 700 : 160;
-        if (sampledAt<0 || frame<sampledAt || frame-sampledAt>maxAge || fraction>.05f) {
+        boolean fresh = sampledAt>=0 && frame>=sampledAt && frame-sampledAt<=maxAge;
+        if (!fresh || fraction>.05f) {
             rewindAt = -1;
         } else if (target-fraction>.01f && rewindAt<0) {
             origin = displayed;
@@ -67,26 +86,92 @@ final class MediaWaveform {
             rewindCycles = -1;
             rewindDuration = (180f+160f*origin)*durationScale;
         }
+        // Keep song-change detection on the reported position. Only the drawing advances.
+        forward = 0;
+        float live = project(frame,fraction,playingDuration,fresh);
         target = fraction;
         sampledAt = frame;
-        if (rewindAt<0) return displayed = fraction;
+        if (rewindAt<0) return displayed = live;
         float t = Math.min(1,(frame-rewindAt)/rewindDuration);
         rewindMix = t*t*(3-2*t);
         if (t>=1) {
             rewindAt = -1;
-            return displayed = fraction;
+            return displayed = live;
         }
-        return displayed = origin+(fraction-origin)*rewindMix;
+        return displayed = origin+(live-origin)*rewindMix;
+    }
+
+    // Advance in media milliseconds, independent of animation scale and refresh rate.
+    // A late poll can slow the next few frames, but never pulls the wave backwards.
+    private float project(long frame, float fraction, int millis, boolean fresh) {
+        long interval = frame-changedAt;
+        float delta = (fraction-target)*millis;
+        if (!fresh || millis<=0 || duration!=millis || delta<0
+                || delta>Math.max(1200f,interval*3.25f)) {
+            duration = millis;
+            changedAt = frame;
+            rate = 1;
+            lead = 0;
+            rateAt = -1;
+            return fraction;
+        }
+        if (delta>0) {
+            lead = Math.clamp(coast(interval)-delta,0f,(float)MAX_COAST_MS);
+            // Ignore the partial poll on first opening. Group frequent updates
+            // so a short burst of native animation isn't mistaken for speed.
+            long window = frame-rateAt;
+            if (rateAt<0 || window>=400) {
+                if (rateAt>=0 && window<=MAX_COAST_MS) {
+                    float media = (fraction-rateBase)*millis;
+                    rate = Math.abs(media-window)<=POLL_JITTER_MS ? 1 : Math.clamp(media/window,.25f,3f);
+                }
+                rateBase = fraction;
+                rateAt = frame;
+            }
+            changedAt = frame;
+        }
+        float result = Math.min(1f,fraction+coast(frame-changedAt)/millis);
+        if (!rewinding()) forward = Math.max(0,result-displayed);
+        return result;
+    }
+
+    private float coast(long elapsed) {
+        float step = Math.min(MAX_COAST_MS,elapsed)*rate;
+        // Keep small timing differences until the next sample. Paying them
+        // back immediately would make the next on-time update jump ahead.
+        return step + lead - Math.min(Math.max(0,lead-POLL_JITTER_MS),step*.25f);
+    }
+
+    // Negative stops requests. Only a fast track or a reset needs every vsync.
+    int straightDelay(long frame, float pixels) {
+        if (rewinding()) return 0;
+        if (duration<=0 || pixels<=0 || displayed>=1 || frame-changedAt>=MAX_COAST_MS) return -1;
+        return Math.min(80,(int)(.2f*duration/(rate*pixels)));
     }
 
     void drawStraight(Canvas canvas, RectF track, float fraction, int color, boolean rtl) {
-        if (!rewinding() || fraction<=target || track.width()<=track.height()) return;
+        if ((!rewinding() && duration<=0) || fraction<=target || track.width()<=track.height()) return;
         float half = track.height()/2;
-        float x = rtl ? track.right-half : track.left+half;
-        float length = (track.width()-track.height())*fraction;
+        float width = track.width()-track.height();
+        float start = rtl ? track.right-half : track.left+half;
+        float from = start+(rtl ? -width : width)*target;
+        float to = start+(rtl ? -width : width)*fraction;
+        // Only fill the difference between the two round caps. Redrawing the
+        // existing translucent segment makes it flash on each native update.
+        float arc = rtl ? -180 : 180;
+        // Two antialiased curves touching at the same pixel leave a dark seam.
+        // Overlap just the cap's coverage fringe, not the rest of the track.
+        float inner = Math.max(.01f,half-1f);
+        path.rewind();
+        path.moveTo(from,track.top);
+        path.arcTo(to-half,track.top,to+half,track.bottom,-90,arc,false);
+        path.lineTo(from,track.bottom);
+        path.arcTo(from-inner,track.centerY()-inner,from+inner,track.centerY()+inner,90,-arc,false);
+        path.close();
         line.setColor(color);
-        line.setStrokeWidth(track.height());
-        canvas.drawLine(x,track.centerY(),rtl ? x-length : x+length,track.centerY(),line);
+        line.setStyle(Paint.Style.FILL);
+        canvas.drawPath(path,line);
+        line.setStyle(Paint.Style.STROKE);
     }
 
     float advance(long frame, boolean playing) {
@@ -146,7 +231,12 @@ final class MediaWaveform {
         float length = ((track.width()-2*half)*fraction-thumb)/wavelengthScale;
         float end = start+length;
         float wave = density*23f;
-        if (length <= stroke || stroke <= 0) return;
+        if (length<=0 || thumb>0 && length<=stroke || stroke<=0) return;
+        // Compensate only forward travel, not a change of track width. Otherwise
+        // a short clip advancing one wavelength per cycle can freeze the crests.
+        phase = (phase + forward*(track.width()-2*half)/(wavelengthScale*wave))%1f;
+        forward = 0;
+        frame += Math.round(1200*phase);
         // Retract the endpoint without sweeping every crest backwards at seek
         // speed. A whole number of cycles rejoins the live phase at the end.
         if (rewindAt>=0) {

@@ -241,10 +241,16 @@ final class IconVisibility {
         Icon icon = icons.get(child);
         return config.get().reveals(child, special != null ? special.slot : icon == null ? null : icon.slot);
     }
+    private static boolean horizontalRow(ViewGroup parent) {
+        return parent instanceof LinearLayout layout && layout.getOrientation() == LinearLayout.HORIZONTAL;
+    }
     private void registerDraw(View view, String slot,String location) {
+        // ColorOS can overlay the lock clock and carrier in a single horizontal-row cell.
+        // Only the clock itself may inherit the clock's visibility.
+        boolean lockClock = "KEYGUARD".equals(location) && "clock".equals(slot);
         View target=view;
         while (target.getParent() instanceof ViewGroup parent) {
-            if (parent instanceof LinearLayout layout && layout.getOrientation()==LinearLayout.HORIZONTAL) {
+            if (lockClock || horizontalRow(parent)) {
                 specialDraws.put(target,new SpecialDraw(slot,new WeakReference<>(view),location));
                 trackDrawing(parent);
                 drawGroups.put(parent,!"clock".equals(slot));
@@ -325,6 +331,8 @@ final class IconVisibility {
                 View source=special.source.get();
                 selected=source!=null && source.getVisibility()==View.VISIBLE;
                 alwaysHidden=keyguard && keyguardPolicy.userHidden(special.slot);
+                // An overlaid clock has no independent gap to close when it fades.
+                if (keyguard && "clock".equals(special.slot) && !horizontalRow(parent)) occupiesSpace=false;
             }
         }
         return !selected && occupiesSpace && !alwaysHidden ? Selection.NORMAL

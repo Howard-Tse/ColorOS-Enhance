@@ -52,8 +52,39 @@ public final class IconImport {
         }
     }
 
+    /** Flatten picked artwork once, so the notification shade never has to parse user SVG. */
+    public static IconStyles.Image thumbnail(InputStream stream, int maxChars) throws IOException {
+        var source = read(stream, false);
+        Bitmap bitmap;
+        if (source.svg()) {
+            bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+            SvgIcon.compile(source).draw(new Canvas(bitmap), new RectF(0,0,96,96), Color.WHITE);
+        } else {
+            byte[] data = Base64.getDecoder().decode(source.encoded());
+            bitmap = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (bitmap == null) throw new IOException("Invalid icon");
+        }
+        try {
+            for (int side = 96; side >= 32; side -= 16) {
+                float scale = Math.min(1f, (float) side / Math.max(bitmap.getWidth(), bitmap.getHeight()));
+                Bitmap thumb = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(bitmap.getWidth() * scale)),
+                        Math.max(1, Math.round(bitmap.getHeight() * scale)), true);
+                try {
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    if (!thumb.compress(Bitmap.CompressFormat.PNG, 100, bytes)) throw new IOException("Invalid icon");
+                    String png = Base64.getEncoder().encodeToString(bytes.toByteArray());
+                    if (png.length() <= maxChars) {
+                        checkVisible(thumb);
+                        return new IconStyles.Image(png, false);
+                    }
+                } finally { if (thumb != bitmap) thumb.recycle(); }
+            }
+            throw new IOException("Icon too large");
+        } finally { bitmap.recycle(); }
+    }
+
     // Backup input bypasses the document picker. Only run this probe on its I/O worker.
-    static void checkArtwork(IconStyles.Image image) throws IOException {
+    public static void checkArtwork(IconStyles.Image image) throws IOException {
         if (image.svg()) {
             checkVector(image);
             return;

@@ -37,15 +37,18 @@ record FreeTileBoard(List<Tile> tiles, Map<String,Member> members) {
         }
         for (int i=0;i<sized.size();i++) {
             Tile tile=sized.get(i);
+            if (plan.containsKey(FreeTileProfiles.HIDDEN+tile.id())) continue;
             if (!groups.isEmpty() && plan.get(SLOT+tile.id()) instanceof Integer slot && slot>=0 &&
                     slot<GROUPS*3 && plan.containsKey(group(slot/3)) && compatible.test(i) && taken.add(slot)) {
                 members.put(tile.id(),new Member(slot,tile.width()*10+tile.height()));
             } else root.add(tile);
         }
         root.addAll(groups);
-        List<Tile> restored=layout.restore(root,plan,original);
+        List<Tile> fallback=root.size()+members.size()-groups.size()==original.size()?original:
+                original.stream().filter(t->!plan.containsKey(FreeTileProfiles.HIDDEN+t.id())).toList();
+        List<Tile> restored=layout.restore(root,plan,fallback);
         if (restored==null) return null;
-        if (!groups.isEmpty() && restored==original) return new FreeTileBoard(original,Map.of());
+        if (!groups.isEmpty() && restored==fallback) return new FreeTileBoard(fallback,Map.of());
         return new FreeTileBoard(restored,members);
     }
 

@@ -370,6 +370,15 @@ final class FreeTileRow implements View.OnAttachStateChangeListener {
         this.side=side;
     }
 
+    // The local area receiving the material must match the scaled icon, not
+    // the unscaled hit box. Use the same card coordinates as layout and spotlight.
+    GlassOptics.Circle glassDisk(GlassOptics.Circle prior) {
+        if(!bound() || side<=0 || slot<0 || slot>2)return GlassOptics.Circle.EMPTY;
+        float x=side*RADIUS,y=side*center(slot),r=glassRadius(side);
+        return prior.x()==x && prior.y()==y && prior.r()==r?prior:new GlassOptics.Circle(x,y,r);
+    }
+    static float glassRadius(int side){return side*ICON_SIZE*.5f;}
+
     static final float RADIUS=.20f;
     private static final float ICON_SIZE=.218f;
     static float center(int row) { return RADIUS+row*(.5f-RADIUS); }

@@ -4,8 +4,9 @@ import java.util.ArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Positive allow-list of a live ordinary mixer track, never a capability guess. */
+/** Verify the live playback thread before allowing a mixer capture or a spatial session copy. */
 final class AudioFlingerWaveRoute {
+    static final int MAX_SNAPSHOT_SIZE = 256 * 1024;
     record Assessment(MediaWaveCapture.Route route,String reason,int samplingRateHz,String output,int matchedSession,
                       MediaWaveOutput mixerDevice) {
         Assessment(MediaWaveCapture.Route route,String reason){this(route,reason,0);}
@@ -21,7 +22,7 @@ final class AudioFlingerWaveRoute {
                 return request;
             return new MediaWaveCapture.Request(request.uid(), request.session(), request.route(), request.player(),
                     request.allowOutputMix(), request.legacyPrivate(), mixerDevice, mixerDevice == MediaWaveOutput.BLUETOOTH,
-                    request.allowPlaybackCopy(), request.revision(), request.group());
+                    request.allowPlaybackCopy(), request.revision(), request.group(), request.spatialized());
         }
     }
     private static final Pattern RATE=Pattern.compile("^Sample rate: (\\d+) Hz$");
@@ -34,6 +35,7 @@ final class AudioFlingerWaveRoute {
     // AudioStreamOut::flags is audio_output_flags_t.
     private static final long ORDINARY_OUTPUT_FLAGS=0x2|0x8; // PRIMARY, DEEP_BUFFER
     private static final long FAST_OUTPUT_FLAG=0x4;
+    private static final long SPATIALIZER_OUTPUT_FLAG=0x40000;
     private static final long ULTRASOUND_OUTPUT_FLAG=0x80000;
     // The track table's Flags column is audio_track_cblk_t::mFlags, not output flags.
     private static final long KNOWN_CBLK_FLAGS=0x7ef;
@@ -93,8 +95,14 @@ final class AudioFlingerWaveRoute {
     }
     private static Assessment assessOutput(String dump,int uid,int session,boolean allowOutputMix,boolean legacyPrivate,
                                            boolean routedToA2dp, boolean inferDevice, MediaWaveCapture.Request request) {
-        if(dump==null || uid<0 || session<0 || dump.length()>262144)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
+        if(dump==null || uid<0 || session<0 || dump.length()>MAX_SNAPSHOT_SIZE)return new Assessment(MediaWaveCapture.Route.WAIT,"snapshot not ready");
         MediaWaveTracks group = request == null ? null : request.group();
+        boolean spatial = request != null && request.spatialized();
+        if (spatial && (session <= 0 || request.legacyPrivate() || !request.allowPlaybackCopy()))
+            return new Assessment(MediaWaveCapture.Route.UNSAFE, "spatial session copy not allowed");
+        if (spatial && request.output() != MediaWaveOutput.UNKNOWN
+                && (request.output() != MediaWaveOutput.BLUETOOTH || !routedToA2dp))
+            return new Assessment(MediaWaveCapture.Route.UNSAFE, "spatial track not on A2DP");
         var trackIds = group == null ? null : new java.util.HashSet<Integer>();
         Output current=null;boolean tracks=false;var candidates=new ArrayList<Candidate>();
         String[] lines=dump.split("\n");
@@ -148,10 +156,13 @@ final class AudioFlingerWaveRoute {
             try{
                 if(Integer.parseInt(row.group(6))!=uid)continue;
                 int trackSession = Integer.parseInt(row.group(7));
-                if(group == null && session != 0 && trackSession != session)continue;
                 // Old inactive AudioTracks can outlive their replacements in the same
                 // session. Only the live output describes the route we may capture.
                 if(!row.group(4).equals("yes"))continue;
+                if(group == null && session != 0 && trackSession != session){
+                    if (spatial) return new Assessment(MediaWaveCapture.Route.WAIT, "spatial session mismatch");
+                    continue;
+                }
                 if (trackIds != null && !trackIds.add(Integer.parseInt(row.group(3))))
                     return new Assessment(MediaWaveCapture.Route.WAIT,"duplicate native track");
                 candidates.add(new Candidate(current,row.group(1),row.group(2),row.group(8),line,trackSession));
@@ -163,7 +174,7 @@ final class AudioFlingerWaveRoute {
         for(Candidate candidate:candidates){
             Output thread=candidate.output();
             boolean a2dp=routedToA2dp || (inferDevice && thread.device==MediaWaveOutput.BLUETOOTH);
-            Assessment result=assess(candidate,a2dp,session==0);
+            Assessment result=assess(candidate,a2dp,session==0,spatial);
             String output=" playback-thread="+thread.type+" flags="+(thread.streams==1 && !thread.invalid
                     ? "0x"+Long.toHexString(thread.flags) : "unknown")
                     +" mixer-rate="+(thread.rateFields==1 ? thread.rate : 0);
@@ -198,7 +209,7 @@ final class AudioFlingerWaveRoute {
             case SESSION -> safe.result(MediaWaveCapture.Route.EFFECT_CONFLICT,"playback session audio effect active");
             case VISUALIZER_IN_USE -> safe.result(MediaWaveCapture.Route.EFFECT_BUSY,"playback session visualizer in use");
             case STOCK_AUDIO_X_SUSPENDED -> safe.result(MediaWaveCapture.Route.EFFECT_BUSY,"stock audio effect suspended");
-            case RETAINED_PRIVATE_VISUALIZER -> safe.samplingRateHz()>0
+            case RETAINED_PRIVATE_VISUALIZER -> spatial ? safe : safe.samplingRateHz()>0
                     ? safe.result(MediaWaveCapture.Route.SAFE_RETAINED_VISUALIZER,"unowned stock visualizer retained on private session")
                     : safe.result(MediaWaveCapture.Route.WAIT,"retained visualizer mixer rate not ready");
         };
@@ -249,23 +260,30 @@ final class AudioFlingerWaveRoute {
         return orphanStart<0 ? AudioFlingerWaveEffects.Result.CLEAR
                 : AudioFlingerWaveEffects.inspectOutputMix(lines,orphanStart,orphanEnd);
     }
-    private static Assessment assess(Candidate track,boolean routedToA2dp,boolean scopedCopy){
+    private static Assessment assess(Candidate track,boolean routedToA2dp,boolean scopedCopy,boolean spatial){
         Output output=track.output();
-        if(!output.type.equals("MIXER"))return new Assessment(MediaWaveCapture.Route.UNSAFE,"output="+output.type);
+        if(!output.type.equals(spatial ? "SPATIALIZER" : "MIXER"))
+            return new Assessment(MediaWaveCapture.Route.UNSAFE,"output="+output.type);
         boolean fast=track.fast()!=null;
         if(fast && !scopedCopy)return new Assessment(MediaWaveCapture.Route.UNSAFE,"fast track");
         if(track.kind()!=null)return new Assessment(MediaWaveCapture.Route.WAIT,"track type not ordinary");
         if(output.streams!=1 || output.invalid)return new Assessment(MediaWaveCapture.Route.WAIT,"output flags not ready");
         int rate=output.rateFields==1 && output.rate>=32000 && output.rate<=192000?output.rate:0;
-        // AAudio can omit the Java session while using a FAST track on the PCM mixer.
-        // A verified per-session copy can read it without attaching a Visualizer effect.
-        long allowedFlags=ORDINARY_OUTPUT_FLAGS | (scopedCopy && fast && rate!=0 ? FAST_OUTPUT_FLAG : 0);
-        long extraFlags=output.flags&~allowedFlags;
-        // Some A2DP outputs advertise the ultrasound capability on a PCM mixer.
-        // Verify the live route instead of relying on codec rate or bitrate.
-        boolean a2dpMixer=routedToA2dp && rate!=0 && extraFlags==ULTRASOUND_OUTPUT_FLAG;
-        if(extraFlags!=0 && !a2dpMixer)
-            return new Assessment(MediaWaveCapture.Route.UNSAFE,"output flags=0x"+Long.toHexString(output.flags));
+        if (spatial) {
+            // The verified spatial thread must identify its own single A2DP sink, even
+            // when the Java track already has a port. Never infer it from audio policy.
+            if (!routedToA2dp || output.device != MediaWaveOutput.BLUETOOTH
+                    || output.flags != SPATIALIZER_OUTPUT_FLAG || rate != MediaWavePcmWindow.RATE)
+                return new Assessment(MediaWaveCapture.Route.UNSAFE, "unverified spatial A2DP output");
+        } else {
+            // AAudio can omit the Java session while using a FAST track on the PCM mixer.
+            long allowedFlags=ORDINARY_OUTPUT_FLAGS | (scopedCopy && fast && rate!=0 ? FAST_OUTPUT_FLAG : 0);
+            long extraFlags=output.flags&~allowedFlags;
+            // Some A2DP outputs advertise the ultrasound capability on a PCM mixer.
+            boolean a2dpMixer=routedToA2dp && rate!=0 && extraFlags==ULTRASOUND_OUTPUT_FLAG;
+            if(extraFlags!=0 && !a2dpMixer)
+                return new Assessment(MediaWaveCapture.Route.UNSAFE,"output flags=0x"+Long.toHexString(output.flags));
+        }
         Matcher detail=DETAILS.matcher(track.details()==null?"":track.details());
         if(!detail.matches())return new Assessment(MediaWaveCapture.Route.WAIT,"track columns not ready");
         try{
@@ -278,7 +296,7 @@ final class AudioFlingerWaveRoute {
             if(!perfect.matches())return new Assessment(MediaWaveCapture.Route.WAIT,"track columns not ready");
             if(!perfect.group(1).equals("false"))return new Assessment(MediaWaveCapture.Route.UNSAFE,"bit-perfect track");
             if(!(detail.group(1).equals("A") || detail.group(1).equals("r")))return new Assessment(MediaWaveCapture.Route.WAIT,"track state not ready");
-            String source=fast?"scoped copy of fast PCM mixer":"ordinary PCM mixer";
+            String source=spatial?"spatial session PCM copy":fast?"scoped copy of fast PCM mixer":"ordinary PCM mixer";
             return new Assessment(MediaWaveCapture.Route.SAFE,source+" output=0x"+Long.toHexString(output.flags)+" cblk=0x"+Long.toHexString(cblk),rate);
         }catch(NumberFormatException invalid){return new Assessment(MediaWaveCapture.Route.WAIT,"track values not ready");}
     }

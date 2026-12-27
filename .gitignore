@@ -34,6 +34,5 @@ __pycache__/
 /docs/*
 !/docs/PUBLISHING.md
 !/docs/PRIVACY.md
-!/docs/MIGRATION.md
 !/docs/NOTIFICATION_CLOUD.md
 /design/

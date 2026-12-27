@@ -1,6 +1,8 @@
 package dev.lsposed.fluidcloud;
 
 import android.app.KeyguardManager;
+import dev.howard.colorosenhance.notifications.NotificationFolders;
+import dev.howard.colorosenhance.notifications.NotificationFolderSamples;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import android.app.Notification;
 import android.app.NotificationManager;
@@ -50,6 +52,15 @@ final class NotificationCloudFeature {
     private NotificationAodLayout aodLayout;
     private boolean scheduled, active, updatingNative;
     private volatile boolean configured;
+    private NotificationFolders folders = NotificationFolders.DEFAULT;
+    private NotificationFolders savedFolders = NotificationFolders.DEFAULT;
+    private NotificationFolderSamples.Mode preview;
+    private final Runnable readSamples = this::refreshSamples;
+    final NotificationFolderIndex.Session folderSession = new NotificationFolderIndex.Session();
+    final NotificationFolderTrace folderTrace = NotificationFolderTrace.ENABLED ? new NotificationFolderTrace() : null;
+    private boolean standaloneFolders, foldersActive;
+    private Method getRow;
+    private final Runnable afterInteraction = this::changed;
     private boolean screenBlocked;
     private String beforeLock;
     private boolean unlockedSnapshot;
@@ -80,6 +91,9 @@ final class NotificationCloudFeature {
         this.module = module;
         Class<?> type = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.NotifCollection");
         Class<?> entry = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.NotificationEntry");
+        try { getRow = Reflect.method(entry, "getRow", Reflect.type(loader,
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")); }
+        catch (ReflectiveOperationException ignored) { /* Older row accessors are optional. */ }
         all = Reflect.method(type, "getAllNotifs", Collection.class);
         sbn = Reflect.method(entry, "getSbn", StatusBarNotification.class);
         ranking = Reflect.method(entry, "getRanking", NotificationListenerService.Ranking.class);
@@ -100,6 +114,11 @@ final class NotificationCloudFeature {
         collectionObserver = Reflect.listener(observerType, (event, args) -> {
             String name = event.getName();
             if (name.equals("onEntryRemoved")) module.lockedContentChanged(false);
+            if ((name.equals("onEntryAdded") || name.equals("onEntryUpdated") || name.equals("onEntryRemoved"))
+                    && NotificationFolderSamples.identify(notification(args[0]))!=null) {
+                main.removeCallbacks(readSamples);
+                main.post(readSamples);
+            }
             if (name.equals("onEntryUpdated") && module.lockOptions.enabled() && screenBlocked && lockPolicy != null) {
                 StatusBarNotification updated = notification(args[0]);
                 boolean converted = store.get(updated.getKey()) != null;
@@ -108,7 +127,7 @@ final class NotificationCloudFeature {
                 if (!lockPolicy.allows(args[0], updated, converted && rules.lockCards()))
                     module.lockedContentChanged(false);
             }
-            if (!configured && !active) return;
+            if (!configured && !active && !standaloneFolders && !foldersActive) return;
             if ((name.equals("onEntryAdded") || name.equals("onEntryUpdated")) && enabled() && active && unlocked()) {
                 StatusBarNotification posted = notification(args[0]);
                 if (!posted.isOngoing()) incoming.add(posted);
@@ -257,6 +276,7 @@ final class NotificationCloudFeature {
             long now = android.os.SystemClock.elapsedRealtime();
             history.removed(item, reason, now, openCleanup.consumeOpen(item, now), historyEnabled());
         }
+        folderSession.remove(key);
         newNotificationKeys.remove(key);
         autoHide.removed(key);
         if (capsuleResume != null) capsuleResume.removed(key);
@@ -275,13 +295,34 @@ final class NotificationCloudFeature {
                 try { add = Reflect.method(listeners.getClass(), "addIfAbsent", boolean.class, Object.class); }
                 catch (NoSuchMethodException legacy) { add = Reflect.method(listeners.getClass(), "add", boolean.class, Object.class); }
                 Reflect.call(add, listeners, collectionObserver); observedCollection = value;
-                module.info("Notification collection lifecycle observer connected"); changed();
+                module.info("Notification collection lifecycle observer connected");
+                refreshSamples();
+                changed();
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 failure("Notification lifecycle observer unavailable; originals retained", failure);
             }
         });
     }
-    void context(View root, Context host) {
+    private void refreshSamples() {
+        try {
+            var next = NotificationFolderSamples.current(liveNotifications());
+            if (preview == next) return;
+            preview = next;
+            var effective = NotificationFolderSamples.overlay(savedFolders,preview);
+            if (effective.equals(folders)) return;
+            folders = effective;
+            standaloneFolders = effective.standalone();
+            folderSession.invalidate();
+            if (presentation != null) presentation.configurationChanged();
+            changed();
+        } catch (RuntimeException | LinkageError unavailable) {
+            failure("Notification preview unavailable",unavailable);
+        }
+    }
+    void shadeContext(Context host) {
+        if (context == null && standaloneFolders) initialize(host);
+    }
+    private void initialize(Context host) {
         if (context == null) {
             context = host;
             actions = new NotificationCloudActions(this, host);
@@ -292,16 +333,12 @@ final class NotificationCloudFeature {
             }
             try {
                 collectionPage = new NotificationCollectionPage(this, host.getClassLoader());
+                module.report(DiagnosticPoint.NOTIFICATION_FOLDERS, DiagnosticPoint.State.INSTALLED);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                module.report(DiagnosticPoint.NOTIFICATION_FOLDERS, DiagnosticPoint.State.UNSUPPORTED);
                 failure("In-shade collection page unavailable; originals retained", failure);
             }
             NotificationChannelMetadata.install(this, host);
-            if (presentation != null) presentation.context(host);
-            alertStatusWorker.execute(() -> {
-                try { host.getContentResolver().call(dev.howard.colorosenhance.notifications.NotificationMetadataProvider.URI,
-                        "clear_legacy_collection", null, null); }
-                catch (RuntimeException unavailable) { /* A leftover row is also excluded from the shade and status bar. */ }
-            });
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context ignored, Intent intent) {
                     if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) enterKeyguard();
@@ -325,7 +362,11 @@ final class NotificationCloudFeature {
             filter.addAction("android.intent.action.USER_SWITCHED"); filter.addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE);
             filter.addAction("android.intent.action.USER_ADDED"); filter.addAction("android.intent.action.USER_REMOVED");
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            changed();
         }
+    }
+    void context(View root, Context host) {
+        initialize(host);
         ClassLoader loader = root.getClass().getClassLoader();
         if (nativeCloud == null || nativeCloud.loader() != loader) try {
             if (aodLayout != null) aodLayout.clear();
@@ -334,7 +375,8 @@ final class NotificationCloudFeature {
             shadePages.clear();
             expandedPages.clear();
             Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
-            nativeCloud = ColorOs16Plugin.capsule(container) ? new LegacyNotificationCloud(this, loader, host)
+            var templates = ColorOs16Plugin.templates(container);
+            nativeCloud = templates != null ? new LegacyNotificationCloud(this, loader, host, templates)
                     : new NativeNotificationCloud(this, root, host);
             try { capsuleResume = new NotificationCapsuleResume(this, loader); }
             catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
@@ -371,6 +413,9 @@ final class NotificationCloudFeature {
         if (preparingUnlock) cancelUnlock();
         screenBlocked = true;
         unlockedSnapshot = false;
+        folderSession.reset();
+        if (collectionPage != null) collectionPage.endSession();
+        if (presentation != null) presentation.lockFolders();
         history.forgetLive();
         historySeedPending = true;
         if (actions != null) actions.closeHistory();
@@ -401,7 +446,7 @@ final class NotificationCloudFeature {
         screenBlocked = false;
         preparingUnlock = false;
         if (capsuleResume != null) capsuleResume.confirmUnlock();
-        if (!configured && !active) return;
+        if (!configured && !active && !standaloneFolders && !foldersActive) return;
         main.removeCallbacks(refreshTask);
         scheduled = true;
         main.postAtFrontOfQueue(refreshTask);
@@ -417,7 +462,7 @@ final class NotificationCloudFeature {
         if (aodLayout != null) aodLayout.publish(keys, rebound);
     }
     void changed() {
-        if (!configured && !active) return;
+        if (!configured && !active && !standaloneFolders && !foldersActive) return;
         if (!scheduled) { scheduled = true; main.postDelayed(refreshTask, 60); }
     }
     void autoHideChanged() {
@@ -430,6 +475,7 @@ final class NotificationCloudFeature {
     }
     void configurationChanged(Map<String, ?> values) {
         NotificationCloudRules next = NotificationCloudRules.from(values);
+        NotificationFolders nextFolders = NotificationFolders.from(values);
         boolean enabled = Boolean.TRUE.equals(values.get("enabled")) && Boolean.TRUE.equals(values.get(NotificationCloudRules.ENABLED));
         CapsuleSize sizing = module.config.capsuleSize();
         int max = sizing.mode() == CapsuleSize.Mode.FIXED ? sizing.width()
@@ -441,7 +487,8 @@ final class NotificationCloudFeature {
         var scroll = CapsuleMarqueeOptions.from(values);
         main.post(() -> {
             boolean hideChanged = autoHide.configure(hide, scroll, configured != enabled || !rules.equals(next));
-            if (configured == enabled && capsuleMaxDp == max && capsuleMinDp == min
+            boolean foldersChanged = !savedFolders.equals(nextFolders);
+            if (!foldersChanged && configured == enabled && capsuleMaxDp == max && capsuleMinDp == min
                     && capsuleMarquee == marquee && rules.equals(next) && !hideChanged) return;
             if (!enabled || !rules.equals(next)) {
                 if (capsuleResume != null) capsuleResume.reset();
@@ -456,6 +503,11 @@ final class NotificationCloudFeature {
                 historySeedPending = true;
                 if (actions != null) actions.closeHistory();
             }
+            folderSession.invalidate();
+            savedFolders = nextFolders;
+            folders = NotificationFolderSamples.overlay(savedFolders,preview);
+            standaloneFolders = folders.standalone();
+            if (foldersChanged && presentation != null) presentation.configurationChanged();
             rules = next; configured = enabled; capsuleMaxDp = max; capsuleMinDp = min; capsuleMarquee = marquee;
             if (enabled) module.report(DiagnosticPoint.CAPSULE_BOUNDS, DiagnosticPoint.State.WAITING);
             changed();
@@ -505,18 +557,33 @@ final class NotificationCloudFeature {
         KeyguardManager keyguard = context == null ? null : context.getSystemService(KeyguardManager.class);
         unlockedSnapshot = !screenBlocked && keyguard != null && !keyguard.isKeyguardLocked();
         boolean awake = unlocked();
+        foldersActive = standaloneFolders && awake;
         boolean nextActive = enabled() && (awake || rules.retainOnLock() && lockPolicy != null) && nativeCloud != null;
         publishAlertStatus(nextActive && collection != null && nativeCloud.available() && rules.muteAlerts(!awake), !awake);
         if (!nextActive || collection == null) {
             autoHide.pause();
             if (aodLayout != null) aodLayout.clear();
-            if (presentation != null) presentation.clear();
-            if (collectionPage != null) collectionPage.close();
+            boolean standalone = standaloneFolders && awake && collection != null && presentation != null;
+            if (!standalone) {
+                folderSession.reset();
+                if (presentation != null) presentation.clear();
+                if (collectionPage != null) collectionPage.endSession();
+            }
             if (active && nativeCloud != null) nativeCloud.update(java.util.List.of(), rules);
             // A successful open stays cleared until the source notification is removed, including across lock/unlock.
             if (!enabled()) { store.clear(); listenerRemovals.clear(); } else store.forgetViews();
             if (actions != null) actions.retainFloatingButtons(java.util.Set.of());
-            entries.clear(); newNotificationKeys.clear(); incoming.clear(); active = false; return;
+            entries.clear(); newNotificationKeys.clear(); incoming.clear(); active = false;
+            foldersActive = standalone;
+            if (standalone) try {
+                presentation.refresh(liveNotifications());
+                if (collectionPage != null) collectionPage.refresh();
+            } catch (RuntimeException | LinkageError failure) {
+                presentation.clear();
+                if (collectionPage != null) collectionPage.endSession();
+                failure("Standalone collection unavailable; originals retained", failure);
+            }
+            return;
         }
         try {
             var next = new LinkedHashMap<String, Object>();
@@ -531,7 +598,6 @@ final class NotificationCloudFeature {
                     continue;
                 }
                 live.add(notification);
-                if (NotificationCloudPresentation.summary(notification)) continue;
                 String key = notification.getKey();
                 liveKeys.add(key);
                 var mode = mode(entry, notification);
@@ -651,11 +717,37 @@ final class NotificationCloudFeature {
     private boolean eligible(Object entry, StatusBarNotification sbn) {
         return mode(entry, sbn) != NotificationCloudRules.Mode.NATIVE;
     }
+    NotificationFolders folders() { return folders; }
+    NotificationFolders savedFolders() { return savedFolders; }
+    boolean foldersEnabled() { return enabled() || standaloneFolders; }
+    NotificationListenerService.Ranking ranking(Object entry) {
+        return (NotificationListenerService.Ranking) Reflect.call(ranking,entry);
+    }
+    View notificationRow(Object entry) {
+        return getRow == null ? null : (View) Reflect.call(getRow, entry);
+    }
+    boolean interacting(Object entry) {
+        var row = notificationRow(entry);
+        if (row == null || !(row.isPressed() || row.hasFocus() && row.findFocus() instanceof android.widget.EditText
+                || row.getTranslationX() != 0f)) return false;
+        if (!main.hasCallbacks(afterInteraction)) main.postDelayed(afterInteraction,300);
+        return true;
+    }
+    boolean conversionOwns(Object entry, StatusBarNotification item) {
+        return enabled() && (store.suppressed(item.getKey()) || store.get(item.getKey()) != null
+                || eligible(entry,item));
+    }
+    boolean routeConverted(Object entry, StatusBarNotification item) {
+        if (rules.original() != NotificationCloudRules.Original.COLLECT) return true;
+        if (!unlocked()) return folders.get(NotificationFolders.CLOUD).enabled();
+        try { return folderSession.destination(this,entry,item,true) != null; }
+        catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
     boolean mayReplaceBanner(Object entry, StatusBarNotification notification) {
         if (!enabled() || !unlocked() || nativeCloud == null || !nativeCloud.available() || notification == null
                 || !rules.replaceHeadsUp()) return false;
         return !store.suppressed(notification.getKey(), notification) && !autoHide.restored(entry, notification)
-                && eligible(entry, notification);
+                && eligible(entry, notification) && routeConverted(entry,notification);
     }
     boolean mayHoldOriginal(Object entry, StatusBarNotification notification) {
         return canConvertForIcon(entry, notification) && (unlocked() || rules.retainOnLock()
@@ -663,9 +755,9 @@ final class NotificationCloudFeature {
     }
     boolean canConvertForIcon(Object entry, StatusBarNotification notification) {
         return enabled() && nativeCloud != null && nativeCloud.available() && rules.hideOriginal()
-                && (rules.original() != NotificationCloudRules.Original.COLLECT || collectionSupported())
                 && !listenerRemoved(notification) && !store.suppressed(notification.getKey(), notification)
-                && !autoHide.restored(entry, notification) && eligible(entry, notification);
+                && !autoHide.restored(entry, notification) && eligible(entry, notification)
+                && (rules.original() != NotificationCloudRules.Original.COLLECT || collectionSupported() && routeConverted(entry,notification));
     }
     boolean convertibleAfterUnlock(Object entry) {
         StatusBarNotification source = notification(entry);
@@ -695,6 +787,7 @@ final class NotificationCloudFeature {
         if (collectionPage != null) collectionPage.refresh();
     }
     private NotificationCloudRules.Mode mode(Object entry, StatusBarNotification sbn) {
+        if (NotificationFolderSamples.identify(sbn)!=null) return NotificationCloudRules.Mode.NATIVE;
         int serial = cloneSerial(sbn);
         if (!NotificationCloudPolicy.acceptsUser(sbn, serial, rules))
             return NotificationCloudRules.Mode.NATIVE;
@@ -933,8 +1026,28 @@ final class NotificationCloudFeature {
     }
     Object originalEntry(String key) { return entries.get(key); }
     StatusBarNotification notification(Object entry) { return (StatusBarNotification) Reflect.call(sbn, entry); }
-    void openCollection(View anchor, android.view.ViewGroup stack) {
-        if (collectionPage != null) collectionPage.open(anchor, stack);
+    void openCollection(View anchor, android.view.ViewGroup stack, String id) {
+        if (collectionPage == null) return;
+        try {
+            collectionPage.select(anchor,stack,id);
+        } catch (RuntimeException | LinkageError error) {
+            failure("Notification selection failed; restoring originals",error);
+            collectionPage.endSession();
+            collectionUnavailable();
+        }
+    }
+    NotificationFolderIndex index() {
+        return presentation == null ? NotificationFolderIndex.EMPTY : presentation.index();
+    }
+    void endCollectionSession() {
+        if (presentation != null) presentation.endSession();
+    }
+    boolean collectionSwitching() { return collectionPage != null && collectionPage.switching(); }
+    boolean folderGestureActive() { return presentation != null && presentation.folderGestureActive(); }
+    String selectedFolder() { return collectionPage == null ? null : collectionPage.selected(); }
+    boolean showRail() { return collectionPage != null && collectionPage.showRail(); }
+    void collectionUnavailable() {
+        if (presentation != null) presentation.unavailable();
     }
     boolean groupNavigationSupported() {
         return collectionPage != null && collectionPage.canNavigateGroups() && presentation != null
@@ -956,7 +1069,7 @@ final class NotificationCloudFeature {
     void collectionRendered() { if (collectionPage != null) collectionPage.rendered(); }
     java.util.List<String> collectedKeys() {
         if (presentation == null) return java.util.List.of();
-        return store.entries().stream().map(NotificationCloudStore.Entry::key).filter(presentation::collected).toList();
+        return presentation.collectedKeys();
     }
     void returnOriginal(String key) { store.returnOriginal(key); if (presentation != null) presentation.refresh(); changed(); }
 }

@@ -20,10 +20,17 @@ final class FreeTileLayout {
     }
 
     private final int rows;
+    private final int split;
 
     FreeTileLayout(int rows) {
+        this(rows,0);
+    }
+
+    FreeTileLayout(int rows,int split) {
         if (rows < 1 || rows > MAX_ROWS) throw new IllegalArgumentException("Unsupported QS rows");
+        if (split<0 || split>=rows) throw new IllegalArgumentException("Invalid column break");
         this.rows = rows;
+        this.split = split;
     }
 
     static int height(List<Tile> tiles) {
@@ -34,6 +41,10 @@ final class FreeTileLayout {
 
     int target(Tile tile, int column, int row) {
         if (row < 0 || row >= rows || tile.height > rows || tile.width > COLUMNS) return -1;
+        if (row<split) {
+            if (tile.height>split) return -1;
+            row=Math.min(row,split-tile.height);
+        } else if (rows-split<tile.height) return -1;
         return COLUMNS * Math.min(row, rows - tile.height) + Math.clamp(column, 0, COLUMNS - tile.width);
     }
 

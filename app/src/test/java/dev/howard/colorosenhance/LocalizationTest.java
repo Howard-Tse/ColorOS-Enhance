@@ -34,7 +34,7 @@ public class LocalizationTest {
     private static final Pattern ARGUMENT = Pattern.compile("%\\d+\\$[ds]");
     private static final Map<String, Integer> RESOURCE_FILES = Map.of(
             "strings.xml", 2,
-            "sim_strings.xml", 31,
+            "sim_strings.xml", 16,
             "navigation_inset.xml", 2,
             "localization_pilot.xml", 27,
             "language.xml", 5,
@@ -112,7 +112,8 @@ public class LocalizationTest {
         }
     }
 
-    @Test public void nativeHostUsesModuleResourcesWithItsOwnLocale() {
+    @Test @Config(qualifiers = "zh-rCN")
+    public void nativeHostUsesModuleResourcesWithItsOwnLocale() {
         Context module = localized("en");
         Context host = new ContextWrapper(localized("zh-CN")) {
             @Override public String getPackageName() { return "com.android.settings"; }
@@ -129,10 +130,42 @@ public class LocalizationTest {
         assertEquals("zh", host.getResources().getConfiguration().getLocales().get(0).getLanguage());
     }
 
+    @Test public void manualLanguageOverridesThePhoneAndReopeningDoesNotResetIt() {
+        Context base = RuntimeEnvironment.getApplication();
+        LocaleManager manager = base.getSystemService(LocaleManager.class);
+        LocaleList previous = manager.getApplicationLocales();
+        try {
+            AppLanguage.SIMPLIFIED_CHINESE.apply(base);
+            assertEquals("通知收纳", AppLanguage.forModule(base).getString(R.string.page_folders));
+            assertEquals("通知收纳", AppLanguage.forModule(localized("en-US")).getString(R.string.page_folders));
+            AppLanguage.ENGLISH.apply(base);
+            assertEquals("Notification folders", AppLanguage.forModule(localized("zh-CN")).getString(R.string.page_folders));
+            assertEquals("en", manager.getApplicationLocales().toLanguageTags());
+            AppLanguage.SYSTEM_DEFAULT.apply(base);
+            AppLanguage.forModule(base);
+            assertTrue(manager.getApplicationLocales().isEmpty());
+        } finally {
+            manager.setApplicationLocales(previous);
+        }
+    }
+
+    @Test public void upgradeUsesOnlyPrimaryLanguageAndRespectsExplicitChoices() {
+        for (String tags : List.of("zh-Hans-CN", "zh-Hant-TW,en", "zh-HK", "zh")) {
+            var phone = LocaleList.forLanguageTags(tags);
+            assertEquals("zh-Hans", AppLanguage.SYSTEM_DEFAULT.override(phone).toLanguageTags());
+            assertEquals("en", AppLanguage.ENGLISH.override(phone).toLanguageTags());
+        }
+        for (String tags : List.of("", "en", "el-GR,zh-CN", "fr-FR,zh-Hant-TW", "ja-JP")) {
+            var phone = LocaleList.forLanguageTags(tags);
+            assertEquals("en", AppLanguage.SYSTEM_DEFAULT.override(phone).toLanguageTags());
+            assertEquals("zh-Hans", AppLanguage.SIMPLIFIED_CHINESE.override(phone).toLanguageTags());
+        }
+    }
+
     @Test public void androidLocaleVariantsAreNormalizedBeforeCrossingAProcessBoundary() {
         assertEquals(AppLanguage.ENGLISH, AppLanguage.fromAndroid(LocaleList.forLanguageTags("en-GB")));
         assertEquals(AppLanguage.SIMPLIFIED_CHINESE, AppLanguage.fromAndroid(LocaleList.forLanguageTags("zh-CN")));
-        assertEquals(AppLanguage.SYSTEM_DEFAULT, AppLanguage.fromAndroid(LocaleList.forLanguageTags("zh-Hant-TW")));
+        assertEquals(AppLanguage.SIMPLIFIED_CHINESE, AppLanguage.fromAndroid(LocaleList.forLanguageTags("zh-Hant-TW")));
         assertEquals(AppLanguage.SYSTEM_DEFAULT, AppLanguage.fromAndroid(LocaleList.forLanguageTags("el-GR")));
         assertNull(AppLanguage.validated(null));
         assertNull(AppLanguage.validated("en-US"));
@@ -244,7 +277,7 @@ public class LocalizationTest {
         assertEquals("Expand portrait tiles vertically", SettingsCatalog.displayTitle(english, group.key(), item));
         assertEquals(item.title(), SettingsCatalog.displayTitle(chinese, group.key(), item));
         assertEquals(item.description(), SettingsCatalog.displayDescription(chinese, group.key(), item, item.description()));
-        assertEquals("Quick Settings tile layout", SettingsCatalog.displaySection(english, item.section()));
+        assertEquals("Scrolling & paging", SettingsCatalog.displaySection(english, item.section()));
         assertEquals("vertical_portrait", item.key());
         assertFalse(item.defaultFlag());
     }
@@ -376,6 +409,143 @@ public class LocalizationTest {
         assertTrue(SettingsSearch.search(en, "home screen dock").stream().anyMatch(row -> row.route().equals("dock")));
         assertEquals("Restore all default settings", SettingsCatalog.displayLabel(en, "恢复全部默认设置"));
         assertEquals("ColorOS++", en.getString(R.string.app_name));
+    }
+
+    @Test public void everyResourceFileKeepsBothLanguagesAndAllFormatArguments() throws Exception {
+        var files = new java.util.TreeSet<String>();
+        for (String dir : List.of("values", "values-zh")) {
+            try (var paths = java.nio.file.Files.list(RESOURCES.resolve(dir))) {
+                paths.map(path -> path.getFileName().toString()).filter(name -> name.endsWith(".xml")).forEach(files::add);
+            }
+        }
+        for (String name : files) {
+            var en = messages("values", name);
+            var zh = messages("values-zh", name);
+            assertEquals(name, en.keySet(), zh.keySet());
+            en.forEach((id, args) -> assertEquals(name + " " + id, args, zh.get(id)));
+        }
+    }
+
+    private static Map<String, List<String>> messages(String dir, String file) throws Exception {
+        var result = new LinkedHashMap<String, List<String>>();
+        Path path = RESOURCES.resolve(dir).resolve(file);
+        if (!java.nio.file.Files.exists(path)) return result;
+        var doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(path.toFile());
+        var nodes = doc.getDocumentElement().getChildNodes();
+        for (int n = 0; n < nodes.getLength(); n++) {
+            if (!(nodes.item(n) instanceof Element e) || "false".equals(e.getAttribute("translatable"))) continue;
+            String key = e.getTagName() + "/" + e.getAttribute("name");
+            if ("values".equals(dir) && !"string/language_simplified_chinese".equals(key)
+                    && List.of("string", "plurals", "string-array").contains(e.getTagName())) {
+                assertFalse(file + " " + key, e.getTextContent().codePoints().anyMatch(
+                        cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN));
+            }
+            if ("string".equals(e.getTagName())) {
+                assertNull(key, result.put(key, arguments(e.getTextContent())));
+            } else if ("plurals".equals(e.getTagName())) {
+                var items = e.getElementsByTagName("item");
+                for (int i = 0; i < items.getLength(); i++) {
+                    var item = (Element) items.item(i);
+                    if ("other".equals(item.getAttribute("quantity")))
+                        assertNull(key, result.put(key, arguments(item.getTextContent())));
+                }
+                assertTrue(key, result.containsKey(key));
+            } else if ("string-array".equals(e.getTagName())) {
+                var items = e.getElementsByTagName("item");
+                for (int i = 0; i < items.getLength(); i++)
+                    assertNull(key, result.put(key + "/" + i, arguments(items.item(i).getTextContent())));
+            }
+        }
+        return result;
+    }
+
+    @Test public void catalogAndPagesHaveEnglishLabels() {
+        var english = localized("en");
+        var untranslated = new java.util.TreeSet<String>();
+        java.util.function.Consumer<String> check = value -> {
+            if (value != null && value.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN))
+                untranslated.add(value);
+        };
+        for (String route : SettingsLayout.routes()) {
+            var page = SettingsLayout.page(route);
+            if (page == null) continue;
+            check.accept(page.displayTitle(english));
+            check.accept(page.displaySummary(english));
+        }
+        for (var group : SettingsCatalog.GROUPS) {
+            for (var item : group.items()) {
+                check.accept(SettingsCatalog.displayTitle(english, group.key(), item));
+                check.accept(SettingsCatalog.displaySection(english, item.section()));
+                check.accept(SettingsCatalog.displayDescription(english, group.key(), item, item.description()));
+                SettingsCatalog.displayLabels(english, item.options()).forEach(check);
+            }
+        }
+        assertTrue(String.join("\n", untranslated), untranslated.isEmpty());
+    }
+
+    @Test public void localPagesSearchAndNamesFollowLanguageWithoutChangingRules() {
+        var en = localized("en");
+        var zh = localized("zh-CN");
+        assertEquals("Notification folders", SettingsLayout.page(SettingsLayout.FOLDERS).displayTitle(en));
+        assertEquals("通知收纳", SettingsLayout.page(SettingsLayout.FOLDERS).displayTitle(zh));
+        assertEquals("Tile icons", SettingsLayout.page(SettingsLayout.TILE_ICONS).displayTitle(en));
+        assertTrue(SettingsSearch.search(en, "Tile icons").stream().anyMatch(row -> SettingsLayout.TILE_ICONS.equals(row.route())));
+        assertTrue(SettingsSearch.search(en, "Notification folders").stream().anyMatch(row -> SettingsLayout.FOLDERS.equals(row.route())));
+        var folder = dev.howard.colorosenhance.notifications.NotificationFolders.BUILTIN;
+        assertEquals("Converted to Fluid Cloud", folder.displayName(en));
+        assertEquals("已转为流体云", folder.displayName(zh));
+        var named = new dev.howard.colorosenhance.notifications.NotificationFolders.Folder(
+                folder.id(), "动态 100%", folder.glyph(), true, folder.summary(), folder.rule());
+        var config = new dev.howard.colorosenhance.notifications.NotificationFolders(true, java.util.List.of(named), folder.rule());
+        for (var context : java.util.List.of(en, zh)) {
+            assertEquals("动态 100%", named.displayName(context));
+            assertEquals(context.getString(R.string.folder_converted, named.name()), config.hint(context));
+        }
+        var custom = new dev.howard.colorosenhance.notifications.NotificationFolders.Folder(
+                "user", folder.name(), "", true, folder.summary(), folder.rule());
+        assertEquals(folder.name(), custom.displayName(en));
+        for (var glyph : dev.howard.colorosenhance.controlcenter.TileGlyph.values()) {
+            assertEquals(glyph.title, glyph.displayTitle(zh));
+            assertFalse(glyph.displayTitle(en).matches(".*[一-龥].*"));
+        }
+    }
+
+    @Test public void allEnglishSearchResultsAndSettingExplanationsAreTranslated() {
+        Context en = localized("en");
+        var missing = new java.util.TreeSet<String>();
+        java.util.function.Consumer<String> check = value -> {
+            if (value != null && value.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN))
+                missing.add(value);
+        };
+        Context zh = localized("zh-CN");
+        for (var action : dev.howard.colorosenhance.controlcenter.FreeTileProfiles.Action.values()) {
+            check.accept(SettingsCatalog.displayLabel(en, action.title));
+            check.accept(SettingsCatalog.displayLabel(en, action.message));
+            assertEquals(action.title, SettingsCatalog.displayLabel(zh, action.title));
+            assertEquals(action.message, SettingsCatalog.displayLabel(zh, action.message));
+        }
+        var results = SettingsSearch.matches(en, "");
+        assertTrue(results.size() > 200);
+        for (var result : results) {
+            check.accept(result.displayTitle(en));
+            check.accept(result.displaySummary(en));
+        }
+        for (var group : SettingsCatalog.GROUPS) {
+            check.accept(SettingsCatalog.displayMasterTitle(en, group));
+            check.accept(SettingsLayout.displayMasterSummary(en, group));
+            for (var item : group.items()) {
+                check.accept(SettingsCatalog.displayLabel(en, item.unit()));
+                check.accept(SettingsCatalog.displayDescription(en, group.key(), item,
+                        SettingsPresentation.summary(item.key(), item.description())));
+                check.accept(SettingsCatalog.displayDescription(en, group.key(), item,
+                        SettingsPresentation.help(item.key(), item.description())));
+            }
+        }
+        for (var option : dev.howard.colorosenhance.notifications.NotificationSettingsOptions.ALL) {
+            check.accept(SettingsCatalog.displayLabel(en, SettingsPresentation.summary(option.key(), option.summary())));
+            SettingsCatalog.displayLabels(en, option.labels()).forEach(check);
+        }
+        assertTrue(String.join("\n", missing), missing.isEmpty());
     }
 
     private static Context localized(String tag) {

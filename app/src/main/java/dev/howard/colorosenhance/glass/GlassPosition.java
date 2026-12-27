@@ -73,6 +73,7 @@ final class GlassPosition {
     boolean matches(int w,int h) { return width==w && height==h; }
     boolean failed() { return failed; }
     private boolean onScreen;
+    private float left,top,right,bottom;
     synchronized boolean positioned() { return onScreen && !failed && target != null; }
 
     void draw(Canvas canvas,float x,float y) {
@@ -92,9 +93,14 @@ final class GlassPosition {
             return;
         }
         try {
-            target.submit(frame,true,l,t,(r-l)/width,(b-t)/height);
+            // Layout and RenderThread can both report the same rectangle.
+            // Advance the frame fence even when there is no transaction.
+            if (!onScreen || l!=left || t!=top || r!=right || b!=bottom) {
+                target.submit(frame,true,l,t,(r-l)/width,(b-t)/height);
+                left=l; top=t; right=r; bottom=b;
+                if (lastFrame!=frame) updates++;
+            }
             onScreen=true;
-            if (lastFrame!=frame) updates++;
             lastFrame=frame;
             precise=preciseBounds;
             minY=Math.min(minY,t);
@@ -107,7 +113,7 @@ final class GlassPosition {
     synchronized void lost(long frame) {
         if (target==null || failed || frame<lastFrame) return;
         try {
-            target.submit(frame,false,0,0,1,1);
+            if (onScreen) target.submit(frame,false,0,0,1,1);
             onScreen=false;
             lastFrame=frame;
             precise=false;

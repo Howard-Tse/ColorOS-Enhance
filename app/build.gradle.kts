@@ -13,7 +13,6 @@ val debugSigning = Properties().apply {
 }
 val robolectricSdk by configurations.creating
 val publicApplicationId = "io.github.howard_tse.colorosenhance"
-val legacyApplicationId = "dev.howard.colorosenhance"
 val moduleName = "ColorOS++"
 val sideBackDiagnostics = providers.gradleProperty("sideBackDiagnostics").orNull.toBoolean()
 android {
@@ -24,11 +23,10 @@ android {
         applicationId = publicApplicationId
         minSdk = 36
         targetSdk = 36
-        versionCode = 99
-        versionName = "1.34.5"
+        versionCode = 100
+        versionName = "1.34.6"
         buildConfigField("boolean", "SIDE_BACK_DIAGNOSTICS", sideBackDiagnostics.toString())
         buildConfigField("String", "PUBLIC_APPLICATION_ID", "\"$publicApplicationId\"")
-        buildConfigField("String", "LEGACY_APPLICATION_ID", "\"$legacyApplicationId\"")
         buildConfigField("String", "MODULE_NAME", "\"$moduleName\"")
         manifestPlaceholders["publicApplicationId"] = publicApplicationId
         manifestPlaceholders["moduleLabel"] = moduleName
@@ -56,6 +54,10 @@ android {
     }
     buildTypes {
         if (sideBackDiagnostics) configureEach { versionNameSuffix = "-backdiag1" }
+        configureEach {
+            val folderTrace = name == "debug" && providers.gradleProperty("notificationFolderTrace").orNull.toBoolean()
+            buildConfigField("boolean", "NOTIFICATION_FOLDER_TRACE", folderTrace.toString())
+        }
         release {
             isDebuggable = false
             isMinifyEnabled = false

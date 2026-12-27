@@ -24,7 +24,8 @@ final class InstallerLaunchScope {
     }
     boolean matches(Intent intent,ActivityInfo activity,int uid,String caller,int user,String target) {
         Frame frame=current.get();
-        return frame!=null && frame.intent==intent && frame.origin!=null && !frame.origin.pendingIntent()
+        return frame!=null && frame.intent==intent && frame.origin!=null
+                && frame.origin.source()==InstallerRouting.Source.DIRECT
                 && frame.user==user && frame.origin.uid()==uid && frame.origin.packageName().equals(caller)
                 && frame.snapshot.filterEquals(intent) && frame.snapshot.getFlags()==intent.getFlags()
                 && intent.getComponent()!=null && target.equals(intent.getComponent().getPackageName())

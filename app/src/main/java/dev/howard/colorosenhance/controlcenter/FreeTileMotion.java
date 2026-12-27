@@ -64,7 +64,7 @@ final class FreeTileMotion {
         int end = Math.min(rows.length, firstLower + grid.pageRows);
         for (int n=0;n<grid.hosts.items.size();n++) {
             var host=grid.hosts.items.get(n);
-            int row=Math.min(host.tile.cell()/4,end-1);
+            int row=Math.min(grid.rows.localRow(host.tile.cell()/4),end-1);
             int a = row, b = row;
             while (a > 0 && !rows[a].known) a--;
             while (b + 1 < end && !rows[b].known) b++;
@@ -90,18 +90,19 @@ final class FreeTileMotion {
                 if (index<0) continue;
                 var item=grid.items.get(index);
                 View view=item.view();
-                if (view.getParent()!=item.owner() || view.getRight()<=0 || view.getLeft()>=item.owner().getWidth()) continue;
+                if (view.getParent()!=item.owner() || !grid.wide &&
+                        (view.getRight()<=0 || view.getLeft()>=item.owner().getWidth())) continue;
                 if (view.getTranslationY()!=y) view.setTranslationY(y);
                 if (!scaling) continue;
-                applyScale(grid,item,host.group()?slot:-1,scale,alpha);
+                applyScale(grid,item,grid.bank(host.tile.cell()/4),host.group()?slot:-1,scale,alpha);
             }
         }
         scaling = false;
     }
 
-    private static void applyScale(FreeTileGrid grid,FreeTileGrid.Item item,int slot,float scale,float alpha) {
+    private static void applyScale(FreeTileGrid grid,FreeTileGrid.Item item,int bank,int slot,float scale,float alpha) {
         View view=item.view();
-        scale(view,grid.left+2f*grid.cell-item.owner().getLeft()-view.getLeft(),
+        scale(view,bank+2f*grid.cell-item.owner().getLeft()-view.getLeft(),
                 slot<0?0:-FreeTileRow.offset(grid.innerSide,slot),scale,alpha);
     }
 

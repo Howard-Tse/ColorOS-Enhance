@@ -22,38 +22,49 @@ final class NativeNotificationCards {
     private final Field stateRows, rowKey, rowView;
     private final Constructor<?> item, ui, refreshAction;
     private final FlattenedPresentation flattened;
-    private final boolean legacy, original;
+    private final LegacyCards cards;
+
+    // The reminder callback is a shared R8 lambda. Its constructor tag varies with the layout.
+    private record LegacyCards(String ui, String callback, String model, String action, int tag, String diff) {
+        static LegacyCards resolve(Class<?> owner) {
+            return switch (owner.getName()) {
+                case "k5.j" -> new LegacyCards("h5.", "i5.c", "c5.a", "t3.b", 6, "f5.d");
+                case "w4.j" -> new LegacyCards("t4.", "u4.c", "o4.a", "q3.k", 5, "r4.c");
+                case "s4.j" -> new LegacyCards("p4.", "q4.c", "k4.a", "q3.j", 4, "n4.d");
+                default -> null;
+            };
+        }
+    }
 
     NativeNotificationCards(NativeCameraCard.Lookup lookup, Class<?> owner, boolean flat) throws ReflectiveOperationException {
         String prefix = "com.oplus.systemui.plugins.seedling.card.";
         String r8 = CapsulePluginContract.FLATTENED;
-        original = owner.getName().equals("k5.j");
-        legacy = original || owner.getName().equals("w4.j");
-        String uiPackage = original ? "h5." : "t4.";
+        cards = LegacyCards.resolve(owner);
+        boolean legacy = cards != null;
         filter = Reflect.method(owner, legacy ? "j" : flat ? "u" : "i", ArrayList.class, List.class);
         present = Reflect.method(owner, legacy ? "s" : flat ? "D" : "r", int.class, List.class);
         manual = Reflect.method(owner, legacy ? "p" : flat ? "z" : "n", boolean.class);
         showing = Reflect.method(owner, legacy ? "o" : flat ? "y" : "m", boolean.class);
         refresh = Reflect.method(owner, legacy ? "q" : flat ? "A" : "o", void.class, boolean.class);
-        Class<?> uiType = lookup.load(legacy ? uiPackage + "k" : flat ? r8 + "kw" : prefix + "ui.model.k");
+        Class<?> uiType = lookup.load(legacy ? cards.ui() + "k" : flat ? r8 + "kw" : prefix + "ui.model.k");
         Class<?> callback = flat ? owner.getDeclaredField("m").getType()
-                : lookup.load(legacy ? (original ? "i5.c" : "u4.c") : prefix + "ui.view.c");
+                : lookup.load(legacy ? cards.callback() : prefix + "ui.view.c");
         var fields = legacy ? new CardFields(Reflect.field(owner, "e", List.class), Reflect.field(owner, "f", uiType),
                 Reflect.field(owner, "l", callback), Reflect.field(owner, "h", boolean.class))
                 : flat ? CardFields.flattened(owner, uiType, callback) : CardFields.resolve(owner, uiType, callback);
         current = fields.current(); state = fields.state(); listener = fields.listener(); blocked = fields.blocked();
         deliver = Reflect.method(callback, flat ? "K" : "a", void.class, uiType);
-        Class<?> model = lookup.load(legacy ? (original ? "c5.a" : "o4.a") : flat ? r8 + "wp" : prefix + "data.model.a");
+        Class<?> model = lookup.load(legacy ? cards.model() : flat ? r8 + "wp" : prefix + "data.model.a");
         key = Reflect.field(model, "a", String.class); service = Reflect.field(model, "x", String.class);
         creator = Reflect.field(model, "i", Object.class); actions = Reflect.field(model, "j", Object.class);
         lifecycle = Reflect.field(model, "l", flat ? actions.getType() : Object.class);
         reminder = Reflect.field(model, "d", boolean.class);
         view = Reflect.method(creator.getType(), flat ? "b" : "e", View.class);
-        Class<?> itemType = flat ? FlattenedPlugin.row(lookup) : lookup.load(legacy ? uiPackage + "o" : prefix + "ui.model.o");
+        Class<?> itemType = flat ? FlattenedPlugin.row(lookup) : lookup.load(legacy ? cards.ui() + "o" : prefix + "ui.model.o");
         stateRows = Reflect.field(uiType, "a", flat ? List.class : Object.class);
         rowKey = Reflect.field(itemType, "a", String.class);
         rowView = Reflect.field(itemType, "c", View.class);
-        Class<?> action = lookup.load(legacy ? (original ? "t3.b" : "q3.k") : flat ? r8 + "b1" : "com.oplus.systemui.livealert.classic.origin.a");
+        Class<?> action = lookup.load(legacy ? cards.action() : flat ? r8 + "b1" : "com.oplus.systemui.livealert.classic.origin.a");
         reapply = Reflect.method(action, "invoke", Object.class);
         if (flat) {
             item = ui = null;
@@ -132,7 +143,7 @@ final class NativeNotificationCards {
 
     private boolean installContentRebind(NotificationCloudFeature feature, ArrayList<XposedInterface.HookHandle> hooks) {
         try {
-            String name = legacy ? (original ? "f5.d" : "r4.c") : flattened != null ? CapsulePluginContract.FLATTENED + "sp"
+            String name = cards != null ? cards.diff() : flattened != null ? CapsulePluginContract.FLATTENED + "sp"
                     : "com.oplus.systemui.plugins.seedling.card.ui.adapter.c";
             Class<?> callback = Reflect.type(present.getDeclaringClass().getClassLoader(), name);
             Method same = Reflect.method(callback, "areContentsTheSame", boolean.class, int.class, int.class);
@@ -219,12 +230,12 @@ final class NativeNotificationCards {
     }
 
     private void refreshReminder(Object owner) throws ReflectiveOperationException {
-        if (flattened == null && !legacy) {
+        if (flattened == null && cards == null) {
             Reflect.call(reapply, refreshAction.newInstance(7, owner));
             return;
         }
-        Object action = legacy ? refreshAction.newInstance(original ? 6 : 5, owner) : refreshAction.newInstance((byte) 22);
-        if (!legacy) flattened.refreshOwner().set(action, owner);
+        Object action = cards != null ? refreshAction.newInstance(cards.tag(), owner) : refreshAction.newInstance((byte) 22);
+        if (cards == null) flattened.refreshOwner().set(action, owner);
         if (Looper.myLooper() == Looper.getMainLooper()) Reflect.call(reapply, action);
         else new Handler(Looper.getMainLooper()).post(() -> Reflect.call(reapply, action));
     }

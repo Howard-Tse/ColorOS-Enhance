@@ -25,6 +25,7 @@ import static dev.howard.colorosenhance.controlcenter.ControlCenterConfig.*;
 
 /** Album art rendered behind the native content. Keep a single, small blurred layer per active card. */
 final class MediaBackdrop extends Drawable {
+    static final float CORNER = .224f;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path clip = new Path();
     private final RectF area = new RectF();
@@ -146,7 +147,7 @@ final class MediaBackdrop extends Drawable {
         }
         float w = area.width(), h = area.height();
         clip.reset();
-        float radius = .224f * h;
+        float radius = CORNER * h;
         clip.addRoundRect(area, radius, radius, Path.Direction.CW);
         boolean full = style == FULL_ART;
         int[] colors = full ? new int[]{0x73060911,0x52060911,0x9c070911,0xc4080911}

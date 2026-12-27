@@ -37,6 +37,20 @@ final class FreeTileChanges {
         anchor = -1;
     }
 
+    // Only items that actually reached the live adapter count as directional
+    // additions. Rebinds and a cancelled native picker must never hide a tile.
+    Map<String,Integer> confirmed(FreeTileGrid grid) {
+        if (additions.isEmpty()) return Map.of();
+        var result=new HashMap<String,Integer>();
+        for (String id:additions.keySet()) {
+            int index=grid.indexOf(id);
+            if (index<0 || capture.containsKey(id) || capture.containsKey(FreeTileSnapshot.SLOT+id)) continue;
+            var tile=grid.original.get(index);
+            result.put(id,FreeTileSizes.code(tile.width(),tile.height()));
+        }
+        return result;
+    }
+
     // Several taps can arrive before the native adapter binds the first
     // holder. Reserve distinct rows without mutating the edit draft yet.
     int available(FreeTileBoard board,int preferred,String id) {

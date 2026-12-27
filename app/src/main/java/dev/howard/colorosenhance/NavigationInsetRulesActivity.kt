@@ -37,6 +37,10 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 abstract class NavigationInsetSettingsActivity : ComponentActivity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(AppLanguage.forModule(base))
+    }
+
     internal val app get() = application as EnhanceApplication
     private val refresh = Runnable { runOnUiThread { reload() } }
     internal var rulesState by mutableStateOf<SettingsCoordinator.State?>(null)
@@ -568,10 +572,10 @@ private fun InsetValueDialog(edit: InsetEdit, dismiss: () -> Unit, save: (Int, B
                     { fill = choices[it] })
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (remove != null) TextButton(stringResource(R.string.inset_delete), remove, Modifier.weight(1f).heightIn(min = 48.dp))
-            TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f).heightIn(min = 48.dp))
-            TextButton(stringResource(R.string.save), { save(if (mode == 0) dp else mode, fill) }, Modifier.weight(1f).heightIn(min = 48.dp))
+        AdaptiveButtonRow(Modifier.padding(top = 12.dp), gap = 8.dp) {
+            if (remove != null) TextButton(stringResource(R.string.inset_delete), remove, Modifier.heightIn(min = 48.dp))
+            TextButton(stringResource(R.string.cancel), dismiss, Modifier.heightIn(min = 48.dp))
+            TextButton(stringResource(R.string.save), { save(if (mode == 0) dp else mode, fill) }, Modifier.heightIn(min = 48.dp))
         }
     }
 }

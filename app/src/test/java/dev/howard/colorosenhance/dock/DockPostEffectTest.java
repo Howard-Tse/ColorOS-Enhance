@@ -57,6 +57,48 @@ public class DockPostEffectTest {
         public void c(Current listener) { listeners.remove(listener); }
         public void d(Params params) { radius=params.c; requested=new Rect(params.d); }
     }
+    public static class ErasedFactory extends Fake {
+        public Object c;
+        public ErasedFactory(Context context,SurfaceControl surface) {super(context,surface);}
+    }
+    static class ErasedHelper {
+        static Current mStaticWallpaperBlurBitmapListener;
+        static ErasedFactory mStaticWallpaperBlurFactory;
+        static Params mBlurParam;
+    }
+    static class WrongContent {
+        public Bitmap a;
+        public static boolean b;
+    }
+
+    @Test public void erasedSlotRequiresLiveBitmapIdentityAndPerItemRecyclingState() throws Exception {
+        Bitmap first=Bitmap.createBitmap(4,8,Bitmap.Config.ARGB_8888);
+        Bitmap second=Bitmap.createBitmap(4,8,Bitmap.Config.ARGB_8888);
+        try (var effect=new DockPostEffect(ErasedHelper.class,null,null,9,(bitmap,area,rotation)->{})) {
+            ErasedFactory factory=(ErasedFactory)Fake.last;
+            assertFalse(effect.owns(first));
+            factory.c=new Object();
+            assertFalse(effect.owns(first));
+            Content holder=new Content(first);
+            factory.c=holder;
+            assertTrue(effect.owns(first));
+            holder.b=true;
+            assertFalse(effect.owns(first));
+            WrongContent wrong=new WrongContent();
+            wrong.a=first;
+            factory.c=wrong;
+            assertFalse(effect.owns(first));
+            factory.c=new Content(second);
+            assertFalse(effect.owns(first));
+            assertTrue(effect.owns(second));
+            second.recycle();
+            assertFalse(effect.owns(second));
+        } finally {
+            first.recycle();
+            second.recycle();
+        }
+    }
+
     static class LegacyHelper {
         static Old mStaticWallpaperBlurBitmapListener;
         static Fake mStaticWallpaperBlurFactory;

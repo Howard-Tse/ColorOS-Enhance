@@ -36,6 +36,15 @@ public final class LocalizedText {
         }
     }
 
+    public static java.util.List<String> array(Context context, @androidx.annotation.ArrayRes int id,
+                                                java.util.List<String> fallback) {
+        try {
+            return java.util.List.of(resources(context).getStringArray(id));
+        } catch (PackageManager.NameNotFoundException | Resources.NotFoundException unavailable) {
+            return fallback;
+        }
+    }
+
     public static String fromModule(Context context, @StringRes int id, String fallback) {
         try {
             return resources(context).getString(id);
@@ -64,11 +73,17 @@ public final class LocalizedText {
         }
     }
 
+    public static java.util.Locale locale(Context context) {
+        var locales = context.getResources().getConfiguration().getLocales();
+        return BuildConfig.APPLICATION_ID.equals(context.getPackageName()) ? locales.get(0)
+                : hostLanguage().resolve(context).get(0);
+    }
+
     public static Resources resources(Context context) throws PackageManager.NameNotFoundException {
         if (BuildConfig.APPLICATION_ID.equals(context.getPackageName())) return context.getResources();
         Context module = context.createPackageContext(BuildConfig.APPLICATION_ID, 0);
         Configuration override = new Configuration();
-        override.setLocales(hostLanguage().override(context.getResources().getConfiguration().getLocales()));
+        override.setLocale(locale(context));
         return module.createConfigurationContext(override).getResources();
     }
 }

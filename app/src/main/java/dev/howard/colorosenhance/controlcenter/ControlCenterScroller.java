@@ -44,6 +44,7 @@ final class ControlCenterScroller {
         },slop);
     }
     boolean scrolls(View view){return view==root;}
+    boolean hasRange(){return range>0;}
     void resize(int range){
         int next=Math.max(0,range);
         if(this.range==next)return;

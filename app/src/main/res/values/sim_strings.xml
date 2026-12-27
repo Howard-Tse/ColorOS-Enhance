@@ -1,24 +1,9 @@
 <resources>
-    <string name="sim_app_name">ColorOS++ · SIM PIN</string>
-    <string name="sim_module_description">Configure automatic SIM PIN entry at startup separately for each physical SIM slot.</string>
-    <string name="sim_settings_title">Automatic SIM PIN unlock</string>
-    <string name="sim_settings_subtitle">Configure each SIM separately for automatic verification at startup.</string>
-    <string name="sim_settings_eyebrow">SIM security</string>
     <string name="sim_slot_toggle_description">Automatic unlock for SIM slot %1$d, confirmed status</string>
-    <string name="sim_slot_toggle_hint">The switch shows the confirmed state. After the PIN is staged, follow the instructions below for the first restart.</string>
-    <string name="sim_iccid_privacy_hint">Only the last four digits of the ICCID are shown. Saved PINs are never displayed.</string>
-    <string name="sim_credentials_title">Manage credentials</string>
     <string name="sim_slot_title">SIM slot %1$d</string>
     <string name="sim_status_loading">Checking status…</string>
-    <string name="sim_hint_pin">SIM PIN</string>
-    <string name="sim_pin_format_hint">4–8 digits</string>
-    <string name="sim_hint_pin_confirmation">Confirm SIM PIN</string>
-    <string name="sim_action_save_enable">Save PIN</string>
     <string name="sim_action_clear_slot">Clear</string>
-    <string name="sim_action_clear_all">Clear all credentials and keys</string>
-    <string name="sim_warnings_title">Important information</string>
     <string name="sim_warnings_body">• Credentials from the original module are not migrated. Save your PIN again in this app and fully restart the device after first enabling the feature.\n• While the SIM is unlocked, the module cannot safely verify that the entered PIN is correct.\n• Save the PIN again for the affected slot after replacing or swapping SIMs or changing the SIM PIN.\n• Clear all credentials and keys before uninstalling the module.</string>
-    <string name="sim_warning_pending_same_sim_slot">Do not replace or swap SIMs until the first import is complete</string>
     <string name="sim_notice_clear_slot_local_only">Cleared the locally staged data for this slot. Clearing the phone-process record has not been confirmed.</string>
     <string name="sim_notice_clear_all_local_only">Only local staged data and staging keys were cleared. The phone process could not be verified, so clearing its records has not been confirmed.</string>
     <string name="sim_error_pin_format">The PIN must contain 4–8 ASCII digits.</string>

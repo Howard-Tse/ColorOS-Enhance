@@ -49,6 +49,7 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
     private final MediaSymbols symbols;
     private MediaSeekGesture seekGesture;
     private final TextView[] labels;
+    private final FreeTileMarquee titleScroll, artistScroll;
     private final ColorStateList[] colors;
     private final float[] alpha;
     private final Drawable background;
@@ -64,9 +65,8 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
     private boolean styled, hiddenCover, transitioning, systemBackground, customText;
     private ValueAnimator fade;
     private Drawable artwork;
-    private Drawable placeholder;
-    private boolean placeholderChecked, showingPlaceholder;
-    private int placeholderTint;
+    private final MediaPlaceholder placeholder;
+    private MediaCoverFrame coverFrame;
     private boolean closed, placed, placedIdle, relayout;
     private long missingSince;
 
@@ -111,6 +111,9 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         bg = backgroundView;
         this.anchors = anchors;
         symbols = new MediaSymbols(parts);
+        placeholder = new MediaPlaceholder(parts);
+        titleScroll = new FreeTileMarquee(p.title);
+        artistScroll = new FreeTileMarquee(p.artist);
         labels = this.idleTitle == null ? new TextView[]{p.title,p.artist,p.elapsed,p.total}
                 : new TextView[]{p.title,p.artist,p.elapsed,p.total,this.idleTitle};
         colors = new ColorStateList[labels.length];
@@ -159,6 +162,8 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         transitioning=running;
         sources.clear();
         if (running) {
+            stopText();
+            if (coverFrame!=null) coverFrame.hideShadow();
             finishFade();
             backdrop.finish();
             if (!styled) return;
@@ -236,17 +241,29 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         if (titleHeight == 0 || track && rowHeight < labelHeight + 4 || !placedIdle && p.cover.getMeasuredHeight() == 0) return false;
         boolean large = style == SIDE_ART;
         boolean full = style == FULL_ART;
-        int side = Math.round(w * (large ? .055f : .066f));
-        int art = Math.round(h * (large ? .755f : .285f));
+        // Equal top, bottom and outer insets give the cover 81% of the card height.
+        // On narrow grids keep enough width for the controls before sizing the square.
+        int side = Math.round(large ? Math.min(h*.095f,w*.05f) : w*.066f);
+        int gap = Math.round(h * (large ? .07f : .079f));
+        int art = large ? Math.min(h-2*side, w-2*side-gap-Math.round(h*.9f)) : Math.round(h*.285f);
+        int outputWidth = Math.round(h*.235f);
         int headerHeight = Math.max(large || full ? 0 : art, titleHeight + artistHeight);
-        int headerY = Math.max(Math.round(h * (track ? .243f : .32f)), headerHeight/2 + Math.round(h*.045f));
-        int rowTop = Math.max(headerY+headerHeight/2, Math.round(h*.51f - rowHeight*.425f));
-        int hit = Math.min(Math.round(h*.294f),h-rowTop-rowHeight-Math.round(h*.035f)) & ~1;
+        boolean bottomTrack = large && track;
+        int headerY = Math.max(Math.round(h * (!track ? .32f : bottomTrack ? .225f : .243f)),
+                headerHeight/2 + Math.round(h*.045f));
+        int rowTop, available;
+        if (bottomTrack) {
+            // Keep the entire native seek hit area below the three transport buttons.
+            rowTop = h - Math.round(h*.06f) - rowHeight;
+            available = rowTop - headerY - (Math.max(headerHeight,outputWidth)+1)/2;
+        } else {
+            rowTop = Math.max(headerY+headerHeight/2, Math.round(h*.51f - rowHeight*.425f));
+            available = h - rowTop - rowHeight - Math.round(h*.035f);
+        }
+        int hit = Math.min(Math.round(h*.294f),available) & ~1;
         if (hit < h*.17f) return false;
         boolean rtl = p.content.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         int artLeft = rtl ? w - side - art : side;
-        int outputWidth = Math.round(h*.235f);
-        int gap = Math.round(h*.079f);
         boolean badge = full && p.overlay != null && p.overlay.getVisibility() == View.VISIBLE;
         int reserve = full && !badge ? 0 : art+gap;
         int start = side + (rtl ? outputWidth+gap/2 : reserve);
@@ -255,6 +272,12 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         int right = w - side - (large && rtl ? reserve : 0);
         if (end-start < h*.42f || right-left < hit*3) return false;
         int artTop = (large ? h/2 : headerY)-art/2;
+        if (large) {
+            if (coverFrame==null) coverFrame=new MediaCoverFrame();
+            boolean smooth = bg!=null && bg.getBackground()!=null
+                    && "OplusQsMediaBackgroundDrawable".equals(bg.getBackground().getClass().getSimpleName());
+            coverFrame.size(art,h,smooth);
+        }
         fit(p.cover, full ? 0 : artLeft, full ? 0 : artTop, full ? w : art, full ? h : art);
         if (badge) fit(p.overlay, artLeft, artTop, art, art);
         else if (p.overlay != null) match(p.overlay,p.cover);
@@ -266,14 +289,18 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
             fit(p.timeline, left, rowTop, right-left, rowHeight);
             layoutTimeline();
         }
-        int y = Math.max(rowTop + rowHeight + hit/2, Math.round(h * .79f));
+        int buttonHeight = bottomTrack ? Math.min(hit, Math.round(h*.25f) & ~1) : hit;
+        int y = bottomTrack ? Math.min(rowTop - buttonHeight/2, Math.round(h*.55f))
+                : Math.max(rowTop + rowHeight + hit/2, Math.round(h*.79f));
+        int buttonTop = y-buttonHeight/2;
         int mid = (left+right)/2;
-        int spread = Math.max(hit,Math.round((right-left)*(large ? .29f : .23f))) * (rtl ? -1 : 1);
-        fit(p.previous, mid-spread-hit/2, y-hit/2, hit, hit);
-        fit(p.play, mid-hit/2, y-hit/2, hit, hit);
-        fit(p.next, mid+spread-hit/2, y-hit/2, hit, hit);
+        int spread = large ? Math.min((right-left-hit)/2,Math.round((right-left)*.31f)) : Math.round((right-left)*.23f);
+        spread = Math.max(hit,spread) * (rtl ? -1 : 1);
+        fit(p.previous, mid-spread-hit/2, buttonTop, hit, buttonHeight);
+        fit(p.play, mid-hit/2, buttonTop, hit, buttonHeight);
+        fit(p.next, mid+spread-hit/2, buttonTop, hit, buttonHeight);
         if (p.loading != null) center(p.loading, mid, y);
-        anchors.align(p, mid-Math.abs(spread)-hit/2, mid+Math.abs(spread)+hit/2, y-hit/2, hit);
+        anchors.align(p, mid-Math.abs(spread)-hit/2, mid+Math.abs(spread)+hit/2, buttonTop, buttonHeight);
         return true;
     }
 
@@ -304,7 +331,12 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
             if (volume != null) fit(volume, actionLeft, top, actionRight-actionLeft, height);
             if (favorite != null) fit(favorite, rtl ? actionRight : 0, top, rtl ? w-actionRight : actionLeft, height);
             if (lyric != null) fit(lyric, rtl ? 0 : actionRight, top, rtl ? actionLeft : w-actionRight, height);
-            if (blur != null) fit(blur, left, p.timeline.getTop(), width, top+height-p.timeline.getTop());
+            if (blur != null) {
+                if (p.timeline.getVisibility() == View.VISIBLE) {
+                    int start = Math.min(top, p.timeline.getTop());
+                    fit(blur, left, start, width, Math.max(top+height, p.timeline.getBottom())-start);
+                } else fit(blur, actionLeft, top, actionRight-actionLeft, height);
+            }
         }
     }
 
@@ -319,11 +351,12 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         int hitHeight = Math.min(h, p.seek.getMeasuredHeight());
         int trackY = Math.max(hitHeight/2, h - labels - h/6);
         fit(p.seek, 0, trackY - hitHeight/2, w, hitHeight);
+        int bottom = style == SIDE_ART ? h - Math.max(0,h-labels-trackY)/3 : h;
         boolean rtl = p.timeline.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         for (TextView label : new TextView[]{p.elapsed, p.total}) {
             int width = label.getMeasuredWidth(), height = label.getMeasuredHeight();
             int x = (label == p.elapsed) == rtl ? w - width : 0;
-            fit(label, x, h - height, width, height);
+            fit(label, x, bottom - height, width, height);
         }
     }
 
@@ -344,6 +377,9 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
 
     private void syncStyle() {
         boolean active = placed && hasMediaRow();
+        boolean side = active && style==SIDE_ART && coverFrame!=null;
+        // The full-bleed style installs the card outline on this same ImageView.
+        if (!side && coverFrame!=null) coverFrame.clear();
         if (active != styled) {
             styled = active;
             if (active) {
@@ -364,11 +400,28 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
             syncBackdrop(nativeNote);
         }
         boolean custom = surface != null;
+        boolean ready = !closed && !placedIdle && p.content.hasWindowFocus()
+                && p.content.getWindowVisibility() == View.VISIBLE;
+        boolean reading = ready && active && p.content.isShown();
+        if (!ready) stopText();
+        else if (!reading || custom != customText) suspendText();
         syncText(custom);
+        if (reading) {
+            titleScroll.sync(true,false);
+            if (p.artist.getVisibility() == View.VISIBLE) artistScroll.sync(true,false);
+            else artistScroll.suspend();
+        }
         int tint = custom ? 0xffffffff : (idle() ? idleTitle : p.title).getCurrentTextColor();
         symbols.sync(active, tint);
-        syncPlaceholder(active && style != FULL_ART && !nativeNote && idleTitle != null
-                && (p.cover.getVisibility() == View.INVISIBLE || placedIdle && p.cover.getDrawable() == null), tint);
+        boolean fallback = active && style != FULL_ART && !nativeNote && idleTitle != null
+                && (p.cover.getVisibility() == View.INVISIBLE || placedIdle && p.cover.getDrawable() == null);
+        if (side) {
+            boolean visible = p.cover.getVisibility()==View.VISIBLE && p.cover.getDrawable()!=null
+                    && (!placedIdle || nativeNote);
+            coverFrame.bind(visible ? p.cover : null);
+        }
+        placeholder.sync(active && placedIdle, nativeNote, fallback, tint, side ? coverFrame.plate : null);
+        if (side) coverFrame.light(nativeNote ? p.overlay : p.cover,placedIdle);
         if (!active) return;
         boolean hide = style == FULL_ART;
         if (hide != hiddenCover || (hide && p.cover.getImageAlpha()!=0)) {
@@ -402,31 +455,14 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         else moveSurface(style == FULL_ART && visibleCover ? p.cover : bg == null ? p.content : bg);
     }
 
-    // Resolve the OEM vector against SystemUI's own theme and resource loader.
-    @SuppressLint({"DiscouragedApi", "UseCompatLoadingForDrawables"})
-    private void syncPlaceholder(boolean show, int tint) {
-        if (show && !placeholderChecked) {
-            placeholderChecked = true;
-            var context = p.content.getContext();
-            int id = context.getResources().getIdentifier("ic_oplus_media_panel_cover_icon_base",
-                    "drawable", context.getPackageName());
-            if (id != 0) {
-                try { placeholder = context.getDrawable(id).mutate(); }
-                catch (RuntimeException ignored) { /* Optional on older firmware. */ }
-            }
-        }
-        if (placeholder == null) return;
-        if (show) {
-            if (tint != placeholderTint) {
-                placeholderTint = tint;
-                placeholder.setTint(tint);
-            }
-            placeholder.setBounds(p.cover.getLeft(), p.cover.getTop(), p.cover.getRight(), p.cover.getBottom());
-        }
-        if (show == showingPlaceholder) return;
-        showingPlaceholder = show;
-        if (show) p.content.getOverlay().add(placeholder);
-        else p.content.getOverlay().remove(placeholder);
+    private void suspendText() {
+        titleScroll.suspend();
+        artistScroll.suspend();
+    }
+
+    private void stopText() {
+        titleScroll.stop();
+        artistScroll.stop();
     }
 
     private void syncText(boolean custom) {
@@ -446,6 +482,8 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
         for (int i=0;i<labels.length;i++) {
             int color = i == 0 || labels[i] == idleTitle ? 0xffffffff : i == 1 ? 0xd6ffffff : 0xc9ffffff;
             if (labels[i].getCurrentTextColor()!=color) labels[i].setTextColor(color);
+            // The marquee draws in the parent while the original text node stays in place.
+            if (i==0 && titleScroll.active() || i==1 && artistScroll.active()) continue;
             if (labels[i].getAlpha()!=1f) labels[i].setAlpha(1f);
         }
     }
@@ -511,7 +549,7 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
                     placed = layoutCard(p.content.getWidth(), p.content.getHeight());
                 }
                 if (placed || styled) syncStyle();
-            }
+            } else suspendText();
         } catch (RuntimeException | LinkageError error) {
             close();
             failure.accept(error);
@@ -544,7 +582,10 @@ final class WideMediaCard implements View.OnLayoutChangeListener, View.OnAttachS
     }
 
     @Override public void onViewDetachedFromWindow(View v) {
-        syncPlaceholder(false, 0);
+        if (closed) stopText();
+        else suspendText();
+        if (coverFrame!=null) coverFrame.clear();
+        placeholder.clear();
         if (v.getViewTreeObserver().isAlive()) v.getViewTreeObserver().removeOnPreDrawListener(this);
         if (seekGesture != null) seekGesture.close();
         finishFade();

@@ -11,6 +11,25 @@ import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
 public class SettingsLayoutTest {
+    @Test public void controlCenterShowsOnlyRelevantScrollOptionsWithoutLosingPreferences() {
+        var items=SettingsLayout.items(RuntimeEnvironment.getApplication(),"control_center");
+        assertEquals(List.of("磁贴与媒体","外观与材质"), SettingsPresentation.tabs("control_center"));
+        var values=new HashMap<String,Object>();
+        java.util.function.Supplier<List<String>> shown=()->items.stream().filter(i->i.section().equals("滚动与翻页")
+                && i.visible(values)).map(SettingsCatalog.Item::key).toList();
+        assertEquals(List.of("vertical_portrait","vertical_landscape","fade_landscape"),shown.get());
+        values.put("vertical_portrait",true);
+        assertTrue(shown.get().contains("edge_haptics"));
+        values.put("free_edit",true);
+        assertEquals(List.of("edge_haptics"),shown.get());
+        values.put("free_landscape_mode",0);
+        assertEquals(List.of("vertical_landscape","fade_landscape","edge_haptics"),shown.get());
+        values.put("vertical_landscape",true);
+        assertEquals(List.of("vertical_landscape","edge_haptics"),shown.get());
+        values.put("free_edit",false);
+        assertEquals(List.of("vertical_portrait","vertical_landscape","edge_haptics"),shown.get());
+        assertEquals(true,values.get("vertical_portrait"));
+    }
     @Test public void eachExistingPreferenceAppearsExactlyOnceAcrossItsPresentationPages(){
         var context=RuntimeEnvironment.getApplication();
         for(var group:SettingsCatalog.GROUPS){
@@ -35,7 +54,7 @@ public class SettingsLayoutTest {
         String key = dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE;
         var theme = SettingsLayout.items(context, "control_center").stream()
                 .filter(item -> key.equals(item.key())).findFirst().orElseThrow();
-        assertEquals("面板外观", theme.section());
+        assertEquals("主题兼容", theme.section());
         assertTrue(SettingsPresentation.summary(key, theme.description()).contains("重启系统界面"));
         assertFalse(theme.checked(Map.of()));
         assertFalse(theme.adjustable());
@@ -89,7 +108,8 @@ public class SettingsLayoutTest {
     }
     @Test public void topicPagesSeparateMediaCardsAndOrientationWithoutChangingDefaults(){
         var context=RuntimeEnvironment.getApplication();
-        assertTrue(SettingsLayout.items(context,"cloud").isEmpty());
+        assertEquals(List.of("notification_card_tint_enabled"),
+                SettingsLayout.items(context,"cloud").stream().map(SettingsCatalog.Item::key).toList());
         assertTrue(SettingsLayout.items(context,"cloud_media").stream().anyMatch(item->item.key().equals("realtime_media_wave")&&!item.defaultFlag()));
         assertTrue(SettingsLayout.items(context,"cloud_cards").stream().allMatch(item->item.section().equals("展开卡片")));
         assertTrue(SettingsLayout.items(context,"cloud_portrait").stream().allMatch(item->!item.key().startsWith("landscape_")));

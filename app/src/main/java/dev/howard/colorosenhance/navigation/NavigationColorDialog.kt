@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import dev.howard.colorosenhance.LocalMaterialSettings
+import dev.howard.colorosenhance.AdaptiveButtonRow
 import dev.howard.colorosenhance.NumberScale
 import dev.howard.colorosenhance.NumberSliderLayout
 import kotlin.math.roundToInt
@@ -101,21 +101,18 @@ internal fun NavigationColorDialog(
             if (valid == null) {
                 Text(stringResource(R.string.inset_invalid_hex), fontSize = 12.sp, color = SettingsColors.error)
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            AdaptiveButtonRow(Modifier.padding(top = 8.dp), firstWeight = 1.5f, gap = 8.dp) {
                 TextButton(if (dockColor.isEmpty()) stringResource(R.string.appearance_follow_system) else stringResource(R.string.restore_defaults), {
                     input = ""
                     color = defaultColor
-                }, Modifier.weight(1.5f), enabled = valid != "")
-                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f))
+                }, enabled = valid != "")
+                TextButton(stringResource(R.string.cancel), dismiss)
                 TextButton(stringResource(R.string.save), {
                     if (valid != null) {
                         dismiss()
                         save(valid)
                     }
-                }, Modifier.weight(1f), enabled = valid != null)
+                }, enabled = valid != null)
             }
         }
     }

@@ -48,19 +48,18 @@ final class NotificationCapsuleResume {
         entry = new CapsuleUnlockEvent(feature.main);
         container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
         boolean original = ColorOs16Plugin.originalCapsule(container);
-        boolean legacy = original || ColorOs16Plugin.capsule(container);
+        var templates = ColorOs16Plugin.templates(container);
+        boolean legacy = original || templates != null;
         boolean flattened = CapsulePluginContract.flattened(container);
-        CapsulePluginContract nativeCapsule = flattened || original
-                ? CapsulePluginContract.resolve(container, original, name -> Reflect.type(loader, name)) : null;
-        state = CapsulePluginContract.state(container, legacy);
+        CapsulePluginContract nativeCapsule = CapsulePluginContract.resolve(container, legacy, name -> Reflect.type(loader, name));
+        state = nativeCapsule.state();
         normalState = ColorOs16Plugin.state(state.getType(), "NORMAL");
-        key = nativeCapsule != null ? nativeCapsule.key() : Reflect.field(container, legacy ? "u" : "l", String.class);
-        owner = nativeCapsule != null ? nativeCapsule.owner() : Reflect.field(container, legacy ? "w" : "n", Object.class);
+        key = nativeCapsule.key();
+        owner = nativeCapsule.owner();
         Class<?> vm = owner.getType();
         Class<?> item = Reflect.type(loader, flattened ? CapsulePluginContract.FLATTENED + "el"
-                : original ? "v4.a" : legacy ? "h4.a" : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
-        Class<?> ui = nativeCapsule != null ? nativeCapsule.bind().getParameterTypes()[0]
-                : Reflect.type(loader, legacy ? "k4.f" : "com.oplus.systemui.plugins.seedling.capsule.ui.model.f");
+                : original ? "v4.a" : templates != null ? templates.data + "a" : "com.oplus.systemui.plugins.seedling.capsule.data.model.a");
+        Class<?> ui = nativeCapsule.bind().getParameterTypes()[0];
         boolean earlier = !legacy && vm.getSimpleName().equals("u");
         candidates = Reflect.field(vm, earlier ? "m" : "l", List.class);
         selectedKey = Reflect.field(vm, earlier ? "n" : "m", String.class);
@@ -78,13 +77,13 @@ final class NotificationCapsuleResume {
         select = flattened ? Reflect.signature(vm, void.class, String.class, String.class, boolean.class, boolean.class)
                 : Reflect.method(vm, "G", void.class, String.class, String.class, boolean.class, boolean.class);
         Method update = null;
-        if (flattened || earlier || vm.getSimpleName().equals("A") || vm.getName().equals(ColorOs16Plugin.CAPSULE_MODEL)) try {
+        if (flattened || earlier || vm.getSimpleName().equals("A") || templates != null) try {
             update = Reflect.method(vm, flattened ? "N" : "A", void.class, int.class);
         } catch (NoSuchMethodException unsupported) { /* Keep native candidate selection. */ }
         updateSelection = update;
         create = flattened ? Reflect.signature(vm, ui, state.getType())
                 : Reflect.method(vm, legacy ? "i" : "j", ui, state.getType());
-        bind = nativeCapsule != null ? nativeCapsule.bind() : Reflect.method(container, legacy ? "i" : "h", void.class, ui, boolean.class);
+        bind = nativeCapsule.bind();
         createHook = feature.module.hook(create).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             if (waiting != null && normal(chain.getArg(0)) && Reflect.get(owner, waiting) == chain.getThisObject())
                 restoreSelection(chain.getThisObject());

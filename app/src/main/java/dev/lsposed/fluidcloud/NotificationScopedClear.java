@@ -12,12 +12,23 @@ import java.util.WeakHashMap;
 
 /** Keep the native clear animation, then dismiss only entries from the page where it started. */
 final class NotificationScopedClear {
-    private record Scope(Set<String> allowed, Set<String> collected, boolean collection,
-                         java.util.Map<String, Object> groupedChildren) { }
+    private record Scope(Set<String> allowed, boolean collection,
+                         java.util.Map<String, Object> groupedChildren, String page,
+                         java.util.Map<String,StatusBarNotification> originals) { }
     private final NotificationCloudFeature feature;
     private final WeakHashMap<Object, Scope> pending = new WeakHashMap<>();
     private Scope selecting;
     private Set<String> dismissing;
+
+    static Method expandMethod(Class<?> type) throws NoSuchMethodException {
+        try {
+            return Reflect.method(type,"includeOplusAutoGroupToDismiss",List.class,
+                    List.class,java.util.Collection.class,java.util.Map.class);
+        } catch (NoSuchMethodException older) {
+            return Reflect.method(type,"includeOplusAutoGroupToDismiss",List.class,
+                    List.class,java.util.Collection.class);
+        }
+    }
 
     NotificationScopedClear(NotificationCloudFeature feature, ClassLoader loader, Class<?> stack, Class<?> row,
                             Method rowEntry) throws ReflectiveOperationException {
@@ -31,12 +42,10 @@ final class NotificationScopedClear {
         Method key = Reflect.method(dismissEntry, "getKey", String.class);
         Class<?> base = Reflect.type(loader, "com.oplus.systemui.notification.data.NotificationForceGroupEx");
         var expanders = new java.util.LinkedHashSet<Method>();
-        expanders.add(Reflect.method(base, "includeOplusAutoGroupToDismiss", List.class,
-                List.class, java.util.Collection.class, java.util.Map.class));
+        expanders.add(expandMethod(base));
         try {
             Class<?> oplus = Reflect.type(loader, "com.oplus.systemui.notification.data.forcegroup.OplusNotificationForceGroupExImpl");
-            expanders.add(Reflect.method(oplus, "includeOplusAutoGroupToDismiss", List.class,
-                    List.class, java.util.Collection.class, java.util.Map.class));
+            expanders.add(expandMethod(oplus));
         } catch (ClassNotFoundException older) { /* The base extension handles this firmware. */ }
 
         for (Method expand : expanders) feature.module.hook(expand).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -58,10 +67,11 @@ final class NotificationScopedClear {
             Scope scope = pending.remove(chain.getThisObject());
             if (scope == null) scope = scope();
             if (scope == null) return chain.proceed();
-            Set<String> partition = new HashSet<>(scope.collected());
-            if (!scope.collection()) partition.addAll(feature.collectedKeys());
-            Set<String> allowed = allowedKeys(feature.liveNotifications(), partition, scope.collection());
-            allowed.retainAll(scope.allowed());
+            var live = feature.liveNotifications();
+            Set<String> partition = scope.collection() ? feature.displayedCollectionKeys() : Set.copyOf(feature.collectedKeys());
+            Set<String> allowed = remaining(scope.allowed(),scope.originals(),live,partition,scope.collection());
+            if (scope.collection() != feature.collectionPageShowing()
+                    || !java.util.Objects.equals(scope.page(),feature.selectedFolder())) allowed.clear();
             var rows = new ArrayList<>();
             Set<String> included = new HashSet<>();
             for (Object view : (List<?>) chain.getArg(1)) {
@@ -87,6 +97,7 @@ final class NotificationScopedClear {
             finally { dismissing = null; }
         });
         feature.module.hook(clear).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            if (feature.collectionSwitching()) return null;
             Object owner = chain.getThisObject();
             if (pending.containsKey(owner) && Boolean.TRUE.equals(Reflect.get(inProgress, owner))) return null;
             Scope scope = scope();
@@ -102,7 +113,7 @@ final class NotificationScopedClear {
                     StatusBarNotification item = feature.notification(entry);
                     if (item.isGroup() && !isSummary(item)) children.put(notificationKey, entry);
                 }
-                scope = new Scope(scope.allowed(), scope.collected(), scope.collection(), children);
+                scope = new Scope(scope.allowed(), scope.collection(), children,scope.page(),scope.originals());
             }
             pending.put(owner, scope);
             selecting = scope;
@@ -118,20 +129,37 @@ final class NotificationScopedClear {
     private Scope scope() {
         boolean collection = feature.collectionPageShowing();
         Set<String> collected = collection ? feature.displayedCollectionKeys() : Set.copyOf(feature.collectedKeys());
-        return !collection && collected.isEmpty() ? null :
-                new Scope(allowedKeys(feature.liveNotifications(), collected, collection), collected, collection, java.util.Map.of());
+        if (!collection && collected.isEmpty()) return null;
+        var live = feature.liveNotifications();
+        var original = new java.util.HashMap<String,StatusBarNotification>();
+        for (var n : live) original.put(n.getKey(),n);
+        return new Scope(allowedKeys(live,collected,collection),collection,java.util.Map.of(),
+                feature.selectedFolder(),original);
+    }
+
+    static Set<String> remaining(Set<String> allowed, java.util.Map<String,StatusBarNotification> original,
+                                 List<StatusBarNotification> live, Set<String> partition, boolean collection) {
+        Set<String> result = allowedKeys(live,partition,collection);
+        result.retainAll(allowed);
+        var unsafe = new HashSet<String>();
+        for (var item : live) {
+            if (original.get(item.getKey()) != item) result.remove(item.getKey());
+            if (!isSummary(item) && item.isGroup() && !result.contains(item.getKey())) unsafe.add(item.getGroupKey());
+        }
+        for (var item : live) if (isSummary(item) && unsafe.contains(item.getGroupKey())) result.remove(item.getKey());
+        return result;
     }
 
     static Set<String> allowedKeys(List<StatusBarNotification> notifications, Set<String> collected, boolean collection) {
         Set<String> targetGroups = new HashSet<>(), excludedGroups = new HashSet<>(), keys = new HashSet<>();
         for (StatusBarNotification item : notifications) {
-            if (isSummary(item) || NotificationCloudPresentation.summary(item)) continue;
+            if (isSummary(item)) continue;
             boolean inScope = collected.contains(item.getKey()) == collection;
             if (item.isGroup()) (inScope && clearable(item) ? targetGroups : excludedGroups).add(item.getGroupKey());
             if (inScope && clearable(item)) keys.add(item.getKey());
         }
         for (StatusBarNotification item : notifications) {
-            if (isSummary(item) && !NotificationCloudPresentation.summary(item) && clearable(item)
+            if (isSummary(item) && clearable(item)
                     && !excludedGroups.contains(item.getGroupKey())
                     && (!collection || targetGroups.contains(item.getGroupKey()))) keys.add(item.getKey());
         }

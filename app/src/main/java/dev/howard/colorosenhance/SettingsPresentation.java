@@ -1,5 +1,6 @@
 package dev.howard.colorosenhance;
 
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.lsposed.fluidcloud.MediaWaveOptions;
 import dev.lsposed.fluidcloud.CapsuleMarqueeOptions;
@@ -26,10 +27,20 @@ public final class SettingsPresentation {
     public static final List<String> NAVIGATION_LABEL_OPTIONS = List.of("图标和文字", "仅图标", "仅显示选中文字");
 
     private static final Map<String, String> SUMMARIES = Map.ofEntries(
+            Map.entry(ControlCenterConfig.FREE_EDIT, "拖动排列和缩放，自动纵向滚动。"),
+            Map.entry("vertical_portrait", "上下滚动浏览和编辑下方磁贴。"),
+            Map.entry("vertical_landscape", "上下滚动浏览右栏磁贴。"),
+            Map.entry("fade_landscape", "左右翻页时，边缘磁贴逐渐淡出。"),
+            Map.entry("edge_haptics", "跟随系统触感，回弹时不重复。"),
+            Map.entry(ControlCenterConfig.MEDIA_RESIZE, "关闭前请先缩回 2×2。"),
+            Map.entry(ControlCenterConfig.MEDIA_SYSTEM_BACKGROUND, "关闭后优先使用专辑封面背景。"),
+            Map.entry(ControlCenterConfig.MEDIA_WAVE, "播放时在卡片和详情页显示。"),
+            Map.entry(ControlCenterConfig.IOS_SHADE_BACKGROUND, "通知与控制中心共用全屏模糊。"),
+            Map.entry(ControlCenterConfig.DISABLE_BACKGROUND_ZOOM, "保持背景原大小，保留模糊效果。"),
             Map.entry(dev.howard.colorosenhance.installer.InstallerPreferences.SKIP_ADB_CONFIRMATION,
                     "已授权的电脑可直接安装应用。请只授权可信电脑。无需启用安装器替换。"),
             Map.entry(dev.howard.colorosenhance.controlcenter.ControlCenterConfig.KEEP_THEME_IN_DARK_MODE,
-                    "适用于控制中心、通知栏和状态栏。无需开启控制中心增强。更改后需重启系统界面。"),
+                    "更改后需重启系统界面。"),
             Map.entry(dev.howard.colorosenhance.navigation.NavigationLongPress.GOOGLE_SCREEN,
                     "保留默认助理。首次使用需勾选系统框架和系统界面，完整重启手机。"),
             Map.entry("notification_cloud_enabled", "按应用、渠道与通知种类转换。"),
@@ -74,6 +85,7 @@ public final class SettingsPresentation {
 
     public static List<String> tabs(String route) {
         return switch (route) {
+            case ControlCenterConfig.GROUP -> List.of("磁贴与媒体", "外观与材质");
             case SettingsLayout.DOCK_ADVANCED -> List.of("布局", "玻璃", "动画", "场景");
             case "cloud_media" -> List.of("媒体卡片", "频段设置", "采样延迟");
             case "cloud_notifications" -> List.of("转换规则", "卡片显示", "原通知");
@@ -84,6 +96,10 @@ public final class SettingsPresentation {
     }
 
     public static int itemTab(String route, SettingsCatalog.Item item) {
+        if (ControlCenterConfig.GROUP.equals(route)) return switch (item.section()) {
+            case "下拉面板", "液态玻璃", "主题兼容" -> 1;
+            default -> 0;
+        };
         if (SettingsLayout.DOCK_ADVANCED.equals(route)) return dev.howard.colorosenhance.dock.DockOption.find(item.key()).tab();
         if (NavigationFollowModule.GROUP.equals(route)) return switch (item.section()) {
             case SettingsCatalog.NAVIGATION_TRANSITION_SECTION, SettingsCatalog.NAVIGATION_TIMING_SECTION ->
@@ -107,6 +123,15 @@ public final class SettingsPresentation {
                     "wave_spring", "wave_spring_ms", "wave_spring_damping" -> 1;
             default -> 2;
         };
+    }
+
+    // Search and diagnostics keep the longer, standalone names.
+    public static String rowTitle(android.content.Context context, String group, SettingsCatalog.Item item) {
+        if (ControlCenterConfig.GROUP.equals(group)) {
+            if (ControlCenterConfig.MEDIA_RESIZE.equals(item.key())) return SettingsCatalog.displayLabel(context, "支持 4×2 布局");
+            if (ControlCenterConfig.MEDIA_STYLE.equals(item.key())) return SettingsCatalog.displayLabel(context, "媒体样式");
+        }
+        return SettingsCatalog.displayTitle(context, group, item);
     }
 
     public static boolean pinned(String key) {

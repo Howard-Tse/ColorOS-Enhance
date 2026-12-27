@@ -232,6 +232,10 @@ final class StatusSignals {
     };
 
     void update(Context host, IconStyles styles) {
+        update(host,styles,false);
+    }
+
+    void update(Context host, IconStyles styles, boolean tileLevels) {
         if (context == null) context = host.getApplicationContext() == null ? host : host.getApplicationContext();
         boolean batteryNeeded = styles.changed("battery");
         boolean ringerNeeded = styles.changed("volume");
@@ -249,7 +253,7 @@ final class StatusSignals {
                 ringer = null;
             }
         }
-        boolean networkNeeded = source != 0 || styles.has(IconStyles.Flag.MERGE) || styles.has(IconStyles.Flag.STACK)
+        boolean networkNeeded = tileLevels || source != 0 || styles.has(IconStyles.Flag.MERGE) || styles.has(IconStyles.Flag.STACK)
                 || styles.changed("network") || styles.changed("mobile") || styles.changed("stacked_mobile")
                 || styles.changed("wifi") || styles.changed("nosim_all") || styles.changed("nosim_one")
                 || styles.changed("nosim_two") || styles.has(IconStyles.Flag.NO_TYPE) || styles.has(IconStyles.Flag.NO_MOBILE_DATA);

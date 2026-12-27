@@ -31,7 +31,6 @@ import dev.howard.colorosenhance.LocalFloatingSettingsBar
 import dev.howard.colorosenhance.R
 import dev.howard.colorosenhance.SectionHeading
 import dev.howard.colorosenhance.SettingsCatalog
-import dev.howard.colorosenhance.migration.PackageActivation
 import dev.howard.colorosenhance.SettingsChoice
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsCoordinator
@@ -64,6 +63,10 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 
 class DiagnosticsActivity : AppCompatActivity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(dev.howard.colorosenhance.AppLanguage.forModule(base))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -166,6 +169,10 @@ internal fun status(app: EnhanceApplication, settings: SettingsCoordinator = app
                     add(FeatureStatus(route, panel.point.key, SettingsCatalog.displayLabel(app, panel.point.label), panel.lamp, listOf(panel)))
                 }
             }
+            if (route == SettingsLayout.FOLDERS) {
+                val point = rows.first { it.point == DiagnosticPoint.NOTIFICATION_FOLDERS }
+                add(FeatureStatus(route,point.point.key,point.point.label,point.lamp,listOf(point)))
+            }
             if (route == "cloud_notifications") {
                 val rules = NotificationCloudRules.from(values.orEmpty())
                 for (option in NotificationSettingsOptions.ALL) {
@@ -181,16 +188,7 @@ internal fun status(app: EnhanceApplication, settings: SettingsCoordinator = app
             StatusLamp.summarize(integration.firstOrNull()?.configured, integration.map { it.lamp }), integration))
     }
 
-    val service = app.frameworkService()
-    val activation = when (service?.let { PackageActivation.state(it::getRemotePreferences) }) {
-        PackageActivation.State.READY -> SettingsCatalog.displayLabel(app, "激活标记已就绪")
-        PackageActivation.State.LEGACY_READY -> SettingsCatalog.displayLabel(app, "旧版激活标记待迁移")
-        PackageActivation.State.BLOCKED, PackageActivation.State.LEGACY_BLOCKED -> SettingsCatalog.displayLabel(app, "激活标记已关闭")
-        PackageActivation.State.MISSING -> SettingsCatalog.displayLabel(app, "激活标记缺失")
-        PackageActivation.State.UNREADABLE -> SettingsCatalog.displayLabel(app, "激活标记不可读")
-        null -> null
-    }
-    val connection = if (activation == null) SettingsCatalog.displayLabel(app, "LSPosed 服务未连接") else app.getString(R.string.diagnostic_connected, activation)
+    val connection = if (app.frameworkService() == null) SettingsCatalog.displayLabel(app, "LSPosed 服务未连接") else SettingsCatalog.displayLabel(app, "LSPosed 服务已连接")
     return ModuleStatus(DiagnosticEnvironment.summary(app), connection, rows, features,
         reports.filterKeys { it.isCrashGuard }, config.summary(app))
 }

@@ -1,12 +1,8 @@
 package dev.lsposed.fluidcloud;
 
-import android.app.NotificationManager;
-import android.content.Context;
 import android.service.notification.StatusBarNotification;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
 import dev.howard.colorosenhance.notifications.NotificationCloudStore;
-import static dev.howard.colorosenhance.notifications.NotificationMetadataProvider.LEGACY_COLLECTION_TAG;
-import static dev.howard.colorosenhance.notifications.NotificationMetadataProvider.LEGACY_COLLECTION_ID;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -14,6 +10,7 @@ import java.util.Set;
 
 /** Coordinates shade rows, status icons and banners with native card and collection readiness. */
 final class NotificationCloudPresentation {
+    private static final boolean TRACE = NotificationFolderTrace.ENABLED;
     private final NotificationCloudFeature feature;
     private final NotificationIconDeferral icons;
     private final NotificationConversionHold hold;
@@ -22,11 +19,44 @@ final class NotificationCloudPresentation {
     private boolean rebuildQueued;
     private final Runnable rebuildShade = this::rebuildShade;
     private NativeNotificationCollectionEntry collectionEntry;
+    private NotificationFolderHomeRows homeRows;
     private Object renderRoot;
     android.view.ViewGroup notificationStack() {
         return collectionEntry == null ? null : collectionEntry.listFor(renderRoot);
     }
-    private boolean grouping;
+    private boolean grouping, unavailable;
+    void unavailable() {
+        unavailable = true;
+        lockFolders();
+        feature.module.report(dev.howard.colorosenhance.diagnostics.DiagnosticPoint.NOTIFICATION_FOLDERS,
+                dev.howard.colorosenhance.diagnostics.DiagnosticPoint.State.UNSUPPORTED);
+        invalidate();
+    }
+    private NotificationFolderIndex index = NotificationFolderIndex.EMPTY;
+    private final NotificationFolderRail rail;
+    NotificationFolderIndex index() { return index; }
+    void endSession() { rail.endSession(); }
+    boolean folderGestureActive() { return rail.gestureActive(); }
+    void configurationChanged() {
+        unavailable = false;
+        connectShade();
+        queueRebuild();
+    }
+    private android.view.ViewGroup connectShade() {
+        var list = notificationStack();
+        if (list != null) feature.shadeContext(list.getContext());
+        return list;
+    }
+    void lockFolders() {
+        rail.detach();
+        feature.folderSession.reset();
+        if (collectionEntry != null) collectionEntry.releaseRows();
+        if (grouping || index != NotificationFolderIndex.EMPTY) {
+            grouping = false;
+            index = NotificationFolderIndex.EMPTY;
+            queueRebuild();
+        }
+    }
     private final ReadyRows rows = new ReadyRows();
 
     // A removal can reach NodeSpecBuilder between two coalesced projections.
@@ -54,6 +84,7 @@ final class NotificationCloudPresentation {
 
     NotificationCloudPresentation(NotificationCloudFeature feature, ClassLoader loader, Class<?> entry) throws ReflectiveOperationException {
         this.feature = feature;
+        rail = new NotificationFolderRail(feature, this::queueRebuild);
         hold = new NotificationConversionHold(feature.main, this::expired);
         Class<?> list = Reflect.type(loader, "com.android.systemui.statusbar.notification.collection.ShadeListBuilder");
         rebuild = Reflect.method(list, "rebuildListIfBefore", void.class, int.class);
@@ -74,36 +105,69 @@ final class NotificationCloudPresentation {
             // Static applyFilters has no receiver. Keep the ShadeListBuilder
             // captured by the constructor so opening the collection can rebuild.
             if (!staticFilters) builder = chain.getThisObject();
+            var timing = TRACE ? feature.folderTrace.rendering : null;
+            long start = TRACE && timing != null ? System.nanoTime() : 0;
             Object result = chain.proceed();
-            if (Boolean.TRUE.equals(result)) return result;
-            Object entryRow = chain.getArg(0);
-            StatusBarNotification notification = feature.notification(entryRow);
-            if (notification != null && feature.listenerRemoved(notification)) return true;
-            if (notification != null && summary(notification)) {
-                if (icons != null) icons.reconcile();
-                return true;
+            long nativeEnd = TRACE && timing != null ? System.nanoTime() : 0;
+            try {
+                if (Boolean.TRUE.equals(result)) return result;
+                Object entryRow = chain.getArg(0);
+                StatusBarNotification notification = feature.notification(entryRow);
+                if (notification != null && feature.listenerRemoved(notification)) return true;
+                if (feature.collectionPageShowing() && feature.unlocked()) {
+                    if (notification == null) return true;
+                    if (feature.collectionContains(notification)) return false;
+                    return !keepHomeRow(entryRow, notification, chain.getArg(2));
+                }
+                if (notification != null) {
+                    beforeRender(entryRow, notification);
+                    if (hidden(notification.getKey()) || collected(notification.getKey())) return true;
+                    if (grouping && feature.unlocked() && NotificationFolderIndex.summary(notification)
+                            && index.mixedGroups().contains(notification.getGroupKey())) return true;
+                }
+                return result;
+            } finally {
+                if (TRACE && timing != null) timing.filter(start, nativeEnd);
             }
-            if (feature.collectionPageShowing())
-                return notification == null || !feature.collectionContains(notification);
-            if (notification != null) {
-                beforeRender(entryRow, notification);
-                if (hidden(notification.getKey())) return true;
-            }
-            return result;
         });
-        try { installCollectionRendering(loader); }
+        try { installCollectionRendering(loader, list); }
         catch (ReflectiveOperationException unavailable) { feature.module.info("Notification collection render callback unavailable"); }
         try { installHeadsUp(loader, entry); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { feature.module.info("Notification banner replacement contract unavailable"); }
         try { deferInitialBanner(loader, entry); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { feature.module.info("Notification banner deferral unavailable"); }
     }
-    private void installCollectionRendering(ClassLoader loader) throws ReflectiveOperationException {
+    static Method renderMethod(Class<?> builder, Class<?> spec, Class<?> node) throws NoSuchMethodException {
+        try { return Reflect.method(builder, "buildNodeSpec", spec, node, List.class, java.util.Map.class); }
+        catch (NoSuchMethodException older) {
+            return Reflect.method(builder, "buildNodeSpec", spec, node, List.class, List.class);
+        }
+    }
+
+    private boolean keepHomeRow(Object entry, StatusBarNotification item, Object filters) {
+        // Leave the current folder, native exclusions and cross-page groups entirely to the
+        // existing filter. Only already mounted home rows can reach the native GONE pass.
+        if (homeRows == null || !grouping) return false;
+        try {
+            if (!NotificationFolderHomeRows.homeOnly(index, item.getKey(), item.isGroup() ? item.getGroupKey() : null)
+                    || !feature.folders().rail() || !feature.showRail() || feature.selectedFolder() == null
+                    || !homeRows.earlyPass(builder, filters) || hidden(item.getKey())
+                    || feature.liveEntry(item.getKey()) != entry) return false;
+            var view = feature.notificationRow(entry);
+            return view != null && view.isAttachedToWindow();
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    private void installCollectionRendering(ClassLoader loader, Class<?> listType) throws ReflectiveOperationException {
         String base = "com.android.systemui.statusbar.notification.collection.render.";
         Class<?> manager = Reflect.type(loader, base + "RenderStageManager");
         Class<?> renderer = Reflect.type(loader, base + "NotifViewRenderer");
         Method committed = Reflect.method(manager, "dispatchOnAfterRenderEntries", void.class, renderer, List.class);
         feature.module.hook(committed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            if (TRACE && feature.folderTrace.rendering != null)
+                feature.folderTrace.rendering.dispatch = System.nanoTime();
             Object result = chain.proceed();
             feature.collectionRendered();
             return result;
@@ -117,12 +181,25 @@ final class NotificationCloudPresentation {
                 "com.oplus.systemui.statusbar.notification.customcard.OplusCustomRowController");
         Method children = Reflect.method(spec, "getChildren", List.class);
         Method controller = Reflect.method(spec, "getController", node);
-        Method build = Reflect.method(builder, "buildNodeSpec", spec, node, List.class, java.util.Map.class);
+        Method build = renderMethod(builder,spec,node);
+        homeRows = NotificationFolderHomeRows.resolve(listType, build);
         collectionEntry = new NativeNotificationCollectionEntry(feature, loader, spec, node);
         feature.module.hook(build).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            var timing = TRACE ? feature.folderTrace.rendering : null;
+            long start = TRACE && timing != null ? System.nanoTime() : 0;
             Object result = chain.proceed();
+            if (TRACE && timing != null) {
+                if (timing.specs++ == 0) timing.spec = start;
+                timing.specNs += System.nanoTime() - start;
+            }
             renderRoot = chain.getArg(0);
             List<?> nodes = (List<?>) Reflect.call(children, result);
+            var list = connectShade();
+            long railStart = TRACE && timing != null ? System.nanoTime() : 0;
+            boolean side = shouldCollect() && feature.folders().rail() && list != null
+                    && rail.bind(list,index);
+            if (!shouldCollect() || !feature.folders().rail() || list == null) rail.detach();
+            if (TRACE && timing != null) timing.railNs += System.nanoTime() - railStart;
             if (feature.collectionPageShowing()) {
                 collectionEntry.restoreEmptyShade();
                 nodes.removeIf(child -> {
@@ -133,21 +210,25 @@ final class NotificationCloudPresentation {
             else {
                 boolean ready = false;
                 if (shouldCollect()) try {
-                    var packages = feature.store.entries().reversed().stream().filter(item -> ready(item.key()))
-                            .map(NotificationCloudStore.Entry::app)
-                            .distinct().limit(NativeNotificationCollectionEntry.MAX_ICONS).toList();
-                    ready = collectionEntry.append(chain.getArg(0), result, nodes, packages);
+                    ready = collectionEntry.append(list, result, nodes, index, side);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                     feature.failure("Notification collection row unavailable; originals retained", failure);
                 }
-                if (!ready) collectionEntry.restoreEmptyShade();
+                if (!ready) collectionEntry.releaseRows();
                 if (grouping != ready) {
                     grouping = ready;
                     feature.main.post(() -> {
-                        if (grouping) removeReplacedBanners(rows.keys);
+                        if (grouping) {
+                            dev.howard.colorosenhance.diagnostics.DiagnosticPoint.NOTIFICATION_FOLDERS.observed("rows");
+                            removeReplacedBanners(rows.keys);
+                        }
                         invalidate();
                     });
                 }
+            }
+            if (TRACE && timing != null) {
+                timing.nodes = nodes.size();
+                timing.specDone = System.nanoTime();
             }
             return result;
         });
@@ -204,15 +285,8 @@ final class NotificationCloudPresentation {
                 });
     }
     private record FieldCapture(java.lang.reflect.Field field) { }
-    void context(Context context) {
-        context.getSystemService(NotificationManager.class).cancel(LEGACY_COLLECTION_TAG, LEGACY_COLLECTION_ID);
-    }
-    static boolean summary(StatusBarNotification sbn) { return ("com.android.systemui".equals(sbn.getPackageName())
-            || dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID.equals(sbn.getPackageName()))
-            && LEGACY_COLLECTION_TAG.equals(sbn.getTag()) && sbn.getId() == LEGACY_COLLECTION_ID; }
     private boolean shouldCollect() {
-        return collectionEntry != null && feature.collectionSupported() && feature.enabled() && feature.unlocked()
-                && feature.rules().original() == NotificationCloudRules.Original.COLLECT;
+        return !unavailable && collectionEntry != null && feature.collectionSupported() && feature.foldersEnabled() && feature.unlocked();
     }
     private boolean ready(String key) {
         var item = feature.store.get(key);
@@ -220,12 +294,15 @@ final class NotificationCloudPresentation {
                 && feature.store.ready(key);
     }
     boolean collected(String key) {
-        return grouping && shouldCollect() && ready(key);
+        return grouping && shouldCollect() && index.destinations().containsKey(key);
+    }
+    List<String> collectedKeys() {
+        return grouping && shouldCollect() ? List.copyOf(index.destinations().keySet()) : List.of();
     }
     // Reserve the row and its icon together, before the first shade pass. The
     // heads-up binder is deferred separately so a failed conversion can replay it.
     void beforeRender(Object entry, StatusBarNotification notification) {
-        if (notification == null || summary(notification)) return;
+        if (notification == null) return;
         String key = notification.getKey();
         if (replaced(key)) {
             hold.finish(key);
@@ -265,8 +342,11 @@ final class NotificationCloudPresentation {
     private boolean replaced(String key) {
         if (!feature.unlocked()) return feature.enabled() && feature.rules().retainOnLock()
                 && (!feature.autoHide.hidden(key) || feature.rules().lockCards())
-                && feature.rules().original() != NotificationCloudRules.Original.KEEP && feature.store.ready(key);
-        return feature.rules().original() == NotificationCloudRules.Original.HIDE && ready(key) || collected(key);
+                && (feature.rules().original() == NotificationCloudRules.Original.HIDE
+                    || feature.rules().original() == NotificationCloudRules.Original.COLLECT
+                    && feature.folders().get(dev.howard.colorosenhance.notifications.NotificationFolders.CLOUD).enabled())
+                && feature.store.ready(key);
+        return ready(key) && (feature.rules().original() == NotificationCloudRules.Original.HIDE || collected(key));
     }
     private boolean bannerReplaced(StatusBarNotification source) {
         if (source == null) return false;
@@ -280,6 +360,13 @@ final class NotificationCloudPresentation {
         refresh(null);
     }
     void refresh(List<StatusBarNotification> live) {
+        var next = shouldCollect() ? NotificationFolderIndex.build(feature,
+                live == null ? feature.liveNotifications() : live, index) : NotificationFolderIndex.EMPTY;
+        boolean changed = !next.equals(index);
+        if (changed) {
+            index = next;
+            queueRebuild();
+        }
         if (hold.finishIf(key -> replaced(key) || !feature.enabled() || !feature.rules().hideOriginal()
                 || feature.store.suppressed(key) || feature.autoHide.restored(key) || feature.liveEntry(key) == null)) queueRebuild();
         if (icons != null) {
@@ -290,10 +377,10 @@ final class NotificationCloudPresentation {
                 .map(dev.howard.colorosenhance.notifications.NotificationCloudStore.Entry::key).collect(java.util.stream.Collectors.toSet());
         var rules = feature.rules();
         boolean shadeChanged = rows.publish(keys, rules.original());
-        if (!shadeChanged && lastReplaceHeadsUp == rules.replaceHeadsUp()) return;
+        if (!changed && !shadeChanged && lastReplaceHeadsUp == rules.replaceHeadsUp()) return;
         lastReplaceHeadsUp = rules.replaceHeadsUp();
         if (shadeChanged) {
-            if (keys.isEmpty() || !shouldCollect()) grouping = false;
+            if (index.sections().isEmpty() || !shouldCollect()) grouping = false;
             queueRebuild();
         }
         removeReplacedBanners(keys);
@@ -307,7 +394,10 @@ final class NotificationCloudPresentation {
         }
     }
     void invalidate() {
+        var timing = TRACE ? feature.folderTrace.rendering : null;
+        long start = TRACE && timing != null ? System.nanoTime() : 0;
         if (icons != null) icons.reconcile();
+        if (TRACE && timing != null && icons != null) timing.iconsNs += System.nanoTime() - start;
         queueRebuild();
     }
     void startUnlock() { if (icons != null) icons.startUnlock(); }
@@ -319,13 +409,21 @@ final class NotificationCloudPresentation {
         if (icons != null) icons.removed(key);
     }
     private void queueRebuild() {
-        if (builder != null && !rebuildQueued) rebuildQueued = feature.main.post(rebuildShade);
+        var timing = TRACE ? feature.folderTrace.rendering : null;
+        if (TRACE && timing != null && timing.requests++ == 0) timing.queued = System.nanoTime();
+        if (builder != null && !rebuildQueued) {
+            rebuildQueued = feature.main.post(rebuildShade);
+            if (TRACE && timing != null && rebuildQueued) timing.posts++;
+        }
     }
     private void rebuildShade() {
         rebuildQueued = false;
+        var timing = TRACE ? feature.folderTrace.rendering : null;
+        if (TRACE && timing != null && timing.rebuilds++ == 0) timing.rebuild = System.nanoTime();
         Reflect.call(rebuild, builder, 9);
     }
     void clear() {
+        lockFolders();
         if (hold.finishIf(key -> true)) queueRebuild();
         if (icons != null) icons.reconcile();
         if (grouping || !rows.keys.isEmpty()) {

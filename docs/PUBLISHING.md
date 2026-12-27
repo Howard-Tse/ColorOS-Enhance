@@ -6,7 +6,7 @@
 
 1. GitHub 账号为 [Howard-Tse](https://github.com/Howard-Tse)，公开作者名为 Howard；源码仓库为 [ColorOS-Enhance](https://github.com/Howard-Tse/ColorOS-Enhance)。
 2. 维护者已选择 MIT，见根目录 [LICENSE](../LICENSE)。运行时依赖清单见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)，第三方原有许可证与署名继续保留。
-3. 新应用 ID 已改为 `io.github.howard_tse.colorosenhance`。官方机器人将用户名转小写并把连字符换成下划线，因此对应 Howard-Tse；旧包用户采用[自动迁移流程](MIGRATION.md)，不能以覆盖安装代替迁移。
+3. 应用 ID 为 `io.github.howard_tse.colorosenhance`。官方机器人将 GitHub 用户名转为小写并把连字符换成下划线，因此 Howard-Tse 对应 `howard_tse`。
 4. Git 提交作者名为 Howard，使用 GitHub 提供的 noreply 邮箱；仅在当前仓库配置。GitHub 网页邮件隐私设置不代替本地 Git 设置。见 [提交邮箱说明](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address)。
 5. 安全备份正式签名及密码文件，并确定首个公开版本和反馈入口。不要把密码、PAT、私钥或备份发到 Issue。
 
@@ -57,7 +57,7 @@ GitHub 登录在本机完成，不需要把账号密码或访问令牌交给协�
 
 ## 后续验证
 
-- 新包自动迁移和完整重启交接已通过真机验收。1.31.0 缩小前景后的图标已在 ColorOS 17 的桌面及应用详情页完成浅色／深色切换检查。
+- 1.31.0 缩小前景后的图标已在 ColorOS 17 的桌面及应用详情页完成浅色／深色切换检查。
 - 1.31.0 的独立／内嵌更新入口均已联机确认能读取正式版版本与说明，仓库入口可在浏览器加载源码项目页。真实「有新版」弹窗分支由本地自动化测试覆盖。后续发布仍须另行确认。
 - 1.31.1 的低电量胶囊首弹尺寸、轮廓光及空状态下的首次展开已完成自然触发验收，继续收集不同机型和固件的反馈。
 

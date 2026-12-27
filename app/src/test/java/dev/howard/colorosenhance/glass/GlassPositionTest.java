@@ -40,6 +40,27 @@ public class GlassPositionTest {
                 moves.add(new Move(frame,visible,x,y,sx,sy)));
     }
 
+    @Test public void stationaryCallbacksDoNotResubmitOrReopenAnOlderFrame() throws Exception {
+        var anchor=make();
+        for (int frame=0; frame<120; frame++) {
+            anchor.changed(frame,24,80,1203,408,false);
+            anchor.changed(frame,24,80,1203,408,true);
+        }
+        anchor.lost(110);
+        assertTrue(anchor.positioned());
+        assertEquals(1,moves.size());
+        anchor.changed(120,24.125f,80,1203.125f,408,true);
+        anchor.lost(121);
+        anchor.lost(122);
+        anchor.changed(121,24,80,1203,408,true);
+        assertFalse(anchor.positioned());
+        anchor.changed(123,24.125f,80,1203.125f,408,true);
+        assertEquals(4,moves.size());
+        assertFalse(moves.get(2).visible);
+        assertEquals(24.125f,moves.get(3).x,0);
+        anchor.disconnect();
+    }
+
     @Test public void renderOnlySpringFollowsTheWholeGlassIncludingOvershoot() throws Exception {
         var anchor=make();
         float[] top={2780,2588,2420.75f,2359.25f,2397.5f,2400.5f,2397.5f};

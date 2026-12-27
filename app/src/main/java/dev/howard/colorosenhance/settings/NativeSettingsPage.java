@@ -5,6 +5,7 @@ import dev.howard.colorosenhance.dock.DockConfig;
 import dev.howard.colorosenhance.navigation.NavigationLongPress;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
+import dev.howard.colorosenhance.controlcenter.FreeTileProfiles;
 import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.navigation.BackGestureHeight;
 import dev.howard.colorosenhance.navigation.BackGesturePreview;
@@ -113,7 +114,7 @@ final class NativeSettingsPage {
     }
     NativeSettingsPage(Object fragment,HostReflection host,String route,Factory factory) throws ReflectiveOperationException {
         if(!SettingsLayout.known(route))throw new IllegalArgumentException("Unknown page");
-        this.fragment=fragment; this.host=host; this.pageRoute=SettingsLayout.canonicalRoute(route);
+        this.fragment=fragment; this.host=host; this.pageRoute=route;
         this.route=SettingsLayout.group(pageRoute); this.factory=factory;
         context=(Context)host.call(fragment,"getContext");
         notice = text(R.string.native_connecting, "正在连接…");
@@ -146,7 +147,7 @@ final class NativeSettingsPage {
             host.call(languageHelp,"setSelectable",false);
             toggle(integration, "settings_system_accent", text(R.string.appearance_system_accent, "使用系统强调色"), null, value -> setAccent(value, accent));
             choice(integration, "settings_accent", text(R.string.appearance_accent, "强调色"), () -> new EmbeddedSettingsContent.Choice(
-                    SettingsPresentation.ACCENTS, accent, index -> setAccent(false, index)), null);
+                    accentLabels(), accent, index -> setAccent(false, index)), null);
             Object diagnostics=jump(integration,"module_diagnostics",text(R.string.settings_status_tab, "模块状态"),()->dev.howard.colorosenhance.diagnostics.DiagnosticLinks.open(context));
             host.call(diagnostics,"setSummary",text(R.string.native_diagnostics_help, "查看固件版本、Hook 状态与回退记录，保存诊断包"));
             toggle(integration,"launcher_visible",text(R.string.show_launcher_icon, "显示桌面图标"),text(R.string.native_launcher_visible_help, "隐藏后可从此页面或 LSPosed 模块设置恢复，桌面刷新可能稍有延迟。"),value->{
@@ -181,13 +182,13 @@ final class NativeSettingsPage {
             if ("dock".equals(route))
                 jump(category("dock_preview", null), "preview_dock", SettingsCatalog.displayLabel(context, "预览 Dock 与锁屏解锁动画"),
                         () -> dialogs.dockPreview(valueMap(route)));
-            if (!scenePage && !"dock".equals(pageRoute)) buildSubpages(List.of());
+            if (!scenePage && !"dock".equals(pageRoute) && !ControlCenterConfig.GROUP.equals(pageRoute)) buildSubpages(List.of());
             if ("installer".equals(route))
                 choice(category("installer_target",text(R.string.native_installer_category, "安装器")), "target_package", text(R.string.settings_choose_installer, "选择安装器"), this::installerChoice,
                         () -> loadInstallers(true));
             if ("icons".equals(pageRoute))
                 choice(category("bluetooth_rules",text(R.string.native_bluetooth_category, "蓝牙")), "bluetooth_mode", text(R.string.settings_bluetooth_visibility, "蓝牙显示规则"), this::bluetoothChoice, null);
-            var tabs = SettingsPresentation.tabs(pageRoute);
+            var tabs = SettingsCatalog.displayLabels(context, SettingsPresentation.tabs(pageRoute));
             var pageItems = SettingsLayout.items(context, pageRoute);
             for (SettingsCatalog.Item item : pageItems) {
                 if (SettingsPresentation.pinned(item.key())) {
@@ -211,7 +212,7 @@ final class NativeSettingsPage {
                     if (!tabs.isEmpty()) tabCategories.put(current, tab);
                 }
                 if (!item.options().isEmpty()) {
-                    choice(current, item.key(), SettingsCatalog.displayTitle(context, route, item), () -> {
+                    choice(current, item.key(), SettingsPresentation.rowTitle(context, route, item), () -> {
                         Bundle state = states.get(route);
                         if (state == null) return null;
                         long revision = state.getLong("revision");
@@ -222,9 +223,18 @@ final class NativeSettingsPage {
                     if (NavigationLongPress.ACTION.equals(item.key()))
                         jump(current, "assistant_settings", SettingsCatalog.displayLabel(context, NavigationLongPress.SETTINGS_TITLE),
                                 () -> SettingsRoutes.openAssistantSettings(context));
+                    if (ControlCenterConfig.LANDSCAPE_MODE.equals(item.key())) {
+                        jump(current, "manage_tile_layouts", SettingsCatalog.displayLabel(context, "布局管理"), this::manageTileLayouts);
+                        var icons = SettingsLayout.page(SettingsLayout.TILE_ICONS);
+                        Object iconGroup = category("tile_icons", icons.displayTitle(context));
+                        tabCategories.put(iconGroup, tab);
+                        Object link = jump(iconGroup, "open_" + icons.route(), SettingsCatalog.displayLabel(context, "自定义磁贴图标"),
+                                () -> open(icons.route()));
+                        summary(link, icons.displaySummary(context));
+                    }
                     continue;
                 }
-                String title = SettingsCatalog.displayTitle(context, route, item);
+                String title = SettingsPresentation.rowTitle(context, route, item);
                 if(!item.valueOnly())toggle(current,item.key(),title,
                         SettingsCatalog.displayDescription(context, route, item, item.description()),value->put(route,item.key(),value));
                 if ("order_enabled".equals(item.key()))
@@ -274,17 +284,8 @@ final class NativeSettingsPage {
             if ("sim".equals(route)) buildSimCards();
             Object management=null;
             boolean groupReset=SettingsLayout.showGroupReset(pageRoute);
-            if(groupReset || Set.of("icons","icons_styles","installer",ControlCenterConfig.GROUP).contains(pageRoute))
+            if(groupReset || Set.of("icons","icons_styles","installer").contains(pageRoute))
                 management=category("management",null);
-            if (ControlCenterConfig.GROUP.equals(pageRoute)) {
-                jump(management, "align_free_tiles", SettingsCatalog.displayLabel(context, FreeTileSnapshot.RESET_TITLE), () -> {
-                    if (!writable(route)) return;
-                    long revision = states.get(route).getLong("revision");
-                    dialogs.confirm(SettingsCatalog.displayLabel(context, FreeTileSnapshot.RESET_TITLE),
-                            SettingsCatalog.displayLabel(context, FreeTileSnapshot.RESET_MESSAGE),
-                            () -> putChoice(route, FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY, revision));
-                });
-            }
             if("installer".equals(route)) {
                 Object help=jump(management,"installer_help",text(R.string.native_installer_help_title, "使用说明"),()->{});
                 host.call(help,"setSummary",LocalizedText.fromModule(context, R.string.settings_installer_full_help, SettingsCatalog.INSTALLER_HELP));
@@ -340,6 +341,22 @@ final class NativeSettingsPage {
         if (embedded != null) embedded.editSimPin(slot, action, save);
         else dialogs.pin(slot, action, save);
     }
+    private void manageTileLayouts() {
+        if (!writable(route) || !flag(route, "enabled", false) || !flag(route, ControlCenterConfig.FREE_EDIT, false)) return;
+        long revision = states.get(route).getLong("revision");
+        String saved = values(route).getString(FreeTileSnapshot.KEY);
+        var actions = FreeTileProfiles.actions(saved);
+        java.util.function.Consumer<FreeTileProfiles.Action> choose = action -> {
+            String next = action.apply(saved);
+            if (next == null) { message(explain("invalid")); return; }
+            dialogs.confirm(SettingsCatalog.displayLabel(context, action.title), SettingsCatalog.displayLabel(context, action.message),
+                    () -> putChoice(route, FreeTileSnapshot.KEY, next, revision));
+        };
+        if (embedded != null) embedded.manageTileLayouts(actions, choose);
+        else dialogs.choice(SettingsCatalog.displayLabel(context, "布局管理"),
+                actions.stream().map(a -> SettingsCatalog.displayLabel(context, a.title)).toArray(String[]::new),
+                -1, index -> choose.accept(actions.get(index)));
+    }
     private Object buildMaster(SettingsCatalog.Group group) throws ReflectiveOperationException {
         Object master = category("master", null);
         toggle(master, "enabled", SettingsCatalog.displayMasterTitle(context, group), SettingsLayout.displayMasterSummary(context, group),
@@ -369,6 +386,8 @@ final class NativeSettingsPage {
     private Object preference(Object parent,String type,String key,String title) throws ReflectiveOperationException {
         Object preference=JUMP.equals(type) ? host.summaryJump(context) : NUMBER.equals(type) ? host.numberPreference(context) : host.create(type,context);
         host.call(preference,"setKey",key); host.call(preference,"setTitle",title); host.call(preference,"setPersistent",false);
+        try { host.call(preference, "setSingleLineTitle", false); }
+        catch (ReflectiveOperationException ignored) { /* Older host preferences use their own title layout. */ }
         host.call(parent,"addPreference",preference); controls.put(key,preference); return preference;
     }
     private Object jump(Object parent,String key,String title,Runnable click) throws ReflectiveOperationException {
@@ -520,13 +539,13 @@ final class NativeSettingsPage {
         else { stop(); start(); }
     }
     private void open(String target) {
-        if ("icons_styles".equals(target) || "battery".equals(target)) {
+        if ("icons_styles".equals(target) || "battery".equals(target) || SettingsLayout.TILE_ICONS.equals(target) || SettingsLayout.FOLDERS.equals(target)) {
             // Keep the document grant and bitmap decoding in the module process.
             Intent intent = new Intent().setClassName(dev.howard.colorosenhance.BuildConfig.PUBLIC_APPLICATION_ID,
                     "dev.howard.colorosenhance.MainActivity").putExtra("group", target)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try { context.startActivity(intent); }
-            catch (RuntimeException failure) { message(text(R.string.native_icon_settings_unavailable, "无法打开图标样式设置。")); }
+            catch (RuntimeException failure) { message(text(R.string.native_page_unavailable, "无法打开此设置页面。")); }
             return;
         }
         Intent intent=SettingsRoutes.intent(context, target);
@@ -672,7 +691,7 @@ final class NativeSettingsPage {
             }
         }
     }
-    private List<EmbeddedSettingsContent.Group> embeddedGroups() throws ReflectiveOperationException {
+    List<EmbeddedSettingsContent.Group> embeddedGroups() throws ReflectiveOperationException {
         List<EmbeddedSettingsContent.Group> groups = new ArrayList<>();
         int count = (Integer)host.call(screen, "getPreferenceCount");
         for (int i = 0; i < count; i++) {
@@ -694,9 +713,15 @@ final class NativeSettingsPage {
                 String setting = key.startsWith("notification_option_") ? key.substring("notification_option_".length()) : key;
                 String summary = SettingsPresentation.summary(setting, description);
                 String tip = SettingsPresentation.help(setting, description);
-                if (binding != null && binding.item().valueOnly()) {
+                if (ControlCenterConfig.TILE_GLASS.equals(key) && !flag(route, ControlCenterConfig.FREE_EDIT, false)) {
+                    summary = description;
+                    tip = null;
+                } else if (binding != null && binding.item().valueOnly()) {
                     summary = SettingsCatalog.displayDescription(context, route, binding.item(), summary);
                     tip = SettingsCatalog.displayDescription(context, route, binding.item(), tip);
+                } else if (!Objects.equals(summary, description)) {
+                    // A compact summary may be supplied by SettingsPresentation after the native row was localized.
+                    summary = SettingsCatalog.displayLabel(context, summary);
                 }
                 rows.add(new EmbeddedSettingsContent.Row(key, title, summary, tip, enabled, checked, click, binding,
                         binding == null ? null : binding.snapshot(), choices.containsKey(key) ? choices.get(key).get() : null));
@@ -710,6 +735,9 @@ final class NativeSettingsPage {
         if (!active) return;
         try { host.call(row, "performClick"); }
         catch (ReflectiveOperationException | RuntimeException error) { message(text(R.string.native_option_unavailable, "此选项暂时无法打开。")); }
+    }
+    private List<String> accentLabels() {
+        return LocalizedText.array(context, R.array.settings_preference_accents, SettingsPresentation.ACCENTS);
     }
     private EmbeddedSettingsContent.Choice styleChoice() {
         return new EmbeddedSettingsContent.Choice(List.of("Miuix", "Material 3"),
@@ -902,6 +930,8 @@ final class NativeSettingsPage {
                 categories.put(categoryKey, parent);
                 tabCategories.put(parent, tab);
             }
+            if ("original".equals(option.key()))
+                jump(parent, "manage_folders", text(R.string.folder_manage, "管理收纳夹"), () -> open(SettingsLayout.FOLDERS));
             String key = "notification_option_" + option.key();
             String title = SettingsCatalog.displayLabel(context, option.title());
             if (option.toggle()) toggle(parent, key, title, SettingsCatalog.displayLabel(context, option.summary()), checked -> {
@@ -1086,7 +1116,7 @@ final class NativeSettingsPage {
                 enabled("settings_system_accent", appearanceReady);
                 visible("settings_accent", !systemAccent);
                 enabled("settings_accent", appearanceReady);
-                summary(controls.get("settings_accent"), SettingsPresentation.ACCENTS.get(accent));
+                summary(controls.get("settings_accent"), accentLabels().get(accent));
                 checked("integration.show_entry",flag("integration","show_entry",true)); enabled("integration.show_entry",displayedWritable("integration"));
                 boolean managementReady=connected() && freshGroups.contains("management") && managementState!=null && !visibleBusy.contains("management");
                 enabled(AppLanguage.KEY, managementReady);
@@ -1128,6 +1158,10 @@ final class NativeSettingsPage {
                             dev.howard.colorosenhance.icons.StatusIconConfig.BLUETOOTH_LABELS[mode]));
                 }
                 if(pageRoute.equals("cloud_scenes"))visible("open_cloud_landscape",!flag(route,"landscape_follow_portrait",false));
+                if (ControlCenterConfig.GROUP.equals(pageRoute)) {
+                    visible("manage_tile_layouts", flag(route, ControlCenterConfig.FREE_EDIT, false));
+                    enabled("manage_tile_layouts", writable && flag(route, "enabled", false));
+                }
                 for(SettingsCatalog.Item item:SettingsLayout.items(context,pageRoute)) {
                     Map<String,Object> values=valueMap(route);
                     boolean masterEnabled=SettingsCatalog.controlEnabled(route,item.key(),values);
@@ -1137,7 +1171,7 @@ final class NativeSettingsPage {
                     var options = SettingsCatalog.displayLabels(context, item.options());
                     if (!options.isEmpty()) {
                         String selected = options.get(item.selectedOption(values));
-                        if (NavigationFollowModule.BACK_MATERIAL.equals(item.key())) selected += "\n" + SettingsCatalog.SIDE_BACK_HINT;
+                        if (NavigationFollowModule.BACK_MATERIAL.equals(item.key())) selected += "\n" + SettingsCatalog.displayLabel(context, SettingsCatalog.SIDE_BACK_HINT);
                         summary(controls.get(item.key()), selected);
                         if (NavigationLongPress.ACTION.equals(item.key())) {
                             String help = NavigationLongPress.help(item.selectedOption(values));
@@ -1152,7 +1186,7 @@ final class NativeSettingsPage {
                         enabled(item.valueKey(),writable && masterEnabled && item.valueEnabled(values));
                         String description = item.valueOnly() && item.description() != null
                                 ? SettingsCatalog.displayDescription(context, route, item, item.description()) + "\n" : "";
-                        summary(controls.get(item.valueKey()), description + NativeDialogs.format(displayedNumber(item),item.divisor())+" "+item.unit());
+                        summary(controls.get(item.valueKey()), description + NativeDialogs.format(displayedNumber(item),item.divisor())+" "+SettingsCatalog.displayLabel(context, item.unit()));
                     }
                 }
                 if ("cloud_media".equals(pageRoute)) {
@@ -1172,6 +1206,11 @@ final class NativeSettingsPage {
                         String key = "notification_option_" + option.key(); enabled(key, writable && option.available(rules));
                         if (option.toggle()) checked(key, option.selection(rules) == 1);
                         summary(controls.get(key), SettingsCatalog.displayLabel(context, option.description(rules)));
+                    }
+                    Object folders = controls.get("manage_folders");
+                    if (folders != null) {
+                        setVisible(folders, rules.original() == NotificationCloudRules.Original.COLLECT);
+                        summary(folders, dev.howard.colorosenhance.notifications.NotificationFolders.from(valueMap("cloud")).hint(context));
                     }
                     enabled("notification_apps", writable); enabled("notification_channels", writable);
                     boolean denylist = rules.denylist();

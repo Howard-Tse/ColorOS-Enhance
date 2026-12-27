@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.controlcenter.FreeTileSnapshot;
+import dev.howard.colorosenhance.controlcenter.TileStyles;
 import dev.howard.colorosenhance.icons.IconOrder;
 import dev.howard.colorosenhance.icons.StatusIconCatalog;
 import dev.howard.colorosenhance.icons.StatusIconConfig;
@@ -13,6 +14,8 @@ import dev.howard.colorosenhance.navigation.NavigationFollowModule;
 import dev.howard.colorosenhance.navigation.NavigationInsetRules;
 import dev.howard.colorosenhance.navigation.NavigationTransitionMotion;
 import dev.howard.colorosenhance.notifications.NotificationCloudRules;
+import dev.howard.colorosenhance.notifications.NotificationFolders;
+import dev.howard.colorosenhance.notifications.FolderIcon;
 import dev.lsposed.fluidcloud.CapsuleSize;
 import dev.lsposed.fluidcloud.MediaWaveBands;
 import java.io.IOException;
@@ -49,8 +52,6 @@ final class SettingsBackup {
     private static final Set<String> APP_RULE_FIELDS = Set.of("allowed", "denied", "appFloating", "overrides",
             "clones", "appCapsule");
     private static final String LAUNCHER = "launcher_visible";
-    private static final String LEGACY_GLASS = "liquid_navigation";
-    private static final String MOVED_HANDLE = NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
     private static final String NAV = NavigationFollowModule.GROUP;
     private static final Map<String, Set<String>> KEYS = settingKeys();
 
@@ -72,7 +73,7 @@ final class SettingsBackup {
         var scopes = new ArrayList<Scope>();
         for (SettingsCatalog.Group group : SettingsCatalog.GROUPS) {
             scopes.add(new Scope(group.key(), switch (group.key()) {
-                case "cloud" -> "流体云与通知全局规则";
+                case "cloud" -> "流体云与通知规则（含收纳夹和关键词）";
                 case "battery" -> "电池内显文字与位置";
                 case ControlCenterConfig.GROUP -> "控制中心增强（含自由编辑的磁贴布局）";
                 case "icons" -> "状态栏图标（含电池样式、图片与部件）";
@@ -105,12 +106,7 @@ final class SettingsBackup {
                 snapshot.put(group, state.values());
             }
         }
-        if (scopes.contains(UI)) {
-            var ui = new LinkedHashMap<String, Object>(preferences(app, UI).getAll());
-            if (!ui.containsKey(SettingsPresentation.NAVIGATION_STYLE) && Boolean.TRUE.equals(ui.get(LEGACY_GLASS)))
-                ui.put(SettingsPresentation.NAVIGATION_STYLE, 2);
-            snapshot.put(UI, ui);
-        }
+        if (scopes.contains(UI)) snapshot.put(UI, preferences(app, UI).getAll());
         if (scopes.contains(UPDATES)) snapshot.put(UPDATES, app.updatePreferences().getAll());
         if (scopes.contains(MANAGEMENT)) snapshot.put(MANAGEMENT, Map.of(LAUNCHER, new LauncherVisibility(app).visible()));
         return encode(snapshot, scopes, scopes.contains("icons") ? StatusIconCatalog.slots(app) : List.of(), issues);
@@ -248,7 +244,6 @@ final class SettingsBackup {
                 for (var entries = fields.keys(); entries.hasNext();) {
                     String key = entries.next();
                     Object value = fields.get(key);
-                    String destination = group;
                     if ("icons".equals(group) && scopes.contains(group) && IconStyles.KEY.equals(key)
                             && value instanceof String raw) {
                         try {
@@ -264,15 +259,7 @@ final class SettingsBackup {
                             continue;
                         }
                     }
-                    if (ControlCenterConfig.GROUP.equals(group) && MOVED_HANDLE.equals(key)) {
-                        if (contains(settings, NAV, MOVED_HANDLE)) continue;
-                        destination = NAV;
-                    } else if (UI.equals(group) && LEGACY_GLASS.equals(key)) {
-                        if (fields.has(SettingsPresentation.NAVIGATION_STYLE)) continue;
-                        key = SettingsPresentation.NAVIGATION_STYLE;
-                        if (value instanceof Boolean glass) value = glass ? 2 : 0;
-                    }
-                    importEntry(groups, issues, destination, key, value, scopes.contains(destination),
+                    importEntry(groups, issues, group, key, value, scopes.contains(group),
                             navigationMode, notificationMode);
                 }
             }
@@ -379,10 +366,8 @@ final class SettingsBackup {
                     }
                     int accepted = changes.size();
                     if (changes.isEmpty()) continue;
-                    if ("installer".equals(group)) restoreExplicitDefault(changes, InstallerPreferences.TARGET_KEY, "");
-                    if (NAV.equals(group)) restoreExplicitDefault(changes, MOVED_HANDLE, false);
-                    if (ControlCenterConfig.GROUP.equals(group))
-                        restoreExplicitDefault(changes, FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY);
+                    if (ControlCenterConfig.GROUP.equals(group) && changes.containsKey(FreeTileSnapshot.KEY))
+                        changes.putIfAbsent(FreeTileSnapshot.KEY, FreeTileSnapshot.EMPTY);
                     var defaults = new LinkedHashSet<String>();
                     var values = new LinkedHashMap<String, Object>();
                     changes.forEach((key, value) -> { if (value == null) defaults.add(key); else values.put(key, value); });
@@ -391,7 +376,6 @@ final class SettingsBackup {
                     else failed(group, changes.keySet(), issues,
                             "uncertain".equals(status) ? "写入状态无法确认" : "未能保存");
                 } else {
-                    if (UI.equals(group)) restoreExplicitDefault(changes, SettingsPresentation.NAVIGATION_STYLE, 0);
                     if (trySaveLocal(app, group, changes)) restored += changes.size();
                     else failed(group, changes.keySet(), issues, "未能保存");
                 }
@@ -519,10 +503,6 @@ final class SettingsBackup {
         }
     }
 
-    private static void restoreExplicitDefault(Map<String, Object> changes, String key, Object defaultValue) {
-        if (changes.containsKey(key) && changes.get(key) == null) changes.put(key, defaultValue);
-    }
-
     private static boolean saveLocal(EnhanceApplication app, String group, Map<String, Object> changes) {
         if (MANAGEMENT.equals(group)) return app.setLauncherVisible(!Boolean.FALSE.equals(changes.get(LAUNCHER)));
         var prefs = preferences(app, group);
@@ -559,16 +539,35 @@ final class SettingsBackup {
         for (String key : keys) issues.add(new Issue(display(group) + " / " + display(key), message));
     }
 
-    private static boolean contains(JSONObject groups, String group, String key) {
-        return groups.optJSONObject(group) != null && groups.optJSONObject(group).has(key);
-    }
-
     private static boolean knownKey(String group, String key) {
         return KEYS.getOrDefault(group, Set.of()).contains(key)
                 || StatusIconConfig.GROUP.equals(group) && StatusIconConfig.displayKey(key);
     }
 
     private static boolean validValue(String group, String key, Object value) {
+        if ("cloud".equals(group) && NotificationFolders.KEY.equals(key)) {
+            if (!(value instanceof String raw)) return false;
+            var config = NotificationFolders.parse(raw);
+            if (config == null) return false;
+            try {
+                for (var folder : config.folders())
+                    if (folder.icon() instanceof FolderIcon.Picture picture)
+                        dev.howard.colorosenhance.icons.IconImport.checkArtwork(picture.image());
+                return true;
+            } catch (IOException | RuntimeException malformed) { return false; }
+        }
+        if (ControlCenterConfig.GROUP.equals(group) && TileStyles.KEY.equals(key)) {
+            if (!(value instanceof String raw)) return false;
+            try {
+                var checked = new LinkedHashSet<String>();
+                for (var rule : TileStyles.parse(raw).rules().values()) {
+                    for (var source : List.of(rule.idle(), rule.active()))
+                        if (source.startsWith("@") && checked.add(source))
+                            dev.howard.colorosenhance.icons.IconImport.checkArtwork(TileStyles.Style.image(source));
+                }
+                return true;
+            } catch (IOException | RuntimeException malformed) { return false; }
+        }
         if (UI.equals(group)) return switch (key) {
             case SettingsPresentation.STYLE -> SettingsPresentation.MIUIX.equals(value) || SettingsPresentation.MATERIAL.equals(value);
             case SettingsPresentation.SYSTEM_ACCENT -> value instanceof Boolean;
@@ -620,7 +619,7 @@ final class SettingsBackup {
                 if (item.adjustable()) keys.add(item.valueKey());
             }
             switch (group.key()) {
-                case ControlCenterConfig.GROUP -> keys.add(FreeTileSnapshot.KEY);
+                case ControlCenterConfig.GROUP -> keys.addAll(List.of(FreeTileSnapshot.KEY, TileStyles.KEY));
                 case StatusIconConfig.GROUP -> {
                     keys.addAll(dev.howard.colorosenhance.icons.MobileDisplay.KEYS);
                     keys.addAll(List.of("bluetooth_mode", "force_hd_home", "keyguard_follow",
@@ -631,6 +630,7 @@ final class SettingsBackup {
                 }
                 case "cloud" -> {
                     keys.add(NotificationCloudRules.KEY);
+                    keys.add(dev.howard.colorosenhance.notifications.NotificationFolders.KEY);
                     for (int count = MediaWaveBands.MIN_COLUMNS; count <= MediaWaveBands.MAX_COLUMNS; count++)
                         keys.add(MediaWaveBands.keyFor(count));
                 }

@@ -8,9 +8,24 @@ public class SettingsCoordinatorTest {
     private final Source source = new Source();
     private final SettingsCoordinator coordinator = new SettingsCoordinator(() -> source, () -> {});
 
+    @Test public void firstIndependentSelectionClonesPortraitAtomicallyAndDoesNotReplaceAnExistingProfile() {
+        String group="control_center",key="free_layout",mode="free_landscape_mode";
+        var initial=coordinator.read(group);
+        var saved=coordinator.write(group,key,"v1|a=0",initial.revision()).state();
+        assertEquals("conflict",coordinator.write(group,mode,2,initial.revision()).status());
+        var selected=coordinator.write(group,mode,2,saved.revision()).state();
+        assertEquals("v4|0::v1|a=0;0::v1|a=0",selected.values().get(key));
+        String both="v4|0::v1|a=0;2::v1|a=8";
+        var edited=coordinator.write(group,key,both,selected.revision()).state();
+        for (int choice:List.of(1,0,2)) {
+            edited=coordinator.write(group,mode,choice,edited.revision()).state();
+            assertEquals(both,edited.values().get(key));
+        }
+    }
+
     @Test public void globalResetUsesAllFeatureDefaultsAndNeverOpensOtherFrameworkGroups() {
         var ui = new Store();
-        ui.data.put("liquid_navigation", true);
+        ui.data.put(SettingsPresentation.NAVIGATION_STYLE, 2);
         ui.data.put("appearance", 2);
         var updates = new Store();
         updates.data.put("skipped_releases", Set.of("42"));
@@ -20,8 +35,6 @@ public class SettingsCoordinatorTest {
             source.store(group.key()).data.put("enabled", true);
         }
         source.store("integration").data.put("show_entry", false);
-        String activation = dev.howard.colorosenhance.migration.PackageActivation.READY;
-        source.store("integration").data.put(activation, true);
         source.store("sim").data.put("suppress_pin_flash", false);
         source.store("installer").data.put("skip_adb_confirmation", true);
         source.store("navigation").data.put(dev.howard.colorosenhance.navigation.NavigationLongPress.GOOGLE_SCREEN, true);
@@ -37,15 +50,12 @@ public class SettingsCoordinatorTest {
         assertTrue(updates.data.isEmpty());
         assertTrue(ui.data.isEmpty());
         assertEquals(allowed, source.stores.keySet());
-        assertEquals(Map.of(activation, true), source.store("integration").data);
+        assertTrue(source.store("integration").data.isEmpty());
         for (var group : SettingsCatalog.GROUPS) {
-            Map<String,?> expected = switch (group.key()) {
-                case "installer" -> Map.of("target_package", "");
-                case "navigation" -> Map.of(dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, false);
-                case "control_center" -> Map.of(dev.howard.colorosenhance.controlcenter.FreeTileSnapshot.KEY,
-                        dev.howard.colorosenhance.controlcenter.FreeTileSnapshot.EMPTY);
-                default -> Map.of();
-            };
+            Map<String,?> expected = group.key().equals("control_center")
+                    ? Map.of(dev.howard.colorosenhance.controlcenter.FreeTileSnapshot.KEY,
+                            dev.howard.colorosenhance.controlcenter.FreeTileSnapshot.EMPTY)
+                    : Map.of();
             assertEquals(group.key(), expected, coordinator.read(group.key()).values());
             assertEquals(group.key(), expected, source.store(group.key()).data);
         }
@@ -104,14 +114,34 @@ public class SettingsCoordinatorTest {
         assertEquals(160, percent.state().values().get("capsule_fixed_width_dp"));
     }
 
-    @Test public void movedControlCenterHandleKeepsExistingChoiceAndResetsToNative() {
+    @Test public void readingSettingsDoesNotRewriteInstallerOrIconChoices() {
+        var installer = source.store("installer");
+        installer.data.put("enabled", true);
+        assertEquals(Map.of("enabled", true), coordinator.read("installer").values());
+        assertEquals(0, installer.writes);
+
+        var icons = source.store("icons");
+        var order = new dev.howard.colorosenhance.icons.IconOrder(List.of("mute"), List.of("wifi", "volume"));
+        var saved = Map.of("shade_only.mute", true, "shade_only.volume", false,
+                dev.howard.colorosenhance.icons.IconOrder.KEY, order.encode());
+        icons.data.putAll(saved);
+        assertEquals(saved, coordinator.read("icons").values());
+        assertEquals(0, icons.writes);
+    }
+
+    @Test public void panelHandleOnlyUsesNavigationAndResetsToNative() {
         String key = dev.howard.colorosenhance.navigation.NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
         source.store("control_center").data.put(key, true);
         var state = coordinator.read("navigation");
-        assertEquals(true, state.values().get(key));
-        assertEquals("ok", coordinator.reset("navigation", state.revision()).status());
+        assertFalse(state.values().containsKey(key));
+        assertEquals(0, source.store("navigation").writes);
+        var updated = coordinator.write("navigation", key, true, state.revision());
+        assertEquals("ok", updated.status());
+        assertEquals(true, updated.state().values().get(key));
+        assertEquals("ok", coordinator.reset("navigation", updated.state().revision()).status());
         source.identity = new Object();
-        assertEquals(false, coordinator.read("navigation").values().get(key));
+        assertFalse(coordinator.read("navigation").values().containsKey(key));
+        assertEquals(0, source.store("control_center").writes);
     }
 
     @Test public void twoFrontendsShareAcknowledgedValuesAndRejectStaleWrite() {

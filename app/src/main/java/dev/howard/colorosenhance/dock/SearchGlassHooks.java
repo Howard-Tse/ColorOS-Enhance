@@ -23,7 +23,7 @@ import java.util.Map;
 
 import static dev.howard.colorosenhance.diagnostics.DiagnosticPoint.SEARCH_GLASS;
 
-/** The 17.6.3 renderer draws a child, the plate, then the spotlight, search glyphs and dots. */
+/** Launcher draws a child, the plate, then the spotlight, search glyphs and dots. */
 public final class SearchGlassHooks {
     private static final String BLUR = "com.android.launcher3.uioverrides.states.blurdrawable.";
     record Api(Method dispatch, Method plate, Method radius, Method visibility, Field child, Field glass,
@@ -77,6 +77,7 @@ public final class SearchGlassHooks {
     private volatile SearchGlassHost host;
     private WeakReference<View> last = new WeakReference<>(null);
     private boolean failed;
+    private boolean motionRequested;
 
     static boolean isWorkspaceIndicator(View view) {
         // OplusFolder also draws an OplusPageIndicator. It must never replace
@@ -133,7 +134,13 @@ public final class SearchGlassHooks {
                     if (config.enabled() && !failed && view.isAttachedToWindow()) {
                         if (host == null) {
                             host = new SearchGlassHost(view, api, config, style, this::release);
-                            host.attach();
+                            LauncherBuild build = host.attach();
+                            if (!motionRequested) {
+                                // Bind once after the first verified host, outside the draw pass.
+                                motionRequested = true;
+                                main.post(() -> SearchGlassMotion.install(module,
+                                        api.dispatch.getDeclaringClass().getClassLoader(), build.search, () -> host));
+                            }
                         }
                         pass = host;
                         child = pass.begin(canvas);
@@ -154,7 +161,6 @@ public final class SearchGlassHooks {
             dock.registerOnSharedPreferenceChangeListener(listener);
             DiagnosticReporter.report(SEARCH_GLASS, State.INSTALLED);
             refresh();
-            SearchGlassMotion.install(module, api.dispatch.getDeclaringClass().getClassLoader(), () -> host);
         } catch (RuntimeException | LinkageError e) {
             if (draw != null) draw.unhook();
             if (plate != null) plate.unhook();

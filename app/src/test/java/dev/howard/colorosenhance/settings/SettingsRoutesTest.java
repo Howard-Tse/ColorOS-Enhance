@@ -34,13 +34,15 @@ public class SettingsRoutesTest {
         assertFalse(SettingsRoutes.accepts(SettingsRoutes.FRAGMENT,page));
         assertFalse(SettingsRoutes.accepts(SettingsRoutes.FRAGMENT,new Intent()));
     }
-    @Test public void oldSimSlotsRouteRestoresTheCombinedSimPage() {
-        Intent target = SettingsRoutes.intent("sim_slots");
-        Bundle args = target.getBundleExtra(":settings:show_fragment_args");
-        assertEquals("sim", args.getString(SettingsRoutes.ROUTE));
-        args.putString(SettingsRoutes.ROUTE, "sim_slots");
-        assertEquals("sim", SettingsRoutes.route(args));
-        assertEquals(SettingsRoutes.title("sim"), target.getStringExtra(":settings:show_fragment_title"));
+    @Test public void retiredRoutesCannotOpenAnEmbeddedPageOrRestoreOne() {
+        for (String route : new String[]{"sim_slots", "icons_visibility"}) {
+            assertThrows(IllegalArgumentException.class, () -> SettingsRoutes.intent(route));
+            Intent target = SettingsRoutes.intent("sim");
+            Bundle args = target.getBundleExtra(":settings:show_fragment_args");
+            args.putString(SettingsRoutes.ROUTE, route);
+            assertNull(SettingsRoutes.route(args));
+            assertFalse(SettingsRoutes.accepts(SettingsRoutes.FRAGMENT, target));
+        }
     }
     @Test public void arbitraryArgumentsAndUnmarkedNativeFragmentsRemainNative() {
         Bundle invalid = new Bundle(); invalid.putString(SettingsRoutes.MARKER,"true"); invalid.putString(SettingsRoutes.ROUTE,"home");

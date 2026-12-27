@@ -33,6 +33,8 @@ final class FreeTilePanel {
     private boolean forwarding, applied, preview;
     private ViewGroup redirect, from;
     private FreeTileGrid grid;
+    private boolean independent,appliedLandscape;
+    private final FreeTileVisibility visibility=new FreeTileVisibility();
     private SharedPreferences storage;
     private int user = -1;
     private FreeTileDrag drag;
@@ -41,6 +43,9 @@ final class FreeTilePanel {
     private final FreeTileDraft draft = new FreeTileDraft();
     private final FreeTileChanges changes = new FreeTileChanges();
     private final FreeTileSlots slots;
+    private final FreeTileGutter gutter;
+    private FreeTileToolbar toolbar;
+    private boolean checkedToolbar;
     private final FreeTileReflow reflow = new FreeTileReflow();
     private final FreeTileHandles handles = new FreeTileHandles();
     private final FreeTileGroups groups;
@@ -70,6 +75,7 @@ final class FreeTilePanel {
         this.session = session;
         this.parent = parent;
         slots = new FreeTileSlots(parent);
+        gutter = new FreeTileGutter(session.root, parent, this::acceptGutter);
         groups = new FreeTileGroups(parent,session.root);
         cards=factory==null?null:new FreeTileCards(parent,factory,this::refresh);
         sliders = new FreeTileSliders(edit.sliders);
@@ -116,6 +122,11 @@ final class FreeTilePanel {
                 ? slide.include(original,grid.surfaces.values()) : original;
     }
 
+    void detach() {
+        if (active && grid!=null && session.editing()) edit.rotation.leave(draft,user,grid.wide);
+        close();
+    }
+
     void close() {
         if (!active) return;
         active = false;
@@ -133,6 +144,12 @@ final class FreeTilePanel {
     }
 
     private void clear() {
+        sizing=false;
+        if (toolbar!=null) toolbar.clear(session.wide());
+        toolbar=null;
+        checkedToolbar=false;
+        redirect=from=null;
+        visibility.clear();
         ControlCenterGlass.attach(null);
         browsing = false;
         cancelCards();
@@ -147,7 +164,8 @@ final class FreeTilePanel {
         reflow.stop();
         handles.clear();
         slots.clear();
-        if (applied && !active && !session.wide() && Boolean.TRUE.equals(get(session.api.editing, session.component))
+        gutter.clear();
+        if (applied && !active && Boolean.TRUE.equals(get(session.api.editing, session.component))
                 && !Boolean.TRUE.equals(get(session.api.adding, session.component))) setBorder(top.getBackground(),true);
         if (drag != null) finish();
         endResize();
@@ -172,6 +190,13 @@ final class FreeTilePanel {
     boolean scrollPanel(ViewGroup panel) {
         return active && edit.picker != null && parent == panel && parent.getParent() == session.root
                 && session.config.get().freeTiles(session.wide());
+    }
+
+    boolean banksReady() {
+        return active && parent==top.getParent() && parent==bottom.getParent() && parent.getParent()==session.root
+                && top.getWidth()>0 && bottom.getWidth()>0 && top.getLeft()<bottom.getLeft()
+                && top.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR
+                && bottom.getLayoutDirection()==View.LAYOUT_DIRECTION_LTR;
     }
 
     boolean previewing() {
@@ -214,6 +239,26 @@ final class FreeTilePanel {
         if (view.getTransitionAlpha() != 1f) view.setTransitionAlpha(1f);
     }
 
+    boolean canOpenEditor() {
+        return toolbar!=null && toolbar.visible() && canShowEditor();
+    }
+
+    private boolean canShowEditor() {
+        return active && applied && grid!=null && grid.wide && session.readyToEdit()
+                && user==(int)call(edit.user,null) && toolbar.unlocked() && edit.toolbar.available();
+    }
+
+    private void updateToolbar(boolean editing,boolean adding) {
+        if (edit.toolbar==null || !applied || grid==null || !grid.wide) return;
+        if (!checkedToolbar) {
+            checkedToolbar=true;
+            toolbar=FreeTileToolbar.find(session.root);
+        }
+        if (toolbar==null) return;
+        if (!editing && !adding && toolbar.needsEntry() && canShowEditor()) toolbar.reveal();
+        toolbar.arrange(grid.left,grid.right+4*grid.cell,editing,adding);
+    }
+
     private boolean beforeDraw() {
         try {
             if (!active) return true;
@@ -221,7 +266,15 @@ final class FreeTilePanel {
                 hidden();
                 return true;
             }
-            if (!session.config.get().freeTiles(session.wide()) || !session.editorRows || !session.flattened()) {
+            boolean wide=session.wide();
+            var prefs=session.config.get();
+            boolean separate=prefs.separate(wide);
+            if (grid!=null && (wide!=grid.wide || separate!=independent)) {
+                clear();
+                changes.reset();
+                dirty=true;
+            }
+            if (!prefs.freeTiles(wide) || wide && !session.landscapeGrid() || !session.editorRows || !session.flattened()) {
                 if (grid != null) clear();
                 dirty = true;
                 return true;
@@ -248,12 +301,15 @@ final class FreeTilePanel {
                     changes.reset();
                     user = current;
                     storage = edit.sync.bind(session.root.getContext(), current);
+                    edit.rotation.enter(draft,user,wide,editing || adding,storage.getAll());
                 }
-                var positions = draft.read(storage.getAll());
+                independent=separate;
+                var positions = FreeTileProfiles.select(draft.read(storage.getAll()),independent);
                 boolean needCard = session.config.get().wideMedia() && (editing || adding
                         || positions.keySet().stream().anyMatch(key -> key.startsWith(FreeTileGrid.WIDTH)));
                 if (!needCard && grid != null && grid.card != null) clear();
-                var next = FreeTileGrid.read(session.api, edit, top, bottom, positions, needCard ? media : null);
+                int divider=wide && (editing || adding) && grid!=null && changes.ready()?grid.rows.split:0;
+                var next = FreeTileGrid.read(session.api, edit, top, bottom, positions, needCard ? media : null,wide,divider);
                 if (next == null) {
                     if (!adding) clear();
                     dirty = true;
@@ -262,10 +318,12 @@ final class FreeTilePanel {
                 if (adding) {
                     next = changes.applyRows(changes.reconcile(next,false),false);
                 } else if (editing) {
+                    var additions=prefs.landscapeMode()==ControlCenterConfig.INDEPENDENT
+                            ?changes.confirmed(next):java.util.Map.<String,Integer>of();
                     var reconciled = changes.applyRows(changes.reconcile(next),true);
                     if (next != reconciled) {
                         next = reconciled;
-                        draft.stage(storage.getAll(),next.capture(next.saved));
+                        draft.stageProfile(storage.getAll(),independent,next.capture(next.saved),additions);
                         POINT.observed("items");
                     }
                     pickerSlot=-1;
@@ -287,15 +345,21 @@ final class FreeTilePanel {
                         || !next.choices(resize.index).equals(grid.choices(resize.index)))) endResize();
                 grid = next;
                 render(false);
+                if (wide && !appliedLandscape) {
+                    appliedLandscape=true;
+                    POINT.observed("landscape");
+                }
                 browsing = reading;
             } else if (applied) {
                 clip(true);
                 if (geometry) {
+                    visibility.sync(grid);
                     if (grid.repair()) groups.show(grid,false,-1);
                     sliders.show(grid);
                 }
             }
             setBorder(top.getBackground(), false);
+            updateToolbar(editing,adding);
             if (cards!=null) cards.prepare(geometry);
             if (editing || adding) motion.reset();
             else if (grid != null) motion.draw(grid);
@@ -312,6 +376,7 @@ final class FreeTilePanel {
         boolean editing = session.verticalEditor();
         clip(true);
         applied = true;
+        visibility.sync(display);
         if (cards!=null) {
             if (editing && animate && android.animation.ValueAnimator.areAnimatorsEnabled()) cards.remember(reflow);
             cards.bind(display,editing || preview);
@@ -323,6 +388,8 @@ final class FreeTilePanel {
         }
         updateCapacity(display.extraRows(plan,editing || preview),
                 display.namedEnd(editing || preview));
+        if (display.wide && !preview) gutter.show(display, editing);
+        else gutter.clear();
         lift.concealMember(display);
         groups.show(display,editing,drag!=null?drag.highlight():hover);
         sliders.show(display);
@@ -348,13 +415,14 @@ final class FreeTilePanel {
     }
 
     private void stage(List<FreeTileLayout.Tile> plan) {
-        draft.stage(storage.getAll(),grid.snapshot(plan));
+        draft.stageProfile(storage.getAll(),independent,grid.snapshot(plan));
         refresh();
     }
 
     void commit() {
         if (!active || storage == null || Boolean.TRUE.equals(get(session.api.adding, session.component))) return;
         changes.reset();
+        if (grid!=null && grid.wide!=session.wide()) return;
         try {
             var result = draft.finish(storage.getAll());
             if (result != null && user == (int) call(edit.user, null)) edit.sync.save(storage,result);
@@ -362,7 +430,8 @@ final class FreeTilePanel {
     }
 
     boolean accepting() {
-        return active && session.editorRows && session.config.get().freeTiles(session.wide())
+        return active && session.editorRows && grid!=null && grid.wide==session.wide()
+                && session.config.get().freeTiles(session.wide())
                 && Boolean.TRUE.equals(get(session.api.editing,session.component))
                 && session.root.isShown() && user==(int)call(edit.user,null);
     }
@@ -390,7 +459,7 @@ final class FreeTilePanel {
         if (FreeTileSnapshot.encode(positions)==null) return;
         var updated=grid.withPositions(positions);
         if (updated.horizontal==grid.horizontal || !updated.board.equals(grid.board)) return;
-        draft.stage(storage.getAll(),positions);
+        draft.stageProfile(storage.getAll(),independent,positions);
         changes.remember(updated);
         grid=updated;
         sliders.show(grid);
@@ -401,7 +470,8 @@ final class FreeTilePanel {
         if (!applied || grid==null || !accepting() || !session.verticalEditor()
                 || pickerSlot>=0 || drag!=null || resize!=null) return false;
         boolean grouping=grid.supportsGroups();
-        if (!grouping && edit.sliders==null) return false;
+        boolean manage=session.config.get().landscapeMode()==ControlCenterConfig.INDEPENDENT || !grid.hidden.isEmpty();
+        if (!grouping && edit.sliders==null && !manage) return false;
         int at=changes.anchor();
         changes.anchor(-1);
         return menu.show(()->{
@@ -416,13 +486,34 @@ final class FreeTilePanel {
             changes.anchor(at);
             sliderPicker=true;
             if (!edit.picker.system(session)) { sliderPicker=false; changes.anchor(-1); }
-        },grid.horizontal,grid.pair!=null);
+        },grid.horizontal,grid.pair!=null,manage?()->{
+            if (!accepting() || grid==null) return;
+            menu.visibility(grid,independent,id->{
+                if (grid!=null && accepting()) changeVisibility(grid.indexOf(id),at);
+            });
+        }:null);
+    }
+
+    private boolean changeVisibility(int index,int at) {
+        var plan=grid.toggleVisibility(index,at);
+        if (plan==null || FreeTileSnapshot.encode(plan)==null) return false;
+        var next=grid.withPositions(plan);
+        if (next.board==null || next.masked(index)==grid.masked(index)) return false;
+        draft.stageProfile(storage.getAll(),independent,plan);
+        changes.remember(next);
+        grid=next;
+        render(true);
+        refresh();
+        return true;
     }
 
     boolean placeExisting(String id) {
-        if (pickerSlot<0 || grid==null) return false;
+        if (grid==null) return false;
         int i=grid.indexOf(id);
-        if (i>=0 && grid.compatible(i) && !grid.grouped(i)) {
+        boolean hidden=i>=0 && grid.masked(i);
+        if (hidden && !changeVisibility(i,changes.anchor())) return true;
+        if (pickerSlot<0) return hidden;
+        if (i>=0 && !grid.masked(i) && grid.compatible(i) && !grid.grouped(i)) {
             accept(grid.board.place(grid.layout,id,availableSlot(id)));
         }
         return true;
@@ -434,7 +525,7 @@ final class FreeTilePanel {
         if (FreeTileSnapshot.encode(positions)==null) return false;
         var updated=grid.withPositions(positions);
         if (updated.board==null || updated.board.members().size()!=next.members().size()) return false;
-        draft.stage(storage.getAll(),positions);
+        draft.stageProfile(storage.getAll(),independent,positions);
         changes.remember(updated);
         grid=updated;
         projected=null;
@@ -528,7 +619,7 @@ final class FreeTilePanel {
         float dx=x-pressX,dy=y-pressY;
         lift.move(dx,dy);
         var group=grid.board.owner(pressed.group());
-        int to=grid.target(group,grid.left+(group.cell()%4+1)*grid.cell+dx,
+        int to=grid.target(group,grid.x(group)+grid.cell+dx,
                 grid.rows.top(group.cell()/4)+grid.rows.compact+dy);
         if (to==groupTarget) return;
         groupTarget=to;
@@ -596,7 +687,7 @@ final class FreeTilePanel {
                 for (int i = 0; i < grid.items.size(); i++) {
                     var item = grid.items.get(i);
                     var view = item.view();
-                    if (view.getParent() != item.owner() || !view.isShown() || grid.grouped(i) || grid.choices(i).size()<2) continue;
+                    if (view.getParent() != item.owner() || !view.isShown() || grid.masked(i) || grid.grouped(i) || grid.choices(i).size()<2) continue;
                     map(session.root, view, event.getX(), event.getY());
                     float dx = view.getWidth()-point[0], dy = view.getHeight()-point[1];
                     float grip = grid.cell * (grid.owner(i).area()==1 ? .4f : .55f);
@@ -684,6 +775,12 @@ final class FreeTilePanel {
         point[0] = x;
         point[1] = y;
         matrix.mapPoints(point);
+    }
+
+    private boolean acceptGutter(MotionEvent down) {
+        if (!active || !applied || preview || grid == null || !session.canScrollGrid()) return false;
+        map(gutter, parent, down.getX(), down.getY());
+        return grid.inGutter(point[0] + parent.getScrollX(), point[1] + parent.getScrollY(), session.verticalEditor());
     }
 
     // The physical grid also covers the strip between the two native touch regions.

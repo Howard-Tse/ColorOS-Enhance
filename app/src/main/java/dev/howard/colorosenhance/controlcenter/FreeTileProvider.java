@@ -12,12 +12,13 @@ import dev.howard.colorosenhance.EnhanceApplication;
 import dev.howard.colorosenhance.SettingsCoordinator;
 import java.util.Objects;
 
-/** Only this user's preinstalled SystemUI may submit its own arrangement. No general preferences access. */
+/** Only this user's preinstalled SystemUI may submit layout or inventory. No general preferences access. */
 public final class FreeTileProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
     @Override public Bundle call(String method, String arg, Bundle extras) {
-        if (!"publish".equals(method) || getContext() == null) return Bundle.EMPTY;
+        boolean inventory = TileInventory.METHOD.equals(method);
+        if ((!inventory && !"publish".equals(method)) || getContext() == null) return Bundle.EMPTY;
         try {
             ApplicationInfo app = getContext().getPackageManager().getApplicationInfo("com.android.systemui", 0);
             if (app.uid != Binder.getCallingUid()
@@ -25,6 +26,18 @@ public final class FreeTileProvider extends ContentProvider {
                 throw new SecurityException("SystemUI required");
         } catch (PackageManager.NameNotFoundException missing) {
             throw new SecurityException("SystemUI unavailable");
+        }
+        if (inventory) {
+            if (TileInventory.read(arg).isEmpty()) return Bundle.EMPTY;
+            long identity = Binder.clearCallingIdentity();
+            try {
+                var prefs = TileInventory.storage(getContext());
+                if (!arg.equals(prefs.getString(TileInventory.LIST, null)))
+                    prefs.edit().putString(TileInventory.LIST, arg).apply();
+                var reply = new Bundle();
+                reply.putBoolean("accepted", true);
+                return reply;
+            } finally { Binder.restoreCallingIdentity(identity); }
         }
         if (extras == null || !FreeTileSnapshot.valid(arg)) return Bundle.EMPTY;
         String expected = extras.getString("base");

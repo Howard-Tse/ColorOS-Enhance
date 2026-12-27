@@ -67,7 +67,7 @@ final class FreeTileReflow {
         }
         var before = new Pose[grid.items.size()];
         for (int i=0; i<before.length; i++) {
-            if (grid.surface(grid.hosts.owner(i))==null) before[i]=Pose.read(grid.items.get(i).view());
+            if (!grid.masked(i) && grid.surface(grid.hosts.owner(i))==null) before[i]=Pose.read(grid.items.get(i).view());
         }
         var cards=new IdentityHashMap<View,Pose>();
         for (var surface:grid.surfaces.values()) {
@@ -77,7 +77,7 @@ final class FreeTileReflow {
         grid.apply(plan);
         cards.forEach(this::shift);
         for (int i=0; i<before.length; i++) {
-            if (i==dragged) continue;
+            if (i==dragged || grid.masked(i)) continue;
             View key=grid.items.get(i).view();
             if (before[i]!=null) shift(key,before[i]);
             else if (slots.containsKey(key)) {

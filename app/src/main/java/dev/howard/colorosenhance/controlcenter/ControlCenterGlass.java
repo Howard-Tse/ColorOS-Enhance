@@ -1,7 +1,6 @@
 package dev.howard.colorosenhance.controlcenter;
 
 import android.app.KeyguardManager;
-import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Looper;
@@ -28,7 +27,7 @@ final class ControlCenterGlass {
     private volatile boolean degraded;
 
     // The OEM can record blur layers off the main thread. Publish immutable snapshots.
-    private record Mapping(Grid grid,Circle output,IdentityHashMap<Drawable,GlassSurface> layers) {}
+    private record Mapping(Grid grid,Circle output,IdentityHashMap<Drawable,GlassSurface> layers,PanelState plate) {}
     private volatile Mapping current;
     private volatile IdentityHashMap<Drawable,GlassSurface> expanded=new IdentityHashMap<>();
     private FreeTileGrid bound;
@@ -59,8 +58,7 @@ final class ControlCenterGlass {
             if (Build.VERSION.SDK_INT==37) try {
                 var adapter=new GlassMaterials(loader);
                 module.deoptimize(adapter.content);
-                module.hook(adapter.draw).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(this::draw);
+                module.ensureBlurDraw(adapter.draw,true);
                 materials=adapter;
                 try { observeDetails(); }
                 catch (ReflectiveOperationException | RuntimeException | LinkageError e) { degraded=true; }
@@ -122,7 +120,6 @@ final class ControlCenterGlass {
         expanded=new IdentityHashMap<>();
         bound=null;
         attempts=0;
-        materials.clear();
         for (var tile:tiles) tile.refresh(materials);
         tiles.clear();
     }
@@ -165,14 +162,23 @@ final class ControlCenterGlass {
     }
 
     private void bind(FreeTileGrid g) {
-        if (bound==g && !changed()) return;
         var root=g.items.get(0).owner();
+        // Resources may have rotated before pre-draw replaces the grid.
+        if (!Grid.accepts(g,root.getResources().getConfiguration().orientation)) {
+            if (current!=null) reset();
+            return;
+        }
+        if (bound==g && !changed()) {
+            current.plate.sync(materials);
+            return;
+        }
         Grid size=Grid.from(g.innerSide,g.cell);
-        if (size==null || root.getResources().getConfiguration().orientation!=Configuration.ORIENTATION_PORTRAIT) {
+        if (size==null) {
             if (current!=null) reset();
             return;
         }
         if (bound!=g) {
+            if (bound!=null && !Grid.sharesPanel(bound,g)) reset();
             KeyguardManager k=root.getContext().getSystemService(KeyguardManager.class);
             if (k==null || k.isKeyguardLocked() || k.isDeviceLocked()) {
                 blocked=true;
@@ -181,14 +187,18 @@ final class ControlCenterGlass {
             }
         }
         pending=false;
-        var next=new Bindings();
-        next.collect(g,root);
         var old=current;
+        var next=new Bindings(old==null ? null : old.plate);
+        next.collect(g,root);
         // A shared transition may keep drawing the previous layer after a grid rebind.
         // Keep it until collapse, with a bounded cache for repeated detail visits.
         var layers=next.layers;
         if (old!=null && old.layers.size()<256) old.layers.forEach(layers::putIfAbsent);
-        current=new Mapping(size,next.output,layers);
+        if (old!=null && next.states.inherit(old.plate,layers)) next.output=old.output;
+        // A blur worker can start recording as soon as the mapping is visible.
+        // Publish with the initial active states and member circles already bound.
+        next.states.sync(materials);
+        current=new Mapping(size,next.output,layers,next.states);
         for (var t:tiles) if (!next.sources.containsKey(t.source)) materials.flush(t.source);
         for (var t:next.list) if (old==null || old.layers.get(t.source)!=t.surface
                 || (t.surface==MEDIA && !old.output.equals(next.output))) t.refresh(materials);
@@ -203,6 +213,10 @@ final class ControlCenterGlass {
         private final IdentityHashMap<Drawable,Tile> sources=new IdentityHashMap<>();
         private final ArrayList<Tile> list=new ArrayList<>();
         private Circle output=Circle.EMPTY;
+        private final PanelState states=new PanelState();
+        private final PanelState prior;
+
+        Bindings(PanelState prior) { this.prior=prior; }
 
         void add(View view,Drawable raw,GlassSurface surface) {
             if (view==null || !view.isAttachedToWindow()) return;
@@ -216,6 +230,7 @@ final class ControlCenterGlass {
                 sources.put(src,tile);
                 layers.put(src,surface);
                 layers.put(layer,surface);
+                states.add(view,raw,layer,src,surface,prior);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { partial(); }
         }
 
@@ -245,14 +260,17 @@ final class ControlCenterGlass {
             for (var h:g.hosts.items) {
                 if (h==g.hosts.sliders || h.tile.id().equals(g.sliderId)) continue;
                 if (h.group()) {
+                    states.begin();
                     View bg=null;
                     for (int s=0;s<h.size();s++) if (h.index(s)>=0) {
                         var frame=g.memberFrame(h.index(s));
+                        states.row(s,frame);
                         if (bg==null) bg=FreeTileRow.surface(frame);
                         child(frame,"oplus_qs_tile_icon_bg",ROUND);
                     }
                     if (bg==null) pending=true;
                     else add(bg,bg.getBackground(),GROUP);
+                    states.end();
                     continue;
                 }
                 int index=h.index(0);
@@ -308,15 +326,22 @@ final class ControlCenterGlass {
         return "";
     }
 
-    private Object draw(XposedInterface.Chain chain) throws Throwable {
+    Object draw(XposedInterface.Chain chain) throws Throwable {
         Mapping map=current;
         if (instance!=this || map==null) return chain.proceed();
         Drawable d=(Drawable)chain.getThisObject();
-        GlassSurface surface=map.layers.get(d);
-        if (surface==null) try { surface=resolve(map,d); }
-        catch (RuntimeException | LinkageError e) { partial(); }
-        if (surface==null || map!=current) return chain.proceed();
-        return materials.draw(chain,d,surface,map.grid,map.output);
+        // A layout rebind can race resolution on the recording thread.
+        for (int pass=0;pass<2 && map!=null && instance==this;pass++) {
+            GlassSurface surface=map.layers.get(d);
+            if (surface==null) try { surface=resolve(map,d); }
+            catch (RuntimeException | LinkageError e) { partial(); }
+            if (map==current) {
+                if (surface==null) break;
+                return materials.draw(chain,d,surface,map.grid,map.output,map.plate);
+            }
+            map=current;
+        }
+        return chain.proceed();
     }
 
     // Details can create fresh proxies after the grid has been hidden.

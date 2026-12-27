@@ -6,7 +6,6 @@ import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -138,9 +137,9 @@ private fun SimPinFields(slot: Int, enabled: Boolean, onDismiss: () -> Unit, onS
             modifier = Modifier.fillMaxWidth().testTag("sim_pin_confirmation"),
         )
         error?.let { Text(text = stringResource(it), fontSize = 13.sp, color = SettingsColors.error) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(stringResource(R.string.cancel), { close() }, Modifier.weight(1f).heightIn(min = 48.dp))
-            TextButton(stringResource(R.string.sim_pin_save_enable), { save() }, Modifier.weight(1f).heightIn(min = 48.dp).testTag("sim_pin_commit"),
+        AdaptiveButtonRow {
+            TextButton(stringResource(R.string.cancel), { close() }, Modifier.heightIn(min = 48.dp))
+            TextButton(stringResource(R.string.sim_pin_save_enable), { save() }, Modifier.heightIn(min = 48.dp).testTag("sim_pin_commit"),
                 enabled = enabled)
         }
     }

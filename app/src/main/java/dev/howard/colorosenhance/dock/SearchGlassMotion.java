@@ -22,7 +22,7 @@ import java.util.function.Supplier;
 
 import static dev.howard.colorosenhance.diagnostics.DiagnosticPoint.SEARCH_GLASS;
 
-/** Launcher 17.6.3 hands the search glyphs to a temporary icon surface during Breeno transitions. */
+/** Launcher hands the search glyphs to a temporary icon surface during Breeno transitions. */
 final class SearchGlassMotion {
     private static final String ANIM = "com.android.launcher3.anim.";
     private static final String SURFACE = ANIM + "iconsurfacemanager.surface.";
@@ -70,10 +70,11 @@ final class SearchGlassMotion {
         }
     }
 
-    static void install(XposedModule module, ClassLoader loader, Supplier<SearchGlassHost> current) {
+    static void install(XposedModule module, ClassLoader loader, LauncherBuild.Search names,
+                        Supplier<SearchGlassHost> current) {
         HookHandle hide = null, update = null;
         try {
-            Api api = Api.resolve(loader);
+            Api api = Api.resolve(loader, names);
             module.deoptimize(api.transfer);
             hide = module.hook(api.hide).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                 SearchGlassHost host = current.get();
@@ -134,12 +135,12 @@ final class SearchGlassMotion {
             return result;
         }
 
-        static Api resolve(ClassLoader loader) throws ReflectiveOperationException {
+        static Api resolve(ClassLoader loader, LauncherBuild.Search names) throws ReflectiveOperationException {
             Class<?> view = loader.loadClass(ANIM + "floatingdrawable.BreenoDrawableView");
             Class<?> renderer = loader.loadClass(SURFACE + "IconSurfaceRenderer");
             Class<?> provider = loader.loadClass(SURFACE + "IconSurfaceProvider");
-            Class<?> updater = loader.loadClass("rp4");
-            Class<?> batch = loader.loadClass("pma");
+            Class<?> updater = loader.loadClass(names.updater());
+            Class<?> batch = loader.loadClass(names.batch());
             Method transfer = null;
             for (Method method : renderer.getDeclaredMethods()) {
                 if (!method.getName().equals("transferViewToSurface")) continue;
@@ -155,7 +156,7 @@ final class SearchGlassMotion {
             if (transfer == null) throw new NoSuchMethodException("Icon renderer");
             Method surface = transfer.getReturnType().getMethod("getSc");
             Method hide = provider.getDeclaredMethod("hideSurfaceControl", SurfaceControl.class);
-            Method update = updater.getDeclaredMethod("f", loader.loadClass("n79"), boolean.class, RectF.class,
+            Method update = updater.getDeclaredMethod("f", loader.loadClass(names.state()), boolean.class, RectF.class,
                     SurfaceControl.class, batch, boolean.class, Matrix.class,
                     loader.loadClass("com.oplus.animation.core.util.RotationAnimUtil$RotationDirection"));
             Method get = view.getMethod("getRealBtmBgDrawable");

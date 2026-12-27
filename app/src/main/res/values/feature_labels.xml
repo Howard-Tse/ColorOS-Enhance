@@ -1,0 +1,26 @@
+<resources>
+    <string name="cc_stock">System layout</string>
+    <string name="cc_follow">Match portrait</string>
+    <string name="cc_independent">Independent layout</string>
+    <string name="cc_cloud_tint">Fluid Cloud card tint</string>
+    <string name="cc_cloud_tint_help">Adjust only the extra tint on Fluid Cloud cards in the notification center. Use 0% to remove the tint or 100% to keep it unchanged.</string>
+    <string name="cc_desktop_help">Experimental. Supports portrait mode on ColorOS 17 with System Launcher 17.6.3 or 17.6.4. Refract the wallpaper through the shared search and page indicator pill. Folders, outlines and app suggestions have separate switches. Enable the System Launcher scope and restart the launcher.</string>
+    <string name="cc_folder_help">Replace the background of 1×1, 2×1, 1×2 and 2×2 home screen folders. Keep the original thumbnails and badges.</string>
+    <string name="cc_tile_icons">Tile icons</string>
+    <string name="cc_custom_icons">Custom tile icons</string>
+    <string name="cc_custom_icons_help">Use iOS 27 icons and animations, or import images for system and third-party tiles in each size. Keep the existing backgrounds.</string>
+    <string name="cc_media_help">Drag the bottom-right handle to switch between 2×2 and 4×2. In free editing, other tiles move aside. With the system layout, place the media card on the left and leave two columns free on the right. Shrink the card before turning this off to keep the smaller size.</string>
+    <string name="cc_layout_help">Use four columns in portrait and optionally two panels in landscape. Hold to drag, pull the bottom-right corner to resize, or tap + to add tiles. Both layouts are included in Control Center backups. Turn off to show the system layout.</string>
+    <string name="cc_landscape">Landscape layout</string>
+    <string name="cc_landscape_help">Match portrait to sync edits in both orientations. The first independent layout starts as a copy of portrait. Switching modes preserves both layouts. Both use the same system tile list.</string>
+    <string name="cc_glass_control_help">On supported ColorOS 17 devices, add edge refraction and highlights to tiles, media cards, sliders and detail pages after unlocking. Supports free editing in portrait and dual-panel landscape. May use more power or reduce frame rates.</string>
+    <string name="page_folders">Notification folders</string>
+    <string name="page_folders_summary">Customize folders, rules, matching order and the left sidebar</string>
+    <string name="page_tile_icons_summary">iOS 27 icons, animations and custom images for each state and size</string>
+    <string name="diagnostic_tile_icons">Tile icons and animations</string>
+    <string name="diagnostic_folders">Notification folders and navigation</string>
+    <string name="diagnostic_lsposed_connected">LSPosed service connected</string>
+    <string name="native_page_unavailable">Could not open this settings page.</string>
+    <string name="backup_reset_unavailable">Unable to read all settings. Nothing was reset. Check the LSPosed settings service connection and try again.</string>
+    <string name="side_back_behavior">Enable full-screen gestures to use Back from either edge. Hiding the indicator leaves the Back gesture available.</string>
+</resources>

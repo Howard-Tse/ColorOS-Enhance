@@ -11,6 +11,7 @@ import android.system.OsConstants;
 import android.system.StructPollfd;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 /** Runs only on the capture worker. Output mix sampling requires explicit opt-in. */
 final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
@@ -29,7 +30,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
     private final CopyAttempts copies = new CopyAttempts();
     /** Scoped to the serialized worker. A refresh or a new player handle can keep the same track. */
     static final class CopyAttempts {
-        private record Target(int uid, int session, int ports, MediaWaveOutput output, boolean a2dp,
+        private record Target(int uid, int session, int ports, MediaWaveOutput output, boolean a2dp, boolean spatialized,
                               java.util.List<Integer> sessions) { }
         private Target failed, failedGroup;
         boolean select(MediaWaveCapture.Request request, int session) {
@@ -45,7 +46,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
             else failedGroup = target(request, session);
         }
         private static Target target(MediaWaveCapture.Request request, int session) {
-            return new Target(request.uid(), session, request.route(), request.output(), request.routedToA2dp(),
+            return new Target(request.uid(), session, request.route(), request.output(), request.routedToA2dp(), request.spatialized(),
                     request.group() == null ? null : request.group().sessions());
         }
     }
@@ -83,10 +84,10 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         checkNumber++;
         approved=null;
         try{
-            if (request.group() != null) {
+            if (request.requiresSessionCopy()) {
                 String[] owners = host == null ? null : host.getPackageManager().getPackagesForUid(request.uid());
                 if (owners == null || owners.length != 1) {
-                    acquisition.accept("route=WAIT reason=ambiguous group owner " + request.summary());
+                    acquisition.accept("route=WAIT reason=ambiguous copy owner " + request.summary());
                     return MediaWaveCapture.Route.WAIT;
                 }
             }
@@ -101,7 +102,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
             }
             diagnostic.accept("Media wave route check: request="+requestNumber+" check="+checkNumber+" "+assessment.route()+" "+assessment.reason());
             acquisition.accept("route="+assessment.route()+" reason="+assessment.reason()+assessment.output()
-                    +(request.group()!=null ? " "+request.summary() : " mode="+(request.session()==0?"scoped-copy":
+                    +(request.requiresSessionCopy() ? " "+request.summary() : " mode="+(request.session()==0?"scoped-copy":
                     request.legacyPrivate()?"legacy-private":options.get().mixCompatibility()?"protected-with-mix":"protected-private"))
                     +" mix-eligible="+request.allowOutputMix()
                     +" output="+presentationOutput
@@ -122,22 +123,65 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
         if (request.output()!=MediaWaveOutput.UNKNOWN) return "track";
         return resolved.output()==MediaWaveOutput.UNKNOWN ? "media-policy" : "mixer";
     }
+    // AudioFlinger interleaves each live output with its own track history. Skip only
+    // dated Local log entries, never the rest of the dump: a later output can veto capture.
+    static final class Snapshot extends ByteArrayOutputStream {
+        private static final int MAX_INPUT = 1024 * 1024;
+        private static final Pattern DATED = Pattern.compile("[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3} ");
+        private int inputBytes, lineStart;
+        private boolean localLog;
+
+        Snapshot() { super(32768); }
+
+        void append(byte[] chunk, int length) throws MediaWaveCapture.NotReady {
+            if (length > MAX_INPUT - inputBytes)
+                throw new MediaWaveCapture.NotReady("audio route snapshot input exceeds size limit");
+            inputBytes += length;
+            int start = 0;
+            for (int i = 0; i < length; i++) {
+                if (chunk[i] != '\n') continue;
+                write(chunk, start, i + 1 - start);
+                start = i + 1;
+                finishLine();
+            }
+            write(chunk, start, length - start);
+            if (count > AudioFlingerWaveRoute.MAX_SNAPSHOT_SIZE)
+                throw new MediaWaveCapture.NotReady("audio route snapshot exceeds size limit");
+        }
+
+        private void finishLine() {
+            int first = lineStart;
+            while (first < count && (buf[first] == ' ' || buf[first] == '\t')) first++;
+            if (localLog || (first < count && buf[first] == 'L')) {
+                String prefix = new String(buf, first, Math.min(19, count - first), StandardCharsets.US_ASCII);
+                if (localLog && DATED.matcher(prefix).matches()) {
+                    count = lineStart;
+                    return;
+                }
+                localLog = prefix.trim().equals("Local log:") || (localLog && prefix.startsWith("Type "));
+            }
+            lineStart = count;
+        }
+    }
     private String snapshot()throws Exception{
         ParcelFileDescriptor[] pipe=ParcelFileDescriptor.createPipe();
         try(var read=pipe[0];var write=pipe[1]){
             audio.dumpAsync(write.getFileDescriptor(),new String[0]);write.close();
             var poll=new StructPollfd();poll.fd=read.getFileDescriptor();poll.events=(short)OsConstants.POLLIN;
-            var descriptors=new StructPollfd[]{poll};var bytes=new ByteArrayOutputStream(32768);byte[] buffer=new byte[4096];
+            var descriptors=new StructPollfd[]{poll};var bytes=new Snapshot();byte[] buffer=new byte[4096];
             long deadline=SystemClock.uptimeMillis()+250;
-            while(bytes.size()<=262144){
+            while(true){
                 long remaining=deadline-SystemClock.uptimeMillis();
                 if(remaining<=0 || Os.poll(descriptors,(int)remaining)==0)throw new MediaWaveCapture.NotReady("audio route snapshot timed out");
                 if((poll.revents&(OsConstants.POLLERR|OsConstants.POLLNVAL))!=0)throw new MediaWaveCapture.NotReady("audio route snapshot pipe failed");
                 int size=Os.read(read.getFileDescriptor(),buffer,0,buffer.length);
-                if(size==0)return bytes.toString(StandardCharsets.UTF_8);
-                bytes.write(buffer,0,size);
+                if(size==0){
+                    if (bytes.inputBytes > AudioFlingerWaveRoute.MAX_SNAPSHOT_SIZE)
+                        diagnostic.accept("Media wave route snapshot bytes="+bytes.inputBytes+" retained="+bytes.size());
+                    return bytes.toString(StandardCharsets.UTF_8);
+                }
+                bytes.append(buffer,size);
             }
-            throw new MediaWaveCapture.NotReady("audio route snapshot exceeds size limit");
         }
     }
     @Override public MediaWaveCapture.Source open(MediaWaveCapture.Request original)throws MediaWaveCapture.NotReady{
@@ -157,7 +201,7 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
                     acquisition.accept("long-window fallback="+reason);
                 });
                 if(source!=null){
-                    acquisition.accept("capture="+(request.group()!=null?"group":request.session()==0?"verified-uid-session":"session")
+                    acquisition.accept("capture="+(request.spatialized()?"spatial-session":request.group()!=null?"group":request.session()==0?"verified-uid-session":"session")
                             +"-pcm-copy analysis-rate=48000 mixer-rate="+pcmRate+" fft="+source.fftSize()
                             +(request.group()==null?"":" "+request.summary())
                             +" output="+request.output()+" a2dp="+request.routedToA2dp()
@@ -171,9 +215,9 @@ final class AndroidMediaWaveBackend implements MediaWaveCapture.Backend {
                 acquisition.accept("long-window fallback="+unavailable.getClass().getSimpleName());
             }
         }
-        // A private effect on the first session would omit the remaining players.
-        // A global Visualizer would also include unrelated apps.
-        if (request.group() != null) throw new MediaWaveCapture.CopyFailed("group PCM copy unavailable");
+        // Neither a spatial output nor a group permits a private or global effect.
+        if (request.requiresSessionCopy())
+            throw new MediaWaveCapture.CopyFailed((request.spatialized() ? "spatial" : "group") + " PCM copy unavailable");
         // Without a reported private session, the copy above is the only allowed route.
         if(request.session()==0)throw new MediaWaveCapture.NotReady("scoped PCM without private session unavailable");
         boolean preferShort=AndroidMediaWaveLoopback.eligible(request);

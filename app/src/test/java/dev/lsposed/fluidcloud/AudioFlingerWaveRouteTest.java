@@ -1,5 +1,6 @@
 package dev.lsposed.fluidcloud;
 
+import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -66,6 +67,121 @@ public class AudioFlingerWaveRouteTest {
     private static final String OTHER_SESSION = SECOND.replace("3673", "3674");
     private static final String EMPTY_EFFECTS = "  0 Effect Chains\n";
     private static final String TWO = HEADER.replace("1 Tracks of which 1", "2 Tracks of which 2");
+    private static final String A2DP = "  Output devices: 0x80 (AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)\n";
+    private static final String SPATIAL = mixer(A2DP)
+            .replace("type 0 (MIXER)", "type 7 (SPATIALIZER)")
+            .replace("0x8 (AUDIO_OUTPUT_FLAG_DEEP_BUFFER)", "0x40000 (AUDIO_OUTPUT_FLAG_SPATIALIZER)")
+            .replace(EMPTY_EFFECTS, "  1 Effect Chains\n    1 effects for session -1\n");
+
+    private static MediaWaveCapture.Request spatial(MediaWaveOutput output, boolean a2dp) {
+        return new MediaWaveCapture.Request(10352,3673,1,22,true,false,output,a2dp,true,7,null,true);
+    }
+
+    private static String readSnapshot(String dump, int chunkSize) throws MediaWaveCapture.NotReady {
+        var result = new AndroidMediaWaveBackend.Snapshot();
+        byte[] input = dump.getBytes(StandardCharsets.UTF_8);
+        byte[] chunk = new byte[chunkSize];
+        for (int offset = 0; offset < input.length; offset += chunkSize) {
+            int length = Math.min(chunkSize, input.length - offset);
+            System.arraycopy(input, offset, chunk, 0, length);
+            result.append(chunk, length);
+        }
+        return result.toString(StandardCharsets.UTF_8);
+    }
+
+    private static final String LOCAL_LOG = "  Local log:\n       Type     Id Active Client(pid/uid) Session\n";
+    private static final String HISTORY = "   01-02 03:04:05.678 old track " + ROW;
+
+    @Test public void largeLocalLogsDoNotHideTheSpatialOutputOrLaterConflicts() throws Exception {
+        var request = spatial(MediaWaveOutput.UNKNOWN,false);
+        String history = LOCAL_LOG + HISTORY.repeat(2000);
+        String live = readSnapshot(history + SPATIAL, 4096);
+        assertEquals(LOCAL_LOG + SPATIAL, live);
+        assertEquals(MediaWaveCapture.Route.SAFE, AudioFlingerWaveRoute.assess(live,request).route());
+        String second = HEADER + OTHER_SESSION + EMPTY_EFFECTS;
+        String conflict = readSnapshot(SPATIAL + history + second, 101);
+        assertEquals(SPATIAL + LOCAL_LOG + second, conflict);
+        assertFalse(AudioFlingerWaveRoute.assess(conflict,request).route().canOpen());
+        String blocked = SPATIAL.replace("1 Effect Chains","2 Effect Chains") + chain(3673, JDSP, true, false, 1);
+        assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,
+                AudioFlingerWaveRoute.assess(readSnapshot(history + blocked, 4096),request).route());
+    }
+
+    @Test public void onlyCompleteDatedLocalLogRowsAreSkippedAcrossPipeReads() throws Exception {
+        String tail = "Wakelock abnormal log:\n" + HISTORY + "Orphan Effect Chains\n音频";
+        String incomplete = HISTORY.trim();
+        String input = HISTORY + LOCAL_LOG + HISTORY + tail + "\n  Local log:\r\n" + HISTORY + incomplete;
+        String expected = HISTORY + LOCAL_LOG + tail + "\n  Local log:\r\n" + incomplete;
+        for (int chunkSize : new int[]{1, 19, 4096})
+            assertEquals(expected, readSnapshot(input, chunkSize));
+    }
+
+    @Test public void unknownOrUnboundedDataCannotAuthorizeEvenAnInitiallySafeRoute() {
+        assertThrows(MediaWaveCapture.NotReady.class,
+                () -> readSnapshot(SPATIAL + LOCAL_LOG + "x".repeat(256 * 1024), 4096));
+        assertThrows(MediaWaveCapture.NotReady.class,
+                () -> readSnapshot(SPATIAL + LOCAL_LOG + HISTORY.repeat(8000), 4096));
+    }
+
+    @Test public void spatialCopyRequiresAgreementWithTheLiveBluetoothThreadAndKeepsItsScope() {
+        for (var request : new MediaWaveCapture.Request[]{spatial(MediaWaveOutput.BLUETOOTH,true),
+                spatial(MediaWaveOutput.UNKNOWN,false)}) {
+            var result = AudioFlingerWaveRoute.assess(SPATIAL,request);
+            assertEquals(MediaWaveCapture.Route.SAFE,result.route());
+            assertEquals(48000,result.samplingRateHz());
+            assertEquals(request.session(),result.matchedSession());
+            var resolved = result.resolve(request);
+            assertEquals(MediaWaveOutput.BLUETOOTH,resolved.output());
+            assertTrue(resolved.routedToA2dp());
+            assertTrue(resolved.spatialized());
+            assertTrue(resolved.requiresSessionCopy());
+            assertTrue(AndroidMediaWaveLoopback.eligible(resolved));
+            assertFalse(resolved.allowOutputMix());
+            assertEquals(request.uid(),resolved.uid());
+            assertEquals(request.session(),resolved.session());
+            assertEquals(request.revision(),resolved.revision());
+            assertFalse(AudioFlingerWaveRoute.assess(mixer(A2DP),request).route().canOpen());
+        }
+        var regular = new MediaWaveCapture.Request(10352,3673,1,22,true,false,MediaWaveOutput.BLUETOOTH,true,true,7);
+        assertFalse(AudioFlingerWaveRoute.assess(SPATIAL,regular).route().canOpen());
+        assertTrue(AudioFlingerWaveRoute.assess(mixer(A2DP),regular).route().canOpen());
+        assertFalse(AudioFlingerWaveRoute.assessForScopedCopy(SPATIAL,10352,true).route().canOpen());
+    }
+
+    @Test public void spatialNeverInfersPermissionOrUsesAnIncompatiblePlaybackMode() {
+        for (var blocked : new MediaWaveCapture.Request[]{
+                spatial(MediaWaveOutput.BLUETOOTH,false), spatial(MediaWaveOutput.SPEAKER,false),
+                spatial(MediaWaveOutput.WIRED,true),
+                new MediaWaveCapture.Request(10352,3673,1,22,true,true,MediaWaveOutput.BLUETOOTH,true,true,7,null,true),
+                new MediaWaveCapture.Request(10352,3673,1,22,true,false,MediaWaveOutput.BLUETOOTH,true,false,7,null,true),
+                new MediaWaveCapture.Request(10352,0,1,22,true,false,MediaWaveOutput.BLUETOOTH,true,true,7,null,true),
+                MediaWaveTracksTest.group(3673,3674)}) {
+            assertFalse(AudioFlingerWaveRoute.assess(SPATIAL,blocked).route().canOpen());
+        }
+        var request = spatial(MediaWaveOutput.BLUETOOTH,true);
+        for (String unsafe : new String[]{ SPATIAL.replace(A2DP,""), SPATIAL.replace(A2DP,A2DP+A2DP),
+                SPATIAL.replace("BLUETOOTH_A2DP","BLE_HEADSET"), SPATIAL.replace("BLUETOOTH_A2DP","SPEAKER"),
+                SPATIAL.replace("48000","96000"), SPATIAL.replace("48000","unknown"),
+                SPATIAL.replace("0x40000","0x40008"), SPATIAL.replace("0x40000","0x8"),
+                SPATIAL.replace("SPATIALIZER","OFFLOAD"), SPATIAL.replace("SPATIALIZER","DIRECT"),
+                SPATIAL.replace(ROW,ROW+SECOND), SPATIAL.replace(ROW,ROW+OTHER_SESSION),
+                SPATIAL.replace("3673","3674"), SPATIAL.replace("1245 yes","F1 1245 yes"),
+                SPATIAL.replace("false false 10","true false 10"), SPATIAL.replace("00000001","08000000"),
+                SPATIAL.replace("0x000","0x004"), SPATIAL.replace("1311 A","1311 S"),
+                SPATIAL.replace("1 Effect Chains","2 Effect Chains") }) {
+            assertFalse(unsafe,AudioFlingerWaveRoute.assess(unsafe,request).route().canOpen());
+        }
+        assertTrue(AudioFlingerWaveRoute.assess(SPATIAL.replace(ROW,ROW+OTHER_SESSION.replace("yes","no")),request)
+                .route().canOpen());
+    }
+
+    @Test public void spatialRespectsEffectConflictsEvenWhenMixCompatibilityIsSelected() {
+        var request = spatial(MediaWaveOutput.BLUETOOTH,true);
+        for (int session : new int[]{0,3673}) {
+            String dump = SPATIAL.replace("1 Effect Chains","2 Effect Chains") + chain(session,JDSP,true,false,1);
+            assertEquals(MediaWaveCapture.Route.EFFECT_CONFLICT,AudioFlingerWaveRoute.assess(dump,request).route());
+        }
+    }
 
     @Test public void groupRequiresDistinctNativeTracksMatchingEverySessionOnOneMixer() {
         var shared = MediaWaveTracksTest.group(3673, 3673);

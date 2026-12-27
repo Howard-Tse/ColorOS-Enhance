@@ -9,6 +9,8 @@ import java.util.Set;
 
 /** Presentation routes only. Existing preference namespaces and keys are never renamed. */
 public final class SettingsLayout {
+    public static final String FOLDERS = "notification_folders";
+    public static final String TILE_ICONS = dev.howard.colorosenhance.controlcenter.TileStyles.ROUTE;
     public static final String SIDE_BACK = "side_back";
     public static final String DOCK_ADVANCED = "dock_advanced";
     public record Page(String route,String group,String title,String summary,String parent) {
@@ -48,6 +50,8 @@ public final class SettingsLayout {
         return resource == 0 ? SettingsCatalog.displayLabel(context, fallback) : LocalizedText.fromModule(context, resource, fallback);
     }
     private static final List<Page> PAGES=List.of(
+            new Page(FOLDERS,"cloud","通知收纳","自定义收纳夹、条件、优先级和左侧翻页","home"),
+            new Page(TILE_ICONS,"control_center","磁贴图标","iOS 27 图标、开关动画、按状态和尺寸导入图片","control_center"),
             new Page(DOCK_ADVANCED, DockOption.GROUP, "高级设置", "Dock 布局、玻璃光影、动画与显示场景", DockOption.GROUP),
             new Page("cloud_notifications","cloud","通知转流体云","应用与渠道、通知种类、收纳和卡片交互","cloud"),
             new Page("cloud_notification_apps","cloud","逐应用设置","名单、浮窗打开与渠道规则","cloud_notifications"),
@@ -62,16 +66,11 @@ public final class SettingsLayout {
             new Page("icons_order","icons","编辑图标顺序","拖动调整左右区域和顺序","icons"),
             new Page(SIDE_BACK, NavigationFollowModule.GROUP, "侧滑返回", "触发高度、指示器材质与显示", "home")
     );
-    public static final List<String> DISPLAY_GROUPS=List.of("cloud","control_center","icons","battery","dock","desktop_glass","navigation",SIDE_BACK,"aod");
+    public static final List<String> DISPLAY_GROUPS=List.of("cloud",FOLDERS,"control_center","icons","battery","dock","desktop_glass","navigation",SIDE_BACK,"aod");
     public static final List<String> HOME_GROUPS=List.of("cloud","control_center","icons","aod","battery","navigation");
     public static final List<String> SYSTEM_GROUPS=List.of("installer","sim");
     private SettingsLayout() { }
-    public static String canonicalRoute(String route) {
-        if ("icons_visibility".equals(route)) return "icons_styles";
-        return "sim_slots".equals(route) ? "sim" : route;
-    }
     public static Page page(String route) {
-        route = canonicalRoute(route);
         for(Page page:PAGES)if(page.route().equals(route))return page;
         SettingsCatalog.Group group=SettingsCatalog.find(route);
         return group==null?null:new Page(route,route,group.title(),group.summary(),"home");
@@ -89,11 +88,13 @@ public final class SettingsLayout {
     }
     public static List<Page> children(String route){return PAGES.stream().filter(page->page.parent().equals(route)).toList();}
     public static String masterSummary(SettingsCatalog.Group group) {
+        if ("control_center".equals(group.key())) return "磁贴、媒体和控制中心液态玻璃受此开关控制。其他外观选项可独立使用。";
         return NavigationFollowModule.GROUP.equals(group.key())
                 ? "首次使用需在 LSPosed 勾选系统框架、系统界面和系统桌面，并重启手机。"
                 : group.summary();
     }
     public static String displayMasterSummary(Context context, SettingsCatalog.Group group) {
+        if ("control_center".equals(group.key())) return SettingsCatalog.displayLabel(context, masterSummary(group));
         return NavigationFollowModule.GROUP.equals(group.key())
                 ? LocalizedText.fromModule(context, R.string.catalog_navigation_master_help, masterSummary(group))
                 : page(group.key()).displaySummary(context);
@@ -117,9 +118,12 @@ public final class SettingsLayout {
     private static boolean belongs(String route,SettingsCatalog.Item item){
         String section=item.section();
         return switch(route){
+            case TILE_ICONS -> dev.howard.colorosenhance.controlcenter.TileStyles.ENABLED.equals(item.key());
+            case "control_center" -> !dev.howard.colorosenhance.controlcenter.TileStyles.ENABLED.equals(item.key());
             case DockOption.GROUP -> DockOption.find(item.key()).commonSection() != null;
             case DOCK_ADVANCED -> DockOption.find(item.key()).commonSection() == null;
-            case "cloud", "cloud_notification_apps" -> false;
+            case "cloud" -> section.equals("通知中心");
+            case FOLDERS, "cloud_notification_apps" -> false;
             case "cloud_notifications" -> section.equals("通知转流体云")
                     || item.key().startsWith(dev.lsposed.fluidcloud.NotificationAutoHideOptions.PREFIX);
             case "cloud_media" -> section.equals("媒体")||section.equals("媒体实时律动参数");

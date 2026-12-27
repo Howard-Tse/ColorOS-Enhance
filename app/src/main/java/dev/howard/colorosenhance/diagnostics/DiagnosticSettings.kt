@@ -6,6 +6,7 @@ import dev.howard.colorosenhance.R
 
 import dev.howard.colorosenhance.SettingsCatalog
 import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
+import dev.howard.colorosenhance.controlcenter.CloudCardTint
 import dev.howard.colorosenhance.icons.*
 import dev.howard.colorosenhance.navigation.*
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
@@ -30,6 +31,7 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         return when (point) {
             DiagnosticPoint.SETTINGS -> v[point.key] != false
             DiagnosticPoint.CONTROL_CENTER_GLASS -> ControlCenterConfig.from(v).glassEnabled()
+            DiagnosticPoint.NOTIFICATION_CLOUD_TINT -> CloudCardTint.from(v).active()
             DiagnosticPoint.DOCK, DiagnosticPoint.DOCK_MATERIAL, DiagnosticPoint.DOCK_MOTION ->
                 master && dev.howard.colorosenhance.dock.DockOption.PRESET.read(v) != 3
             DiagnosticPoint.NAVIGATION_APPEARANCE -> v[point.key] == true || v[NavigationAppearance.OPACITY_ENABLED] == true
@@ -37,6 +39,10 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
             DiagnosticPoint.NAVIGATION_BACK_HEIGHT -> BackGestureHeight.read(v) != BackGestureHeight.DEFAULT
             DiagnosticPoint.NAVIGATION_OCR_ACTION -> NavigationLongPress.action(v) != NavigationLongPress.STOCK
             DiagnosticPoint.NAVIGATION_WINDOW_INSET -> v[point.key] == true && NavigationInsetRules.from(v[NavigationInsetRules.KEY]).apps().isNotEmpty()
+            DiagnosticPoint.NOTIFICATION_FOLDERS -> dev.howard.colorosenhance.notifications.NotificationFolders.from(v).let {
+                it.standalone() || master && v[NotificationCloudRules.ENABLED] == true &&
+                    NotificationCloudRules.from(v).original() == NotificationCloudRules.Original.COLLECT && it.get("converted").enabled()
+            }
             DiagnosticPoint.NOTIFICATION_ALERTS -> master && v[point.key] == true &&
                 NotificationCloudRules.from(v).let { it.muteAlerts(true) || it.muteAlerts(false) }
             DiagnosticPoint.NAVIGATION_BACKGROUND, DiagnosticPoint.NAVIGATION_INSET,
@@ -76,14 +82,10 @@ internal class DiagnosticSettings(private val values: Map<String, Map<String, An
         val independent = group == "navigation" ||
             group == DiagnosticPoint.SEARCH_GLASS.group && !item.adjustable() ||
             group == DiagnosticPoint.ADB_INSTALL_CONFIRM.group && key == DiagnosticPoint.ADB_INSTALL_CONFIRM.key ||
-            group == ControlCenterConfig.GROUP &&
-            (key == ControlCenterConfig.DISABLE_BACKGROUND_ZOOM || key == ControlCenterConfig.IOS_SHADE_BACKGROUND ||
-                key == ControlCenterConfig.KEEP_THEME_IN_DARK_MODE)
+            group == ControlCenterConfig.GROUP // The catalog handles the master and independent options together.
         if (!independent && v["enabled"] != true || !SettingsCatalog.controlEnabled(group, key, v) || !item.visible(v)) return false
         if (group == "icons" && key.startsWith(StatusIconConfig.PREFIX))
             return display.display(key.removePrefix(StatusIconConfig.PREFIX)) != 0
-        if (group == "control_center" && key == "edge_haptics" && v["vertical_portrait"] != true && v["vertical_landscape"] != true)
-            return false
         if (group == "navigation" && key == NavigationLongPress.ACTION) return NavigationLongPress.action(v) != NavigationLongPress.STOCK
         if (item.valueOnly()) return (v[item.valueKey()] as? Int ?: item.valueDefault()) != item.valueDefault()
         return item.checked(v)

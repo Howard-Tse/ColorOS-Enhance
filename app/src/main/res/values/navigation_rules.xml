@@ -10,7 +10,7 @@
     <string name="inset_first_use">The first time you use this feature, select the System Framework scope in LSPosed and fully restart the device.</string>
     <string name="inset_import_presets">Import the developer presets</string>
     <string name="inset_import_presets_help">Preview and merge built-in spacing rules for apps and pages.</string>
-    <string name="inset_search_apps">Search by app name or package</string>
+    <string name="inset_search_apps">App or package</string>
     <string name="inset_all_apps">All apps</string>
     <string name="inset_configured_apps">Configured apps</string>
     <string name="inset_no_configured_apps">No apps have been configured yet</string>
@@ -37,7 +37,7 @@
     <string name="inset_custom_size">Custom size</string>
     <string name="inset_inset_height">Spacing height</string>
     <string name="inset_not_recorded">No page was recorded. Choose an Activity from the list.</string>
-    <string name="inset_search_activities">Search by screen name or class</string>
+    <string name="inset_search_activities">Screen or class</string>
     <string name="inset_no_activities">No matching Activity</string>
     <string name="inset_just_recorded">Just recorded · %1$s</string>
     <string name="inset_activity_inset">Activity spacing</string>

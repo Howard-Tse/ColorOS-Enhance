@@ -14,6 +14,18 @@ import org.robolectric.annotation.Config;
 public class SettingsSearchTest {
     private Context context(){return RuntimeEnvironment.getApplication();}
 
+    @Test public void controlCenterSearchOpensTheMatchingTab() {
+        for (var term : new String[]{"液态玻璃","下拉背景","深色模式下保留第三方主题","外观与材质"}) {
+            var results = SettingsSearch.search(context(),term).stream().filter(r->r.route().equals("control_center")).toList();
+            assertFalse(term,results.isEmpty());
+            assertTrue(term,results.stream().allMatch(r->r.tab()==1));
+        }
+        for (var term : new String[]{"波浪进度条","自由编辑磁贴","布局管理","磁贴与媒体","媒体控件支持 4×2"})
+            assertTrue(term,SettingsSearch.search(context(),term).stream().anyMatch(r->r.route().equals("control_center") && r.tab()==0));
+        String compact = SettingsCatalog.displayLabel(context(), "支持 4×2 布局");
+        assertTrue(SettingsSearch.search(context(),compact).stream().anyMatch(r->r.tab()==0 && r.item()!=null && r.item().key().equals("media_resize")));
+    }
+
     @Test public void adbConfirmationIsSearchableInApplicationInstallation() {
         assertEquals("应用安装", SettingsLayout.page("installer").title());
         assertTrue(SettingsSearch.search(context(), "adb安装").stream().anyMatch(result ->

@@ -17,6 +17,81 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=36,application=Application.class)
 public class ControlCenterScrollTest {
+    @Test public void gutterKeepsMovesOnTheSameInterceptionPathAsBothBanks() {
+        class Banks extends FrameLayout {
+            final ControlCenterScroller scroll = new ControlCenterScroller(this);
+            int interceptedMoves;
+            int nativeDowns;
+            Banks() {
+                super(org.robolectric.RuntimeEnvironment.getApplication());
+                layout(0,0,980,560);
+                for (int left : new int[]{0,500}) {
+                    var child = new View(getContext());
+                    child.setClickable(true);
+                    addView(child);
+                    child.layout(left,0,left+480,1000);
+                }
+                scroll.resize(440);
+            }
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getActionMasked()==MotionEvent.ACTION_MOVE) interceptedMoves++;
+                return scroll.intercept(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (scroll.dragging()) return scroll.touch(e);
+                if (e.getActionMasked()==MotionEvent.ACTION_DOWN) nativeDowns++;
+                return true; // native panel
+            }
+            void send(int action, int x, int y) {
+                var e=MotionEvent.obtain(0,100,action,x,y,0);
+                try {
+                    if (action==MotionEvent.ACTION_DOWN) scroll.begin(e,null);
+                    assertTrue(dispatchTouchEvent(e));
+                    scroll.end(e,true);
+                } finally { e.recycle(); }
+            }
+        }
+        var banks=new Banks();
+        banks.send(MotionEvent.ACTION_DOWN,490,400);
+        banks.send(MotionEvent.ACTION_MOVE,475,230);
+        assertEquals(0,banks.interceptedMoves);
+        assertEquals(1,banks.nativeDowns);
+        banks.send(MotionEvent.ACTION_CANCEL,475,230);
+        var gutter=new FreeTileGutter(banks,banks.getChildAt(0),e->true);
+        gutter.place(480,20,1000);
+        banks.measure(View.MeasureSpec.makeMeasureSpec(980,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(560,View.MeasureSpec.EXACTLY));
+        banks.layout(0,0,980,560);
+        banks.getChildAt(1).layout(0,0,480,1000);
+        banks.getChildAt(2).layout(500,0,980,1000);
+        banks.send(MotionEvent.ACTION_DOWN,490,400);
+        banks.send(MotionEvent.ACTION_MOVE,490,396);
+        banks.send(MotionEvent.ACTION_MOVE,475,260);
+        banks.send(MotionEvent.ACTION_MOVE,475,230);
+        assertTrue(banks.interceptedMoves>=2);
+        assertEquals(1,banks.nativeDowns);
+        assertTrue(banks.getScrollY()>0);
+        banks.send(MotionEvent.ACTION_CANCEL,475,230);
+        assertFalse(banks.scroll.dragging());
+        banks.scroll.dragScroll(440);
+        banks.send(MotionEvent.ACTION_DOWN,490,400);
+        banks.send(MotionEvent.ACTION_MOVE,490,200);
+        assertFalse(banks.scroll.dragging());
+        banks.send(MotionEvent.ACTION_UP,490,200);
+        banks.send(MotionEvent.ACTION_DOWN,490,200);
+        banks.send(MotionEvent.ACTION_MOVE,490,400);
+        banks.send(MotionEvent.ACTION_MOVE,490,440);
+        assertTrue(banks.getScrollY()<440);
+        banks.send(MotionEvent.ACTION_CANCEL,490,400);
+        banks.send(MotionEvent.ACTION_DOWN,490,200);
+        banks.send(MotionEvent.ACTION_MOVE,700,250);
+        assertFalse(banks.scroll.dragging());
+        banks.send(MotionEvent.ACTION_CANCEL,700,250);
+        gutter.clear();
+        assertEquals(2,banks.getChildCount());
+        banks.scroll.close();
+    }
+
     @Test public void scrollingTheEditorLeavesItsSiblingPickerAtTheBottomOfTheViewport() {
         var root = new FrameLayout(org.robolectric.RuntimeEnvironment.getApplication());
         var panel = new FrameLayout(root.getContext());

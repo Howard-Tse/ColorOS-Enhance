@@ -19,7 +19,7 @@
     <string name="backup_select_all">全选</string>
     <string name="backup_navigation_scope">应用与页面留白规则</string>
     <string name="backup_notification_scope">通知转流体云逐应用设置</string>
-    <string name="backup_scope_cloud">流体云与通知全局规则</string>
+    <string name="backup_scope_cloud">流体云与通知规则（含收纳夹和关键词）</string>
     <string name="backup_scope_battery">电池内显文字与位置</string>
     <string name="backup_scope_icons">状态栏图标（含电池样式、图片与部件）</string>
     <string name="backup_scope_ui">应用外观与底部导航</string>

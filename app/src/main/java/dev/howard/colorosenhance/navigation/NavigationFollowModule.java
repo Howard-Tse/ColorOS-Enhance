@@ -5,11 +5,9 @@ import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
-import dev.howard.colorosenhance.controlcenter.ControlCenterConfig;
 import dev.howard.colorosenhance.diagnostics.DiagnosticPoint;
 import dev.howard.colorosenhance.diagnostics.DiagnosticReporter;
 import dev.howard.colorosenhance.diagnostics.ProcessCrashGuard;
-import dev.howard.colorosenhance.migration.PackageActivation;
 import io.github.libxposed.api.XposedInterface.HookHandle;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Field;
@@ -42,8 +40,6 @@ public final class NavigationFollowModule extends XposedModule {
     private SharedPreferences.OnSharedPreferenceChangeListener backGestureListener;
     private volatile BackGestureAppearance backGesture = BackGestureAppearance.ORIGINAL;
     private volatile int backHeight = BackGestureHeight.DEFAULT;
-    private SharedPreferences.OnSharedPreferenceChangeListener controlCenterListener;
-    private SharedPreferences legacyControlCenter;
     private volatile boolean hideControlCenterHandle;
     private NavigationRenderSurface renderSurface;
     private NativeNavigationOverview overview;
@@ -53,7 +49,6 @@ public final class NavigationFollowModule extends XposedModule {
     private NativeNavigationBackground background;
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
-        if (!PackageActivation.allowed(this::getRemotePreferences)) return;
         systemServer = param.isSystemServer();
         systemUi = !systemServer && SYSTEM_UI.equals(param.getProcessName());
         launcher = !systemServer && LAUNCHER.equals(param.getProcessName());
@@ -327,7 +322,7 @@ public final class NavigationFollowModule extends XposedModule {
         overview = NativeNavigationOverview.install(this, loader, handle, hooks, () -> enabled, () -> iosOverview,
                 () -> hideHomeHandle, () -> showLockscreenHandle, this::transitionOptimizationsEnabled,
                 () -> hideControlCenterHandle);
-        if (overview != null) observeControlCenter();
+        if (overview != null) refreshControlCenterHandle();
         for (String anonymous : new String[]{"$1", "$2"}) {
             try {
                 Class<?> listenerType = Class.forName(handle.getName() + anonymous, false, loader);
@@ -338,26 +333,10 @@ public final class NavigationFollowModule extends XposedModule {
         }
     }
 
-    private void observeControlCenter() {
-        try {
-            legacyControlCenter = getRemotePreferences(ControlCenterConfig.GROUP);
-            controlCenterListener = (prefs, key) -> {
-                if (key == null || HIDE_CONTROL_CENTER_HANDLE.equals(key)) refreshControlCenterHandle();
-            };
-            legacyControlCenter.registerOnSharedPreferenceChangeListener(controlCenterListener);
-        } catch (RuntimeException unavailable) {
-            log(Log.WARN, "COSNavigation", "Control center handle preferences unavailable", unavailable);
-        }
-        refreshControlCenterHandle();
-    }
-
     private void refreshControlCenterHandle() {
         boolean next = false;
         try {
-            if (preferences.contains(HIDE_CONTROL_CENTER_HANDLE))
-                next = preferences.getBoolean(HIDE_CONTROL_CENTER_HANDLE, false);
-            else if (legacyControlCenter != null)
-                next = legacyControlCenter.getBoolean(HIDE_CONTROL_CENTER_HANDLE, false);
+            next = preferences.getBoolean(HIDE_CONTROL_CENTER_HANDLE, false);
         } catch (RuntimeException ignored) { }
         if (hideControlCenterHandle == next) return;
         hideControlCenterHandle = next;

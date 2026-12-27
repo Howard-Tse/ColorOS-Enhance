@@ -25,7 +25,8 @@ public class ScopeRestartTest {
     @Test public void pageAndAllModesRequireOnlyTheirAllowlistedTargets() {
         var ui=ScopeRestarter.Action.forPage("cloud_notifications");
         assertEquals(ScopeRestarter.Action.SYSTEM_UI,ui);
-        assertEquals(ScopeRestarter.Action.PHONE,ScopeRestarter.Action.forPage("sim_slots"));
+        assertEquals(ScopeRestarter.Action.PHONE,ScopeRestarter.Action.forPage("sim"));
+        assertNull(ScopeRestarter.Action.forPage("sim_slots"));
         assertNull(ScopeRestarter.Action.forPage("installer"));
         String one="COLOROS_SCOPE_OK systemui 100 201\nCOLOROS_SCOPES_DONE\n";
         assertEquals(ScopeRestarter.Code.SUCCESS,ScopeRestarter.parse(0,one,ui).code());

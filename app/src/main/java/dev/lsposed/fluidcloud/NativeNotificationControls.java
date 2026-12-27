@@ -110,10 +110,10 @@ final class NativeNotificationControls {
         var fields = CapsuleFields.resolve(owner, Reflect.type(loader, "com.oplus.systemui.plugins.seedling.base.a"));
         Field candidateKey = Reflect.field(capsule, "a", String.class);
         Field controller = Reflect.field(capsule, "n", Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.data.model.d"));
-        Class<?> repo = Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.data.repo.e");
+        var repo = binding.controller();
         Class<?> wrapped = binding.wrapped();
-        Field wrappedModel = Reflect.field(repo, "a", wrapped);
-        Field repoOwner = Reflect.field(repo, "b", Reflect.type(loader, "com.oplus.systemui.plugins.seedling.capsule.data.repo.h"));
+        Field wrappedModel = repo.model();
+        Field repoOwner = repo.owner(name -> Reflect.type(loader, name));
         Class<?> size = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.ViewSize");
         Object small = enumValue(size, "VIEW_SIZE_SM");
         Class<?> wrapper = Reflect.type(loader, "com.oplus.systemui.plugins.livealert.lib.h");
@@ -157,7 +157,7 @@ final class NativeNotificationControls {
                 next.sort(comparator); // Same comparator as OEM, without the four-item truncation.
                 for (Object item : next) {
                     Object control = Reflect.get(controller, item);
-                    if (!repo.isInstance(control)) throw new IllegalStateException("Unexpected native capsule view controller");
+                    if (!repo.type().isInstance(control)) throw new IllegalStateException("Unexpected native capsule view controller");
                     Object base = Reflect.get(wrappedModel, control), nativeView = Reflect.call(view, base, small);
                     Object nativeAction = Reflect.get(fields.action(), instance);
                     if (nativeView != null) Reflect.call(callback, nativeView, nativeAction == null ? null

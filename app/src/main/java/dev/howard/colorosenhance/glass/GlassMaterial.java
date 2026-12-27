@@ -27,10 +27,9 @@ public record GlassMaterial(float bandWidth,float depth,Lens lens,Light light) {
         public static final Occlusion NONE=new Occlusion(0,0,0,0);
     }
 
-    // Packed native-order SkRuntimeEffect uniforms, in GlassShaders.BEHIND declaration
-    // order. RenderEngine supplies the single child shader for this layer.
-    public byte[] behind(Shape shape,float alpha,ForegroundRow row,Occlusion front,float coverage) {
-        ByteBuffer b=ByteBuffer.allocate(69*Float.BYTES).order(ByteOrder.nativeOrder());
+    // Native-order prefix shared by BEHIND and FOLDERS. Both sample one scene.
+    private ByteBuffer optics(Shape shape,float alpha,int extra) {
+        ByteBuffer b=ByteBuffer.allocate((55+extra)*Float.BYTES).order(ByteOrder.nativeOrder());
         float x=shape.width*.5f,y=shape.height*.5f;
         float band=Math.min(bandWidth,Math.min(x,y));
         float eta=1/lens.index, f=(1-eta)/(1+eta);
@@ -55,6 +54,19 @@ public record GlassMaterial(float bandWidth,float depth,Lens lens,Light light) {
         b.putFloat(light.radius).putFloat(light.response).putFloat(light.reflection);
         b.putFloat(eta<1 && band>0?light.caustic:0).putFloat(light.adaptive?1:0);
         b.putFloat(light.crest).putFloat(light.sideShade).putFloat(light.softReflection);
+        return b;
+    }
+
+    public static final int FOLDER_CAPACITY=8;
+    public byte[] folders(Shape shape,float[] cells) {
+        if (cells.length!=4*FOLDER_CAPACITY) throw new IllegalArgumentException("folder slots");
+        var b=optics(shape,1,cells.length);
+        for (float value:cells) b.putFloat(value);
+        return b.array();
+    }
+
+    public byte[] behind(Shape shape,float alpha,ForegroundRow row,Occlusion front,float coverage) {
+        var b=optics(shape,alpha,14);
         // Negative span denotes no foreground. A single icon has zero span.
         float span=row.spacing*(row.count-1);
         b.putFloat(row.x+Math.min(0,span)).putFloat(row.y).putFloat(row.count>0?Math.abs(span):-1);

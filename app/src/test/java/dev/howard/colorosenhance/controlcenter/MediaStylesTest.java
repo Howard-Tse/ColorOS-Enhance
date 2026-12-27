@@ -2,6 +2,7 @@ package dev.howard.colorosenhance.controlcenter;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -74,7 +75,12 @@ public class MediaStylesTest {
     }
 
     WideMediaCard attach(View bg, WideMediaCard.LaunchAnchors anchors, TextView idle) {
+        return attach(bg,anchors,idle,null);
+    }
+
+    WideMediaCard attach(View bg, WideMediaCard.LaunchAnchors anchors, TextView idle, ImageView note) {
         content.addView(cover,140,140);
+        if (note != null) content.addView(note,140,140);
         if (idle != null) content.addView(idle,585,66);
         content.addView(output,84,84);
         output.setBackground(null);
@@ -96,7 +102,7 @@ public class MediaStylesTest {
         brush.setShader(new LinearGradient(0,0,240,240,0xff194599,0xffd67661,Shader.TileMode.CLAMP));
         new Canvas(image).drawPaint(brush);
         cover.setImageBitmap(image);
-        var parts = new WideMediaCard.Parts(content,cover,null,output,title,artist,timeline,seek,elapsed,total,
+        var parts = new WideMediaCard.Parts(content,cover,note,output,title,artist,timeline,seek,elapsed,total,
                 previous,play,next,null);
         return new WideMediaCard(parts, () -> {}, e -> { throw new AssertionError(e); }, bg, anchors, idle);
     }
@@ -105,6 +111,112 @@ public class MediaStylesTest {
         content.measure(View.MeasureSpec.makeMeasureSpec(1015,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(483,View.MeasureSpec.EXACTLY));
         content.layout(0,0,1015,483);
+    }
+
+    private WideMediaCard idleCard(TextView tip, ImageView note) {
+        var card=attach(null,new WideMediaCard.LaunchAnchors(content),tip,note);
+        title.setVisibility(View.INVISIBLE);
+        artist.setVisibility(View.INVISIBLE);
+        tip.setTextColor(Color.WHITE);
+        cover.setImageDrawable(null);
+        var glyph=Bitmap.createBitmap(40,40,Bitmap.Config.ARGB_8888);
+        var pen=new Paint();
+        pen.setColor(Color.WHITE);
+        new Canvas(glyph).drawRect(15,15,25,25,pen);
+        note.setImageBitmap(glyph);
+        note.setImageTintList(ColorStateList.valueOf(0x33808080));
+        return card;
+    }
+
+    @Test public void idleCoverKeepsNoteContrastAndOnlySmallBadgesUseARim() {
+        var note=new ImageView(context);
+        var card=idleCard(label("未在播放",48),note);
+        for (int mode : new int[]{SIDE_ART,GRADIENT,FULL_ART}) {
+            card.setStyle(mode,true);
+            layout();
+            int side=note.getWidth(), mid=side/2;
+            assertEquals(mode==SIDE_ART,side>330);
+            assertEquals(side,note.getHeight());
+            var bitmap=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888);
+            for (int color : new int[]{0xff909090,0xff525469,0xfff8f8f8,0xff171924}) {
+                bitmap.eraseColor(color);
+                note.draw(new Canvas(bitmap));
+                int fill=Color.red(bitmap.getPixel(side/4,mid));
+                int rim=Color.red(bitmap.getPixel(0,mid));
+                int glyph=Color.red(bitmap.getPixel(mid,mid));
+                assertEquals(color,bitmap.getPixel(0,0));
+                String sample="mode="+mode+" color="+Integer.toHexString(color)+" fill="+fill+" rim="+rim+" glyph="+glyph;
+                if (mode==SIDE_ART) {
+                    assertTrue(sample,Math.abs(rim-Color.red(bitmap.getPixel(4,mid)))<=2);
+                    assertTrue(sample,Color.red(bitmap.getPixel(mid,side/6))
+                            >Color.red(bitmap.getPixel(mid,side*5/6))+10);
+                } else assertTrue(sample,rim-fill>=12);
+                assertTrue(sample,glyph-fill>=18);
+                if (color==0xff909090) assertTrue(148-fill>=16);
+                if (color==0xff525469) assertTrue(fill-69>=8);
+            }
+        }
+        card.close();
+    }
+
+    @Test public void idleDecorationFollowsTheNoteAndReleasesReboundThemeAndRealArtwork() {
+        var note=new ImageView(context);
+        var tip=label("未在播放",48);
+        var card=idleCard(tip,note);
+        var original=note.getImageTintList();
+        var image=note.getDrawable();
+        card.setStyle(SIDE_ART,false);
+        layout();
+        assertNotSame(original,note.getImageTintList());
+        var applied=note.getImageTintList();
+        var plate=note.getBackground();
+        assertNotNull(plate);
+        card.onPreDraw();
+        assertSame(plate,note.getBackground());
+        assertSame(applied,note.getImageTintList());
+        card.transition(true);
+        note.setVisibility(View.INVISIBLE);
+        card.onPreDraw();
+        assertSame(applied,note.getImageTintList());
+        card.transition(false);
+        layout();
+        assertSame(original,note.getImageTintList());
+        assertNull(note.getBackground());
+        note.setVisibility(View.VISIBLE);
+        card.onPreDraw();
+        var refreshed=ColorStateList.valueOf(0x44ffffff);
+        note.setImageTintList(refreshed);
+        card.onPreDraw();
+        assertSame(image,note.getDrawable());
+        tip.setVisibility(View.GONE);
+        title.setVisibility(View.VISIBLE);
+        play.state=2;
+        card.onPreDraw();
+        assertSame(refreshed,note.getImageTintList());
+        var canvas=Bitmap.createBitmap(note.getWidth(),note.getHeight(),Bitmap.Config.ARGB_8888);
+        note.draw(new Canvas(canvas));
+        assertEquals(0,canvas.getPixel(1,note.getHeight()/2));
+        note.setVisibility(View.INVISIBLE);
+        cover.setImageBitmap(Bitmap.createBitmap(36,36,Bitmap.Config.ARGB_8888));
+        card.onPreDraw();
+        assertTrue(content.getBackground() instanceof MediaBackdrop);
+        assertNull(cover.getForeground());
+        card.close();
+    }
+
+    @Test public void idleCoverDoesNotReplaceThemeBackgroundOrUndoLaterSystemUpdates() {
+        var note=new ImageView(context);
+        var card=idleCard(label("未在播放",48),note);
+        var theme=new ColorDrawable(0xff808080);
+        note.setBackground(theme);
+        card.setStyle(SIDE_ART,true);
+        layout();
+        assertSame(theme,note.getBackground());
+        var newTheme=ColorStateList.valueOf(0xff545454);
+        note.setImageTintList(newTheme);
+        card.close();
+        assertSame(theme,note.getBackground());
+        assertSame(newTheme,note.getImageTintList());
     }
 
     @Test public void noSessionUsesNativeTipInEachStyleAndResumesInPlace() {
@@ -373,8 +485,15 @@ public class MediaStylesTest {
             assertTrue(previous.getRight()<=play.getLeft());
             assertTrue(next.getLeft()>=play.getRight());
             assertTrue(play.getBottom()<=483);
-            assertTrue(timeline.getBottom()<=play.getTop());
-            assertTrue(artist.getBottom()<=timeline.getTop());
+            if (mode==SIDE_ART) {
+                assertTrue(artist.getBottom()<=play.getTop());
+                assertTrue(output.getBottom()<=play.getTop());
+                assertTrue(play.getBottom()<=timeline.getTop());
+                assertTrue(timeline.getBottom()<=content.getHeight());
+            } else {
+                assertTrue(timeline.getBottom()<=play.getTop());
+                assertTrue(artist.getBottom()<=timeline.getTop());
+            }
             assertTrue(title.getRight()<=output.getLeft());
             assertEquals(mode==FULL_ART ? 0 : 255,cover.getImageAlpha());
             if (mode==SIDE_ART) {
@@ -404,6 +523,159 @@ public class MediaStylesTest {
         assertNull(play.getForeground());
         assertEquals(original,artist.getCurrentTextColor());
         assertEquals(84,play.getWidth());
+    }
+
+    @Test public void sideTimelineStaysBelowButtonsWhenSpaceOrMetadataChanges() {
+        var card=attach();
+        card.setStyle(SIDE_ART);
+        for (int width : new int[]{1015,880,1015}) {
+            artist.setVisibility(width==880 ? View.GONE : View.VISIBLE);
+            content.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(483,View.MeasureSpec.EXACTLY));
+            content.layout(0,0,width,483);
+            assertTrue(cover.getWidth()>320);
+            assertEquals(cover.getHeight(),cover.getWidth());
+            if (width==1015) {
+                assertEquals(.81f,cover.getWidth()/483f,.002f);
+                assertEquals(cover.getTop(),cover.getLeft());
+                assertEquals(cover.getTop(),content.getHeight()-cover.getBottom());
+            }
+            assertTrue(cover.getRight()<previous.getLeft());
+            assertTrue(next.getRight()<=timeline.getRight());
+            assertTrue(output.getBottom()<=play.getTop());
+            assertTrue(title.getBottom()<=play.getTop());
+            assertTrue(play.getBottom()<=timeline.getTop());
+            assertEquals(timeline.getLeft(),title.getLeft());
+            int track=timeline.getTop()+seek.getTop()+seek.getHeight()/2;
+            assertEquals(.75f,track/483f,.04f);
+            assertTrue(track<timeline.getTop()+elapsed.getTop());
+            assertTrue(timeline.getBottom()<content.getHeight());
+            assertTrue(card.ownsTrack(seek));
+        }
+        card.close();
+    }
+
+    private Bitmap capture(TextView label) {
+        Bitmap frame=Bitmap.createBitmap(label.getWidth(),label.getHeight(),Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(frame);
+        canvas.translate(-label.getLeft(),-label.getTop());
+        content.draw(canvas);
+        return frame;
+    }
+
+    @Test public void longTitleMovesAfterTheHoldWhileShortArtistStaysStill() {
+        try (var host=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            host.get().setContentView(content,new FrameLayout.LayoutParams(1015,483));
+            host.windowFocusChanged(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setText("An Evening in Orbit — Beyond the Mountains");
+            artist.setText("Avery");
+            var card=attach();
+            card.setStyle(SIDE_ART,true);
+            layout();
+            card.onPreDraw();
+            Bitmap first=capture(title), shortText=capture(artist);
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(1,java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(first.sameAs(capture(title)));
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(2,java.util.concurrent.TimeUnit.SECONDS);
+            assertFalse(first.sameAs(capture(title)));
+            assertTrue(shortText.sameAs(capture(artist)));
+            assertEquals(android.text.TextUtils.TruncateAt.END,title.getEllipsize());
+            card.close();
+        }
+    }
+
+    @Test public void brieflyHiddenMediaRowsKeepReadingTimeAcrossRepeatedLayouts() {
+        try (var host=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            host.get().setContentView(content,new FrameLayout.LayoutParams(1015,483));
+            host.windowFocusChanged(true);
+            title.setText("Beyond the Mountains, Beyond the River");
+            artist.setText("Avery Lane, River Hollow and the Orchestra");
+            artist.setAlpha(.55f);
+            var card=attach();
+            card.setStyle(SIDE_ART,true);
+            layout();
+            card.onPreDraw();
+            Bitmap song=capture(title), names=capture(artist);
+            // An intermediate hidden layout can recur faster than the initial hold.
+            for (int i=1;i<=12;i++) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper(250,java.util.concurrent.TimeUnit.MILLISECONDS);
+                content.setVisibility(View.INVISIBLE);
+                card.onLayoutChange(content,0,0,1015,483,0,0,1014,483);
+                card.onPreDraw();
+                assertEquals(1f,title.getAlpha(),0f);
+                assertEquals(.55f,artist.getAlpha(),0f);
+                content.setVisibility(View.VISIBLE);
+                layout();
+                card.onPreDraw();
+                if (i==8) {
+                    assertTrue(song.sameAs(capture(title)));
+                    assertTrue(names.sameAs(capture(artist)));
+                }
+            }
+            assertFalse(song.sameAs(capture(title)));
+            assertFalse(names.sameAs(capture(artist)));
+            Bitmap paused=capture(artist);
+            content.setVisibility(View.INVISIBLE);
+            card.onPreDraw();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(5,java.util.concurrent.TimeUnit.SECONDS);
+            content.setVisibility(View.VISIBLE);
+            card.onPreDraw();
+            assertTrue(paused.sameAs(capture(artist)));
+            // New metadata should get a full initial hold, independently of the other row.
+            title.setText("The Outer Ranges and the Northern Shore");
+            card.onPreDraw();
+            Bitmap nextSong=capture(title), moving=capture(artist);
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(400,java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertTrue(nextSong.sameAs(capture(title)));
+            assertFalse(moving.sameAs(capture(artist)));
+            card.close();
+        }
+    }
+
+    @Test public void marqueeFollowsEachLabelAndYieldsToNativeTransitions() {
+        try (var host=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            host.get().setContentView(content,new FrameLayout.LayoutParams(1015,483));
+            host.windowFocusChanged(true);
+            String song="This is the full title of a song that is too long to fit in the card";
+            String names="First artist, second artist, third artist, and a special guest";
+            title.setText(song);
+            artist.setAlpha(.72f);
+            var card=attach();
+            card.setStyle(SIDE_ART);
+            layout();
+            card.onPreDraw();
+            assertEquals(0f,title.getAlpha(),0f);
+            assertEquals(1f,artist.getAlpha(),0f);
+            artist.setText(names);
+            for (int mode : new int[]{SIDE_ART,GRADIENT,FULL_ART}) {
+                card.setStyle(mode);
+                layout();
+                card.onPreDraw();
+                assertEquals(0f,title.getAlpha(),0f);
+                assertEquals(0f,artist.getAlpha(),0f);
+                card.transition(true);
+                assertEquals(1f,title.getAlpha(),0f);
+                assertEquals(1f,artist.getAlpha(),0f);
+                card.transition(false);
+            }
+            card.setStyle(SIDE_ART,true);
+            title.setText("New");
+            layout();
+            card.onPreDraw();
+            assertEquals(1f,title.getAlpha(),0f);
+            assertEquals(0f,artist.getAlpha(),0f);
+            content.setVisibility(View.INVISIBLE);
+            card.onPreDraw();
+            assertEquals(.72f,artist.getAlpha(),.001f);
+            content.setVisibility(View.VISIBLE);
+            card.onPreDraw();
+            assertEquals(0f,artist.getAlpha(),0f);
+            card.close();
+            assertEquals(.72f,artist.getAlpha(),.001f);
+            assertEquals(names,artist.getText().toString());
+            assertEquals("New",title.getText().toString());
+        }
     }
 
     @Test public void playbackAndArtworkChangesRefreshWithoutRebinding() {
@@ -460,6 +732,107 @@ public class MediaStylesTest {
         public ViewOutlineProvider getPathProvider() { return ViewOutlineProvider.BOUNDS; }
     }
 
+    @Test public void insetFollowsTheNormalOfTheOuterCorner() {
+        for (boolean smooth : new boolean[]{false,true}) {
+            var edge=new android.graphics.Path();
+            MediaCoverFrame.contour(edge,391,483,smooth);
+            var measure=new android.graphics.PathMeasure(edge,true);
+            assertTrue(measure.isClosed());
+            float[] point=new float[2];
+            float diagonal=Float.POSITIVE_INFINITY;
+            for (int i=0;i<2000;i++) {
+                assertTrue(measure.getPosTan(measure.getLength()*i/2000,point,null));
+                diagonal=Math.min(diagonal,(point[0]+point[1])*.5f);
+            }
+            double radius=483*(smooth ? .2828427 : .224);
+            double outer=radius*(1-Math.pow(.5,smooth ? 1.0/3 : .5));
+            assertEquals(46,Math.sqrt(2)*(46+diagonal-outer),.2);
+        }
+    }
+
+    @Test public void sideShadowLeavesAllFourArtEdgesUntintedAndRestoresTheLatestNativeOutline() {
+        var card=attach();
+        var image=Bitmap.createBitmap(48,48,Bitmap.Config.ARGB_8888);
+        image.eraseColor(Color.rgb(32,32,32));
+        cover.setImageBitmap(image);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        for (boolean system : new boolean[]{false,true}) {
+            card.setStyle(SIDE_ART,system);
+            layout();
+            int side=cover.getWidth(), mid=side/2;
+            assertTrue(cover.getOutlineProvider() instanceof MediaCoverFrame);
+            assertTrue(cover.getClipToOutline());
+            var frame=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888);
+            cover.draw(new Canvas(frame));
+            assertEquals(32,Color.red(frame.getPixel(mid,mid)));
+            for (int px : new int[]{frame.getPixel(0,mid),frame.getPixel(side-1,mid),
+                    frame.getPixel(mid,0),frame.getPixel(mid,side-1)}) {
+                assertEquals(32,Color.red(px));
+            }
+            card.transition(true);
+            cover.setOutlineProvider(ViewOutlineProvider.PADDED_BOUNDS);
+            cover.setClipToOutline(false);
+            card.onPreDraw();
+            assertSame(ViewOutlineProvider.PADDED_BOUNDS,cover.getOutlineProvider());
+            card.transition(false);
+            card.onPreDraw();
+            assertTrue(cover.getOutlineProvider() instanceof MediaCoverFrame);
+        }
+        card.setStyle(GRADIENT);
+        layout();
+        assertSame(ViewOutlineProvider.PADDED_BOUNDS,cover.getOutlineProvider());
+        assertFalse(cover.getClipToOutline());
+        var small=Bitmap.createBitmap(cover.getWidth(),cover.getHeight(),Bitmap.Config.ARGB_8888);
+        cover.draw(new Canvas(small));
+        assertEquals(32,Color.red(small.getPixel(0,cover.getHeight()/2)));
+        card.close();
+    }
+
+    private Bitmap cardOnGray() {
+        Bitmap bitmap=Bitmap.createBitmap(1015,483,Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(0xffaaaaaa);
+        content.draw(new Canvas(bitmap));
+        return bitmap;
+    }
+
+    @Test public void castShadowIsOutsideTheCoverAndYieldsToDetailsAndOtherStyles() {
+        var card=attach();
+        cover.setImageDrawable(new ColorDrawable(0xff90a0b0));
+        card.setStyle(SIDE_ART,true);
+        layout();
+        int x=cover.getLeft()+cover.getWidth()/2,y=cover.getBottom();
+        Bitmap cardImage=cardOnGray();
+        int below=Color.red(cardImage.getPixel(x,y+3));
+        int above=Color.red(cardImage.getPixel(x,cover.getTop()-4));
+        assertTrue(below<above-10);
+        assertTrue(below<Color.red(cardImage.getPixel(x,y+19)));
+        assertEquals(0xff90a0b0,cardImage.getPixel(x,y-1));
+        assertEquals(0xff90a0b0,cardImage.getPixel(cover.getRight()-1,cover.getTop()+cover.getHeight()/2));
+        card.transition(true);
+        assertEquals(0xffaaaaaa,cardOnGray().getPixel(x,y+3));
+        card.transition(false);
+        card.onPreDraw();
+        assertEquals(below,Color.red(cardOnGray().getPixel(x,y+3)));
+        card.setStyle(GRADIENT,true);
+        layout();
+        assertEquals(0xffaaaaaa,cardOnGray().getPixel(x,y+3));
+        card.close();
+    }
+
+    @Test public void idlePlateUsesOneSofterShadowAndCleansUpOnUnbind() {
+        var note=new ImageView(context);
+        var card=idleCard(label("Not playing",48),note);
+        card.setStyle(SIDE_ART,true);
+        layout();
+        int x=note.getLeft()+note.getWidth()/2,y=note.getBottom()+3;
+        int shadow=Color.red(cardOnGray().getPixel(x,y));
+        assertTrue(shadow<162);
+        card.onPreDraw();
+        assertEquals(shadow,Color.red(cardOnGray().getPixel(x,y)));
+        card.close();
+        assertEquals(0xffaaaaaa,cardOnGray().getPixel(x,y));
+    }
+
     @Test public void outlineFollowsSystemTileAndRestoresOnStyleChange() {
         View bg = new View(context);
         bg.setBackground(new TileBackground());
@@ -500,6 +873,9 @@ public class MediaStylesTest {
             assertSame(ViewOutlineProvider.BOUNDS,cover.getOutlineProvider());
         }
         card.setStyle(SIDE_ART);
+        layout();
+        assertTrue(cover.getOutlineProvider() instanceof MediaCoverFrame);
+        card.setStyle(GRADIENT);
         layout();
         assertSame(ViewOutlineProvider.PADDED_BOUNDS,cover.getOutlineProvider());
         card.close();
@@ -584,6 +960,8 @@ public class MediaStylesTest {
                     anchors.track().getTop()+anchors.track().getHeight()/2);
             assertEquals(previous.getLeft(), anchors.volume().getLeft());
             assertEquals(next.getRight(), anchors.lyric().getLeft());
+            assertEquals(Math.min(play.getTop(), timeline.getTop()), anchors.blur().getTop());
+            assertEquals(Math.max(play.getBottom(), timeline.getBottom()), anchors.blur().getBottom());
             assertEquals(View.INVISIBLE, anchors.route().getVisibility());
             assertFalse(anchors.seek().isClickable());
         }
@@ -621,8 +999,10 @@ public class MediaStylesTest {
         card.setStyle(SIDE_ART);
         layout();
         assertTrue(cover.getLeft()>timeline.getRight());
+        assertEquals(cover.getTop(),content.getWidth()-cover.getRight());
         assertTrue(output.getRight()<=title.getLeft());
         assertTrue(previous.getLeft()>play.getRight());
+        assertTrue(play.getBottom()<=timeline.getTop());
         cover.setVisibility(View.INVISIBLE);
         content.requestLayout();
         layout();

@@ -34,9 +34,8 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private final Context host;
     private final NotificationCloudFeature feature;
     private final Object statusEntry, shadeEntry, statusListener, shadeListener;
-    private final Constructor<?> model;
-    private final Field source;
-    private final Method changed, prepare, destroy, wrappers, ready, view, closeCard;
+    private final Models models;
+    private final Method changed, closeCard;
     private final ArrayList<XposedInterface.HookHandle> hooks = new ArrayList<>();
     private final Map<Notification, Icon> capsuleIcons = Collections.synchronizedMap(new WeakHashMap<>());
     private final NotificationCapsuleIcon icons = new NotificationCapsuleIcon();
@@ -51,7 +50,8 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private NativeNotificationCardTouch cardTouch;
     private boolean iconOverride;
 
-    LegacyNotificationCloud(NotificationCloudFeature feature, ClassLoader loader, Context host)
+    LegacyNotificationCloud(NotificationCloudFeature feature, ClassLoader loader, Context host,
+                            ColorOs16Plugin.Templates layout)
             throws ReflectiveOperationException {
         this.feature = feature;
         this.loader = loader;
@@ -59,46 +59,43 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         Class<?> area = Reflect.type(loader, "x3.a");
         statusEntry = ColorOs16Plugin.state(area, "ENTRY_STATUS_BAR");
         shadeEntry = ColorOs16Plugin.state(area, "ENTRY_NOTIFICATION");
-        Class<?> repository = Reflect.type(loader, "a5.h");
-        Object state = Reflect.get(Reflect.field(repository, "n", repository), null);
-        if (state == null) throw new NoSuchFieldException("Legacy Seedling repository");
-        Class<?> listener = Reflect.type(loader, "a5.c");
+        boolean pad = layout == ColorOs16Plugin.Templates.PAD;
+        Class<?> repository = Reflect.type(loader, layout.repository + "h");
+        Field singleton = Reflect.field(repository, "n", repository);
+        if (Reflect.instance(singleton)) throw new NoSuchFieldException("Legacy Seedling repository");
+        Class<?> listener = Reflect.type(loader, layout.repository + "c");
         var listenerFactory = listener.getDeclaredConstructor(repository, area);
-        statusListener = listenerFactory.newInstance(state, statusEntry);
-        shadeListener = listenerFactory.newInstance(state, shadeEntry);
         changed = Reflect.method(listener, "b", void.class, List.class);
-        Class<?> type = Reflect.type(loader, "k3.b");
-        model = type.getDeclaredConstructor(StatusBarNotification.class, area);
-        source = Reflect.field(type, "a", StatusBarNotification.class);
-        prepare = Reflect.method(type, "A", void.class);
-        destroy = Reflect.method(type, "y", void.class);
-        wrappers = Reflect.method(type, "j", List.class);
-        ready = Reflect.method(type, "m", boolean.class);
-        view = Reflect.method(Reflect.type(loader, "k3.c"), "getView", View.class);
-        Class<?> card = Reflect.type(loader, "w4.j");
+        Class<?> base = Reflect.type(loader, "x3.o");
+        models = Models.resolve(layout, Reflect.type(loader, "k3.b").asSubclass(base), area,
+                Reflect.type(loader, "k3.c"), Reflect.type(loader, "x3.r"));
+        Class<?> card = Reflect.type(loader, layout.card);
         cardOwner = Reflect.uniqueField(card, field -> !Reflect.instance(field) && field.getType() == card);
         closeCard = Reflect.method(card, "l", boolean.class, String.class);
-        Class<?> capsule = Reflect.type(loader, ColorOs16Plugin.CAPSULE_MODEL);
+        Class<?> capsule = Reflect.type(loader, layout.vm + "q");
         Method click = Reflect.method(capsule, "p", void.class, String.class, boolean.class);
         Method open = Reflect.method(capsule, "v", void.class, String.class);
         Method expand = Reflect.method(capsule, "w", void.class, String.class);
-        Class<?> base = Reflect.type(loader, "x3.o");
-        Class<?> wrapped = Reflect.type(loader, "a5.i");
+        Class<?> wrapped = Reflect.type(loader, layout.repository + "i").asSubclass(base);
         Field wrappedSource = Reflect.field(wrapped, "a", base);
         Method key = Reflect.method(base, "getKey", String.class);
-        Method launch = Reflect.method(Reflect.type(loader, "i5.e"), "a", boolean.class,
+        Method launch = Reflect.method(Reflect.type(loader, pad ? "e5.f" : "i5.e"), "a", boolean.class,
                 base, View.class, List.class, PendingIntent.class, Bundle.class);
         Method dismiss = Reflect.method(repository, "b", void.class, wrapped, boolean.class);
         Method duration = Reflect.method(wrapped, "I", long.class);
-        Class<?> cardItem = Reflect.type(loader, "t4.o");
+        Class<?> cardItem = Reflect.type(loader, layout.rows + "o");
         Field cardKey = Reflect.field(cardItem, "a", String.class);
         Method swipe = Reflect.method(card, "m", void.class, cardItem);
         Class<?> capsuleView = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleView");
-        Class<?> capsuleItem = Reflect.type(loader, "k4.g");
+        Class<?> capsuleItem = Reflect.type(loader, layout.ui + "g");
         viewItem = Reflect.method(capsuleView, "getViewItem", capsuleItem);
         viewKey = Reflect.field(capsuleItem, "a", String.class);
         Method measure = Reflect.method(capsuleView, "onMeasure", void.class, int.class, int.class);
         Method width = Reflect.method(capsuleView, "setCapsuleDrawableWidth", void.class, int.class);
+        Object state = Reflect.get(singleton, null);
+        if (state == null) throw new NoSuchFieldException("Legacy Seedling repository");
+        statusListener = listenerFactory.newInstance(state, statusEntry);
+        shadeListener = listenerFactory.newInstance(state, shadeEntry);
         try {
             hooks.add(feature.module.hook(click).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 String selected = (String) chain.getArg(0);
@@ -160,8 +157,8 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         }
         ColorOs16NotificationCapacity.install(feature, loader, capsule, card, hooks);
         try {
-            var converter = Reflect.method(Reflect.type(loader, "z5.a"), "a", Object.class, Object.class);
-            var template = Reflect.type(loader, "a6.j");
+            var converter = Reflect.method(Reflect.type(loader, pad ? "v5.a" : "z5.a"), "a", Object.class, Object.class);
+            var template = Reflect.type(loader, pad ? "w5.j" : "a6.j");
             hooks.add(feature.module.hook(converter).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                 if (!(chain.getArg(0) instanceof StatusBarNotification sbn)) return chain.proceed();
@@ -224,7 +221,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         var item = projections.get(key);
         if (item == null || item.capsule() == null || item.version().latest() != revision) return null;
         var version = item.version();
-        var rendered = (StatusBarNotification) Reflect.get(source, item.capsule());
+        var rendered = (StatusBarNotification) Reflect.get(models.source(), item.capsule());
         if (rendered == null || rendered.getNotification().extras == null) return null;
         String caption = rendered.getNotification().extras.getString(NativeNotificationCapsule.SHORT_CRITICAL_TEXT);
         return view -> {
@@ -236,7 +233,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
     private List<String> statusKeys = List.of();
     @Override public boolean hasShadeCard(String key) {
         var projection = projections.get(key);
-        return projection != null && projection.shade() != null && rendered(projection.shade());
+        return projection != null && models.rendered(projection.shade(), false);
     }
 
     private Projection projection(View view) {
@@ -282,6 +279,10 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             }
             try {
                 StatusBarNotification render = feature.renderNotification(group);
+                if (render.getNotification().getSmallIcon() == null) {
+                    for (var original : group) feature.conversionFailed(original.key(), original.revision());
+                    continue;
+                }
                 Object capsule = previous == null ? null : previous.capsule();
                 Object shade = previous == null ? null : previous.shade();
                 listChanged |= capsule == null || popup;
@@ -291,9 +292,9 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
                 capsule = updateModel(capsule, render, statusEntry, popup, clearable, rules, lockCards, latest);
                 if (showShade) shade = updateModel(shade, render, shadeEntry, false, clearable, rules, lockCards, latest);
                 else if (shade != null) { retired.add(shade); shade = null; }
-                // A previously prepared capsule alone does not justify hiding this
-                // notification when its newly requested shade projection is still pending.
-                if (showShade && (previous == null || previous.shade() == null))
+                // An update can replace either template. Never carry readiness across a missing view.
+                if (group.stream().anyMatch(NotificationCloudStore.Entry::ready)
+                        && (!models.rendered(capsule, true) || showShade && !models.rendered(shade, false)))
                     for (var original : group) feature.store.failed(original.key());
                 next.put(key, new Projection(capsule, shade, version, group));
                 lockRebound |= lockCards;
@@ -318,7 +319,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         statusKeys = visibleKeys;
         if (shadeChanged || listChanged && showShade)
             Reflect.call(changed, shadeListener, next.values().stream().map(Projection::shade).filter(v -> v != null).toList());
-        for (Object obsolete : retired) try { Reflect.call(destroy, obsolete); }
+        for (Object obsolete : retired) try { Reflect.call(models.destroy(), obsolete); }
         catch (RuntimeException | LinkageError failure) {
             feature.failure("Legacy notification template cleanup deferred to native renderer", failure);
         }
@@ -343,10 +344,7 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             Icon icon = iconOverride ? feature.capsuleIcon(latest, look.icon()) : null;
             if (icon != null) capsuleIcons.put(render.getNotification(), icon);
         }
-        Object value = existing == null ? model.newInstance(render, entry) : existing;
-        if (existing != null) source.set(value, render);
-        Reflect.call(prepare, value);
-        return value;
+        return models.update(existing, render, entry);
     }
 
     static JSONObject metadata(boolean popup, boolean clearable) {
@@ -356,11 +354,46 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
         } catch (JSONException error) { throw new IllegalStateException(error); }
     }
 
-    private boolean rendered(Object model) {
-        if (model == null || !Boolean.TRUE.equals(Reflect.call(ready, model))) return false;
-        for (Object wrapper : (List<?>) Reflect.call(wrappers, model))
-            if (!(Reflect.call(view, wrapper) instanceof ViewGroup row) || row.getChildCount() == 0) return false;
-        return true;
+    record Models(Constructor<?> create, Field source, Method setter, Method prepare, Method destroy,
+                  Method wrappers, Method ready, Method view, Method size, Object small, Object large) {
+        static Models resolve(ColorOs16Plugin.Templates layout, Class<?> type, Class<?> area,
+                              Class<?> wrapper, Class<?> sizes) throws ReflectiveOperationException {
+            boolean pad = layout == ColorOs16Plugin.Templates.PAD;
+            return new Models(type.getDeclaredConstructor(StatusBarNotification.class, area),
+                    Reflect.field(type, "a", StatusBarNotification.class),
+                    pad ? Reflect.method(type, "A", void.class, StatusBarNotification.class) : null,
+                    Reflect.method(type, pad ? "B" : "A", void.class),
+                    Reflect.method(type, "y", void.class), Reflect.method(type, "j", List.class),
+                    Reflect.method(type, "m", boolean.class), Reflect.method(wrapper, "getView", View.class),
+                    Reflect.method(wrapper, "e", sizes), ColorOs16Plugin.state(sizes, "VIEW_SIZE_SM"),
+                    ColorOs16Plugin.state(sizes, "VIEW_SIZE_LG"));
+        }
+
+        Object update(Object existing, StatusBarNotification notification, Object entry)
+                throws ReflectiveOperationException {
+            Object value = existing == null ? create.newInstance(notification, entry) : existing;
+            if (existing != null) {
+                if (setter != null) Reflect.call(setter, value, notification);
+                else source.set(value, notification);
+            }
+            Reflect.call(prepare, value);
+            return value;
+        }
+
+        boolean rendered(Object model, boolean capsule) {
+            // With no small icon the OEM may request zero views and report 0 >= 0 as ready.
+            if (model == null || !Boolean.TRUE.equals(Reflect.call(ready, model))
+                    || !(Reflect.call(wrappers, model) instanceof List<?> views)) return false;
+            boolean hasSmall = false, hasLarge = false;
+            for (Object wrapper : views) {
+                if (!view.getDeclaringClass().isInstance(wrapper)
+                        || !(Reflect.call(view, wrapper) instanceof ViewGroup row) || row.getChildCount() == 0) return false;
+                Object kind = Reflect.call(size, wrapper);
+                hasSmall |= kind == small;
+                hasLarge |= kind == large;
+            }
+            return hasLarge && (!capsule || hasSmall);
+        }
     }
 
     private void poll() {
@@ -368,8 +401,8 @@ final class LegacyNotificationCloud implements NotificationCloudRenderer {
             boolean pending = false, updated = false;
             for (Projection projection : projections.values()) {
                 if (projection.members().stream().allMatch(item -> feature.store.ready(item.key()))) continue;
-                if ((feature.autoHide.hidden(projection.members().getFirst().key()) || rendered(projection.capsule()))
-                        && (projection.shade() == null || rendered(projection.shade())))
+                if ((feature.autoHide.hidden(projection.members().getFirst().key()) || models.rendered(projection.capsule(), true))
+                        && (projection.shade() == null || models.rendered(projection.shade(), false)))
                     for (var item : projection.members()) updated |= feature.ready(item.key(), item.revision());
                 else pending = true;
             }

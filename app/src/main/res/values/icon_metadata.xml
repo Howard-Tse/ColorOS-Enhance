@@ -133,7 +133,7 @@
     <string name="icon_text_system_status">System status</string>
     <string name="icon_text_other_system_icons">Other system icons</string>
     <string name="icon_text_icon_styles">Icon styles</string>
-    <string name="icon_text_search_icons_or_rules">Search icons or rules</string>
+    <string name="icon_text_search_icons_or_rules">Icon or rule</string>
     <string name="icon_text_enable_status_bar_icon_enhancements">Enable Status Bar icon enhancements</string>
     <string name="icon_text_settings_apply_to_the_status_bar_lock">Settings apply to the Status Bar, Lock Screen and shade. App notification icons keep their original appearance.</string>
     <string name="icon_text_shade_only_icon_animation">Shade-only icon animation</string>

@@ -42,6 +42,10 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 
 /** Both frontends open the same protected activity. An intent can only open a review screen. */
 class SettingsBackupActivity : AppCompatActivity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(AppLanguage.forModule(base))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -127,7 +131,7 @@ internal class SettingsBackupModel(application: android.app.Application) : Andro
 internal fun finishReset(result: SettingsReset.Result, clearPins: Boolean,
                          clear: ((ClearResult) -> Unit) -> Unit, report: (String) -> Unit) {
     when (result) {
-        SettingsReset.Result.UNAVAILABLE -> return report("无法读取全部设置，未执行重置。请确认 LSPosed 配置服务已连接，且旧版迁移已完成。")
+        SettingsReset.Result.UNAVAILABLE -> return report("无法读取全部设置，未执行重置。请确认 LSPosed 配置服务已连接后重试。")
         SettingsReset.Result.ROLLED_BACK -> return report("保存失败，已恢复原设置。未清除 SIM PIN 凭据。")
         SettingsReset.Result.UNCERTAIN -> return report("部分设置的写入结果无法确认，请重新打开应用核对。未清除 SIM PIN 凭据。")
         SettingsReset.Result.SAVED -> Unit
@@ -359,9 +363,9 @@ private fun BackupScopeDialog(
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp), content = options)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(stringResource(R.string.cancel), dismiss, Modifier.weight(1f).heightIn(min = 48.dp))
-                TextButton(confirmLabel, confirm, Modifier.weight(1f).heightIn(min = 48.dp), enabled = confirmEnabled)
+            AdaptiveButtonRow {
+                TextButton(stringResource(R.string.cancel), dismiss, Modifier.heightIn(min = 48.dp))
+                TextButton(confirmLabel, confirm, Modifier.heightIn(min = 48.dp), enabled = confirmEnabled)
             }
         }
     }

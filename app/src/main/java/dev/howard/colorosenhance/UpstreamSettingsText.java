@@ -325,7 +325,7 @@ final class UpstreamSettingsText {
             case "玻璃描边" -> R.string.upstream_glass_outline;
             case "玻璃预设" -> R.string.upstream_glass_preset;
             case "相对于所选预设调整壁纸弯曲程度。" -> R.string.upstream_adjust_wallpaper_distortion_relative_to_th;
-            case "磁贴布局、背景动画与深色模式主题" -> R.string.upstream_tile_layout_background_animations_and_dark;
+            case "磁贴布局、媒体控件与面板外观" -> R.string.page_control_center_summary;
             case "竖屏使用四列网格，可上下滚动。长按拖动，拉右下角缩放。点页首或空格的「＋」可添加大小磁贴。位置和尺寸随控制中心设置备份。关闭后显示系统排列。" -> R.string.upstream_use_a_scrollable_four_column_grid_in_portr;
             case "背景柔化" -> R.string.upstream_background_softening;
             case "自由编辑磁贴" -> R.string.upstream_free_tile_layout;
@@ -348,7 +348,7 @@ final class UpstreamSettingsText {
             case "布局" -> R.string.upstream_layout;
             case "按名单转换 Android 系统和系统界面等通知，静默系统通知默认仅显示胶囊。" -> R.string.upstream_convert_notifications_from_android_system;
             case "玻璃" -> R.string.upstream_glass;
-            case "适用于控制中心、通知栏和状态栏。无需开启控制中心增强。更改后需重启系统界面。" -> R.string.upstream_applies_to_control_center_the_notification;
+            case "更改后需重启系统界面。" -> R.string.upstream_applies_to_control_center_the_notification;
             case "桌面 Dock 栏 · 高级设置 · 颜色与外观" -> R.string.upstream_home_screen_dock_advanced_settings_color_a;
             case "添加磁贴" -> R.string.upstream_add_tiles;
             case "在一张卡片中排列三个快捷开关" -> R.string.upstream_arrange_three_quick_toggles_in_one_card;

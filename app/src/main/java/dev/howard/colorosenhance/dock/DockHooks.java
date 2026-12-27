@@ -200,10 +200,7 @@ public final class DockHooks {
         backAttempted=true;
         HookHandle unified=null, start=null;
         try {
-            var context=seat.getContext();
-            var info=context.getPackageManager().getPackageInfo(context.getPackageName(),
-                    android.content.pm.PackageManager.PackageInfoFlags.of(0));
-            if (!DockDepthLayer.BackMethods.supported(info.packageName,info.getLongVersionCode())) return;
+            LauncherBuild build=LauncherBuild.resolve(seat.getContext());
             var methods=DockDepthLayer.BackMethods.resolve(
                     Class.forName("com.android.quickstep.d",false,loader),
                     Class.forName("[Landroid.view.RemoteAnimationTarget;",false,loader),
@@ -230,9 +227,8 @@ public final class DockHooks {
                 try { return chain.proceed(); }
                 finally { setup.compareAndSet(caller,null); }
             });
-            close.install(module,loader,depthLayer,methods.unified());
-        } catch (android.content.pm.PackageManager.NameNotFoundException | ReflectiveOperationException |
-                 RuntimeException | LinkageError unavailable) {
+            close.install(module,loader,build.home,depthLayer,methods.unified());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             if (start!=null) start.unhook();
             if (unified!=null) unified.unhook();
         }

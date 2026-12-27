@@ -8,6 +8,8 @@ public enum DiagnosticPoint {
     ICONS(Scope.UI, "icons", "enabled", "图标布局、排序与下拉显示"),
     ICON_SHADE_HANDOFF(Scope.UI, "icons", "shade_handoff", "下拉面板图标排序与衔接"),
     CONTROL_CENTER(Scope.UI, "control_center", "enabled", "磁贴布局、滑动与回弹"),
+    TILE_ICONS(Scope.UI, "control_center",
+            dev.howard.colorosenhance.controlcenter.TileStyles.ENABLED, "磁贴图标和动画"),
     CONTROL_CENTER_MEDIA(Scope.UI, "control_center",
             dev.howard.colorosenhance.controlcenter.ControlCenterConfig.MEDIA_RESIZE, "媒体控件尺寸调整与 4×2 布局"),
     CONTROL_CENTER_FREE_EDIT(Scope.UI, "control_center",
@@ -65,6 +67,7 @@ public enum DiagnosticPoint {
     CAPSULE_PERSISTENT(Scope.UI, "cloud", dev.lsposed.fluidcloud.PersistentCapsuleOptions.ENABLED, "空白档位常驻胶囊"),
     CAMERA_CARD(Scope.UI, "cloud", "camera_card_expansion", "摄像头区域展开"),
     CLOUD_EXTRAS(Scope.UI, "cloud", "enabled", "胶囊外观、卡片排序与背景"),
+    NOTIFICATION_FOLDERS(Scope.UI, "cloud", dev.howard.colorosenhance.notifications.NotificationFolders.KEY, "通知收纳与切页"),
     NOTIFICATION_CLOUD(Scope.UI, "cloud", "notification_cloud_enabled", "通知收纳与卡片渲染"),
     NOTIFICATION_RENDERER(Scope.UI, "cloud", "notification_cloud_enabled", "通知流体云原生插件"),
     NOTIFICATION_ALERTS(Scope.SYSTEM, "cloud", "notification_cloud_enabled", "原通知提示音与震动策略"),
@@ -98,7 +101,9 @@ public enum DiagnosticPoint {
     ADB_INSTALL_CONFIRM(Scope.SYSTEM, "installer",
             dev.howard.colorosenhance.installer.InstallerPreferences.SKIP_ADB_CONFIRMATION, "跳过 ADB 安装确认"),
     CONTROL_CENTER_GLASS(Scope.UI, "control_center",
-            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.TILE_GLASS, "控制中心液态玻璃");
+            dev.howard.colorosenhance.controlcenter.ControlCenterConfig.TILE_GLASS, "控制中心液态玻璃"),
+    NOTIFICATION_CLOUD_TINT(Scope.UI, "cloud",
+            dev.howard.colorosenhance.controlcenter.CloudCardTint.TINT_ENABLED, "流体云卡片底色浓度");
 
     boolean extended() { return ordinal() >= ICON_STYLE.ordinal(); }
 

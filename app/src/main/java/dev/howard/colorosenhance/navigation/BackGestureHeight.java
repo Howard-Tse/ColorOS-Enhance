@@ -15,13 +15,13 @@ import java.util.function.IntSupplier;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.field;
 import static dev.howard.colorosenhance.navigation.NavigationFollowModule.method;
 
-/** Narrows the native side detector's initial hit test. The detector still owns the entire stream. */
+/** Restricts back recognition while preserving ColorOS's native delivery of intercepted edge touches. */
 public final class BackGestureHeight {
     public static final String KEY = "side_back_height_percent";
     public static final int MIN = 10, DEFAULT = 100;
     private static final DiagnosticPoint POINT = DiagnosticPoint.NAVIGATION_BACK_HEIGHT;
     private final Method motion;
-    private final Field size, statusBar;
+    private final Field size, backAllowed, withinInsets, allowGesture;
 
     public static int read(Map<String, ?> values) {
         return values.get(KEY) instanceof Integer n && n >= MIN && n <= DEFAULT ? n : DEFAULT;
@@ -40,10 +40,13 @@ public final class BackGestureHeight {
         }
         motion = entry;
         size = field(detector, "mDisplaySize", Point.class);
-        statusBar = field(detector, "mStatusBarHeight", int.class);
+        backAllowed = field(detector, "mIsBackGestureAllowed", boolean.class);
+        withinInsets = field(detector, "mIsWithinInsets", boolean.class);
+        allowGesture = field(detector, "mAllowGesture", boolean.class);
         if (Modifier.isStatic(motion.getModifiers()) || Modifier.isStatic(size.getModifiers())
-                || Modifier.isStatic(statusBar.getModifiers()) || Modifier.isFinal(statusBar.getModifiers()))
-            throw new NoSuchFieldException("Expected a per-detector gesture boundary");
+                || Modifier.isStatic(backAllowed.getModifiers()) || Modifier.isFinal(backAllowed.getModifiers())
+                || Modifier.isStatic(withinInsets.getModifiers()) || Modifier.isStatic(allowGesture.getModifiers()))
+            throw new NoSuchFieldException("Expected per-detector back gesture state");
     }
 
     static void install(NavigationFollowModule module, ClassLoader loader, IntSupplier height) {
@@ -68,18 +71,16 @@ public final class BackGestureHeight {
         if (display == null || display.y <= 0) return chain.proceed();
         int limit = top(display.y, percent);
         float y = event.getY();
-        if (y >= limit || !Float.isFinite(y)) return chain.proceed();
-        int original = statusBar.getInt(detector);
-        // Both layouts reject y <= mStatusBarHeight before starting input interception.
-        // Leave stock exclusions and touches inside the requested range completely untouched.
-        if (original < 0 || y <= original) return chain.proceed();
-        statusBar.setInt(detector, limit);
+        if (!Float.isFinite(y) || y < 0 || y >= limit || !backAllowed.getBoolean(detector)) return chain.proceed();
+        // The input service already owns the edge. Only (withinInsets && !allowGesture)
+        // lets the detector hand the DOWN back immediately outside game mode.
+        backAllowed.setBoolean(detector, false);
         try {
-            Object result = chain.proceed();
-            POINT.observed();
-            return result;
+            chain.proceed();
         } finally {
-            if (statusBar.getInt(detector) == limit) statusBar.setInt(detector, original);
+            backAllowed.setBoolean(detector, true);
         }
+        if (withinInsets.getBoolean(detector) && !allowGesture.getBoolean(detector)) POINT.observed();
+        return null;
     }
 }

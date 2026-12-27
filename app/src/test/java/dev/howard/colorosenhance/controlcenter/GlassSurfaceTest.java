@@ -27,7 +27,7 @@ public class GlassSurfaceTest {
     @Test public void verticalAndRotatingDetailsKeepTheSameEdgeScale() {
         var grid=Grid.from(483,266);
         assertEquals(217,grid.small());
-        assertEquals(Shape.PILL,SLIDER.shape(grid,217,false));
+        assertEquals(Shape.SLIDER_PILL,SLIDER.shape(grid,217,false));
         for (int height:new int[]{218,483,530,1118,1120,1128}) {
             assertEquals(Shape.TRACK,SLIDER.shape(grid,height,false));
             assertEquals(Shape.TRACK,DETAIL_SLIDER.shape(grid,height,false));

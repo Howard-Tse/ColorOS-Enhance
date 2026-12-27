@@ -8,6 +8,8 @@ import dev.howard.colorosenhance.SettingsCoordinator
 import dev.howard.colorosenhance.icons.*
 import dev.howard.colorosenhance.navigation.*
 import dev.howard.colorosenhance.notifications.NotificationCloudRules
+import dev.howard.colorosenhance.notifications.NotificationFolders
+import dev.howard.colorosenhance.notifications.updated
 import dev.lsposed.fluidcloud.CapsuleAvoidance
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,6 +20,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "zh-rCN")
 class DiagnosticSettingsTest {
+    @Test fun pinnedCloudFolderCanAppearWithoutConversion() {
+        val point = DiagnosticPoint.NOTIFICATION_FOLDERS
+        fun configured(rail: Boolean, enabled: Boolean): Boolean? {
+            val folder = NotificationFolders.BUILTIN.updated(showWhenEmpty = true, enabled = enabled)
+            val settings = NotificationFolders(rail, listOf(folder), NotificationFolders.NONE)
+            return DiagnosticSettings(mapOf(point.group to mapOf("enabled" to false,
+                NotificationFolders.KEY to settings.encode()))).configured(point)
+        }
+        assertEquals(true, configured(true, true))
+        assertEquals(false, configured(true, false))
+        assertEquals(false, configured(false, true))
+    }
+
+    @Test fun cloudTintCanRunAlone() {
+        val tint = DiagnosticPoint.NOTIFICATION_CLOUD_TINT
+        val state = DiagnosticSettings(mapOf("cloud" to mapOf("enabled" to true, tint.key to true),
+            "control_center" to mapOf("enabled" to false)))
+        assertEquals(true, state.configured(tint))
+        assertEquals(false, state.configured(DiagnosticPoint.CONTROL_CENTER_GLASS))
+    }
+
     @Test fun glassReportsOnlyWhenTheFreeGridAndMasterAreEnabled() {
         val point = DiagnosticPoint.CONTROL_CENTER_GLASS
         for (master in listOf(true,false)) for (free in listOf(true,false)) for (glass in listOf(true,false)) {
@@ -91,6 +114,7 @@ class DiagnosticSettingsTest {
     @Test fun loadFullStatusWhileDisconnected() {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as EnhanceApplication
         val snapshot = status(app, SettingsCoordinator({ null }, {}))
+        assertEquals("LSPosed 服务未连接", snapshot.service)
         assertEquals(DiagnosticPoint.entries.size, snapshot.rows.size)
         assertTrue(snapshot.rows.all { it.configured == null })
         assertTrue(snapshot.features.all { it.lamp == StatusLamp.UNKNOWN })

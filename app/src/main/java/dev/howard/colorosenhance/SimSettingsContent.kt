@@ -2,7 +2,6 @@ package dev.howard.colorosenhance
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -138,8 +137,8 @@ fun SimSettingsContent(app: EnhanceApplication) {
         summary = stringResource(if (clearTarget == -1) R.string.sim_clear_all_confirm else R.string.sim_clear_slot_confirm),
         onDismissRequest = { clearTarget = null },
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(text = stringResource(R.string.cancel), onClick = { clearTarget = null }, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+        AdaptiveButtonRow {
+            TextButton(text = stringResource(R.string.cancel), onClick = { clearTarget = null }, modifier = Modifier.heightIn(min = 48.dp))
             TextButton(
                 text = stringResource(R.string.sim_action_clear_slot),
                 onClick = {
@@ -152,7 +151,7 @@ fun SimSettingsContent(app: EnhanceApplication) {
                         if (current != null && !current.busy() && current.presentation().clearEnabled()) controller.clear(target)
                     }
                 },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             )
         }
     }

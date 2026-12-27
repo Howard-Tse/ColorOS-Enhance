@@ -15,7 +15,7 @@ import android.text.TextPaint;
 import android.view.View;
 import android.widget.TextView;
 
-/** A title-only overlay. Keep the native text node, semantics, switcher and subtitle intact. */
+/** A single-line overlay for tile and media labels. Keep the native text and its actions intact. */
 final class FreeTileMarquee extends Drawable {
     private final TextView title;
     private View host;
@@ -36,6 +36,8 @@ final class FreeTileMarquee extends Drawable {
     private long lastTick;
 
     FreeTileMarquee(TextView title) { this.title=title; }
+
+    boolean active() { return host!=null; }
 
     static float position(float time,float travel) {
         // One pass in each direction, with time to read both ends.
@@ -58,23 +60,26 @@ final class FreeTileMarquee extends Drawable {
         // Most labels fit. A frame of the shade spring, a sibling's marquee
         // or media playback doesn't change the TextView's layout or text.
         var label=title.getText();
+        int w=title.getWidth()-title.getCompoundPaddingLeft()-title.getCompoundPaddingRight();
+        if (host!=null) alignBounds();
         boolean unchanged=!relayout && measured!=null && measured==label && layout==title.getLayout()
+                && width==w
                 && (label instanceof String || text.contentEquals(label));
-        if (unchanged && host==null) return;
+        if (unchanged && line==null) return;
         // The scheduled update already checks ancestor visibility and focus.
-        if (reading && unchanged && color==title.getCurrentTextColor() && ValueAnimator.areAnimatorsEnabled()) {
+        if (host!=null && reading && unchanged && color==title.getCurrentTextColor() && ValueAnimator.areAnimatorsEnabled()) {
             if (title.getAlpha()!=0) title.setAlpha(0);
             return;
         }
         if (!reading || !title.isShown() || !title.hasWindowFocus() || title.getWindowVisibility()!=View.VISIBLE
                 || !ValueAnimator.areAnimatorsEnabled()) { stop(); return; }
-        int w=title.getWidth()-title.getCompoundPaddingLeft()-title.getCompoundPaddingRight();
         if (w<=0 || label==null || label.length()==0) { stop(); return; }
         if (text!=null && width==w && text.contentEquals(label) && paint.equalsForTextMeasurement(title.getPaint())
                 && color==title.getCurrentTextColor()) {
             measured=label;
             layout=title.getLayout();
-            if (host!=null && title.getAlpha()!=0) title.setAlpha(0);
+            if (line!=null && host==null) attach();
+            else if (host!=null && title.getAlpha()!=0) title.setAlpha(0);
             return;
         }
         stop();
@@ -92,17 +97,25 @@ final class FreeTileMarquee extends Drawable {
         line=StaticLayout.Builder.obtain(content,0,content.length(),paint,Math.max(2*w,(int)Math.ceil(length)+2))
                 .setMaxLines(1).setIncludePad(false).build();
         distance=line.getLineWidth(0)-width;
-        if (distance<=1) return;
-        setBounds(0,0,title.getWidth(),title.getHeight());
+        if (distance<=1) { line=null; return; }
+        travel=Math.max(.8f,distance/(title.getTextSize()*1.55f));
+        attach();
+    }
+
+    private void attach() {
+        if (!(title.getParent() instanceof View parent)) return;
+        alignBounds();
         originalAlpha=title.getAlpha();
         title.setAlpha(0);
-        if (!(title.getParent() instanceof View parent)) { title.setAlpha(originalAlpha); return; }
         host=parent;
         host.getOverlay().add(this);
-        travel=Math.max(.8f,distance/(title.getTextSize()*1.55f));
-        phase=0;
         lastTick=SystemClock.uptimeMillis();
         host.postDelayed(tick,delay(phase,travel,ValueAnimator.getDurationScale()));
+    }
+
+    private void alignBounds() {
+        // ViewOverlay invalidates in the parent's coordinates, including the right column of a media card.
+        setBounds(title.getLeft(),title.getTop(),title.getRight(),title.getBottom());
     }
 
     // Don't subscribe the whole shade to display-rate animation callbacks.
@@ -114,29 +127,48 @@ final class FreeTileMarquee extends Drawable {
         if (!(scale>0) || !ValueAnimator.areAnimatorsEnabled() || title.getParent()!=host
                 || !title.isShown() || !title.hasWindowFocus() || !title.isAttachedToWindow()
                 || title.getWindowVisibility()!=View.VISIBLE) { stop(); return; }
+        float previous=offset;
+        updatePosition(scale);
+        if (offset!=previous) invalidateSelf();
+        host.postDelayed(tick,delay(phase,travel,scale));
+    }
+
+    private void updatePosition(float scale) {
         long now=SystemClock.uptimeMillis();
         phase=(phase+(now-lastTick)/(1000f*scale))%(2*(travel+HOLD));
         lastTick=now;
-        float next=distance*position(phase,travel)/travel;
-        if (next!=offset) { offset=next; invalidateSelf(); }
-        host.postDelayed(tick,delay(phase,travel,scale));
+        offset=distance*position(phase,travel)/travel;
     }
 
     // No delayed wakeup after the shade closes. Keep short labels measured.
     void pause() { if (host!=null) stop(); }
 
-    void stop() {
-        measured=null;
-        layout=null;
-        gradient=null;
-        line=null;
-        text=null;
+    // A media layout may temporarily hide both rows more often than the first
+    // tick runs. Count the visible interval even when it ends inside a hold.
+    void suspend() {
+        if (host==null) return;
+        float scale=ValueAnimator.getDurationScale();
+        if (!(scale>0) || !ValueAnimator.areAnimatorsEnabled()) { stop(); return; }
+        updatePosition(scale);
+        detach();
+    }
+
+    private void detach() {
         if (host==null) return;
         host.removeCallbacks(tick);
         host.getOverlay().remove(this);
         host=null;
         if (title.getAlpha()==0) title.setAlpha(originalAlpha);
-        offset=0;
+    }
+
+    void stop() {
+        detach();
+        measured=null;
+        layout=null;
+        gradient=null;
+        line=null;
+        text=null;
+        phase=offset=0;
     }
 
     @Override public void draw(Canvas canvas) {
@@ -147,7 +179,7 @@ final class FreeTileMarquee extends Drawable {
             canvas.clipRect(0,0,width,title.getHeight());
             float x=line.getParagraphDirection(0)<0?distance-offset:offset;
             float fade=Math.min(width*.17f,title.getTextSize()*.65f);
-            int color=title.getCurrentTextColor();
+            int color=alpha(title.getCurrentTextColor(),originalAlpha);
             float origin=line.getLineLeft(0)+x;
             int first=alpha(color,edge(x,fade)),last=alpha(color,edge(distance-x,fade));
             if (gradient==null || first!=leftColor || last!=rightColor) {
@@ -155,6 +187,7 @@ final class FreeTileMarquee extends Drawable {
                 gradient=new LinearGradient(0,0,width,0,new int[]{first,color,color,last},
                         new float[]{0,fade/width,1-fade/width,1},Shader.TileMode.CLAMP);
                 paint.setShader(gradient);
+                paint.setAlpha(255);
             }
             placement.setTranslate(origin,0);
             gradient.setLocalMatrix(placement);

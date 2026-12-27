@@ -35,6 +35,10 @@ final class FreeTileHosts {
     private final int[] nativeRows;
 
     FreeTileHosts(List<Tile> original,FreeTileBoard board,String horizontal) {
+        this(original,board,horizontal,java.util.Set.of());
+    }
+
+    FreeTileHosts(List<Tile> original,FreeTileBoard board,String horizontal,java.util.Set<String> hidden) {
         owners=new Host[original.size()];
         nativeRows=new int[Math.min(FreeTileLayout.MAX_ROWS,FreeTileLayout.height(original))];
         Arrays.fill(nativeRows,-1);
@@ -67,7 +71,8 @@ final class FreeTileHosts {
                 int slot=member.slot();
                 bind(bySlot.get(slot/3),slot%3,id);
             });
-            for (var owner:owners) if (owner==null) throw new IllegalArgumentException("Missing tile owner");
+            for (int i=0;i<owners.length;i++) if (owners[i]==null && !hidden.contains(original.get(i).id()))
+                throw new IllegalArgumentException("Missing tile owner");
         }
         items=List.copyOf(all);
         groups=List.copyOf(cards);

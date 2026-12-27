@@ -30,7 +30,7 @@
     <string name="page_navigation_title">Navigation Gestures</string>
     <string name="page_navigation_summary">App transitions, visibility scenes, appearance and layout</string>
     <string name="page_control_center_title">Control Center</string>
-    <string name="page_control_center_summary">Tile layout, background animations, and dark mode themes</string>
+    <string name="page_control_center_summary">Tile layout, media controls and panel appearance</string>
     <string name="page_aod_title">Full-screen Always-On Display</string>
     <string name="page_aod_summary">Accidental touch protection, brightness, background and hidden elements</string>
     <string name="page_cloud_title">Fluid Cloud</string>

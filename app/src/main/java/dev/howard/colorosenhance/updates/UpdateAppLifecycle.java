@@ -5,7 +5,7 @@ import android.app.Application;
 import android.os.Bundle;
 import android.os.Handler;
 
-/** Tracks all module Activities, including manual update and migration pages, without retaining them. */
+/** Tracks all module Activities without retaining them. */
 public final class UpdateAppLifecycle implements Application.ActivityLifecycleCallbacks {
     private final Handler main;
     private final LaunchUpdateCheck checks;

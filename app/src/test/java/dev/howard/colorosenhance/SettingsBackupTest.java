@@ -24,6 +24,14 @@ import static dev.howard.colorosenhance.SettingsBackup.ImportMode.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk = 36)
 public class SettingsBackupTest {
+    @Test public void bothTileProfilesAndSelectionRoundTripTogether() {
+        String text="v4|2:3=11:v3|g0=0|ra=0|sa=21|b=2|hb=1;4:b=1:v2|a=0|sa=22|3=16";
+        var values=Map.<String,Object>of("free_edit",true,"free_layout",text,"free_landscape_mode",2);
+        var plan=SettingsBackup.decode(SettingsBackup.encode(Map.of("control_center",values),
+                Set.of("control_center"),List.of()));
+        assertTrue(plan.issues().toString(),plan.issues().isEmpty());
+        values.forEach((key,value)->assertEquals(value,plan.groups().get("control_center").get(key)));
+    }
     @Test public void sideBackHeightSurvivesBackupWithTheHandleDisabledAndIndicatorHidden() {
         var values = Map.<String, Object>of("enabled", false, "side_back_material", 3, "side_back_height_percent", 39);
         var plan = SettingsBackup.decode(SettingsBackup.encode(Map.of("navigation", values),
@@ -203,7 +211,7 @@ public class SettingsBackupTest {
     @Test public void roundTripKeepsDefaultsAndCurrentSettingsWithoutPrivateState() {
         var raw = Map.of("cloud", Map.of("enabled", true, NotificationCloudPolicy.LANDSCAPE_AUTO_EXPAND, true),
                 "sim", Map.of("enabled", true, "pin", "fake-placeholder"),
-                "integration", Map.of("show_entry", false, "ready", true),
+                "integration", Map.of("show_entry", false, "unknown_option", true),
                 "icons", Map.of("shade_only.custom_slot", true, "hidden.event.privacy_noise", true, "hidden.network", true),
                 SettingsBackup.UPDATES, Map.of("update_prompts", true, "skipped_releases", Set.of("1")));
         Set<String> scopes = new java.util.HashSet<>(raw.keySet());
@@ -221,7 +229,7 @@ public class SettingsBackupTest {
         assertEquals(true, plan.groups().get("icons").get("hidden.network"));
         assertFalse(file.contains("fake-placeholder"));
         assertFalse(plan.groups().get("sim").containsKey("pin"));
-        assertFalse(plan.groups().get("integration").containsKey("ready"));
+        assertEquals(Map.of("show_entry", false), plan.groups().get("integration"));
         assertFalse(plan.groups().get(SettingsBackup.UPDATES).containsKey("skipped_releases"));
     }
 
@@ -238,20 +246,36 @@ public class SettingsBackupTest {
                 && issue.reason().contains("无效")));
     }
 
-    @Test public void legacyKeysAreMappedAndAFileCannotOverrideTheirCanonicalValues() throws Exception {
-        String moved = NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
-        var old = new JSONObject().put("control_center", new JSONObject().put(moved, true))
-                .put(SettingsBackup.UI, new JSONObject().put("liquid_navigation", true));
-        var plan = SettingsBackup.decode(file(1, 42, old));
-        assertTrue(plan.issues().isEmpty());
-        assertEquals(true, plan.groups().get("navigation").get(moved));
-        assertEquals(2, plan.groups().get(SettingsBackup.UI).get(SettingsPresentation.NAVIGATION_STYLE));
-        var selected = SettingsBackup.decode(file(1, 42, old), Set.of("navigation"), SKIP, SKIP);
-        assertEquals(Map.of("navigation", Map.of(moved, true)), selected.groups());
-        assertTrue(SettingsBackup.decode(file(1, 42, old), Set.of("control_center"), SKIP, SKIP).groups().isEmpty());
+    @Test public void obsoleteFieldsAreReportedWithoutCreatingOrOverridingCurrentSettings() throws Exception {
+        String handle = NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE;
+        String style = SettingsPresentation.NAVIGATION_STYLE;
+        var settings = new JSONObject().put("control_center", new JSONObject().put(handle, true))
+                .put(SettingsBackup.UI, new JSONObject().put("liquid_navigation", true))
+                .put("dock", new JSONObject().put("dock_follow_wall", true));
+        var old = SettingsBackup.decode(file(1, 42, settings));
+        assertTrue(old.groups().isEmpty());
+        assertEquals(3, old.issues().size());
+        var selected = SettingsBackup.decode(file(1, 42, settings), Set.of("navigation"), SKIP, SKIP);
+        assertTrue(selected.groups().isEmpty());
+        assertTrue(selected.issues().isEmpty());
 
-        old.put("navigation", new JSONObject().put(moved, false));
-        assertEquals(false, SettingsBackup.decode(file(1, 42, old)).groups().get("navigation").get(moved));
+        settings.put("navigation", new JSONObject().put(handle, false));
+        settings.getJSONObject(SettingsBackup.UI).put(style, 1);
+        var mixed = SettingsBackup.decode(file(1, 42, settings));
+        assertEquals(Map.of("navigation", Map.of(handle, false), SettingsBackup.UI, Map.of(style, 1)), mixed.groups());
+        assertEquals(3, mixed.issues().size());
+    }
+
+    @Test public void currentInstallerAndNavigationChoicesRoundTripWithoutOldFields() {
+        var data = Map.of("installer", Map.of("target_package", "custom.installer"),
+                "navigation", Map.of(NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE, true),
+                SettingsBackup.UI, Map.of(SettingsPresentation.NAVIGATION_STYLE, 2, "liquid_navigation", false));
+        var restored = SettingsBackup.decode(SettingsBackup.encode(data, data.keySet(), List.of()));
+        assertTrue(restored.issues().toString(), restored.issues().isEmpty());
+        assertEquals("custom.installer", restored.groups().get("installer").get("target_package"));
+        assertEquals(true, restored.groups().get("navigation").get(NavigationFollowModule.HIDE_CONTROL_CENTER_HANDLE));
+        assertEquals(2, restored.groups().get(SettingsBackup.UI).get(SettingsPresentation.NAVIGATION_STYLE));
+        assertFalse(restored.groups().get(SettingsBackup.UI).containsKey("liquid_navigation"));
     }
 
     @Test public void reportsFutureNotificationSubfieldsAndKeepsKnownRules() throws Exception {

@@ -38,12 +38,16 @@ import dev.howard.colorosenhance.navigation.NavigationFollowModule
 import dev.howard.colorosenhance.SettingsChoice
 import dev.howard.colorosenhance.SettingsColors
 import dev.howard.colorosenhance.SettingsPresentation
+import dev.howard.colorosenhance.GlassSwitch
+import dev.howard.colorosenhance.TileLayoutSheet
+import dev.howard.colorosenhance.controlcenter.ControlCenterConfig
+import dev.howard.colorosenhance.controlcenter.FreeTileProfiles
 import dev.howard.colorosenhance.SettingsTabHeader
 import dev.howard.colorosenhance.SettingsTabTransition
 import dev.howard.colorosenhance.NumberScale
 import dev.howard.colorosenhance.SettingsRestartMenu
 import dev.howard.colorosenhance.ScopeRestarter
-import dev.howard.colorosenhance.TextButton
+import dev.howard.colorosenhance.SettingsConfirmation
 import dev.howard.colorosenhance.WindowDialog
 import dev.howard.colorosenhance.icons.IconOrder
 import dev.howard.colorosenhance.icons.IconOrderContent
@@ -100,6 +104,7 @@ internal class EmbeddedSettingsContent private constructor(
     private var selection by mutableStateOf<Pair<NotificationCloudRules, java.util.function.Consumer<String>>?>(null)
     private var handleColor by mutableStateOf<HandleColor?>(null)
     private var pinEditor by mutableStateOf<PinEditor?>(null)
+    private var layoutMenu by mutableStateOf<Pair<List<FreeTileProfiles.Action>, java.util.function.Consumer<FreeTileProfiles.Action>>?>(null)
     private var style by mutableStateOf(SettingsPresentation.MIUIX)
     private var systemAccent by mutableStateOf(true)
     private var accent by mutableIntStateOf(0)
@@ -137,7 +142,12 @@ internal class EmbeddedSettingsContent private constructor(
         orderEditor = OrderEditor(current, slots, revision, writable, save)
     }
 
+    fun manageTileLayouts(actions: List<FreeTileProfiles.Action>, choose: java.util.function.Consumer<FreeTileProfiles.Action>) {
+        layoutMenu = actions to choose
+    }
+
     fun clearDialog() {
+        layoutMenu = null
         selection = null
         handleColor = null
         pinEditor = null
@@ -226,6 +236,12 @@ internal class EmbeddedSettingsContent private constructor(
                 selection?.let { (rules, save) ->
                     NotificationSelectionDialog(rules, close = ::clearDialog, save = save::accept)
                 }
+                layoutMenu?.let { (actions, choose) ->
+                    TileLayoutSheet(actions, { layoutMenu = null }) {
+                        layoutMenu = null
+                        choose.accept(it)
+                    }
+                }
                 handleColor?.let { (option, value, save) ->
                     NavigationColorDialog(option, value, { handleColor = null }, save::accept)
                 }
@@ -233,16 +249,10 @@ internal class EmbeddedSettingsContent private constructor(
                     SimPinDialog(slot, action, { pinEditor = null }, onSave = save::accept)
                 }
                 pendingRestart?.let { action ->
-                    WindowDialog(true, action.menuTitle(compose.context), { pendingRestart = null }, action.confirmation(compose.context)) {
-                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TextButton(dev.howard.colorosenhance.LocalizedText.fromModule(
-                                compose.context, dev.howard.colorosenhance.R.string.cancel, "取消"),
-                                { pendingRestart = null }, Modifier.weight(1f))
-                            TextButton(dev.howard.colorosenhance.LocalizedText.fromModule(
-                                compose.context, dev.howard.colorosenhance.R.string.settings_confirm, "确定"), {
-                                pendingRestart = null
-                                if (restartEnabled) restartAction?.accept(action)
-                            }, Modifier.weight(1f), enabled = restartEnabled)
+                    WindowDialog(true, action.menuTitle(compose.context), { pendingRestart = null }) {
+                        SettingsConfirmation(action.confirmation(compose.context), { pendingRestart = null }, restartEnabled) {
+                            pendingRestart = null
+                            if (restartEnabled) restartAction?.accept(action)
                         }
                     }
                 }
@@ -380,6 +390,9 @@ private fun EmbeddedRow(row: EmbeddedSettingsContent.Row) {
     if (choice != null) {
         SettingsChoice(row.title, choice.options, choice.selected, choice.choose::accept, enabled = row.enabled,
             summary = if (row.key == NavigationFollowModule.BACK_MATERIAL) row.summary else null)
+    } else if (row.checked != null && click != null &&
+        row.key == ControlCenterConfig.TILE_GLASS) {
+        GlassSwitch(row.title, row.summary, row.tip, row.checked, row.enabled) { click.run() }
     } else if (row.checked != null && click != null) {
         SwitchPreference(row.checked, { click.run() }, row.title, summary = row.summary, enabled = row.enabled, tip = row.tip)
     } else if (row.number != null && row.numberState != null) {
@@ -395,7 +408,8 @@ private fun EmbeddedRow(row: EmbeddedSettingsContent.Row) {
 private fun EmbeddedNumber(row: EmbeddedSettingsContent.Row, binding: NativeNumberRow, state: NativeNumberRow.State) {
     val item = binding.item()
     var revision by remember(binding) { mutableLongStateOf(-1L) }
-    NumberSlider(row.title, NumberScale(item), state.value(), row.enabled && state.writable(), tag = item.valueKey(),
+    val unit = SettingsCatalog.displayLabel(androidx.compose.ui.platform.LocalContext.current, item.unit())
+    NumberSlider(row.title, NumberScale(item).copy(unit = unit), state.value(), row.enabled && state.writable(), tag = item.valueKey(),
         summary = row.summary, tip = row.tip,
         openInput = binding::openInput, startDrag = { revision = binding.snapshot().revision() },
         finishDrag = { binding.save(it, revision) }) { target ->

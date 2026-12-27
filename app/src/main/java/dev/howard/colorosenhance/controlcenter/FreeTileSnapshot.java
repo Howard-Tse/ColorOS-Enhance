@@ -28,6 +28,11 @@ public final class FreeTileSnapshot {
     static String group(int number) { return GROUP + Integer.toHexString(number); }
 
     static String encode(Map<String, ?> positions) {
+        if (FreeTileProfiles.extended(positions)) return FreeTileProfiles.encode(positions);
+        return encodeSingle(positions);
+    }
+
+    static String encodeSingle(Map<String, ?> positions) {
         var sorted = new TreeMap<String, Integer>();
         boolean cards = false;
         for (var entry : positions.entrySet()) {
@@ -48,7 +53,7 @@ public final class FreeTileSnapshot {
                 sorted.keySet().stream().anyMatch(k -> k.startsWith("s")) ? "v2" : EMPTY);
         sorted.forEach((key, value) -> text.append('|').append(key).append('=').append(value));
         String value = text.toString();
-        return valid(value) ? value : null;
+        return decodeSingle(value)!=null ? value : null;
     }
 
     public static boolean valid(Object value) {
@@ -56,6 +61,10 @@ public final class FreeTileSnapshot {
     }
 
     static Map<String, Integer> decode(String text) {
+        return text!=null && text.startsWith("v4|") ? FreeTileProfiles.decode(text) : decodeSingle(text);
+    }
+
+    static Map<String, Integer> decodeSingle(String text) {
         if (text == null || text.length() > 26000) return null;
         if (EMPTY.equals(text)) return Map.of();
         boolean v2 = text.startsWith("v2|");

@@ -1,6 +1,9 @@
 package dev.lsposed.fluidcloud;
 
+import android.app.Notification;
+import android.service.notification.StatusBarNotification;
 import android.view.View;
+import android.widget.FrameLayout;
 import java.util.Comparator;
 import java.util.List;
 import org.junit.Test;
@@ -67,6 +70,80 @@ public class ColorOs16ContractsTest {
         assertEquals(List.of(20, 24), scheduled);
     }
     enum Size { VIEW_SIZE_LG, VIEW_SIZE_SM, VIEW_SIZE_IMMERSIVE }
+    enum Area { ENTRY_STATUS_BAR, ENTRY_NOTIFICATION }
+    record Template(Size e, View getView) { }
+    static class NotificationModel {
+        StatusBarNotification a;
+        List<Template> views = List.of();
+        boolean complete = true;
+        int prepared;
+        public List<Template> j() { return views; }
+        public boolean m() { return complete; }
+        public void y() { }
+    }
+    static final class PhoneModel extends NotificationModel {
+        PhoneModel(StatusBarNotification notification, Area area) { a = notification; }
+        public void A() { prepared++; }
+    }
+    static final class PadModel extends NotificationModel {
+        int assignments;
+        StatusBarNotification lastPrepared;
+        PadModel(StatusBarNotification notification, Area area) { a = notification; }
+        public void A(StatusBarNotification notification) { assignments++; a = notification; }
+        public void B() { prepared++; lastPrepared = a; }
+    }
+    private static StatusBarNotification notification() {
+        return new StatusBarNotification("sample", "sample", 7, null, 10001, 1, 0, new Notification(),
+                android.os.Process.myUserHandle(), 1L);
+    }
+    private static LegacyNotificationCloud.Models templates(ColorOs16Plugin.Templates layout, Class<?> model)
+            throws ReflectiveOperationException {
+        return LegacyNotificationCloud.Models.resolve(layout, model, Area.class, Template.class, Size.class);
+    }
+    @Test public void padReusesModelAndAssignsSourceBeforePreparingOnce() throws Exception {
+        var contract = templates(ColorOs16Plugin.Templates.PAD, PadModel.class);
+        var first = notification();
+        var next = notification();
+        var model = (PadModel) contract.update(null, first, Area.ENTRY_STATUS_BAR);
+        assertEquals(0, model.assignments);
+        assertSame(first, model.lastPrepared);
+        assertSame(model, contract.update(model, next, Area.ENTRY_STATUS_BAR));
+        assertSame(next, model.lastPrepared);
+        assertEquals(1, model.assignments);
+        assertEquals(2, model.prepared);
+    }
+    @Test public void existingTemplatesKeepNoArgumentPrepareAndRejectMixedSignatures() throws Exception {
+        var contract = templates(ColorOs16Plugin.Templates.STANDARD, PhoneModel.class);
+        var model = (PhoneModel) contract.update(null, notification(), Area.ENTRY_NOTIFICATION);
+        var next = notification();
+        assertSame(model, contract.update(model, next, Area.ENTRY_NOTIFICATION));
+        assertSame(next, model.a);
+        assertEquals(2, model.prepared);
+        assertThrows(NoSuchMethodException.class, () -> templates(ColorOs16Plugin.Templates.PAD, PhoneModel.class));
+        assertThrows(NoSuchMethodException.class, () -> templates(ColorOs16Plugin.Templates.STANDARD, PadModel.class));
+    }
+    @Test public void nativeReadyFlagAloneCannotHideAnOriginalNotification() throws Exception {
+        var contract = templates(ColorOs16Plugin.Templates.PAD, PadModel.class);
+        var model = new PadModel(notification(), Area.ENTRY_STATUS_BAR);
+        assertFalse(contract.rendered(model, true));
+        assertFalse(contract.rendered(model, false));
+        var root = new FrameLayout(RuntimeEnvironment.getApplication());
+        var large = new Template(Size.VIEW_SIZE_LG, root);
+        var small = new Template(Size.VIEW_SIZE_SM, root);
+        model.views = List.of(small, large);
+        assertFalse(contract.rendered(model, true));
+        root.addView(new View(root.getContext()));
+        model.views = List.of(large);
+        assertTrue(contract.rendered(model, false));
+        assertFalse(contract.rendered(model, true));
+        model.views = List.of(small, small);
+        assertFalse(contract.rendered(model, true));
+        model.views = List.of(large, small);
+        assertTrue(contract.rendered(model, true));
+        model.complete = false;
+        assertFalse(contract.rendered(model, true));
+    }
+
     record Model(Source getSourceType, boolean m) { }
     record Wrapper(Size l, View content) {
         public View n(boolean visible) { return visible ? content : null; }

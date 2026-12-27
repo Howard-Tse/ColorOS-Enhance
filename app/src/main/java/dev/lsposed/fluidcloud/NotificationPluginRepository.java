@@ -7,7 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Resolve the native entry listener together with the repository that owns its wrapped models. */
-record NotificationPluginRepository(Field singleton, Class<?> wrapped, Constructor<?> listener, Method publish) {
+record NotificationPluginRepository(Field singleton, Class<?> wrapped, Constructor<?> listener, Method publish,
+                                    CapsuleRepository.Controller controller) {
     static NotificationPluginRepository resolve(ClassLoader loader, Class<?> entry) throws ReflectiveOperationException {
         if (entry.getName().equals("p4.a")) {
             Class<?> wrapped = Reflect.type(loader, "o5.j");
@@ -19,24 +20,29 @@ record NotificationPluginRepository(Field singleton, Class<?> wrapped, Construct
             return binding;
         }
         String base = "com.oplus.systemui.plugins.seedling.";
-        Class<?> controller;
-        try {
-            controller = Reflect.type(loader, base + "capsule.data.repo.e");
-        } catch (ClassNotFoundException oldControllerMissing) {
+        Class<?> container = Reflect.type(loader, NativeCapsuleAppearance.VIEWS + "CapsuleContainer");
+        if (CapsulePluginContract.flattened(container)) {
             Class<?> wrapped = Reflect.type(loader, CapsulePluginContract.FLATTENED + "jm0");
             Class<?> listener = Reflect.type(loader, CapsulePluginContract.FLATTENED + "zl0");
             return bind(entry, wrapped, List.of(listener));
         }
-        Class<?> wrapped = Reflect.field(controller, "a", Object.class).getType();
+        var controller = CapsuleRepository.controller(name -> Reflect.type(loader, name));
+        Class<?> wrapped = controller.model().getType();
         var listeners = new ArrayList<Class<?>>();
         for (String name : List.of("d", "e")) {
             try { listeners.add(Reflect.type(loader, base + "data.interactor." + name)); }
             catch (ClassNotFoundException ignored) { }
         }
-        return bind(entry, wrapped, listeners);
+        return bind(entry, wrapped, listeners, controller);
     }
 
     static NotificationPluginRepository bind(Class<?> entry, Class<?> wrapped, List<Class<?>> listeners)
+            throws ReflectiveOperationException {
+        return bind(entry, wrapped, listeners, null);
+    }
+
+    private static NotificationPluginRepository bind(Class<?> entry, Class<?> wrapped, List<Class<?>> listeners,
+                                                      CapsuleRepository.Controller controller)
             throws ReflectiveOperationException {
         NotificationPluginRepository binding = null;
         for (Class<?> type : listeners) {
@@ -54,7 +60,7 @@ record NotificationPluginRepository(Field singleton, Class<?> wrapped, Construct
                     Reflect.method(repo, "c", void.class, entry, boolean.class);
                     Method publish = Reflect.method(type, "b", void.class, List.class);
                     if (java.lang.reflect.Modifier.isStatic(publish.getModifiers())) continue;
-                    candidate = new NotificationPluginRepository(singleton, wrapped, constructor, publish);
+                    candidate = new NotificationPluginRepository(singleton, wrapped, constructor, publish, controller);
                 } catch (NoSuchFieldException | NoSuchMethodException incomplete) {
                     continue;
                 }

@@ -35,6 +35,7 @@ final class NativeNumberRow {
     private IntSupplier readProgress;
     private IntConsumer writeProgress;
     private TextView number;
+    private String unit;
     private boolean tracking,binding;
     private long dragRevision;
 
@@ -56,7 +57,12 @@ final class NativeNumberRow {
             for(int i=textArea.getChildCount()-1;i>=0;i--)
                 if(textArea.getChildAt(i).getTag() instanceof NativeNumberRow)textArea.removeViewAt(i);
             line=new LinearLayout(context);line.setTag(this);line.setGravity(Gravity.CENTER_VERTICAL);
-            createBar(context,host);bar.setContentDescription(item.title());installDiscreteInput();
+            createBar(context,host);
+            unit = SettingsCatalog.displayLabel(context, item.unit());
+            CharSequence label = title.getText();
+            if (label.length() == 0) label = SettingsCatalog.displayLabel(context, item.title());
+            bar.setContentDescription(label);
+            installDiscreteInput();
             line.addView(bar,new LinearLayout.LayoutParams(0,dp(context,48),1));
             number=new TextView(context);number.setGravity(Gravity.CENTER);
             number.setMinWidth(dp(context,72));number.setMinHeight(dp(context,48));
@@ -68,7 +74,7 @@ final class NativeNumberRow {
             number.setContentDescription(dev.howard.colorosenhance.LocalizedText.fromModule(context,
                     dev.howard.colorosenhance.R.string.settings_native_number_accessibility,
                     "%1$s，点按输入数值，长按恢复此项默认值",
-                    SettingsCatalog.displayLabel(context, item.title())));
+                    label));
             number.setOnClickListener(view->manual.run());
             number.setOnLongClickListener(view->{
                 State current=state.get();
@@ -203,6 +209,8 @@ final class NativeNumberRow {
         finally{binding=false;}
     }
     private int clamp(int value){return Math.max(item.min(),Math.min(item.max(),item.min()+Math.round((value-item.min())/(float)item.step())*item.step()));}
-    private void display(int value){number.setText(NativeDialogs.format(value,item.divisor())+(item.unit().isEmpty()?"":" "+item.unit()));}
+    private void display(int value) {
+        number.setText(NativeDialogs.format(value, item.divisor()) + (unit.isEmpty() ? "" : " " + unit));
+    }
     private static int dp(Context context,int value){return Math.round(value*context.getResources().getDisplayMetrics().density);}
 }

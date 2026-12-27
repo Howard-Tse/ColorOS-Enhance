@@ -196,7 +196,8 @@ final class ShadeBackdrop {
         }
         current.target = drawable.invoke(host);
         if (current.target == null) return null;
-        return new Object[]{candidate, ShadeMaterial.request(current.motion.progress())};
+        return new Object[]{candidate, ShadeMaterial.request(current.motion.progress(),
+                "UNLOCKED".equals(current.state.name()))};
     }
 
     private boolean draw(Pull current, Object target, Canvas canvas) throws ReflectiveOperationException {

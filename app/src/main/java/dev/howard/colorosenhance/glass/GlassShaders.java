@@ -61,7 +61,7 @@ public final class GlassShaders {
             uniform float saturation;
             uniform float outerBend;
             uniform float bendOverflow;
-            half4 transmit(float2 coord,float3 face,float clearance,float rowClear) {
+            half4 transmitAt(float2 coord,float3 face,float clearance,float rowClear,float2 basePoint) {
                 float depth = face.z/max(.01,band);
                 bool curved=steepness>=0.;
                 if (body==0. && (depth>=1. || (bend<=0. && magnification==1.))) return half4(0.);
@@ -109,7 +109,7 @@ public final class GlassShaders {
                     radius*=gain;
                     fringe*=gain;
                 }
-                float2 uv=hit*texelScale;
+                float2 uv=(hit+basePoint)*texelScale;
                 half3 centerRay = paper.eval(uv).rgb;
                 half3 v = centerRay;
                 if (radius>0.) {
@@ -137,6 +137,9 @@ public final class GlassShaders {
                 half coverage = half(mix(body,1.,bend>0. || magnification>1. ? grazing : 0.));
                 half3 color = half3(clamp(mix(float3(l),float3(v),saturation)*brightness,0.,1.));
                 return half4(color*coverage,coverage);
+            }
+            half4 transmit(float2 coord,float3 face,float clearance,float rowClear) {
+                return transmitAt(coord,face,clearance,rowClear,float2(0.));
             }
             """;
     public static final String TRANSMISSION = SURFACE + LENS_SHADER + """
@@ -190,18 +193,18 @@ public final class GlassShaders {
             uniform float crest;
             uniform float sideShade;
             uniform float softReflection;
-            half4 reflectEdge(float2 coord,float3 face) {
+            half4 reflectEdgeAt(float2 coord,float3 face,float2 basePoint) {
                 float d=face.z;
                 // The broad lobe can outlive a very narrow or disabled lens.
                 if (d>=max(band,3.*beam)) return half4(0.);
                 float2 n=face.xy;
                 float2 tangent=float2(-n.y,n.x);
                 float2 outside=coord+n*(radius+d);
-                float2 uv=(outside+uvOrigin)*uvScale;
+                float2 uv=(outside+basePoint+uvOrigin)*uvScale;
                 float2 stepUV=tangent*uvScale*radius*.7;
                 float3 env=float3(paper.eval(uv).rgb)*.5+
                         float3(paper.eval(uv+stepUV).rgb+paper.eval(uv-stepUV).rgb)*.25;
-                float3 inside=float3(paper.eval((coord+uvOrigin-n*radius)*uvScale).rgb);
+                float3 inside=float3(paper.eval((coord+basePoint+uvOrigin-n*radius)*uvScale).rgb);
                 float3 weights=float3(.2126,.7152,.0722);
                 float lum=dot(mix(env,inside,.35),weights);
                 float bright=smoothstep(.16,.88,lum);
@@ -287,9 +290,61 @@ public final class GlassShaders {
                 optical=mix(optical,half4(shadowColor*.25,1.),half(min(.90,cut*absorption)));
                 return mix(fixedEdge(coord,face),optical,half(amount));
             }
+            half4 reflectEdge(float2 coord,float3 face) {
+                return reflectEdgeAt(coord,face,float2(0.));
+            }
             """;
     public static final String AMBIENT = SURFACE + EDGE + "uniform shader paper;\n" + REFLECT + """
             half4 main(float2 coord) { return reflectEdge(coord,surface(coord)); }
+            """;
+    // In a window the blur is already on the canvas. Return only the premultiplied
+    // contribution of the plate, so its exterior and the content above it stay intact.
+    public static final String OVER_BLUR = SURFACE + LENS_SHADER + EDGE + REFLECT + """
+            layout(color) uniform half4 veil;
+            uniform float paperMix;
+            half4 main(float2 coord) {
+                float3 face=boundary(coord);
+                if (face.z<=0.) return half4(0.);
+                half4 ray=transmit(coord,face,-1.,-1.);
+                ray.rgb=mix(ray.rgb,veil.rgb*ray.a,veil.a);
+                ray*=half(paperMix);
+                half4 rim=amount>0. ? reflectEdge(coord,face) : fixedEdge(coord,face);
+                return (rim+ray*(1.-rim.a))*half(min(1.,face.z));
+            }
+            """;
+    // Window-level system blur exposes no texture. Preserve its pixels under
+    // the same bevel instead of borrowing a stale wallpaper or sampling the UI.
+    public static final String OVER_SYSTEM_BLUR = SURFACE + EDGE + """
+            half4 main(float2 coord) {
+                float3 face=boundary(coord);
+                if (face.z<=0.) return half4(0.);
+                half4 rim=fixedEdge(coord,face);
+                half4 tint=half4(glint.rgb*.045,.045);
+                return (rim+tint*(1.-rim.a))*half(min(1.,face.z));
+            }
+            """;
+    // One page marker and one scene sample for a compact set of equal lenses.
+    // Local coordinates drive all optics, only the texture reads move into
+    // page coordinates. A gap or an inactive cell passes the scene through.
+    public static final String FOLDERS = SURFACE + LENS_SHADER + EDGE + REFLECT + """
+            uniform float4 cells[8];
+            half4 main(float2 coord) {
+                half4 original=paper.eval(coord);
+                float3 cell=float3(0.);
+                for (int i=0; i<8; ++i) {
+                    float3 item=cells[i].xyz;
+                    float2 p=abs(coord-item.xy-center);
+                    if (item.z>0. && p.x<extent.x && p.y<extent.y) cell=item;
+                }
+                if (cell.z<=0.) return original;
+                float2 local=coord-cell.xy;
+                float3 face=boundary(local);
+                if (face.z<=0.) return original;
+                half4 ray=transmitAt(local,face,-1.,-1.,cell.xy);
+                half4 rim=reflectEdgeAt(local,face,cell.xy);
+                half3 color=rim.rgb+(ray.rgb+original.rgb*(1.-ray.a))*(1.-rim.a);
+                return half4(mix(original.rgb,color,half(min(1.,face.z)*cell.z)),original.a);
+            }
             """;
     // SurfaceFlinger supplies one shader in local layer coordinates. Behind replaces
     // its entire crop, so corners outside the lens must return the input unchanged.
@@ -307,7 +362,7 @@ public final class GlassShaders {
             half4 main(float2 coord) {
                 float3 face=boundary(coord);
                 half4 original=paper.eval(coord);
-                if (face.z<=0.) return original;
+                if (face.z<=0. || visibility<=0.) return original;
                 float clearance=-1.,rowClear=-1.;
                 float strength=min(1.,face.z);
                 float transmission=1.;

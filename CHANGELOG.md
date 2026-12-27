@@ -1,5 +1,31 @@
 # 版本说明
 
+## 1.34.6 预发布版 · 2026-12-28
+
+### 中文
+
+**升级提示**　从当前公开版覆盖安装会保留设置。请在 LSPosed 确认模块和所需作用域已启用，然后完整重启手机。无需先打开应用或检查激活标记。仍在使用旧包名的用户，如需迁移设置，请先用 1.34.5 完成迁移，本版已移除旧包迁移入口。
+
+- **中英文界面**　独立应用和系统设置内的模块页面支持英语和简体中文。首次升级时，手机首选语言为中文则显示简体中文，其他语言显示英语。在「管理 → 语言」手动选择后会记住设置，也可切回「跟随系统」。感谢 @dousmar 贡献英文支持。
+- **通知收纳**　可按应用、分身、通知渠道或文字等条件建立收纳夹，调整匹配顺序，选择在列表末尾查看或从左侧栏切换。支持自定义名称和图标，也可让空夹常驻侧栏。
+- **控制中心**　设置分为「磁贴与媒体」和「外观与材质」。横屏自由编辑可跟随竖屏或使用独立双栏布局，支持按方向隐藏磁贴、复制和备份布局。控制中心液态玻璃也支持横屏双栏。
+- **磁贴与媒体**　可套用 iOS 27 风格磁贴图标和动画，或按状态和尺寸导入图片。改善 4×2 媒体卡的长标题滚动和左侧大封面显示。
+- **流体云**　新增「流体云卡片底色浓度」，可单独调整通知中心内流体云卡片的底色，目前仅适用于 Android 17 的 PLG110 主用户。补充部分平板的通知转流体云适配，改善蓝牙空间音频暂停再播放后实时律动无法恢复的问题。
+- **桌面与下拉面板**　优化桌面文件夹玻璃在翻页和转场时的显示，改善轻拉面板时背景明暗变化和文字清晰度。
+- **锁屏、手势与安装**　修复部分设备锁屏运营商名称不显示的问题，减少侧滑返回对应用内手势的干扰。安装器替换支持从部分下载通知打开普通 APK，仍需确认安装。
+
+### English
+
+**Updating**　Install over the current public build to keep your settings. Check that the module and its required scopes are enabled in LSPosed, then reboot your phone. You no longer need to open the app first or check an activation marker. If you still use the old package ID, migrate your settings with 1.34.5 before upgrading. This build removes the old migration tool.
+
+- **Language**　The app and its pages in system Settings now support English and Simplified Chinese. On first upgrade, the module uses Simplified Chinese if Chinese is your phone’s primary language, and English otherwise. Choose a language under **More → Language** to save your preference, or select **System default** to follow your phone again. Thanks to @dousmar for contributing English support.
+- **Notification folders**　Organize notifications by app, cloned app, channel or text. Reorder rules and browse folders at the end of the list or from the left sidebar. Customize names and icons, and keep selected folders visible even when empty.
+- **Control Center**　Settings are grouped under **Tiles & media** and **Appearance**. Landscape can mirror portrait or use an independent two-panel layout. Hide tiles by orientation, copy layouts and back them up. Control Center Liquid Glass now works in dual-panel landscape.
+- **Tiles and media**　Apply iOS 27-style tile icons and animations, or import images for individual states and sizes. Long titles scroll more smoothly on the 4×2 media card, and the large left-side artwork has a softer edge.
+- **Fluid Cloud**　Adjust the tint of Fluid Cloud cards in the notification center. This option currently supports only the primary user on PLG110 running Android 17. This build also adds notification conversion support for some tablets and improves visualizer recovery after resuming Bluetooth spatial audio.
+- **Home screen and pull-down panels**　Improved folder glass during page changes and transitions. Background brightness changes more gradually and text stays clearer as you start pulling down a panel.
+- **Lock screen, gestures and installation**　Fixed missing carrier names on some lock screens and reduced interference between the back gesture and in-app swipes. Your chosen installer can now open regular APKs from supported download notifications. Installation still requires confirmation.
+
 ## 1.34.5 预发布版 · 2026-12-25
 
 覆盖安装会保留已有设置。升级后请打开一次 ColorOS++，在「模块状态」确认「激活标记已就绪」，再完整重启手机。

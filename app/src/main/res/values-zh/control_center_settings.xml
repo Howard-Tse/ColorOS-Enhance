@@ -1,0 +1,27 @@
+<resources>
+    <string name="cc_settings_tiles_media">磁贴与媒体</string>
+    <string name="cc_settings_appearance">外观与材质</string>
+    <string name="cc_settings_scrolling">滚动与翻页</string>
+    <string name="cc_settings_shade">下拉面板</string>
+    <string name="cc_settings_theme">主题兼容</string>
+    <string name="cc_settings_manage">布局管理</string>
+    <string name="cc_settings_sync">布局同步</string>
+    <string name="cc_settings_reset">重置布局</string>
+    <string name="cc_settings_reset_all">全部对齐到原厂布局</string>
+    <string name="cc_settings_experimental">实验版</string>
+    <string name="cc_settings_media">支持 4×2 布局</string>
+    <string name="cc_settings_media_style">媒体样式</string>
+    <string name="cc_settings_master">磁贴、媒体和控制中心液态玻璃受此开关控制。其他外观选项可独立使用。</string>
+    <string name="cc_settings_needs_grid">需先在「磁贴与媒体」中开启自由编辑磁贴。</string>
+    <string name="cc_settings_tile_glass">磁贴、媒体卡、滑条和详情页。</string>
+    <string name="cc_settings_edit">拖动排列和缩放，自动纵向滚动。</string>
+    <string name="cc_settings_portrait">上下滚动浏览和编辑下方磁贴。</string>
+    <string name="cc_settings_landscape">上下滚动浏览右栏磁贴。</string>
+    <string name="cc_settings_fade">左右翻页时，边缘磁贴逐渐淡出。</string>
+    <string name="cc_settings_haptics">跟随系统触感，回弹时不重复。</string>
+    <string name="cc_settings_resize">关闭前请先缩回 2×2。</string>
+    <string name="cc_settings_material">关闭后优先使用专辑封面背景。</string>
+    <string name="cc_settings_wave">播放时在卡片和详情页显示。</string>
+    <string name="cc_settings_blur">通知与控制中心共用全屏模糊。</string>
+    <string name="cc_settings_zoom">保持背景原大小，保留模糊效果。</string>
+</resources>

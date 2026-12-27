@@ -13,7 +13,7 @@ public final class SettingsRoutes {
     public static final String ROUTE = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".route";
     static final String ROUNDED_PAGE_ENTER = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".rounded_page_enter";
     private static final String SOURCE_APP = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".notification_app";
-    private static final Set<String> ROUTES = dev.howard.colorosenhance.SettingsLayout.routes();
+    private static final Set<String> ROUTES = SettingsLayout.routes();
     public static final String RESET_TITLE = "恢复全部默认设置";
     public static final String RESET_ACTION = dev.howard.colorosenhance.BuildConfig.APPLICATION_ID + ".review_reset";
 
@@ -56,11 +56,10 @@ public final class SettingsRoutes {
         return intent(route, null, null);
     }
     public static Intent intent(Context context, String route) {
-        String canonical = SettingsLayout.canonicalRoute(route);
-        var page = SettingsLayout.page(canonical);
+        var page = SettingsLayout.page(route);
         String title = page == null ? dev.howard.colorosenhance.LocalizedText.fromModule(
-                context, dev.howard.colorosenhance.R.string.app_name, title(canonical)) : page.displayTitle(context);
-        return intent(canonical, null, title);
+                context, dev.howard.colorosenhance.R.string.app_name, title(route)) : page.displayTitle(context);
+        return intent(route, null, title);
     }
     public static Intent notificationApp(String pkg, String label) {
         if (!dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg))
@@ -74,7 +73,6 @@ public final class SettingsRoutes {
                 && dev.howard.colorosenhance.notifications.NotificationCloudRules.validPackage(pkg) ? pkg : null;
     }
     private static Intent intent(String route, String pkg, String label) {
-        route = SettingsLayout.canonicalRoute(route);
         if (!ROUTES.contains(route)) throw new IllegalArgumentException("Unknown settings page");
         Bundle args = new Bundle(); args.putBoolean(MARKER,true); args.putString(ROUTE,route);
         if (pkg != null) args.putString(SOURCE_APP, pkg);
@@ -98,12 +96,11 @@ public final class SettingsRoutes {
             if (arguments == null || !Boolean.TRUE.equals(arguments.get(MARKER))) return null;
             Object route = arguments.get(ROUTE);
             if (!(route instanceof String value)) return null;
-            String target = SettingsLayout.canonicalRoute(value);
-            return ROUTES.contains(target) ? target : null;
+            return ROUTES.contains(value) ? value : null;
         } catch (RuntimeException error) { return null; }
     }
     public static String title(String route) {
-        var page=dev.howard.colorosenhance.SettingsLayout.page(route);
+        var page=SettingsLayout.page(route);
         if(page!=null)return page.title();
         SettingsCatalog.Group group = SettingsCatalog.find(route);
         return group != null ? group.title() : dev.howard.colorosenhance.BuildConfig.MODULE_NAME;

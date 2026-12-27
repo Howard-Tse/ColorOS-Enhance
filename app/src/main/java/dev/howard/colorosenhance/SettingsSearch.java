@@ -17,12 +17,14 @@ import java.util.Objects;
 
 /** Searches presentation metadata only; never reads configured values, credentials or controller state. */
 public final class SettingsSearch {
-    public record Result(String route,String title,String summary,int tab,String iconSlot) {
+    public record Result(String route,String title,String summary,int tab,String iconSlot, SettingsCatalog.Item item) {
+        public Result(String route,String title,String summary,int tab,String iconSlot) { this(route,title,summary,tab,iconSlot,null); }
         public Result(String route,String title,String summary,int tab) { this(route,title,summary,tab,null); }
         public Result(String route,String title,String summary) { this(route,title,summary,0); }
 
         public String displayTitle(Context context) {
             if (isWaveBands()) return context.getString(R.string.wave_bands_title);
+            if (item != null) return SettingsCatalog.displayTitle(context, SettingsLayout.group(route), item);
             var page = SettingsLayout.page(route);
             return page != null && page.title().equals(title) ? page.displayTitle(context)
                     : SettingsCatalog.displayLabel(context, title);
@@ -34,17 +36,27 @@ public final class SettingsSearch {
             if (page != null && page.summary().equals(summary)) return page.displaySummary(context);
             if (summary == null) return null;
             int newline = summary.indexOf('\n');
-            if (newline < 0) return SettingsCatalog.displayLabel(context, summary);
+            if (newline < 0) {
+                String label = SettingsCatalog.displayLabel(context, summary);
+                return summary.equals(label) ? SettingsLayout.displayPageName(context, summary) : label;
+            }
+            if (item != null && page != null) {
+                // Preserve composite section names and the group/key used by the settings page itself.
+                var routeNames = new LinkedHashSet<String>();
+                if (!"home".equals(page.parent()) || page.route().equals(page.group()))
+                    routeNames.add(SettingsLayout.page(page.group()).displayTitle(context));
+                if (!page.route().equals(page.group())) routeNames.add(page.displayTitle(context));
+                if ("control_center".equals(route))
+                    routeNames.add(SettingsCatalog.displayLabel(context, SettingsPresentation.tabs(route).get(tab)));
+                routeNames.add(SettingsCatalog.displaySection(context, item.section()));
+                String body = SettingsCatalog.displayDescription(context, page.group(), item, item.description());
+                String hints = summary.endsWith(SPEED_HINTS) ? SettingsCatalog.displayLabel(context, SPEED_HINTS) : "";
+                return String.join(" · ", routeNames) + "\n" + Objects.toString(body, "") + hints;
+            }
             String location = java.util.Arrays.stream(summary.substring(0, newline).split(" · "))
                     .map(part -> SettingsCatalog.displaySection(context, part))
                     .collect(java.util.stream.Collectors.joining(" · "));
             String description = summary.substring(newline + 1);
-            String speedHints = " · 网速布局、单排、双排、字体、字重、小数位、自定义单位、Mbps";
-            if (description.endsWith(speedHints)) {
-                return location + "\n" + SettingsCatalog.displayLabel(context,
-                        description.substring(0, description.length() - speedHints.length()))
-                        + SettingsCatalog.displayLabel(context, speedHints);
-            }
             return location + "\n" + SettingsCatalog.displayLabel(context, description);
         }
 
@@ -52,6 +64,7 @@ public final class SettingsSearch {
             return "cloud_media".equals(route) && SettingsCatalog.WAVE_BANDS_TITLE.equals(title);
         }
     }
+    private static final String SPEED_HINTS = " · 网速布局、单排、双排、字体、字重、小数位、自定义单位、Mbps";
     private record ItemKey(String group,String key) { }
     private static final List<Result> ACTIONS=List.of(
             new Result("icons_styles","导入状态栏图标","图标样式与网络整合 · 静态 SVG 矢量图、PNG、WebP、JPEG"),
@@ -79,6 +92,10 @@ public final class SettingsSearch {
     public static List<Result> search(Context context,String query){
         String needle=normalize(query);
         if(needle.isEmpty())return List.of();
+        return matches(context, needle);
+    }
+
+    static List<Result> matches(Context context, String needle) {
         Objects.requireNonNull(context,"context");
         var results=new ArrayList<Result>();
         var localizedResults=new ArrayList<Result>();
@@ -87,6 +104,10 @@ public final class SettingsSearch {
         for (var page : pages.values())
             addMatch(context, results, localizedResults, new Result(page.route(), page.title(), page.summary()), needle);
         for(var action:ACTIONS)addMatch(context, results, localizedResults, action,needle);
+        var centerTabs = SettingsPresentation.tabs("control_center");
+        for (int index=0;index<centerTabs.size();index++)
+            addMatch(context, results, localizedResults, new Result("control_center", centerTabs.get(index), "控制中心", index), needle);
+        addMatch(context, results, localizedResults, new Result("control_center", "布局管理", "磁贴与媒体"), needle);
         for (var color : dev.howard.colorosenhance.dock.DockConfig.COLORS)
             addMatch(context, results, localizedResults, new Result(SettingsLayout.DOCK_ADVANCED,color.title(),"桌面 Dock 栏 · 高级设置 · 颜色与外观",DockOption.THEME.tab()),needle);
         var navigation = SettingsCatalog.find(NavigationFollowModule.GROUP);
@@ -113,11 +134,11 @@ public final class SettingsSearch {
                 String summary=String.join(" · ",location)+"\n"+Objects.toString(item.description(),"");
                 if (page.route().equals("icons_styles") && item.key().startsWith(StatusIconConfig.PREFIX)) {
                     String slot = item.key().substring(StatusIconConfig.PREFIX.length());
-                    if (SpeedStyle.slot(slot)) summary += " · 网速布局、单排、双排、字体、字重、小数位、自定义单位、Mbps";
+                    if (SpeedStyle.slot(slot)) summary += SPEED_HINTS;
                     // Clock has visibility settings but no replaceable artwork.
                     addMatch(context, results, localizedResults, new Result(page.route(),item.title(),summary,IconStyleCatalog.SHADE_TAB,
-                            slot.equals("clock") ? null : slot),needle);
-                } else addMatch(context, results, localizedResults, new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item)),needle);
+                            slot.equals("clock") ? null : slot, item),needle);
+                } else addMatch(context, results, localizedResults, new Result(page.route(),item.title(),summary,SettingsPresentation.itemTab(page.route(),item),null,item),needle);
             }
         }
         for (var option : dev.howard.colorosenhance.notifications.NotificationSettingsOptions.ALL)
@@ -155,7 +176,9 @@ public final class SettingsSearch {
         if (previousBandTitle || shadeAlias || text.contains(needle)
                 || text.contains("ios27") && text.replace("ios27","ios").contains(needle)) {
             results.add(candidate);
-        } else if (normalize(candidate.displayTitle(context) + " " + candidate.displaySummary(context)).contains(needle)) {
+        } else if (normalize(candidate.displayTitle(context) + " " + candidate.displaySummary(context)).contains(needle)
+                || "control_center".equals(candidate.route()) && candidate.item() != null
+                && normalize(SettingsPresentation.rowTitle(context, candidate.route(), candidate.item())).contains(needle)) {
             localizedResults.add(candidate);
         }
     }

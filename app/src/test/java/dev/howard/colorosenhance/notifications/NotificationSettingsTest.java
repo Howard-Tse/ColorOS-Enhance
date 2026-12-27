@@ -25,7 +25,7 @@ public class NotificationSettingsTest {
                 assertEquals(index, option.selection(NotificationCloudRules.parse(value.encode())));
             }
         }
-        assertTrue(dev.howard.colorosenhance.migration.MigrationProtocol.knownKey("cloud", NotificationCloudRules.KEY));
+        assertTrue(dev.howard.colorosenhance.SettingsCoordinator.validValue("cloud", NotificationCloudRules.KEY, value.encode()));
     }
     @Test public void switchingListModesPreservesBothLists() throws Exception {
         var allow = new org.json.JSONArray().put("allowed.app"); var deny = new org.json.JSONArray().put("denied.app");
@@ -38,7 +38,7 @@ public class NotificationSettingsTest {
         var provider = Robolectric.buildContentProvider(NotificationMetadataProvider.class).create().get();
         Bundle args = new Bundle(); args.putString("package", "test.app"); args.putString("token", "forged");
         assertThrows(SecurityException.class, () -> provider.call("publish", null, args));
-        assertThrows(SecurityException.class, () -> provider.call("clear_legacy_collection", null, args));
+        assertThrows(SecurityException.class, () -> provider.call("unknown", null, args));
         assertThrows(SecurityException.class, () -> provider.call("publish_alert_renderer", null, args));
         assertTrue(provider.call("read", null, args).isEmpty());
     }

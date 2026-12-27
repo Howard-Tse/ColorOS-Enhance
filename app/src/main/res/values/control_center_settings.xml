@@ -1,0 +1,27 @@
+<resources>
+    <string name="cc_settings_tiles_media">Tiles &amp; media</string>
+    <string name="cc_settings_appearance">Appearance</string>
+    <string name="cc_settings_scrolling">Scrolling &amp; paging</string>
+    <string name="cc_settings_shade">Pull-down panel</string>
+    <string name="cc_settings_theme">Theme compatibility</string>
+    <string name="cc_settings_manage">Manage layouts</string>
+    <string name="cc_settings_sync">Copy layout</string>
+    <string name="cc_settings_reset">Reset layouts</string>
+    <string name="cc_settings_reset_all">Restore all system layouts</string>
+    <string name="cc_settings_experimental">Experimental</string>
+    <string name="cc_settings_media">Allow 4×2 layout</string>
+    <string name="cc_settings_media_style">Media style</string>
+    <string name="cc_settings_master">Controls tiles, media and Control Center glass. Other appearance options work independently.</string>
+    <string name="cc_settings_needs_grid">Turn on free tile editing in Tiles &amp; media first.</string>
+    <string name="cc_settings_tile_glass">Tiles, media cards, sliders and detail views.</string>
+    <string name="cc_settings_edit">Drag to move or resize tiles. The grid scrolls vertically.</string>
+    <string name="cc_settings_portrait">Scroll vertically to view and edit the lower tiles.</string>
+    <string name="cc_settings_landscape">Scroll vertically through the right column.</string>
+    <string name="cc_settings_fade">Fade tiles at the edges when paging horizontally.</string>
+    <string name="cc_settings_haptics">Follow system haptics without repeating on bounce.</string>
+    <string name="cc_settings_resize">Resize back to 2×2 before turning this off.</string>
+    <string name="cc_settings_material">Turn off to use album art when available.</string>
+    <string name="cc_settings_wave">Shown on the card and detail view during playback.</string>
+    <string name="cc_settings_blur">Use full-screen blur in both panels.</string>
+    <string name="cc_settings_zoom">Keep background blur without zooming.</string>
+</resources>

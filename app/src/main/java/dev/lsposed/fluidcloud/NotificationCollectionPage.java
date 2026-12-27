@@ -1,5 +1,6 @@
 package dev.lsposed.fluidcloud;
 
+import dev.howard.colorosenhance.R;
 import dev.howard.colorosenhance.SettingsCatalog;
 
 import android.animation.ValueAnimator;
@@ -36,9 +37,21 @@ final class NotificationCollectionPage {
     private ViewGroup stack;
     private ImageView returnButton, settingsAnchor;
     private View settingsHeader;
-    private boolean stylingReturnButton, projected;
+    private boolean stylingReturnButton, opened, projected;
     private float buttonReveal;
     private int savedScroll;
+    private final java.util.Map<String,Integer> scrolls = new java.util.HashMap<>();
+    private String selected;
+    private int direction = 1;
+    private boolean panelClosed;
+    String selected() { return selected; }
+    boolean switching() { return swap != null; }
+    boolean showRail() { return !panelClosed && groupIdentity == null; }
+    void endSession() {
+        close();
+        scrolls.clear();
+        feature.endCollectionSession();
+    }
     private final ViewTreeObserver.OnPreDrawListener updateControls = this::updateControls;
     private OnBackInvokedDispatcher dispatcher;
     private Set<String> keys = Set.of(), groups = Set.of();
@@ -58,10 +71,18 @@ final class NotificationCollectionPage {
         try { cache = Reflect.field(headerType, "lastSettingsBgApplyKey", Object.class); }
         catch (NoSuchFieldException olderFirmware) { cache = null; }
         settingsStyleCache = cache;
-        styleButton = Reflect.method(headerType, "refreshSettingsButtonBackground", void.class);
-        Class<?> manager = Reflect.type(loader, "com.oplus.systemui.notification.blur.ViewBlurManager");
-        blurManager = Reflect.method(headerType, "getViewBlurManager", manager);
-        releaseBlur = Reflect.method(manager, "releaseBlurProxyForView", void.class, View.class, boolean.class, String.class);
+        Method style, blur, release;
+        try {
+            style = Reflect.method(headerType, "refreshSettingsButtonBackground", void.class);
+            Class<?> manager = Reflect.type(loader, "com.oplus.systemui.notification.blur.ViewBlurManager");
+            blur = Reflect.method(headerType, "getViewBlurManager", manager);
+            release = Reflect.method(manager, "releaseBlurProxyForView", void.class, View.class, boolean.class, String.class);
+        } catch (ReflectiveOperationException older) {
+            style = blur = release = null;
+        }
+        styleButton = style;
+        blurManager = blur;
+        releaseBlur = release;
         getScroll = Reflect.method(stackType, "getOwnScrollY", int.class);
         setScroll = Reflect.method(stackType, "setOwnScrollY", void.class, int.class);
         setStackAnimations = Reflect.method(stackType, "setAnimationsEnabled", void.class, boolean.class);
@@ -80,12 +101,15 @@ final class NotificationCollectionPage {
         Method visible = Reflect.method(window, "setPanelVisible", void.class, boolean.class);
         new NotificationScopedClear(feature, loader, stackType, row, rowEntry);
         feature.module.hook(visible).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
-            if (Boolean.FALSE.equals(chain.getArg(0))) close();
+            boolean wasClosed = panelClosed;
+            panelClosed = Boolean.FALSE.equals(chain.getArg(0));
+            if (panelClosed) endSession();
+            else if (wasClosed && feature.folders().rail() && feature.foldersEnabled()) feature.collectionChanged();
             return chain.proceed();
         });
-        feature.module.hook(styleButton).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+        if (styleButton != null) feature.module.hook(styleButton).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
-            if (showing() && !stylingReturnButton && chain.getThisObject() == settingsHeader) styleReturnButton();
+            if (returnButton != null && !stylingReturnButton && chain.getThisObject() == settingsHeader) styleReturnButton();
             return result;
         });
         try {
@@ -98,12 +122,44 @@ final class NotificationCollectionPage {
             });
         } catch (ReflectiveOperationException unavailable) { /* Window back dispatcher still handles Back. */ }
     }
-    void open(View anchor, ViewGroup list) {
-        if (showing() || !shadeType.isInstance(anchor.getRootView()) || !stackType.isInstance(list)) return;
-        shade = (FrameLayout) anchor.getRootView();
-        stack = list;
+    void select(View anchor, ViewGroup list, String id) {
+        if (!feature.unlocked() || !shadeType.isInstance(anchor.getRootView()) || !stackType.isInstance(list)) return;
+        if (id == null) { exit(true); return; }
+        if (feature.index().section(id) == null) return;
         if (navigation != null) navigation.cancel();
-        open(null);
+        if (showing()) {
+            if (stack != list || groupIdentity != null) return;
+            if (id.equals(selected) && (swap == null || !swap.leaving && projected)) {
+                if (swap != null) beginSwap(false,scrolls.getOrDefault(id,0),feature::collectionChanged);
+                return;
+            }
+            rememberScroll();
+            direction = Integer.compare(position(id),position(selected));
+            beginSwap(false,scrolls.getOrDefault(id,0),() -> {
+                selected = id;
+                projected = true;
+                if (!updateMembership(false)) { close(); return; }
+                if (returnButton != null) returnButton.setContentDescription(NotificationFolderText.back(returnButton.getContext(), feature.folders().get(id)));
+                feature.collectionChanged();
+            });
+        } else {
+            shade = (FrameLayout) anchor.getRootView();
+            stack = list;
+            direction = 1;
+            selected = id;
+            if (!open(null)) {
+                selected = null;
+                feature.collectionUnavailable();
+            }
+        }
+    }
+    private int position(String id) {
+        var found = feature.folders().get(id);
+        return found == null ? -1 : feature.folders().folders().indexOf(found);
+    }
+    private void rememberScroll() {
+        if (selected != null && projected && swap == null && stack != null)
+            scrolls.put(selected,(int) Reflect.call(getScroll,stack));
     }
 
     boolean canNavigateGroups() { return navigation != null; }
@@ -121,51 +177,25 @@ final class NotificationCollectionPage {
     boolean readyToFocus() { return projected && swap == null; }
 
     boolean open(NotificationCloudGrouping.Identity identity) {
+        if (swap != null) swap.restoreDrawing();
         if (showing() || shade == null || stack == null || stack.getRootView() != shade || !stack.isShown()
-                || !feature.enabled() || !feature.unlocked()) return false;
+                || !feature.foldersEnabled() || !feature.unlocked()) return false;
         try {
-            var anchor = findSettingsButton(shade);
-            if (anchor == null) return false;
-            View header = anchor;
-            while (header != null && !headerType.isInstance(header))
-                header = header.getParent() instanceof View parent ? parent : null;
-            if (header == null || Reflect.get(settingsButton, header) != anchor) return false;
-            var context = anchor.getContext();
-            int arrow = context.getResources().getIdentifier("ic_chevron_left", "drawable", "com.android.systemui");
-            if (arrow == 0) arrow = context.getResources().getIdentifier("coui_back_arrow", "drawable", "com.android.systemui");
-            if (arrow == 0) return false;
             groupIdentity = identity;
             if (identity != null) {
                 targetKeys = members(identity);
-                focusOnly = !NotificationCloudGrouping.hasMatchingSummary(feature.liveNotifications(), targetKeys,
-                        Set.copyOf(feature.collectedKeys()));
+                selected = targetKeys.isEmpty() ? null : feature.index().destinations().get(targetKeys.iterator().next());
+                var section = feature.index().section(selected);
+                focusOnly = section == null || !NotificationCloudGrouping.hasMatchingSummary(
+                        feature.liveNotifications(), targetKeys,section.keys());
             } else focusOnly = false;
-            if (!updateMembership()) return false;
-            var button = createReturnButton(anchor);
-            button.setImageDrawable(context.getDrawable(arrow));
-            button.setImageTintList(anchor.getImageTintList());
-            button.setScaleType(anchor.getScaleType());
-            button.setContentDescription(SettingsCatalog.displayLabel(context, "返回通知中心"));
-            button.setOnClickListener(v -> exit(true));
-            button.setFocusable(true);
+            if (!updateMembership(false)) return false;
+            if (!feature.folders().rail() && !attachReturnButton()) { restoreMainList(); return false; }
             savedScroll = (int) Reflect.call(getScroll, stack);
-            settingsHeader = header;
-            settingsAnchor = anchor;
-            returnButton = button;
-            buttonReveal = 0f;
-            int[] anchorPosition = positionInShade(anchor);
-            var params = new FrameLayout.LayoutParams(anchor.getWidth(), anchor.getHeight(),
-                    android.view.Gravity.TOP | android.view.Gravity.LEFT);
-            params.leftMargin = anchorPosition[0] - anchor.getWidth() - dp(8) - shade.getPaddingLeft();
-            params.topMargin = anchorPosition[1] - shade.getPaddingTop();
-            shade.addView(button, params);
-            styleReturnButton();
-            button.setPadding(anchor.getPaddingLeft(), anchor.getPaddingTop(), anchor.getPaddingRight(), anchor.getPaddingBottom());
-            updateControls();
-            shade.getViewTreeObserver().addOnPreDrawListener(updateControls);
+            opened = true;
             dispatcher = shade.findOnBackInvokedDispatcher();
             if (dispatcher != null) dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, back);
-            beginSwap(false, 0, () -> {
+            beginSwap(false, selected == null ? 0 : scrolls.getOrDefault(selected,0), () -> {
                 projected = true;
                 feature.collectionChanged();
             });
@@ -177,13 +207,49 @@ final class NotificationCollectionPage {
         }
     }
 
-    boolean showing() { return returnButton != null; }
+    private boolean attachReturnButton() {
+        var anchor = findSettingsButton(shade);
+        if (anchor == null) return false;
+        View header = anchor;
+        while (header != null && !headerType.isInstance(header))
+            header = header.getParent() instanceof View parent ? parent : null;
+        if (header == null || Reflect.get(settingsButton, header) != anchor) return false;
+        var context = anchor.getContext();
+        int arrow = context.getResources().getIdentifier("ic_chevron_left", "drawable", "com.android.systemui");
+        if (arrow == 0) arrow = context.getResources().getIdentifier("coui_back_arrow", "drawable", "com.android.systemui");
+        if (arrow == 0) arrow = android.R.drawable.ic_media_previous;
+        var button = createReturnButton(anchor);
+        button.setImageDrawable(context.getDrawable(arrow));
+        button.setImageTintList(anchor.getImageTintList());
+        button.setScaleType(anchor.getScaleType());
+        button.setContentDescription(NotificationFolderText.back(context,
+                selected == null || focusOnly ? null : feature.folders().get(selected)));
+        button.setOnClickListener(v -> exit(true));
+        button.setFocusable(true);
+        settingsHeader = header;
+        settingsAnchor = anchor;
+        returnButton = button;
+        buttonReveal = 0f;
+        int[] anchorPosition = positionInShade(anchor);
+        var params = new FrameLayout.LayoutParams(anchor.getWidth(), anchor.getHeight(),
+                android.view.Gravity.TOP | android.view.Gravity.LEFT);
+        params.leftMargin = anchorPosition[0] - anchor.getWidth() - dp(8) - shade.getPaddingLeft();
+        params.topMargin = anchorPosition[1] - shade.getPaddingTop();
+        shade.addView(button, params);
+        styleReturnButton();
+        button.setPadding(anchor.getPaddingLeft(), anchor.getPaddingTop(), anchor.getPaddingRight(), anchor.getPaddingBottom());
+        updateControls();
+        shade.getViewTreeObserver().addOnPreDrawListener(updateControls);
+        return true;
+    }
+
+    boolean showing() { return opened; }
     boolean projected() { return projected; }
 
     boolean contains(StatusBarNotification notification) {
-        return !NotificationCloudPresentation.summary(notification)
-                && (keys.contains(notification.getKey()) || (notification.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0
-                && groups.contains(notification.getGroupKey()));
+        return keys.contains(notification.getKey())
+                || (notification.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                && groups.contains(notification.getGroupKey());
     }
 
     private Set<String> members(NotificationCloudGrouping.Identity identity) {
@@ -194,27 +260,34 @@ final class NotificationCollectionPage {
         return members;
     }
 
-    private boolean updateMembership() {
+    // A swap already requests a render after the new selection has been installed.
+    private boolean updateMembership(boolean notifyChange) {
         if (groupIdentity != null) {
             targetKeys = members(groupIdentity);
             if (targetKeys.isEmpty()) return false;
         }
-        Set<String> next = focusOnly ? targetKeys : new HashSet<>(feature.collectedKeys());
-        Set<String> nextGroups = new HashSet<>();
-        for (String key : next) {
-            var item = feature.store.get(key);
-            if (item != null && item.value().isGroup()) nextGroups.add(item.value().getGroupKey());
+        var section = feature.index().section(selected);
+        if (groupIdentity != null && (section == null || !section.keys().containsAll(targetKeys))) focusOnly = true;
+        var folder = feature.folders().get(selected);
+        if (!focusOnly && (folder == null || !folder.enabled() || section == null && !showing())) return false;
+        Set<String> next = focusOnly ? targetKeys : section == null ? Set.of() : section.keys();
+        Set<String> nextGroups = focusOnly || section == null ? Set.of() : section.groups();
+        if (!keys.equals(next) || !groups.equals(nextGroups)) {
+            keys = next;
+            groups = nextGroups;
+            if (notifyChange) feature.collectionChanged();
         }
-        if (keys.equals(next) && groups.equals(nextGroups)) return !keys.isEmpty();
-        keys = next;
-        groups = nextGroups;
-        if (showing() && !keys.isEmpty()) feature.collectionChanged();
-        return !keys.isEmpty();
+        return true;
     }
 
     void refresh() {
         if (!showing()) return;
-        if (!feature.unlocked() || !feature.enabled() || !updateMembership()) close();
+        if (!feature.unlocked() || !feature.foldersEnabled() || feature.folders().rail() != (returnButton == null)
+                || !updateMembership(true)) close();
+        else if (returnButton != null && selected != null && !focusOnly) {
+            var folder = feature.folders().get(selected);
+            if (folder != null) returnButton.setContentDescription(NotificationFolderText.back(returnButton.getContext(), folder));
+        }
     }
 
     void close() { exit(false); }
@@ -222,14 +295,17 @@ final class NotificationCollectionPage {
     private void exit(boolean animate) {
         if (navigation != null) navigation.cancel();
         if (animate && showing()) {
+            rememberScroll();
+            direction = -1;
             if (swap == null || !swap.leaving) beginSwap(true, savedScroll, this::restoreMainList);
             return;
         }
-        if (swap != null) swap.finish();
-        if (showing() || projected) restoreMainList();
+        if (swap != null) swap.interrupt();
+        if (showing() || projected || returnButton != null) restoreMainList();
     }
 
     private void restoreMainList() {
+        opened = false;
         if (navigation != null) navigation.restoreGroups();
         projected = false;
         if (dispatcher != null) dispatcher.unregisterOnBackInvokedCallback(back);
@@ -239,7 +315,7 @@ final class NotificationCollectionPage {
         returnButton = null;
         if (button != null) {
             try {
-                Reflect.call(releaseBlur, Reflect.call(blurManager, settingsHeader), button, true, "Notification collection closed");
+                if (releaseBlur != null) Reflect.call(releaseBlur, Reflect.call(blurManager, settingsHeader), button, true, "Notification collection closed");
             } catch (RuntimeException | LinkageError unavailable) {
                 feature.failure("Notification collection button blur cleanup unavailable", unavailable);
             }
@@ -251,18 +327,19 @@ final class NotificationCollectionPage {
         groups = Set.of();
         targetKeys = Set.of();
         groupIdentity = null;
+        selected = null;
         focusOnly = false;
         feature.collectionChanged();
     }
 
     void rendered() {
-        if (swap != null) swap.rendered();
+        if (swap != null) swap.rendered(false);
         if (projected && navigation != null) navigation.rendered();
     }
 
     private void beginSwap(boolean leaving, int targetScroll, Runnable project) {
         float visibleAlpha = stack.getTransitionAlpha();
-        if (swap != null) swap.finish();
+        if (swap != null) swap.interrupt();
         swap = new Swap(leaving, targetScroll, project);
         swap.start(visibleAlpha);
     }
@@ -273,25 +350,34 @@ final class NotificationCollectionPage {
         private final int targetScroll;
         private final Runnable project;
         private final float listAlpha = list.getTransitionAlpha();
+        private final float origin = list.getTranslationY();
+        private final int distance = feature.folders().rail() ? dp(14) * direction : 0;
         private final boolean leaving;
+        private final boolean returningFromRail;
+        private NotificationFolderDrawPause drawPause;
         private ValueAnimator animator;
         private ViewTreeObserver.OnPreDrawListener preDraw;
         private boolean waiting, pausedStockAnimation;
-        private final Runnable timeout = this::rendered;
+        private final Runnable timeout = () -> rendered(true);
+        private final NotificationFolderTrace.Sample trace;
 
         Swap(boolean leaving, int targetScroll, Runnable project) {
             this.leaving = leaving;
+            returningFromRail = leaving && distance != 0 && groupIdentity == null && selected != null;
             this.targetScroll = targetScroll;
             this.project = project;
+            trace = NotificationFolderTrace.ENABLED
+                    ? feature.folderTrace.begin(feature.folders().rail(), leaving) : null;
         }
 
         void start(float visibleAlpha) {
-            if (ValueAnimator.areAnimatorsEnabled() && visibleAlpha > 0f) animate(visibleAlpha, 0f, 90, this::switchList);
+            if (ValueAnimator.areAnimatorsEnabled() && visibleAlpha > 0f) animate(visibleAlpha, 0f, distance == 0 ? 90 : 28, this::switchList);
             else switchList();
         }
 
         private void switchList() {
             if (swap != this) return;
+            if (NotificationFolderTrace.ENABLED) trace.projecting(list);
             buttonReveal = leaving ? 0f : 1f;
             if (ValueAnimator.areAnimatorsEnabled()) list.setTransitionAlpha(0f);
             pausedStockAnimation = Boolean.TRUE.equals(Reflect.get(stackAnimations, list));
@@ -299,20 +385,33 @@ final class NotificationCollectionPage {
             waiting = true;
             list.postDelayed(timeout, 240);
             project.run();
+            if (NotificationFolderTrace.ENABLED) trace.projected = System.nanoTime();
         }
 
-        void rendered() {
+        void rendered(boolean fallback) {
             if (!waiting) return;
             waiting = false;
+            if (NotificationFolderTrace.ENABLED) trace.rendered(fallback, list);
             list.removeCallbacks(timeout);
-            if (!list.isAttachedToWindow()) { finish(); return; }
+            if (!list.isAttachedToWindow()) {
+                if (NotificationFolderTrace.ENABLED) trace.finish(NotificationFolderTrace.End.DETACHED);
+                finish();
+                return;
+            }
             Reflect.call(setScroll, list, targetScroll);
+            if (NotificationFolderTrace.ENABLED) trace.scrolled = System.nanoTime();
             preDraw = () -> {
                 unregister();
                 if (swap != this) return true;
+                if (NotificationFolderTrace.ENABLED) trace.preDraw = System.nanoTime();
+                if (returningFromRail && !fallback && feature.unlocked()
+                        && ValueAnimator.areAnimatorsEnabled() && listAlpha > 0f) {
+                    drawPause = NotificationFolderDrawPause.begin(list, feature.main, feature.folderGestureActive());
+                }
                 resumeStockAnimation();
-                if (ValueAnimator.areAnimatorsEnabled() && listAlpha > 0f) animate(0f, listAlpha, 160, this::finish);
-                else finish();
+                if (NotificationFolderTrace.ENABLED) trace.resumed = System.nanoTime();
+                if (ValueAnimator.areAnimatorsEnabled() && listAlpha > 0f) animate(0f, listAlpha, 160, this::complete);
+                else complete();
                 return true;
             };
             list.getViewTreeObserver().addOnPreDrawListener(preDraw);
@@ -326,7 +425,12 @@ final class NotificationCollectionPage {
             float initialReveal = buttonReveal;
             float targetReveal = leaving ? 0f : 1f;
             animator.addUpdateListener(value -> {
+                if (drawPause != null && value.getAnimatedFraction() > 0f) restoreDrawing();
                 list.setTransitionAlpha((float) value.getAnimatedValue());
+                if (NotificationFolderTrace.ENABLED && to > 0f && trace.visible == 0 && list.getTransitionAlpha() > 0f)
+                    trace.visible(list);
+                if (distance != 0) list.setTranslationY(origin + distance *
+                        (to == 0f ? -value.getAnimatedFraction() : 1f-value.getAnimatedFraction()));
                 buttonReveal = initialReveal + (targetReveal - initialReveal) * value.getAnimatedFraction();
             });
             animator.addListener(new android.animation.AnimatorListenerAdapter() {
@@ -345,7 +449,25 @@ final class NotificationCollectionPage {
             Reflect.call(setStackAnimations, list, true);
         }
 
-        void finish() {
+        private void complete() {
+            if (NotificationFolderTrace.ENABLED) trace.finish(NotificationFolderTrace.End.COMPLETE);
+            finish();
+        }
+
+        void interrupt() {
+            if (NotificationFolderTrace.ENABLED) trace.finish(NotificationFolderTrace.End.INTERRUPTED);
+            finish();
+        }
+
+        private void restoreDrawing() {
+            if (drawPause != null) {
+                drawPause.restore();
+                drawPause = null;
+            }
+        }
+
+        private void finish() {
+            restoreDrawing();
             list.removeCallbacks(timeout);
             unregister();
             if (animator != null) {
@@ -354,6 +476,7 @@ final class NotificationCollectionPage {
                 animator = null;
             }
             list.setTransitionAlpha(listAlpha);
+            if (distance != 0) list.setTranslationY(origin);
             resumeStockAnimation();
             if (swap == this) {
                 swap = null;
@@ -421,6 +544,12 @@ final class NotificationCollectionPage {
     }
 
     private void styleReturnButton() {
+        if (styleButton == null) {
+            var background = settingsAnchor.getBackground();
+            if (background != null && background.getConstantState() != null)
+                returnButton.setBackground(background.getConstantState().newDrawable(shade.getResources()).mutate());
+            return;
+        }
         // Use the same native style path but give the new view its own blur proxy and drawable.
         stylingReturnButton = true;
         try {
@@ -452,6 +581,7 @@ final class NotificationCollectionPage {
     }
 
     private boolean updateControls() {
+        if (returnButton == null) return true;
         positionReturnButton();
         float alpha = 1f;
         for (View view = settingsAnchor; view != null && view != shade;

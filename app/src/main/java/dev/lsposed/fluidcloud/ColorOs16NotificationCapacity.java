@@ -10,16 +10,32 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
-/** Two older Seedling layouts split the limits between the view builder, capsules and cards. */
+/** Older Seedling layouts split the limits between the view builder, capsules and cards. */
 final class ColorOs16NotificationCapacity {
     private ColorOs16NotificationCapacity() { }
 
+    private record Layout(String vm, String data, String repository, String wrapped, String controls,
+                          String handler, String tie, String tasks, String engine) {
+        static final Layout ORIGINAL = new Layout("a5.", "v4.", "o5.i", "o5.j", "w4.", "d5.d", "r4.a", "q5.", "u5.");
+        static final Layout STANDARD = new Layout(ColorOs16Plugin.Templates.STANDARD, "i4.", "p4.c", "j4.e", "c5.", "g5.");
+        static final Layout PAD = new Layout(ColorOs16Plugin.Templates.PAD, "e4.", "l4.c", "z3.a", "y4.", "c5.");
+
+        Layout(ColorOs16Plugin.Templates templates, String controls, String handler, String tie, String tasks, String engine) {
+            this(templates.vm, templates.data, templates.repository + "h", templates.repository + "i",
+                    controls, handler, tie, tasks, engine);
+        }
+    }
+
     static void install(NotificationCloudFeature feature, ClassLoader loader, Class<?> owner, Class<?> card,
                         ArrayList<XposedInterface.HookHandle> hooks) {
-        boolean original = owner.getName().equals("a5.q");
+        Layout layout;
+        if (owner.getName().equals("a5.q") && card.getName().equals("k5.j")) layout = Layout.ORIGINAL;
+        else if (owner.getName().equals("m4.q") && card.getName().equals("w4.j")) layout = Layout.STANDARD;
+        else if (owner.getName().equals("i4.q") && card.getName().equals("s4.j")) layout = Layout.PAD;
+        else return;
         int start = hooks.size();
         try {
-            var capsules = new Capsules(loader, original);
+            var capsules = new Capsules(loader, layout);
             var cards = new NativeNotificationCards(name -> Reflect.type(loader, name), card, false);
             if (!feature.module.deoptimize(capsules.caller))
                 throw new IllegalStateException("Native capsule capacity is inlined");
@@ -37,7 +53,7 @@ final class ColorOs16NotificationCapacity {
             feature.failure("Native notification capsule/card capacity unavailable", failure);
         }
         try {
-            var builds = new Builds(loader, original);
+            var builds = new Builds(loader, layout);
             hooks.add(feature.module.hook(builds.changed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                         Object result = chain.proceed();
@@ -61,14 +77,15 @@ final class ColorOs16NotificationCapacity {
         final Comparator<Object> order;
 
         @SuppressWarnings("unchecked")
-        Capsules(ClassLoader loader, boolean original) throws ReflectiveOperationException {
-            String vm = original ? "a5." : "m4.";
+        Capsules(ClassLoader loader, Layout layout) throws ReflectiveOperationException {
+            boolean original = layout == Layout.ORIGINAL;
+            String vm = layout.vm;
             String api = original ? "p4." : "x3.";
             Class<?> owner = Reflect.type(loader, vm + "q");
             primary = Reflect.type(loader, vm + "v");
-            Class<?> candidate = Reflect.type(loader, original ? "v4.a" : "h4.a");
-            Class<?> repo = Reflect.type(loader, original ? "w4.e" : "i4.e");
-            Class<?> wrapped = Reflect.type(loader, original ? "o5.j" : "a5.i");
+            Class<?> candidate = Reflect.type(loader, layout.data + "a");
+            Class<?> repo = Reflect.type(loader, layout.controls + "e");
+            Class<?> wrapped = Reflect.type(loader, layout.wrapped);
             Class<?> size = Reflect.type(loader, api + "r");
             Class<?> wrapper = Reflect.type(loader, api + "i");
             Class<?> callback = Reflect.type(loader, api + "j");
@@ -83,18 +100,19 @@ final class ColorOs16NotificationCapacity {
             force = Reflect.field(owner, "y", boolean.class);
             action = Reflect.field(owner, "E", Reflect.type(loader, vm + "e"));
             key = Reflect.field(candidate, "a", String.class);
-            controller = Reflect.field(candidate, "n", Reflect.type(loader, original ? "v4.d" : "h4.d"));
+            controller = Reflect.field(candidate, "n", Reflect.type(loader, layout.data + "d"));
             source = Reflect.field(repo, "a", wrapped);
-            repository = Reflect.field(repo, "b", Reflect.type(loader, original ? "w4.i" : "i4.i"));
+            repository = Reflect.field(repo, "b", Reflect.type(loader, layout.controls + "i"));
             view = Reflect.method(wrapped, original ? "G" : "B", wrapper, size);
             setAction = Reflect.method(wrapper, original ? "m" : "j", void.class, callback);
             small = ColorOs16Plugin.state(size, "VIEW_SIZE_SM");
-            handler = Reflect.type(loader, original ? "d5.d" : "p4.c")
+            handler = Reflect.type(loader, layout.handler)
                     .getDeclaredConstructor(repository.getType(), wrapped, action.getType());
             if (!callback.isAssignableFrom(handler.getDeclaringClass())) throw new NoSuchMethodException("Capsule action");
             Object priority = Reflect.type(loader, "t.g").getDeclaredConstructor(int.class).newInstance(5);
-            var tie = Reflect.type(loader, original ? "r4.a" : "j4.e").getDeclaredConstructor(Comparator.class, int.class);
-            order = (Comparator<Object>) tie.newInstance(tie.newInstance(priority, original ? 2 : 0), original ? 3 : 1);
+            var tie = Reflect.type(loader, layout.tie).getDeclaredConstructor(Comparator.class, int.class);
+            int first = layout == Layout.STANDARD ? 0 : 2;
+            order = (Comparator<Object>) tie.newInstance(tie.newInstance(priority, first), first + 1);
         }
 
         boolean extend(Object owner, List<?> input, Predicate<String> converted) throws ReflectiveOperationException {
@@ -144,27 +162,28 @@ final class ColorOs16NotificationCapacity {
         final Method changed, key, views, pending, attach, listen, submit;
         final Constructor<?> task, action, listener;
 
-        Builds(ClassLoader loader, boolean original) throws ReflectiveOperationException {
-            Class<?> repository = Reflect.type(loader, original ? "o5.i" : "a5.h");
+        Builds(ClassLoader loader, Layout layout) throws ReflectiveOperationException {
+            boolean original = layout == Layout.ORIGINAL;
+            Class<?> repository = Reflect.type(loader, layout.repository);
             Class<?> entry = Reflect.type(loader, original ? "p4.a" : "x3.a");
-            Class<?> model = Reflect.type(loader, original ? "o5.j" : "a5.i");
-            Class<?> queue = Reflect.type(loader, original ? "q5.e" : "c5.d");
-            String engine = original ? "u5." : "g5.";
+            Class<?> model = Reflect.type(loader, layout.wrapped);
+            Class<?> queue = Reflect.type(loader, layout.tasks + (original ? "e" : "d"));
+            String engine = layout.engine;
             Class<?> job = Reflect.type(loader, engine + "x");
             bar = ColorOs16Plugin.state(entry, "ENTRY_STATUS_BAR");
             panel = ColorOs16Plugin.state(entry, "ENTRY_NOTIFICATION");
             candidates = Reflect.field(repository, "f", Map.class);
             scheduler = Reflect.field(repository, "l", queue);
             executor = Reflect.field(queue, "d", Reflect.type(loader, engine + "y"));
-            target = Reflect.field(job, original ? "E" : "D", executor.getType());
-            priority = Reflect.field(job, original ? "F" : "E", int.class);
+            target = Reflect.field(job, layout == Layout.STANDARD ? "D" : "E", executor.getType());
+            priority = Reflect.field(job, layout == Layout.STANDARD ? "E" : "F", int.class);
             changed = Reflect.method(repository, "c", void.class, entry, boolean.class);
             key = Reflect.method(model, "getKey", String.class);
             views = Reflect.method(model, "j", List.class);
             pending = Reflect.method(queue, "a", Map.class, entry);
             task = job.getDeclaredConstructor(String.class);
-            action = Reflect.type(loader, original ? "q5.d" : "c5.c").getDeclaredConstructor(job, queue, model, String.class);
-            listener = Reflect.type(loader, original ? "q5.a" : "c5.a").getDeclaredConstructor(queue, entry);
+            action = Reflect.type(loader, layout.tasks + (original ? "d" : "c")).getDeclaredConstructor(job, queue, model, String.class);
+            listener = Reflect.type(loader, layout.tasks + "a").getDeclaredConstructor(queue, entry);
             attach = Reflect.method(job, "s", Reflect.type(loader, engine + "e0"), Reflect.type(loader, engine + "n"));
             listen = Reflect.method(job, "h", boolean.class, Reflect.type(loader, engine + "j"));
             submit = job.getMethod(original ? "b" : "c", Object.class);

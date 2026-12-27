@@ -10,10 +10,11 @@ import java.util.WeakHashMap;
 
 /** Completes the native media pager's selection handoff in the unlocked notification row. */
 final class NativeMediaShadePager {
-    private record Firmware(String section, String callback, String pending, String model, String adapter) { }
-    private static final Firmware CURRENT = new Firmware("j1", "a7", "w", "m", "v");
-    private static final Firmware EARLIER = new Firmware("e1", "Y6", "u", "l", "t");
-    private static final Firmware FLATTENED = new Firmware("f2", "uu", "w", "m", "v");
+    private record Firmware(String section, String callback, String pending, String model, String adapter, String commit) { }
+    private static final Firmware CURRENT = new Firmware("j1", "a7", "w", "m", "v", "r");
+    private static final Firmware EARLIER = new Firmware("e1", "Y6", "u", "l", "t", "r");
+    private static final Firmware FLATTENED = new Firmware("f2", "uu", "w", "m", "v", "w");
+    private static final Firmware SHIFTED = new Firmware("j1", "a7", "w", "m", "v", "s");
 
     private final HookEntry module;
     private final Class<?> sectionType;
@@ -26,7 +27,7 @@ final class NativeMediaShadePager {
     static NativeMediaShadePager install(HookEntry module, ClassLoader loader, List<XposedInterface.HookHandle> hooks)
             throws ReflectiveOperationException {
         ReflectiveOperationException missing = null;
-        for (Firmware firmware : List.of(CURRENT, EARLIER, FLATTENED)) {
+        for (Firmware firmware : List.of(CURRENT, EARLIER, FLATTENED, SHIFTED)) {
             NativeMediaShadePager bridge;
             try { bridge = new NativeMediaShadePager(module, loader, firmware); }
             catch (ReflectiveOperationException unavailable) { missing = unavailable; continue; }
@@ -46,8 +47,8 @@ final class NativeMediaShadePager {
         else callback.getDeclaredConstructor(sectionType);
         callbackOwner = Reflect.field(callback, "b", Object.class);
         selected = Reflect.method(callback, "c", void.class, int.class);
-        committed = flat ? Reflect.method(sectionType, "w", void.class, int.class)
-                : Reflect.method(sectionType, "r", void.class, sectionType, int.class);
+        committed = flat ? Reflect.method(sectionType, fw.commit, void.class, int.class)
+                : Reflect.method(sectionType, fw.commit, void.class, sectionType, int.class);
         staticCommit = Modifier.isStatic(committed.getModifiers());
         if (staticCommit == flat) throw new NoSuchMethodException("media page commit");
         Class<?> adapter = Reflect.field(sectionType, fw.adapter, Object.class).getType();

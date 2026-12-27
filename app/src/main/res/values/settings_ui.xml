@@ -79,6 +79,9 @@
     <string name="settings_features_tab">Features</string>
     <string name="settings_status_tab">Module status</string>
     <string name="settings_manage_tab">Manage</string>
+    <string name="settings_nav_features">Tools</string>
+    <string name="settings_nav_status">Status</string>
+    <string name="settings_nav_manage">More</string>
     <string name="settings_back">Back</string>
     <string name="settings_restart_options">Restart options</string>
     <string name="settings_clear_search">Clear search</string>

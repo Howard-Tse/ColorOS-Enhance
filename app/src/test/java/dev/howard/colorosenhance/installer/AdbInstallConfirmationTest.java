@@ -3,7 +3,6 @@ package dev.howard.colorosenhance.installer;
 import android.app.Application;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller.SessionParams;
-import dev.howard.colorosenhance.migration.PackageActivation;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedInterface.Chain;
 import io.github.libxposed.api.XposedInterface.HookBuilder;
@@ -53,7 +52,6 @@ public class AdbInstallConfirmationTest {
                 };
             }
         };
-        app.getSharedPreferences(PackageActivation.GROUP, 0).edit().putBoolean(PackageActivation.READY, true).commit();
         var module = new InstallerModule();
         module.attachFramework(proxy(XposedInterface.class, (self, method, args) -> switch (method.getName()) {
             case "getRemotePreferences" -> app.getSharedPreferences((String) args[0], 0);

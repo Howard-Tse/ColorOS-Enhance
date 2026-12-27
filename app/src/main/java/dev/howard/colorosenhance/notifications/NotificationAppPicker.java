@@ -42,7 +42,7 @@ public final class NotificationAppPicker extends LinearLayout {
         appList = new LinearLayout(context);
         appList.setOrientation(VERTICAL);
         addView(appList, new LayoutParams(-1, -2));
-        search = new EditText(context); search.setSingleLine(true); search.setHint("搜索应用名称或包名");
+        search = new EditText(context); search.setSingleLine(true); search.setHint(SettingsCatalog.displayLabel(context, "搜索应用名称或包名"));
         search.setTextColor(textColor); search.setHintTextColor(0x99000000 | (textColor & 0x00ffffff)); appList.addView(search);
         FrameLayout listArea = new FrameLayout(context);
         float available = getResources().getConfiguration().screenHeightDp * .52f;
@@ -119,7 +119,7 @@ public final class NotificationAppPicker extends LinearLayout {
                 progress.setVisibility(GONE);
                 rows.setVisibility(VISIBLE);
                 if (queryFailed && apps.isEmpty()) empty.setText(SettingsCatalog.displayLabel(getContext(), "暂时无法读取应用列表，请检查系统的应用列表访问权限"));
-                else empty.setText("没有匹配的应用");
+                else empty.setText(SettingsCatalog.displayLabel(getContext(), "没有匹配的应用"));
                 render(search.getText().toString());
             });
         }, "coloros-notification-apps").start();

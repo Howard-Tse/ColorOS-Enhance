@@ -46,7 +46,7 @@ final class MediaWaveFeature {
     private final MediaWaveSource source;
     private final Field devices;
     private final SparseIntArray outputTypes=new SparseIntArray();
-    private final Method token,packageName,clientUid,sessionId,playerState,playerInterface;
+    private final Method token,packageName,clientUid,sessionId,playerState,playerInterface,isSpatialized;
     private final ArrayList<NativeMediaWave> plugins=new ArrayList<>();
     private final MediaWaveArtworkTransition artwork = new MediaWaveArtworkTransition(main, () -> {
         for (var plugin : plugins) plugin.invalidate();
@@ -134,6 +134,10 @@ final class MediaWaveFeature {
         try{identity=Reflect.method(AudioPlaybackConfiguration.class,"getPlayerInterfaceId",int.class);}
         catch(NoSuchMethodException older){identity=null;}
         playerInterface=identity;
+        Method spatial;
+        try{spatial=Reflect.method(AudioPlaybackConfiguration.class,"isSpatialized",boolean.class);}
+        catch(NoSuchMethodException | RuntimeException | LinkageError unavailable){spatial=null;}
+        isSpatialized=spatial;
         devices=Reflect.field(AudioPlaybackConfiguration.class,"mDeviceIds",int[].class);
     }
     void installLegacySource(){
@@ -554,6 +558,12 @@ final class MediaWaveFeature {
             return null;
         }
     }
+    private boolean spatialized(AudioPlaybackConfiguration config) {
+        // Older builds still use the mixer path. A native SPATIALIZER alone never opts in.
+        if (isSpatialized == null) return false;
+        try { return (boolean) Reflect.call(isSpatialized, config); }
+        catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
     private MediaWaveCapture.Request playback(){
         playbackBlocker=null;
         AudioPlaybackConfiguration found=null;
@@ -577,19 +587,23 @@ final class MediaWaveFeature {
         if(id<=0 && options.legacyPrivate())return blockedTrack("private audio session unavailable in legacy mode");
         if(id<=0 && !allowCopy)return blockedTrack("no private session and playback copy not allowed");
         int[] ports=(int[])Reflect.get(devices,found);
+        boolean spatial=spatialized(found);
+        boolean a2dp=MediaWaveOutput.isSingleA2dp(ports,outputTypes::get);
+        if (spatial && ports != null && ports.length > 0 && !a2dp)
+            return blockedTrack("spatial track requires one A2DP output");
         // Recheck safety on resume or policy updates without changing the physical port identity.
         int revision=31*routeEpoch+continuity.epoch();
         int player=playerInterface==null?0:(int)Reflect.call(playerInterface,found);
         return new MediaWaveCapture.Request(uid,Math.max(0,id),Arrays.hashCode(ports),player,allowOutputMix,options.legacyPrivate(),
                 MediaWaveOutput.resolve(ports,outputTypes::get),
-                MediaWaveOutput.isSingleA2dp(ports,outputTypes::get),
-                allowCopy,revision);
+                a2dp,allowCopy,revision,null,spatial);
     }
     private MediaWaveCapture.Request groupPlayback() {
         try {
             var tracks = new ArrayList<MediaWaveTracks.Track>();
             for (var config : playbacks) {
                 if ((int) Reflect.call(playerState, config) != 2 || (int) Reflect.call(clientUid, config) != uid) continue;
+                if (spatialized(config)) return blockedTrack("spatial capture requires one track");
                 var attributes = config.getAudioAttributes();
                 if (attributes.getUsage() != AudioAttributes.USAGE_MEDIA)
                     return blockedTrack("non-media track in selected session");

@@ -16,30 +16,41 @@ final class DockPostEffect implements AutoCloseable {
 
     private final Object factory;
     private final Method remove, release;
-    private final Content content;
+    private final Field current;
+    private Content content;
     private Object listener;
     final boolean local;
 
-    // Both known factories replace their ContentImage before delivering the new bitmap.
-    // An unknown layout may still stream, but cannot lend us an idle frame.
-    private record Content(Field current,Field image,Field recycled) {
-        static Content resolve(Class<?> type) {
-            try {
-                Field current=type.getField("c");
-                Field image=current.getType().getField("a"), recycled=current.getType().getField("b");
-                if (image.getType()==Bitmap.class && recycled.getType()==boolean.class &&
-                        !Modifier.isStatic(current.getModifiers()) && !Modifier.isStatic(image.getModifiers()) &&
-                        !Modifier.isStatic(recycled.getModifiers())) return new Content(current,image,recycled);
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
-            return null;
+    // The 17.6.4 factory declares its current image as Object. Check the concrete
+    // holder once it is available, retaining the declared contract on older builds.
+    private static Field currentImage(Class<?> type) {
+        try {
+            Field field=type.getField("c");
+            return Modifier.isStatic(field.getModifiers()) ? null : field;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {return null;}
+    }
+
+    private record Content(Class<?> type,Field image,Field recycled) {
+        static Content resolve(Class<?> type) throws NoSuchFieldException {
+            Field image=type.getField("a"), recycled=type.getField("b");
+            if (image.getType()!=Bitmap.class || recycled.getType()!=boolean.class ||
+                    Modifier.isStatic(image.getModifiers()) || Modifier.isStatic(recycled.getModifiers())) return null;
+            return new Content(type,image,recycled);
         }
     }
 
     boolean owns(Bitmap bitmap) {
-        if (listener==null || content==null || bitmap==null || bitmap.isRecycled()) return false;
+        if (listener==null || current==null || bitmap==null || bitmap.isRecycled()) return false;
         try {
-            Object item=content.current.get(factory);
-            return item!=null && !content.recycled.getBoolean(item) && content.image.get(item)==bitmap;
+            Object item=current.get(factory);
+            if (item==null) return false;
+            Class<?> type=current.getType()==Object.class ? item.getClass() : current.getType();
+            Content fields=content;
+            if (fields==null || fields.type!=type) {
+                fields=Content.resolve(type);
+                content=fields;
+            }
+            return fields!=null && !fields.recycled.getBoolean(item) && fields.image.get(item)==bitmap;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {return false;}
     }
 
@@ -58,7 +69,7 @@ final class DockPostEffect implements AutoCloseable {
         return method;
     }
 
-    // 17.5.4 and 17.6.3 rename the classes, but keep the typed MaterialBlurAnimHelper fields.
+    // The class names change, but MaterialBlurAnimHelper retains typed fields.
     // Resolve and validate the entire contract, including teardown, before allocating a factory.
     DockPostEffect(Class<?> helper, Context context, SurfaceControl surface, int radius, Sink sink)
             throws ReflectiveOperationException {
@@ -68,7 +79,7 @@ final class DockPostEffect implements AutoCloseable {
     DockPostEffect(Class<?> helper, Context context, SurfaceControl surface, int radius, Rect region, Sink sink)
             throws ReflectiveOperationException {
         Class<?> type=helper.getDeclaredField("mStaticWallpaperBlurFactory").getType();
-        content=Content.resolve(type);
+        current=currentImage(type);
         Class<?> callback=helper.getDeclaredField("mStaticWallpaperBlurBitmapListener").getType();
         Class<?> params=helper.getDeclaredField("mBlurParam").getType();
         Method[] methods=callback.getDeclaredMethods();

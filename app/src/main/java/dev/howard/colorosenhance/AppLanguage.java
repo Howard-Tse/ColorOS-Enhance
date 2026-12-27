@@ -7,7 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.LocaleList;
 import androidx.annotation.StringRes;
-import java.util.Locale;
+import android.content.res.Configuration;
 
 /** Android stores this language setting for the standalone app package. */
 public enum AppLanguage {
@@ -38,8 +38,14 @@ public enum AppLanguage {
         return LocalizedText.fromModule(context, label, fallbackLabel);
     }
 
-    public LocaleList override(LocaleList hostLocales) {
-        return this == SYSTEM_DEFAULT ? hostLocales : LocaleList.forLanguageTags(languageTag);
+    public LocaleList override(LocaleList phoneLocales) {
+        AppLanguage effective = this;
+        if (effective == SYSTEM_DEFAULT) {
+            // Android may otherwise choose a secondary Chinese locale on a non-Chinese phone.
+            effective = !phoneLocales.isEmpty() && "zh".equals(phoneLocales.get(0).getLanguage())
+                    ? SIMPLIFIED_CHINESE : ENGLISH;
+        }
+        return LocaleList.forLanguageTags(effective.tag());
     }
 
     /** Accept only the wire values this module itself can publish. */
@@ -55,14 +61,31 @@ public enum AppLanguage {
 
     static AppLanguage fromAndroid(LocaleList locales) {
         if (locales.isEmpty()) return SYSTEM_DEFAULT;
-        Locale locale = locales.get(0);
-        if ("en".equals(locale.getLanguage())) return ENGLISH;
-        if (!"zh".equals(locale.getLanguage())) return SYSTEM_DEFAULT;
-        String script = locale.getScript();
-        String country = locale.getCountry();
-        return "Hans".equals(script) || (script.isEmpty()
-                && (country.isEmpty() || "CN".equals(country) || "SG".equals(country)))
-                ? SIMPLIFIED_CHINESE : SYSTEM_DEFAULT;
+        return switch (locales.get(0).getLanguage()) {
+            case "en" -> ENGLISH;
+            case "zh" -> SIMPLIFIED_CHINESE;
+            default -> SYSTEM_DEFAULT;
+        };
+    }
+
+    LocaleList resolve(Context context) {
+        if (this != SYSTEM_DEFAULT) return LocaleList.forLanguageTags(languageTag);
+        LocaleManager manager = context.getSystemService(LocaleManager.class);
+        LocaleList system = manager == null ? null : manager.getSystemLocales();
+        if (system == null || system.isEmpty()) system = context.getResources().getConfiguration().getLocales();
+        return override(system);
+    }
+
+    // An empty application locale list is the saved "System default" choice and also
+    // the upgrade path for pre-localization installs. Never persist a guessed locale.
+    public static Context forModule(Context base) {
+        var display = base.getResources().getConfiguration().getLocales();
+        var desired = current(base).resolve(base);
+        if (!display.isEmpty() && (desired.get(0).equals(display.get(0))
+                || "en".equals(desired.get(0).getLanguage()) && "en".equals(display.get(0).getLanguage()))) return base;
+        Configuration override = new Configuration();
+        override.setLocales(desired);
+        return base.createConfigurationContext(override);
     }
 
     public void apply(Context context) {

@@ -18,7 +18,11 @@ public class ShadeBackgroundSettingsTest {
         var item=SettingsCatalog.find(GROUP).items().stream()
                 .filter(i->TILE_GLASS.equals(i.key())).findFirst().orElseThrow();
         assertFalse(item.checked(Map.of()));
-        assertFalse(item.visible(Map.of("enabled",true)));
+        assertTrue(item.visible(Map.of("enabled",true)));
+        assertFalse(SettingsCatalog.controlEnabled(GROUP,TILE_GLASS,Map.of("enabled",true)));
+        assertTrue(item.summary(Map.of("enabled",true)).contains("自由编辑"));
+        assertFalse(SettingsCatalog.controlEnabled(GROUP,TILE_GLASS,Map.of(FREE_EDIT,true)));
+        assertTrue(SettingsCatalog.controlEnabled(GROUP,TILE_GLASS,Map.of("enabled",true,FREE_EDIT,true)));
         assertTrue(item.visible(Map.of("enabled",true,FREE_EDIT,true)));
         assertTrue(SettingsCoordinator.validValue(GROUP,TILE_GLASS,true));
         assertFalse(ControlCenterConfig.from(Map.of("enabled",true,FREE_EDIT,true,IOS_SHADE_BACKGROUND,true)).glassEnabled());
@@ -30,7 +34,10 @@ public class ShadeBackgroundSettingsTest {
         var config=ControlCenterConfig.from(decoded.groups().get(GROUP));
         assertTrue(config.glassEnabled());
         assertFalse(config.iosShadeBackground());
-        assertFalse(config.freeTiles(true));
+        assertTrue(config.freeTiles(true));
+        var stock=ControlCenterConfig.from(Map.of("enabled",true,FREE_EDIT,true,TILE_GLASS,true,LANDSCAPE_MODE,NATIVE));
+        assertTrue(stock.glassEnabled());
+        assertFalse(stock.freeTiles(true));
     }
 
     @Test public void settingsAndBackupKeepTheMaterialIndependentAndOptIn() {

@@ -2,6 +2,12 @@
 
 package dev.howard.colorosenhance
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import android.content.Context
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -91,6 +97,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +112,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -132,11 +140,12 @@ import top.yukonga.miuix.kmp.utils.pressable
 
 internal val LocalMaterialSettings = compositionLocalOf { false }
 internal val LocalFloatingSettingsBar = compositionLocalOf { false }
+internal data class RootTab(val label: Int, val icon: String, val title: Int)
 internal val rootTabs = listOf(
-    R.string.settings_home_tab to "home",
-    R.string.settings_features_tab to "features",
-    R.string.settings_status_tab to "status",
-    R.string.settings_manage_tab to "manage",
+    RootTab(R.string.settings_home_tab, "home", R.string.app_name),
+    RootTab(R.string.settings_nav_features, "features", R.string.settings_features_tab),
+    RootTab(R.string.settings_nav_status, "status", R.string.settings_status_tab),
+    RootTab(R.string.settings_nav_manage, "manage", R.string.settings_manage_tab),
 )
 
 private data class SettingsSurfaces(val page: Color, val card: Color, val control: Color)
@@ -387,6 +396,36 @@ internal fun TextButton(text: String, onClick: () -> Unit, modifier: Modifier = 
     else MiuixTextButton(text, onClick, modifier, enabled = enabled)
 }
 
+/** Keep labels on one line as a group, including each theme's own button padding. */
+@Composable
+internal fun AdaptiveButtonRow(
+    modifier: Modifier = Modifier,
+    firstWeight: Float = 1f,
+    gap: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
+    Layout(content, modifier.fillMaxWidth()) { buttons, bounds ->
+        val space = gap.roundToPx()
+        val gaps = space * (buttons.size - 1)
+        val remaining = bounds.maxWidth - gaps
+        val unit = (remaining / (firstWeight + buttons.size - 1)).toInt()
+        fun width(i: Int) = if (i == 0) remaining - unit * (buttons.size - 1) else unit
+        val stacked = buttons.indices.any { buttons[it].maxIntrinsicWidth(Constraints.Infinity) > width(it) }
+        val items = buttons.mapIndexed { i, button ->
+            val w = if (stacked) bounds.maxWidth else width(i)
+            button.measure(Constraints.fixedWidth(w))
+        }
+        val height = if (stacked) items.sumOf { it.height } + gaps else items.maxOf { it.height }
+        layout(bounds.maxWidth, bounds.constrainHeight(height)) {
+            var pos = 0
+            for (item in items) {
+                if (stacked) item.placeRelative(0, pos) else item.placeRelative(pos, (height - item.height) / 2)
+                pos += (if (stacked) item.height else item.width) + space
+            }
+        }
+    }
+}
+
 @Composable
 internal fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier, enabled: Boolean,
                     valueRange: ClosedFloatingPointRange<Float>, steps: Int, onValueChangeFinished: () -> Unit) {
@@ -394,6 +433,30 @@ internal fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modi
     else MiuixSlider(value, onValueChange, modifier = modifier, enabled = enabled, valueRange = valueRange,
         steps = steps, onValueChangeFinished = onValueChangeFinished,
         hapticEffect = if (steps > 0) MiuixSliderDefaults.SliderHapticEffect.Step else MiuixSliderDefaults.SliderHapticEffect.Edge)
+}
+
+@Composable
+internal fun SettingsDialogBody(limit: Dp, gap: Dp, content: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
+        // With a keyboard or a short landscape window, allow the entire body to scroll.
+        // Keep a finite height for the inner grid and pin actions when space permits.
+        val compact = maxHeight < maxOf(260.dp, with(LocalDensity.current) { 220.sp.toDp() })
+        val scroll = if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        Column(Modifier.fillMaxWidth().then(scroll).heightIn(max = limit).padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(gap), content = content)
+    }
+}
+
+@Composable
+internal fun SettingsConfirmation(message: String, dismiss: () -> Unit, enabled: Boolean = true, confirm: () -> Unit) {
+    SettingsDialogBody(limit = 420.dp, gap = 16.dp) {
+        Text(message, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            color = SettingsColors.onSurfaceVariantSummary, fontSize = 15.sp)
+        AdaptiveButtonRow {
+            TextButton(androidx.compose.ui.res.stringResource(R.string.cancel), dismiss)
+            TextButton(androidx.compose.ui.res.stringResource(R.string.settings_confirm), confirm, enabled = enabled)
+        }
+    }
 }
 
 @Composable
@@ -455,8 +518,7 @@ internal fun SettingsToolbar(title: String, onBack: (() -> Unit)? = null,
             else MiuixIconButton(onClick = onBack, modifier = button, content = icon)
         }
         val titleModifier = Modifier.weight(1f).padding(end = 8.dp)
-        if (onBack == null && material) MaterialText(title, titleModifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleLarge)
+        if (onBack == null && material) MaterialText(title, titleModifier, style = MaterialTheme.typography.titleLarge)
         else CompactPageTitle(title, titleModifier)
         Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }
@@ -466,9 +528,9 @@ internal fun SettingsToolbar(title: String, onBack: (() -> Unit)? = null,
 private fun CompactPageTitle(title: String, modifier: Modifier = Modifier) {
     val color = SettingsColors.onSurface
     if (LocalMaterialSettings.current) MaterialText(title, modifier, color, fontSize = 18.sp,
-        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        fontWeight = FontWeight.Medium)
     else MiuixText(title, modifier, color = color, fontSize = 18.sp,
-        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        fontWeight = FontWeight.Medium)
 }
 
 /** Uses the same compact bar on settings subpages with an existing View-based body. */
@@ -539,23 +601,57 @@ internal fun SettingsRestartMenu(route: String, enabled: Boolean, confirm: (Scop
 @Composable
 internal fun SettingsTabs(labels: List<String>, selected: Int, select: (Int) -> Unit, modifier: Modifier = Modifier) {
     if (labels.isEmpty()) return
-    if (LocalMaterialSettings.current) SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
-        labels.forEachIndexed { index, label ->
-            SegmentedButton(selected = selected == index, onClick = { select(index) }, icon = {},
-                colors = SegmentedButtonDefaults.colors(activeContainerColor = SettingsColors.control,
-                    inactiveContainerColor = SettingsColors.card),
-                shape = SegmentedButtonDefaults.itemShape(index, labels.size)) { Text(label, maxLines = 1) }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val material = LocalMaterialSettings.current
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        val slot = constraints.maxWidth / labels.size
+        val inset = with(density) { if (material) 36.dp.roundToPx() else 24.dp.roundToPx() }
+        fun width(text: String) = measurer.measure(text, textStyle, softWrap = false).size.width
+        if (labels.any { width(it) + inset > slot }) {
+            // Keep whole words visible. The two library tab controls both force one line.
+            val longest = labels.maxOf { label -> label.split(' ').maxOf { width(it) } }
+            val minimum = longest + with(density) { 20.dp.roundToPx() }
+            val columns = (constraints.maxWidth / minimum).coerceIn(1, labels.size)
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                labels.indices.chunked(columns).forEach { indices ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (index in indices) {
+                            val active = index == selected
+                            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (active) SettingsColors.control else SettingsColors.card)
+                                .selectable(active, role = Role.Tab, onClick = { select(index) })
+                                .padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                BasicText(labels[index], Modifier.fillMaxWidth(), style = textStyle.copy(
+                                    color = if (active) SettingsColors.primary else SettingsColors.onSurface,
+                                    textAlign = TextAlign.Center, lineHeight = 19.sp))
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (material) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                labels.forEachIndexed { index, label ->
+                    SegmentedButton(selected = selected == index, onClick = { select(index) }, icon = {},
+                        colors = SegmentedButtonDefaults.colors(activeContainerColor = SettingsColors.control,
+                            inactiveContainerColor = SettingsColors.card),
+                        shape = SegmentedButtonDefaults.itemShape(index, labels.size)) { Text(label) }
+                }
+            }
+        } else {
+            val spacing = 5.dp
+            val tabWidth = with(density) {
+                val available = constraints.maxWidth - 2 * 5.dp.roundToPx() - (labels.size - 1) * spacing.roundToPx()
+                (available.coerceAtLeast(0) / labels.size).toDp()
+            }
+            TabRowWithContour(labels, selected, select, minWidth = tabWidth, maxWidth = tabWidth, itemSpacing = spacing,
+                colors = TabRowDefaults.tabRowColors(backgroundColor = SettingsColors.card,
+                    selectedBackgroundColor = SettingsColors.control, selectedContentColor = SettingsColors.onSurface))
         }
-    } else BoxWithConstraints(modifier.fillMaxWidth()) {
-        val spacing = 5.dp
-        val tabWidth = with(LocalDensity.current) {
-            // Match the library's contour padding and round down so the LazyRow never overflows by a pixel.
-            val available = constraints.maxWidth - 2 * 5.dp.roundToPx() - (labels.size - 1) * spacing.roundToPx()
-            (available.coerceAtLeast(0) / labels.size).toDp()
-        }
-        TabRowWithContour(labels, selected, select, minWidth = tabWidth, maxWidth = tabWidth, itemSpacing = spacing,
-            colors = TabRowDefaults.tabRowColors(backgroundColor = SettingsColors.card,
-                selectedBackgroundColor = SettingsColors.control, selectedContentColor = SettingsColors.onSurface))
     }
 }
 

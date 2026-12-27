@@ -6,6 +6,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class IconOrderTest {
+    @Test public void nativeMuteAndVolumeRemainIndependentUntilTheFirmwareAliasIsApplied() {
+        var saved = new IconOrder(List.of("mute"), List.of("volume", "wifi"));
+        assertEquals(saved, saved.withAvailable(List.of("mute", "volume", "wifi")));
+        var muteOnly = new IconOrder(List.of("mute"), List.of("wifi"));
+        assertEquals("mute", muteOnly.withAvailable(List.of("mute", "wifi")).left().getFirst());
+        assertEquals("mute", saved.withAvailable(List.of("volume", "wifi")).left().getFirst());
+        assertEquals("volume", saved.ringerSlot().left().getFirst());
+        assertFalse(saved.ringerSlot().right().contains("volume"));
+    }
+    @Test public void ringerAliasCapabilityIsRestrictedToKnownFirmwareApiAndAnActualVolumeSlot() {
+        assertTrue(StatusIconCatalog.usesColorOsRingerSlot(List.of("volume"), 36));
+        assertTrue(StatusIconCatalog.usesColorOsRingerSlot(List.of("volume"), 37));
+        assertFalse(StatusIconCatalog.usesColorOsRingerSlot(List.of("volume"), 38));
+        assertFalse(StatusIconCatalog.usesColorOsRingerSlot(List.of("mute"), 37));
+    }
     @Test public void twoSidesRoundTripAndInvalidOrDuplicateSlotsCannotCrossTheBridge(){
         var value=new IconOrder(List.of("wifi","clock"),List.of("battery","mobile"));
         assertEquals(value,IconOrder.decode(value.encode()));

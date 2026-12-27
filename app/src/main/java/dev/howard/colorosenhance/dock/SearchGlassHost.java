@@ -36,6 +36,8 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
     private final BehindLayer layer = new BehindLayer("Search");
     private final RectF local = new RectF();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final DesktopBlur blur;
+    private final DesktopBlur.Pass blurPass = new DesktopBlur.Pass();
     private final int[] origin = new int[2];
     private final PowerManager power;
     private final KeyguardManager keyguard;
@@ -70,6 +72,7 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
 
     SearchGlassHost(View view, SearchGlassHooks.Api api, SearchGlass config, DockConfig style, Runnable release) {
         this.view = view;
+        blur = new DesktopBlur(view);
         this.api = api;
         this.config = config;
         this.style = style;
@@ -78,15 +81,11 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
         keyguard = view.getContext().getSystemService(KeyguardManager.class);
     }
 
-    void attach() throws ReflectiveOperationException {
+    LauncherBuild attach() throws ReflectiveOperationException {
         Context context = view.getContext();
-        try {
-            var info = context.getPackageManager().getPackageInfo(context.getPackageName(),
-                    PackageManager.PackageInfoFlags.of(0));
-            if (!"com.android.launcher".equals(info.packageName) || info.getLongVersionCode() != 170060003L
-                    || context.checkSelfPermission("android.permission.READ_FRAME_BUFFER") != PackageManager.PERMISSION_GRANTED)
-                throw new NoSuchMethodException("Indicator renderer");
-        } catch (PackageManager.NameNotFoundException e) { throw new ReflectiveOperationException(e); }
+        LauncherBuild build = LauncherBuild.resolve(context);
+        if (context.checkSelfPermission("android.permission.READ_FRAME_BUFFER") != PackageManager.PERMISSION_GRANTED)
+            throw new NoSuchMethodException("Indicator renderer");
         IntentFilter events = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         events.addAction(Intent.ACTION_USER_PRESENT);
         context.registerReceiver(screen, events, Context.RECEIVER_NOT_EXPORTED);
@@ -97,6 +96,7 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
         tree.addOnWindowFocusChangeListener(this);
         tree.addOnWindowVisibilityChangeListener(this);
         ready = available();
+        return build;
     }
 
     private boolean available() {
@@ -189,6 +189,11 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
             return;
         }
         // The launcher's canvas already applies parent opacity and the page transition fade.
+        if (blur.active()) {
+            blurPass.update(blur,view,local.left,local.top,opacity);
+            blurPass.draw(canvas,local.left,local.top,finish.optics(),
+                    new GlassMaterial.Shape(frame.width,frame.height,frame.radius,2),SEARCH_GLASS);
+        }
         paint.setColor(finish.color());
         paint.setAlpha(Math.round(paint.getAlpha() * Math.clamp(alpha / 255f, 0f, 1f)));
         canvas.drawRoundRect(local, frame.radius, frame.radius, paint);
@@ -264,6 +269,9 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
         if (broken) return true;
         try {
             boolean visible = available();
+            if (visible) blur.update();
+            else blur.clear();
+            if (blurPass.update(blur,view,local.left,local.top,opacity)) view.invalidate();
             if (ready != visible) {
                 ready = visible;
                 view.invalidate();
@@ -300,6 +308,8 @@ final class SearchGlassHost implements View.OnAttachStateChangeListener, ViewTre
         // ViewRootImpl can reuse a SurfaceControl wrapper across window lifetimes.
         // A valid child of the previous surface will never reach the new window.
         motion = null;
+        blur.clear();
+        blurPass.clear();
         plate = null;
         handedOff = false;
         layer.close();

@@ -19,8 +19,6 @@ public final class NotificationMetadataProvider extends ContentProvider {
     public static final String PERMISSION = BuildConfig.PUBLIC_APPLICATION_ID + ".permission.NOTIFICATION_SETTINGS";
     public static final Uri URI = Uri.parse("content://" + BuildConfig.PUBLIC_APPLICATION_ID + ".notification_metadata");
     public static final Uri ALERT_STATUS = URI.buildUpon().appendPath("alert_status").build();
-    public static final String LEGACY_COLLECTION_TAG = "coloros_enhance_notification_cloud";
-    public static final int LEGACY_COLLECTION_ID = 0x43454e43;
     private record Cached(Bundle channels, long time) { }
     private record Request(String token, long time) { }
     private record Instance(String pkg, int serial) { }
@@ -57,15 +55,12 @@ public final class NotificationMetadataProvider extends ContentProvider {
             return Bundle.EMPTY;
         }
         boolean reader = uid == android.os.Process.myUid() || platformUid(uid, "com.android.settings");
-        if (method.equals("clear_legacy_collection")) {
-            if (!writer) throw new SecurityException("Collection caller denied");
-            long identity = Binder.clearCallingIdentity();
-            try {
-                clearLegacyCollection(getContext());
-                return Bundle.EMPTY;
-            } finally { Binder.restoreCallingIdentity(identity); }
-        }
-        if (!(method.equals("publish") ? writer : reader)) throw new SecurityException("Channel metadata caller denied");
+        boolean allowed = switch (method) {
+            case "publish" -> writer;
+            case "request", "read" -> reader;
+            default -> false;
+        };
+        if (!allowed) throw new SecurityException("Channel metadata caller denied");
         String pkg = extras == null ? null : extras.getString("package");
         if (!NotificationCloudRules.validPackage(pkg)) return new Bundle();
         int serial = extras.getInt("serial", NotificationCloudRules.MAIN_APP);
@@ -102,9 +97,6 @@ public final class NotificationMetadataProvider extends ContentProvider {
             finally { Binder.restoreCallingIdentity(identity); }
         }
         Cached result = cache.get(instance); return result == null ? new Bundle() : new Bundle(result.channels());
-    }
-    static void clearLegacyCollection(android.content.Context context) {
-        context.getSystemService(android.app.NotificationManager.class).cancel(LEGACY_COLLECTION_TAG, LEGACY_COLLECTION_ID);
     }
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) { return null; }
     @Override public String getType(Uri uri) { return null; }

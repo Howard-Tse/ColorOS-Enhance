@@ -28,9 +28,9 @@ internal object NotificationAppLabels {
     }.getOrDefault(pkg)
 }
 
-private data class Channel(val id: String, val name: String?)
-private data class Instance(val serial: Int, val label: String)
-private data class ChannelData(val channels: List<Channel>, val instances: List<Instance>, val message: String)
+internal data class Channel(val id: String, val name: String?)
+internal data class Instance(val serial: Int, val label: String)
+internal data class ChannelData(val channels: List<Channel>, val instances: List<Instance>, val message: String)
 private val mainInstance = Instance(NotificationCloudRules.MAIN_APP, "本体")
 private val conversion = NotificationCloudRules.Mode.entries.map(NotificationCloudRules::label)
 
@@ -114,15 +114,15 @@ internal fun NotificationSelectionDialog(rules: NotificationCloudRules, close: (
                 }
             }
             if (tooMany) Text(SettingsCatalog.displayLabel(context, "规则过多，请减少所选应用后重试。"), color = SettingsColors.error)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(resources.getString(R.string.cancel), close, Modifier.weight(1f))
+            AdaptiveButtonRow(gap = 8.dp) {
+                TextButton(resources.getString(R.string.cancel), close)
                 TextButton(resources.getString(R.string.save), {
                     try {
                         val key = if (rules.denylist()) "denied" else "allowed"
                         save(rules.with(key, org.json.JSONArray(selected.sorted())).encode())
                         close()
                     } catch (_: IllegalArgumentException) { tooMany = true }
-                }, Modifier.weight(1f), enabled = installed != null)
+                }, enabled = installed != null)
             }
         }
     }
@@ -277,8 +277,8 @@ private fun ChannelRuleDialog(pkg: String, id: String, current: NotificationClou
             SettingsChoice(SettingsCatalog.displayLabel(context, "渠道转换方式"), SettingsCatalog.displayLabels(context, conversion), mode, { mode = it })
             error?.let { Text(it, color = SettingsColors.error) }
             if (id.isNotEmpty()) TextButton(SettingsCatalog.displayLabel(context, "移除规则"), remove, Modifier.fillMaxWidth(), enabled = writable)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(resources.getString(R.string.cancel), close, Modifier.weight(1f))
+            AdaptiveButtonRow(gap = 8.dp) {
+                TextButton(resources.getString(R.string.cancel), close)
                 TextButton(resources.getString(R.string.settings_confirm), {
                     val text = field.trim()
                     error = when {
@@ -287,14 +287,14 @@ private fun ChannelRuleDialog(pkg: String, id: String, current: NotificationClou
                         else -> null
                     }
                     if (error == null) save(text, NotificationCloudRules.Mode.entries[mode])
-                }, Modifier.weight(1f), enabled = writable)
+                }, enabled = writable)
             }
         }
     }
 }
 
 @Composable
-private fun channelMetadata(context: Context, pkg: String, serial: Int, refresh: Int, enabled: Boolean = true): State<ChannelData?> =
+internal fun channelMetadata(context: Context, pkg: String, serial: Int, refresh: Int, enabled: Boolean = true): State<ChannelData?> =
     produceState<ChannelData?>(null, context, pkg, serial, refresh, enabled) {
         value = null
         if (!enabled) return@produceState

@@ -15,7 +15,7 @@ public class InstallerLaunchScopeTest {
     final InstallerLaunchScope scope=new InstallerLaunchScope();
     final Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://example/apk"),InstallerRouting.APK)
             .setClassName("custom.installer","custom.installer.Install");
-    final InstallerRouting.Origin origin=new InstallerRouting.Origin(10123,"example.caller",false);
+    final InstallerRouting.Origin origin=new InstallerRouting.Origin(10123,"example.caller",InstallerRouting.Source.DIRECT);
     ActivityInfo info() { ActivityInfo a=new ActivityInfo();a.packageName="custom.installer";a.name="custom.installer.Install";
         a.applicationInfo=new ApplicationInfo();a.applicationInfo.uid=10234;a.applicationInfo.packageName=a.packageName;return a; }
     boolean skip(Intent i) {return scope.matches(i,info(),10123,"example.caller",0,"custom.installer");}
@@ -42,5 +42,13 @@ public class InstallerLaunchScopeTest {
     @Test public void onlyOrdinaryAppStartPromptsAreEligible() {
         for(int type:new int[]{0,5,6})assertTrue(InstallerLaunchScope.ordinaryConfirmation(type));
         for(int type:new int[]{-1,1,2,3,4,7,8,9,10})assertFalse(InstallerLaunchScope.ordinaryConfirmation(type));
+    }
+    @Test public void notificationRoutingNeverAuthorizesSkippingAnOpeningPrompt() throws Throwable {
+        scope.within(() -> {
+            scope.mark(intent, new InstallerRouting.Origin(10123, "example.caller",
+                    InstallerRouting.Source.SYSTEM_UI_NOTIFICATION), 0);
+            assertFalse(skip(intent));
+            return null;
+        });
     }
 }

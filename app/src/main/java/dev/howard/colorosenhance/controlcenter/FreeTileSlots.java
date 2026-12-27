@@ -16,7 +16,7 @@ final class FreeTileSlots extends Drawable {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final BitSet vacant = new BitSet();
     private final int slop;
-    private int left, width, pressed = -1;
+    private int left, right, width, pressed = -1;
     private FreeTileGeometry geometry;
     private float downX, downY;
     private boolean visible;
@@ -38,14 +38,15 @@ final class FreeTileSlots extends Drawable {
         width = grid.cell;
         geometry = grid.placed;
         left = grid.left;
-        int rows = Math.min(FreeTileLayout.MAX_ROWS,FreeTileLayout.height(grid.saved)+1);
+        right = grid.right;
+        int rows = Math.min(FreeTileLayout.MAX_ROWS,Math.max(geometry.split,FreeTileLayout.height(grid.saved))+1);
         vacant.clear();
         vacant.set(0,rows*4);
         for (var tile : grid.saved) for (int y=0; y<tile.height(); y++) {
             int at = tile.cell()+4*y;
             vacant.clear(at,at+tile.width());
         }
-        setBounds(left,geometry.top(0),left+4*width,geometry.top(rows));
+        setBounds(left,geometry.top(0),right+4*width,geometry.end(true));
         if (!visible) {
             parent.getOverlay().add(this);
             visible = true;
@@ -55,11 +56,14 @@ final class FreeTileSlots extends Drawable {
 
     int hit(float x, float y) {
         if (!visible || !getBounds().contains((int)x,(int)y)) return -1;
-        int col = (int)(x-left)/width, row = geometry.rowAt(y);
+        boolean second=geometry.split>0 && x>=right;
+        int origin=second?right:left;
+        if (x>=origin+4*width) return -1;
+        int col = (int)(x-origin)/width, row = geometry.rowAt(y,second);
         if (row < 0) return -1;
         int cell = row*4+col;
         if (!vacant.get(cell)) return -1;
-        float dx = x-left-(col+.5f)*width, dy = y-center(row);
+        float dx = x-origin-(col+.5f)*width, dy = y-center(row);
         return dx*dx+dy*dy < width*width*.18f ? cell : -1;
     }
 
@@ -90,7 +94,7 @@ final class FreeTileSlots extends Drawable {
 
     @Override public void draw(Canvas canvas) {
         for (int cell=vacant.nextSetBit(0); cell>=0; cell=vacant.nextSetBit(cell+1)) {
-            float x = left+(cell%4+.5f)*width, y = center(cell/4);
+            float x = (geometry.right(cell/4)?right:left)+(cell%4+.5f)*width, y = center(cell/4);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(pressed==cell ? 0x58ffffff : 0x1affffff);
             canvas.drawCircle(x,y,width*.39f,paint);
